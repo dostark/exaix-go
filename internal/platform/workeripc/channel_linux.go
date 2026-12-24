@@ -293,6 +293,7 @@ func (c *channel) serveExecution(
 	writeResponseLimit(conn, Response{Version: ProtocolVersion, OK: true, Execution: &encoded},
 		MaxExecutionResponseBytes, attempt.MaxAttemptTimeout)
 }
+
 // readLine reports whether any byte arrived, so an idle connection closes without a refusal.
 func readLine(conn net.Conn, reader *bufio.Reader) (line []byte, received, ok bool) {
 	if err := conn.SetReadDeadline(time.Now().Add(IODeadline)); err != nil {

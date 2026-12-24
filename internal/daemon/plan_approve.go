@@ -92,7 +92,7 @@ func (c *planController) approve(ctx context.Context, req ControlRequest) (PlanR
 		return PlanResult{}, err
 	}
 	if found {
-		return replayApproval(command, stored)
+		return c.replayApproval(ctx, command, stored)
 	}
 	if _, found, err = c.cfg.Approvals.PlanApprovalByRun(ctx, command.runID); err != nil {
 		return PlanResult{}, err
@@ -104,17 +104,63 @@ func (c *planController) approve(ctx context.Context, req ControlRequest) (PlanR
 }
 
 // replayApproval returns the first stored success for the same run and plan digest.
-func replayApproval(command approvalCommand, stored l1.PlanApprovalState) (PlanResult, error) {
+func (c *planController) replayApproval(
+	ctx context.Context, command approvalCommand, stored l1.PlanApprovalState,
+) (PlanResult, error) {
 	if stored.RunID != command.runID || stored.PlanDigest != command.digest {
 		return PlanResult{}, refusePlan(PlanReasonStateConflict)
 	}
-	return approvalResult(stored), nil
+	c.invokeApproved(ctx, command.runID)
+	state, err := c.currentRunState(ctx, command.runID)
+	if err != nil {
+		return PlanResult{}, err
+	}
+	return approvalResult(stored, state), nil
 }
 
-// approvalResult is the success answer of one committed approval. The run state does not change.
-func approvalResult(row l1.PlanApprovalState) PlanResult {
+// invokeApproved runs the post-commit hook and logs a bounded refusal without failing the approval.
+func (c *planController) invokeApproved(ctx context.Context, runID leaf.RunID) {
+	if c.cfg.OnApproved == nil {
+		return
+	}
+	err := c.cfg.OnApproved(ctx, runID)
+	if err == nil {
+		return
+	}
+	c.cfg.Logger.Warn(RecordExecutionHandoffFailed,
+		fieldRunID, string(runID), fieldReasonCode, handoffFailureReason(err))
+}
+
+func handoffFailureReason(err error) string {
+	if refusal, ok := errors.AsType[*HandoffRefusal](err); ok && refusal.Reason != "" {
+		return refusal.Reason
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	default:
+		return "handoff_failed"
+	}
+}
+
+func (c *planController) currentRunState(ctx context.Context, runID leaf.RunID) (leaf.RunState, error) {
+	events, err := c.cfg.State.RunEvents(ctx, runID)
+	if err != nil {
+		return "", err
+	}
+	state, err := l0.FoldRunState(runID, events)
+	if err != nil {
+		return "", err
+	}
+	return state, nil
+}
+
+// approvalResult is the success answer of one committed approval at the folded run state.
+func approvalResult(row l1.PlanApprovalState, state leaf.RunState) PlanResult {
 	return PlanResult{
-		RunID: row.RunID, RequestID: row.RequestID, State: leaf.RunStateAwaitingPlanApproval,
+		RunID: row.RunID, RequestID: row.RequestID, State: state,
 		PlanDigest: row.PlanDigest, ValidationDigest: row.ValidationDigest, RepositoryID: row.RepositoryID,
 		PortalGeneration: &row.PortalGeneration, BaseRevision: row.BaseRevision,
 		ApprovalGrantID: row.ApprovalGrantID, ApprovedBy: row.ApprovedBy, ApprovedAt: row.ApprovedAt,
@@ -132,15 +178,26 @@ func (c *planController) approveStored(ctx context.Context, command approvalComm
 		return PlanResult{}, err
 	}
 	row, replayed, err := c.commitApproval(ctx, attempt)
-	if err != nil || replayed {
+	if err != nil {
 		c.removeNewGrant(ctx, attempt)
-		if err != nil {
-			return PlanResult{}, err
-		}
-		return approvalResult(row), nil
+		return PlanResult{}, err
 	}
+	if replayed {
+		c.removeNewGrant(ctx, attempt)
+		c.invokeApproved(ctx, command.runID)
+		state, stateErr := c.currentRunState(ctx, row.RunID)
+		if stateErr != nil {
+			return PlanResult{}, stateErr
+		}
+		return approvalResult(row, state), nil
+	}
+	c.invokeApproved(ctx, command.runID)
 	c.publishApproval(ctx, attempt, row)
-	return approvalResult(row), nil
+	state, stateErr := c.currentRunState(ctx, row.RunID)
+	if stateErr != nil {
+		return PlanResult{}, stateErr
+	}
+	return approvalResult(row, state), nil
 }
 
 // prepareGrant cleans old grant slots and publishes the grant slot of this attempt.

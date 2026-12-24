@@ -227,15 +227,16 @@ func newPlanningSetup(t *testing.T) *planningSetup {
 			t.Fatal(err)
 		}
 	}
-	s.startup.Config.Planning.Image = "worker:test"
+	s.startup.Config.Planning.Image = "registry.example/worker@sha256:" + strings.Repeat("1", 64)
 	return s
 }
 
 func (s *planningSetup) open() (daemonPlanning, error) {
 	attempts := func(string, l1.StartupConfig, *slog.Logger) *daemon.AttemptSeams { return s.seams }
 	return openDaemonPlanningWith(
-		attempts, s.root, s.startup, l0.ProviderSelection{}, s.config, s.journal, nil, &daemonPortalAdapter{}, s.owner,
-		s.logger,
+		attempts, s.root, s.startup,
+		l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock", ID: "mock"},
+		s.config, s.journal, nil, &daemonPortalAdapter{}, s.owner, s.logger,
 	)
 }
 

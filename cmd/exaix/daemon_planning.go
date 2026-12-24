@@ -50,6 +50,7 @@ type daemonPlanning struct {
 	requests     daemonRequestFiles
 	runs         daemon.RunDirectoryFactory
 	planControl  daemon.PlanController
+	execution    daemonExecution
 	close        func()
 }
 
@@ -175,19 +176,22 @@ func openDaemonPlanning(
 		root, startup, selection, configSource, journal, provider, portal, ownerUID, logger)
 }
 
-//nolint:revive // The explicit dependencies keep the daemon wiring readable.
+//nolint:revive,funlen // The explicit dependencies and composition root keep the daemon wiring readable.
 func openDaemonPlanningWith(
 	openAttempts planningAttemptsOpener,
 	root string, startup l1.StartupConfig, selection l0.ProviderSelection,
 	configSource daemon.PlanningConfigSource, journal daemonPlanningJournal, provider daemon.ProviderBroker,
 	portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
 ) (daemonPlanning, error) {
+	if configSource == nil {
+		configSource = daemon.NewStaticPlanningConfig(startup)
+	}
 	resources := &planningResources{}
 	failed := func(err error) (daemonPlanning, error) {
 		resources.close()
 		return daemonPlanning{close: func() {}}, err
 	}
-	e, err := openPlanningStores(root, startup, configSource, journal, ownerUID, logger, resources)
+	e, err := openPlanningStores(root, startup, resources)
 	if err != nil {
 		return failed(err)
 	}
@@ -198,6 +202,13 @@ func openDaemonPlanningWith(
 	e.attempts = attempts
 	image := startup.Config.Planning.Image
 	if image == "" || attempts == nil {
+		planControl, controllerErr := newDaemonPlanController(
+			journal, runs, requests, configSource, ownerUID, logger, daemonExecution{},
+		)
+		if controllerErr != nil {
+			return failed(controllerErr)
+		}
+		e.planControl = planControl
 		return e, nil
 	}
 	memoryCtx, cancelMemory := context.WithTimeout(context.Background(), configCheckTimeout)
@@ -234,6 +245,24 @@ func openDaemonPlanningWith(
 		return failed(err)
 	}
 	resources.add(func() { _ = skills.Close() })
+	execJournal, _ := journal.(daemonExecutionJournal)
+	reclaimer, _ := attempts.Runtime.(daemon.AttemptReclaimer)
+	execution, err := openExecution(executionResources{
+		Journal: execJournal, Runs: runs, Blueprints: agents, Config: configSource,
+		Git: portal, Broker: portal.broker, Attempts: coordinator, Runtime: reclaimer,
+		ProviderSelection: selection, Image: image, Clock: time.Now, NewID: newUUIDv4, Logger: logger,
+	})
+	if err != nil {
+		return failed(err)
+	}
+	e.execution = execution
+	planControl, err := newDaemonPlanController(
+		journal, runs, requests, configSource, ownerUID, logger, execution,
+	)
+	if err != nil {
+		return failed(err)
+	}
+	e.planControl = planControl
 	planAttempts := daemonPlanAttempts{coordinator: coordinator}
 	continuationCfg := planningConfig(startup, selection, configSource, os.LookupEnv)
 	continuationCfg.Journal, continuationCfg.Provider = journal, provider
@@ -269,11 +298,10 @@ func openDaemonPlanningWith(
 	return e, nil
 }
 
-// openPlanningStores opens the view roots and the run root, then builds the plan controller over them.
+// openPlanningStores opens the view roots and the run root and returns the borrowed directory seams.
 // Each opened root joins resources, so the caller releases them on every path.
 func openPlanningStores(
-	root string, startup l1.StartupConfig, configSource daemon.PlanningConfigSource, journal daemonPlanningJournal,
-	ownerUID uint32, logger *slog.Logger, resources *planningResources,
+	root string, startup l1.StartupConfig, resources *planningResources,
 ) (daemonPlanning, error) {
 	requests, err := openPlanningFiles(root, startup)
 	if err != nil {
@@ -288,18 +316,55 @@ func openPlanningStores(
 	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
 		return l1.NewRunDirectory(string(runID), runRoot)
 	}
-	if configSource == nil {
-		configSource = daemon.NewStaticPlanningConfig(startup)
-	}
-	planControl, err := daemon.NewPlanController(daemon.PlanControllerConfig{
+	return daemonPlanning{requests: requests, runs: runs, close: resources.close}, nil
+}
+
+func newDaemonPlanController(
+	journal daemonPlanningJournal, runs daemon.RunDirectoryFactory, requests daemonRequestFiles,
+	configSource daemon.PlanningConfigSource, ownerUID uint32, logger *slog.Logger,
+	execution daemonExecution,
+) (daemon.PlanController, error) {
+	return daemon.NewPlanController(daemon.PlanControllerConfig{
 		Journal: journal, State: journal, Runs: runs, Approvals: journal, Submissions: journal,
 		Views: requests, Config: configSource, OwnerUID: ownerUID, Clock: time.Now, NewID: newUUIDv4,
-		Logger: logger,
+		Logger: logger, OnApproved: approvalHook(execution.handoff, logger),
 	})
-	if err != nil {
-		return daemonPlanning{}, err
+}
+
+func approvalHook(
+	handoff *daemon.ExecutionHandoff, logger *slog.Logger,
+) func(context.Context, leaf.RunID) error {
+	if handoff == nil {
+		return nil
 	}
-	return daemonPlanning{requests: requests, runs: runs, planControl: planControl, close: resources.close}, nil
+	return func(ctx context.Context, runID leaf.RunID) error {
+		if err := handoff.StartApprovedRun(ctx, runID); err != nil {
+			logHandoffFailure(logger, runID, err)
+		}
+		return nil
+	}
+}
+
+func logHandoffFailure(logger *slog.Logger, runID leaf.RunID, err error) {
+	if logger == nil {
+		return
+	}
+	logger.Warn("execution.handoff.failed",
+		"run_id", string(runID), "reason", executionHandoffFailureReason(err))
+}
+
+func executionHandoffFailureReason(err error) string {
+	if refusal, ok := errors.AsType[*daemon.HandoffRefusal](err); ok && refusal.Reason != "" {
+		return refusal.Reason
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	default:
+		return "handoff_failed"
+	}
 }
 
 const (

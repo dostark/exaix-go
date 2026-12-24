@@ -173,7 +173,11 @@ func checkCompletionResult(
 ) bool {
 	return checkStagedReply(ctx, staging, result, resp, attempt.CompletionFilename,
 		func(ctx context.Context, digest string) (attempt.ProviderCompletion, error) {
-			return ws.ReadCompletion(ctx, proof, digest)
+			replies, ok := ws.(StagedReplyReader)
+			if !ok {
+				return attempt.ProviderCompletion{}, errors.New("staged reply reader unavailable")
+			}
+			return replies.ReadCompletion(ctx, proof, digest)
 		})
 }
 
@@ -187,7 +191,11 @@ func checkPlanReplyResult(
 ) bool {
 	return checkStagedReply(ctx, staging, result, resp, attempt.PlanReplyFilename,
 		func(ctx context.Context, digest string) (attempt.ProviderCompletion, error) {
-			return ws.ReadPlanReply(ctx, proof, digest)
+			replies, ok := ws.(StagedReplyReader)
+			if !ok {
+				return attempt.ProviderCompletion{}, errors.New("staged reply reader unavailable")
+			}
+			return replies.ReadPlanReply(ctx, proof, digest)
 		})
 }
 

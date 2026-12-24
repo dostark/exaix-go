@@ -73,6 +73,8 @@ type PlanControllerConfig struct {
 	Clock       func() time.Time
 	NewID       func() (string, error)
 	Logger      *slog.Logger
+	// OnApproved runs after an approval transaction commits, independently of view publication.
+	OnApproved func(context.Context, leaf.RunID) error
 }
 
 type planController struct {

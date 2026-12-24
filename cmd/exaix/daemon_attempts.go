@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform"
@@ -41,6 +43,9 @@ const (
 
 // errAttemptSkillInvalid refuses a Blueprint or skill file that cannot be staged.
 var errAttemptSkillInvalid = errors.New(attempt.ReasonSkillInvalid)
+
+// errWorkOwnershipUnsafe refuses a work tree with daemon-owned entries before reclaim.
+var errWorkOwnershipUnsafe = errors.New("work_ownership_unsafe")
 
 // openDaemonAttempts builds the attempt seams over the trusted OCI backends.
 // Admission accepts only rootless Podman, so a Docker or rootful host refuses each attempt with unsupported_profile.
@@ -181,6 +186,13 @@ func (r *daemonWorkerRuntime) InspectWorkOwnership(
 }
 
 func (r *daemonWorkerRuntime) ReclaimWork(ctx context.Context, workDir string) error {
+	report, err := r.adapter.InspectWorkOwnership(ctx, workDir)
+	if err != nil {
+		return err
+	}
+	if !platform.WorkOwnershipReclaimable(report) {
+		return errWorkOwnershipUnsafe
+	}
 	return r.adapter.ReclaimWork(ctx, workDir)
 }
 
@@ -358,6 +370,10 @@ func (w daemonAttemptWorkspaces) Prepare(
 	var ws *platform.AttemptWorkspace
 	var err error
 	switch {
+	case identity.Task == daemon.AttemptTaskExecuteStep:
+		ws, err = platform.PrepareExecuteWorkspace(
+			identity.AttemptID, identity.Token, assets.Files, w.executable, identity.CompletionTimeout,
+		)
 	case identity.Task == daemon.AttemptTaskPlan:
 		ws, err = platform.PreparePlanningWorkspace(
 			identity.AttemptID, identity.Token, assets.Files, w.executable, identity.CompletionTimeout,
@@ -375,7 +391,37 @@ func (w daemonAttemptWorkspaces) Prepare(
 		return nil, err
 	}
 	ws.SetLogger(w.logger.With(attemptFieldTraceID, identity.TraceID))
-	return ws, nil
+	return &cmdExecutionWorkspace{AttemptWorkspace: ws}, nil
+}
+
+// cmdExecutionWorkspace adds the broker base tree sink over the execute-step work tree.
+type cmdExecutionWorkspace struct {
+	*platform.AttemptWorkspace
+}
+
+// BaseTreeSink returns a broker sink that writes exported entries below the work root.
+func (w *cmdExecutionWorkspace) BaseTreeSink() broker.BaseTreeSink {
+	return workspaceTreeSink{workspace: w.AttemptWorkspace}
+}
+
+// workspaceTreeSink writes one exported tree entry through the platform work tree writer.
+type workspaceTreeSink struct {
+	workspace *platform.AttemptWorkspace
+}
+
+// WriteEntry writes one tree entry below the work root without following links.
+func (s workspaceTreeSink) WriteEntry(
+	ctx context.Context, entry l0.TreeEntry, content func(func([]byte) error) error,
+) error {
+	if s.workspace == nil {
+		return platform.ErrUnsupportedTreeEntry
+	}
+	root := s.workspace.Work()
+	if root == nil {
+		return platform.ErrUnsupportedTreeEntry
+	}
+	defer func() { _ = root.Close() }()
+	return platform.WriteWorkTreeEntry(ctx, root, entry, content)
 }
 
 // daemonAttemptChannels opens the worker socket of one attempt with the attempt trace bound on its logger.

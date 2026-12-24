@@ -210,6 +210,7 @@ func runDaemonOwned(
 		RequestSubmit:      planning.submitter,
 		RequestClarify:     planning.clarifier,
 		PlanControl:        planning.planControl,
+		ExecutionScheduler: planning.execution.scheduler,
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),
 		ProviderSelection:  provider.selection,

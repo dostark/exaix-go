@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"math"
 	"strings"
@@ -437,6 +438,18 @@ func (executionTestRuntime) InspectStagingOwnership(
 
 func (executionTestRuntime) ReclaimStaging(context.Context, string) error { return nil }
 
+func (executionTestRuntime) HandOverWork(context.Context, string) error { return nil }
+
+func (executionTestRuntime) InspectWorkOwnership(
+	context.Context, string,
+) (attempt.StagingOwnershipReport, error) {
+	return attempt.StagingOwnershipReport{}, nil
+}
+
+func (executionTestRuntime) ReclaimWork(context.Context, string) error { return nil }
+
+func (executionTestRuntime) ReclaimAttempt(context.Context, string) error { return nil }
+
 type executionTestWorkspace struct {
 	report   attempt.StagingReport
 	released []bool
@@ -446,8 +459,39 @@ func (w *executionTestWorkspace) Mounts() []attempt.MountSpec { return nil }
 func (w *executionTestWorkspace) EnvFile() string             { return "/attempt/token.env" }
 func (w *executionTestWorkspace) IPCDir() string              { return "/attempt/ipc" }
 func (w *executionTestWorkspace) StagingDir() string          { return "/attempt/staging" }
+func (w *executionTestWorkspace) WorkDir() string             { return "/attempt/work" }
 func (w *executionTestWorkspace) SeccompProfile() string      { return "/attempt/seccomp.json" }
 func (w *executionTestWorkspace) AgentSHA256() leaf.Digest    { return "" }
+func (w *executionTestWorkspace) RemoveToken() error          { return nil }
+func (w *executionTestWorkspace) BaseTreeSink() broker.BaseTreeSink {
+	return executionTestSink{}
+}
+
+func (w *executionTestWorkspace) WalkWorkTree(
+	context.Context, l0.GitObjectFormat,
+) (l0.TreeManifest, error) {
+	return l0.TreeManifest{}, nil
+}
+
+func (w *executionTestWorkspace) OpenTreeFile(
+	context.Context, attempt.RemovalProof, l0.TreeEntry,
+) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("")), nil
+}
+
+func (w *executionTestWorkspace) OpenStepResult(
+	context.Context, attempt.RemovalProof, string,
+) (attempt.StepResult, error) {
+	return attempt.StepResult{}, nil
+}
+
+type executionTestSink struct{}
+
+func (executionTestSink) WriteEntry(
+	context.Context, l0.TreeEntry, func(func([]byte) error) error,
+) error {
+	return nil
+}
 
 func (w *executionTestWorkspace) Inspect(
 	_ context.Context, proof attempt.RemovalProof, _ attempt.StagingPolicy,

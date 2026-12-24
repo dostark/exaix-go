@@ -1192,3 +1192,96 @@ func TestBuildHostCLIEnvAndWritableBinaryRejection(t *testing.T) {
 	t.Run("ResolveTrustedBinary rejects group/world writable binary", assertWritableBinaryRejected)
 	t.Run("VerifyRemoved fails closed on non-not-found inspect stderr", assertVerifyRemovedFailsOnNonNotFound)
 }
+
+//nolint:gocognit,gocyclo // The test checks rm, verify and refusal paths.
+func TestReclaimAttemptRemovesAndVerifies(t *testing.T) {
+	t.Run("removes and verifies missing container", func(t *testing.T) {
+		runner := &fakeRunner{}
+		runner.runFn = func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+			switch req.Args[0] {
+			case "info":
+				return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+			case "rm":
+				return l1.RawProcessOutput{ExitCode: 0}, nil
+			case "inspect":
+				return l1.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such object"}, nil
+			default:
+				return l1.RawProcessOutput{ExitCode: 1}, nil
+			}
+		}
+		adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = adapter.Attest(t.Context(), attempt.BackendPodman); err != nil {
+			t.Fatal(err)
+		}
+		if err = adapter.ReclaimAttempt(t.Context(), testAttemptID); err != nil {
+			t.Fatalf("ReclaimAttempt: %v", err)
+		}
+		var rmArgs, inspectArgs []string
+		rmSeen := false
+		for _, call := range runner.calls {
+			switch call.Args[0] {
+			case "rm":
+				rmArgs = call.Args
+				rmSeen = true
+			case "inspect":
+				if rmSeen {
+					inspectArgs = call.Args
+				}
+			}
+		}
+		wantRM := []string{"rm", "--force", "--ignore", "exaix-attempt-" + testAttemptID}
+		wantInspect := []string{"inspect", "exaix-attempt-" + testAttemptID}
+		if !slices.Equal(rmArgs, wantRM) || !slices.Equal(inspectArgs, wantInspect) {
+			t.Fatalf("rm=%q inspect=%q, want %q %q", rmArgs, inspectArgs, wantRM, wantInspect)
+		}
+	})
+	t.Run("refuses failed rm and unremoved container", func(t *testing.T) {
+		for name, verifyExit := range map[string]int{"rm failed": 0, "container remains": 0} {
+			t.Run(name, func(t *testing.T) {
+				runner := &fakeRunner{}
+				runner.runFn = func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+					switch req.Args[0] {
+					case "info":
+						return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+					case "rm":
+						if name == "rm failed" {
+							return l1.RawProcessOutput{ExitCode: 1}, nil
+						}
+						return l1.RawProcessOutput{ExitCode: 0}, nil
+					case "inspect":
+						_ = verifyExit
+						return l1.RawProcessOutput{ExitCode: 0}, nil
+					default:
+						return l1.RawProcessOutput{ExitCode: 1}, nil
+					}
+				}
+				adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = adapter.Attest(t.Context(), attempt.BackendPodman); err != nil {
+					t.Fatal(err)
+				}
+				if err = adapter.ReclaimAttempt(t.Context(), testAttemptID); err == nil {
+					t.Fatalf("%s succeeded", name)
+				}
+			})
+		}
+	})
+	t.Run("refuses invalid attempt id before backend calls", func(t *testing.T) {
+		runner := &fakeRunner{}
+		adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = adapter.ReclaimAttempt(t.Context(), "not-a-uuid"); err == nil {
+			t.Fatal("invalid attempt ID accepted")
+		}
+		if len(runner.calls) != 0 {
+			t.Fatalf("backend calls = %v", runner.calls)
+		}
+	})
+}

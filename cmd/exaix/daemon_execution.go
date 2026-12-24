@@ -1,0 +1,91 @@
+package main
+
+import (
+	"log/slog"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
+)
+
+// daemonExecutionJournal is the journal contract consumed by execution handoff, executor and scheduler.
+type daemonExecutionJournal interface {
+	daemon.RunJournal
+	l1.RunStateScanner
+	l1.StepProgressReader
+	l1.ApprovalRunScanner
+	l1.ApprovalReader
+}
+
+// executionResources carries the borrowed planning seams used to build the execution slice.
+type executionResources struct {
+	Journal           daemonExecutionJournal
+	Runs              daemon.RunDirectoryFactory
+	Blueprints        l1.BlueprintSource
+	Config            daemon.PlanningConfigSource
+	Git               daemon.PortalGitResolver
+	Broker            daemon.BrokerPort
+	Attempts          *daemon.AttemptCoordinator
+	Runtime           daemon.AttemptReclaimer
+	ProviderSelection l0.ProviderSelection
+	Image             string
+	Clock             func() time.Time
+	NewID             func() (string, error)
+	Logger            *slog.Logger
+}
+
+// daemonExecution is the assembled execution handoff and serial scheduler.
+type daemonExecution struct {
+	handoff   *daemon.ExecutionHandoff
+	scheduler *daemon.StepScheduler
+}
+
+// openExecution constructs the shared park writer, handoff, scheduler and executor over borrowed seams.
+func openExecution(res executionResources) (daemonExecution, error) {
+	if res.Image == "" || res.Attempts == nil || res.Journal == nil {
+		return daemonExecution{}, nil
+	}
+	logger := res.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	rt := daemon.ExecutionRuntime{
+		Journal: res.Journal, Runs: res.Runs, Clock: res.Clock, NewID: res.NewID, Logger: logger,
+	}
+	parks, err := daemon.NewParkWriter(daemon.ParkWriterConfig{
+		ExecutionRuntime: rt, Config: res.Config,
+	})
+	if err != nil {
+		return daemonExecution{}, err
+	}
+	var scheduler *daemon.StepScheduler
+	handoff, err := daemon.NewExecutionHandoff(daemon.ExecutionHandoffConfig{
+		ExecutionRuntime: rt, Approvals: res.Journal, Scanner: res.Journal,
+		Notify: func(runID leaf.RunID) {
+			if scheduler != nil {
+				scheduler.Notify(runID)
+			}
+		},
+	})
+	if err != nil {
+		return daemonExecution{}, err
+	}
+	executor, err := daemon.NewStepExecutor(daemon.StepExecutorConfig{
+		ExecutionRuntime: rt, Parks: parks, Progress: res.Journal, Approvals: res.Journal,
+		Git: res.Git, Broker: res.Broker, Attempts: res.Attempts, Blueprints: res.Blueprints,
+		Config: res.Config, ProviderSelection: res.ProviderSelection, Image: res.Image,
+	})
+	if err != nil {
+		return daemonExecution{}, err
+	}
+	scheduler, err = daemon.NewStepScheduler(daemon.StepSchedulerConfig{
+		ExecutionRuntime: rt, Parks: parks, State: res.Journal, Progress: res.Journal,
+		Handoff: handoff, Executor: executor, Runtime: res.Runtime,
+	})
+	if err != nil {
+		return daemonExecution{}, err
+	}
+	return daemonExecution{handoff: handoff, scheduler: scheduler}, nil
+}

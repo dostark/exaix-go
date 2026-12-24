@@ -203,6 +203,9 @@ func executeStepCategory(
 		if category == AttemptCategoryCancelled {
 			return category, AttemptReasonAttemptCancelled, false
 		}
+		if reason == attempt.OutcomeTimedOut {
+			return AttemptCategoryFailed, AttemptReasonAttemptTimeout, false
+		}
 		return AttemptCategoryFailed, AttemptReasonAttemptFailed, false
 	}
 	if err := validateExecuteStepReport(*result.report, executeStepMaxIterations(run.req)); err != nil {

@@ -1,0 +1,493 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+// Step scheduler journal actions and structured log records.
+const (
+	// EventExecutionSchedulerResume records one run resumed from durable progress.
+	EventExecutionSchedulerResume = "execution.scheduler.resume"
+	// RecordExecutionSchedulerResume is the info log record of one resumed run.
+	RecordExecutionSchedulerResume = "execution.scheduler.resume"
+	// RecordExecutionSchedulerDrainTimeout is the error log record of a scheduler drain timeout.
+	RecordExecutionSchedulerDrainTimeout = "execution.scheduler.drain_timeout"
+
+	resumeReasonStaleAttemptReclaimed = "stale_attempt_reclaimed"
+	resumeReasonExecutingRun          = "executing_run"
+	resumeReasonReclaimFailed         = "reclaim_failed"
+	actionAttemptQuarantined          = "attempt.quarantined"
+	fieldOperation                    = "operation"
+	fieldTimeoutMS                    = "timeout_ms"
+	fieldStep                         = "step"
+)
+
+type executionSchedulerResumePayload struct {
+	RunID  leaf.RunID `json:"run_id"`
+	Step   int        `json:"step"`
+	Round  int        `json:"round"`
+	Reason string     `json:"reason"`
+}
+
+// AttemptReclaimer removes a stale worker container left by an interrupted attempt.
+type AttemptReclaimer interface {
+	ReclaimAttempt(ctx context.Context, attemptID string) error
+}
+
+// StepSchedulerConfig carries the serial scheduler dependencies.
+type StepSchedulerConfig struct {
+	ExecutionRuntime
+	Parks    *ParkWriter
+	State    l1.RunStateScanner
+	Progress l1.StepProgressReader
+	Handoff  *ExecutionHandoff
+	Executor StepExecutor
+	Runtime  AttemptReclaimer
+}
+
+// StepScheduler runs one execute-step attempt at a time and recovers durable runs.
+type StepScheduler struct {
+	cfg StepSchedulerConfig
+
+	mu          sync.Mutex
+	pending     map[leaf.RunID]struct{}
+	ready       chan struct{}
+	readyOnce   *sync.Once
+	reconciling bool
+	wake        chan struct{}
+	stop        chan struct{}
+	stopOnce    sync.Once
+	started     bool
+	stopping    bool
+	cancel      context.CancelFunc
+	done        chan struct{}
+}
+
+// NewStepScheduler validates the scheduler dependencies and requires a park writer.
+func NewStepScheduler(cfg StepSchedulerConfig) (*StepScheduler, error) {
+	if cfg.Parks == nil || !cfg.valid(false) || cfg.State == nil || cfg.Progress == nil ||
+		cfg.Handoff == nil || cfg.Executor == nil {
+		return nil, ErrInvalidStartup
+	}
+	cfg.ExecutionRuntime = cfg.withDefaultLogger()
+	return &StepScheduler{
+		cfg: cfg, pending: map[leaf.RunID]struct{}{},
+		ready: make(chan struct{}), readyOnce: &sync.Once{}, reconciling: true,
+		wake: make(chan struct{}, 1), stop: make(chan struct{}),
+	}, nil
+}
+
+// Start launches the single serial worker at most once.
+func (s *StepScheduler) Start(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.started {
+		s.mu.Unlock()
+		return
+	}
+	workerCtx, cancel := context.WithCancel(ctx)
+	s.cancel = cancel
+	s.started = true
+	s.done = make(chan struct{})
+	done := s.done
+	s.mu.Unlock()
+	go func() {
+		defer close(done)
+		s.loop(workerCtx)
+	}()
+}
+
+func (s *StepScheduler) loop(ctx context.Context) {
+	for {
+		if !s.waitForWork(ctx) || !s.waitReady(ctx) {
+			return
+		}
+		runID, ok := s.popPending()
+		if !ok {
+			continue
+		}
+		s.runStep(ctx, runID)
+	}
+}
+
+func (s *StepScheduler) waitForWork(ctx context.Context) bool {
+	if s.hasPending() {
+		return true
+	}
+	select {
+	case <-s.wake:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-s.stop:
+		return false
+	}
+}
+
+func (s *StepScheduler) hasPending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.pending) > 0
+}
+
+func (s *StepScheduler) waitReady(ctx context.Context) bool {
+	for {
+		s.mu.Lock()
+		reconciling := s.reconciling
+		ready := s.ready
+		s.mu.Unlock()
+		if !reconciling {
+			return true
+		}
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return false
+		case <-s.stop:
+			return false
+		}
+	}
+}
+
+// Reconcile synchronously recovers durable runs, then queues resumable runs behind the ready barrier.
+func (s *StepScheduler) Reconcile(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	ready, once := s.installReady()
+	defer s.releaseReady(ready, once)
+	if err := s.cfg.Handoff.ReconcileApproved(ctx); err != nil {
+		return err
+	}
+	runs, err := s.cfg.State.ExecutingRuns(ctx)
+	if err != nil {
+		return err
+	}
+	for _, runID := range runs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := s.reconcileRun(ctx, runID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *StepScheduler) installReady() (chan struct{}, *sync.Once) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readyOnce != nil {
+		previous := s.readyOnce
+		previous.Do(func() { close(s.ready) })
+	}
+	s.ready = make(chan struct{})
+	s.readyOnce = &sync.Once{}
+	s.reconciling = true
+	return s.ready, s.readyOnce
+}
+
+func (s *StepScheduler) releaseReady(ready chan struct{}, once *sync.Once) {
+	once.Do(func() { close(ready) })
+	s.mu.Lock()
+	if s.ready == ready {
+		s.reconciling = false
+	}
+	s.mu.Unlock()
+	s.signalWake()
+}
+
+func (s *StepScheduler) reconcileRun(ctx context.Context, runID leaf.RunID) error {
+	grant, valid, err := s.readGrant(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		s.removePending(runID)
+		return s.cfg.Parks.ParkStepRun(
+			ctx, runID, PlanReasonApprovalBindingMissing, schemas.ApprovalGrant{}, nil,
+		)
+	}
+	progress, state, err := s.progressAndState(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if progress.TerminalAttemptAction == actionAttemptQuarantined {
+		return s.reconcileQuarantinedRun(ctx, runID, grant, progress, state)
+	}
+	if state != leaf.RunStateExecuting {
+		s.removePending(runID)
+		return nil
+	}
+	reason, err := s.reclaimStaleAttempt(ctx, runID, progress, grant)
+	if err != nil {
+		return err
+	}
+	if err := s.recordResume(
+		ctx, runID, progress.PendingStep, progress.PendingRound, reason,
+	); err != nil {
+		return err
+	}
+	s.addPending(runID)
+	return nil
+}
+
+func (s *StepScheduler) progressAndState(
+	ctx context.Context, runID leaf.RunID,
+) (l1.StepProgress, leaf.RunState, error) {
+	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
+	if err != nil {
+		return l1.StepProgress{}, "", err
+	}
+	state, err := s.foldRunState(ctx, runID)
+	if err != nil {
+		return l1.StepProgress{}, "", err
+	}
+	return progress, state, nil
+}
+
+func (s *StepScheduler) reconcileQuarantinedRun(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	progress l1.StepProgress, state leaf.RunState,
+) error {
+	if state == leaf.RunStateExecuting {
+		reason := progress.TerminalAttemptReason
+		if reason == "" {
+			reason = AttemptReasonAttemptFailed
+		}
+		if err := s.cfg.Parks.ParkStepRun(ctx, runID, reason, grant, nil); err != nil {
+			return err
+		}
+	}
+	s.removePending(runID)
+	return nil
+}
+
+func (s *StepScheduler) reclaimStaleAttempt(
+	ctx context.Context, runID leaf.RunID, progress l1.StepProgress,
+	grant schemas.ApprovalGrant,
+) (string, error) {
+	if progress.AttemptID == "" {
+		return resumeReasonExecutingRun, nil
+	}
+	if s.cfg.Runtime == nil {
+		return "", ErrInvalidStartup
+	}
+	if err := s.cfg.Runtime.ReclaimAttempt(ctx, progress.AttemptID); err != nil {
+		s.cfg.Logger.Warn(RecordExecutionSchedulerResume,
+			fieldRunID, string(runID), fieldStep, progress.PendingStep,
+			fieldReason, resumeReasonReclaimFailed)
+		parkErr := s.cfg.Parks.ParkStepRun(
+			ctx, runID, parkReasonEffectReconciliation, grant, nil,
+		)
+		s.removePending(runID)
+		if parkErr != nil {
+			return "", parkErr
+		}
+		return "", err
+	}
+	return resumeReasonStaleAttemptReclaimed, nil
+}
+
+func (s *StepScheduler) readGrant(
+	ctx context.Context, runID leaf.RunID,
+) (schemas.ApprovalGrant, bool, error) {
+	directory, err := s.cfg.Runs(runID)
+	if err != nil {
+		return schemas.ApprovalGrant{}, false, err
+	}
+	slots, err := directory.ListRunContent(ctx, l1.RunSlotGrant)
+	if err != nil {
+		if slotListRefusal(err) {
+			return schemas.ApprovalGrant{}, false, nil
+		}
+		return schemas.ApprovalGrant{}, false, err
+	}
+	if len(slots) != 1 {
+		return schemas.ApprovalGrant{}, false, nil
+	}
+	raw, err := directory.ReadRunContent(ctx, slots[0])
+	if err != nil {
+		if slotListRefusal(err) {
+			return schemas.ApprovalGrant{}, false, nil
+		}
+		return schemas.ApprovalGrant{}, false, err
+	}
+	grant, valid := decodeSchedulerGrant(raw)
+	return grant, valid, nil
+}
+
+func decodeSchedulerGrant(raw []byte) (schemas.ApprovalGrant, bool) {
+	grant, err := schemas.DecodeApprovalGrant(raw, schemas.DefaultLimits())
+	if err != nil {
+		return schemas.ApprovalGrant{}, false
+	}
+	if grant.PlanDigest == "" || grant.ValidationDigest == "" || grant.RepositoryID == "" ||
+		grant.PortalGeneration == 0 || grant.BaseRevision == "" || grant.PolicyRevision == "" ||
+		grant.ContentDigest != grant.PlanDigest {
+		return schemas.ApprovalGrant{}, false
+	}
+	return grant, true
+}
+
+func slotListRefusal(err error) bool {
+	runErr, ok := errors.AsType[*l1.RunDirectoryError](err)
+	if !ok {
+		return false
+	}
+	switch runErr.Category {
+	case l1.RunErrorMissing, l1.RunErrorCorrupt, l1.RunErrorInvalidSlot:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *StepScheduler) foldRunState(ctx context.Context, runID leaf.RunID) (leaf.RunState, error) {
+	events, err := s.cfg.State.RunEvents(ctx, runID)
+	if err != nil {
+		return "", err
+	}
+	return l0.FoldRunState(runID, events)
+}
+
+func (s *StepScheduler) recordResume(
+	ctx context.Context, runID leaf.RunID, step, round int, reason string,
+) error {
+	if err := appendExecutionRow(ctx, s.cfg.Journal, s.cfg.Clock, s.cfg.NewID, runID,
+		EventExecutionSchedulerResume, executionSchedulerResumePayload{
+			RunID: runID, Step: step, Round: round, Reason: reason,
+		}); err != nil {
+		return err
+	}
+	s.cfg.Logger.Info(RecordExecutionSchedulerResume,
+		fieldRunID, string(runID), fieldStep, step, fieldReason, reason)
+	return nil
+}
+
+func (s *StepScheduler) runStep(ctx context.Context, runID leaf.RunID) {
+	grant, valid, err := s.readGrant(ctx, runID)
+	if err != nil || !valid {
+		if err == nil {
+			_ = s.cfg.Parks.ParkStepRun(ctx, runID, PlanReasonApprovalBindingMissing, schemas.ApprovalGrant{}, nil)
+		}
+		s.removePending(runID)
+		return
+	}
+	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
+	if err != nil {
+		s.removePending(runID)
+		return
+	}
+	state, err := s.foldRunState(ctx, runID)
+	if err != nil {
+		s.removePending(runID)
+		return
+	}
+	if progress.TerminalAttemptAction == actionAttemptQuarantined {
+		if state == leaf.RunStateExecuting {
+			reason := progress.TerminalAttemptReason
+			if reason == "" {
+				reason = AttemptReasonAttemptFailed
+			}
+			_ = s.cfg.Parks.ParkStepRun(ctx, runID, reason, grant, nil)
+		}
+		s.removePending(runID)
+		return
+	}
+	if state != leaf.RunStateExecuting {
+		s.removePending(runID)
+		return
+	}
+	_, _ = s.cfg.Executor.ExecuteStep(ctx, runID, progress.PendingStep, grant)
+}
+
+// Notify queues one run for execution and signals the worker.
+func (s *StepScheduler) Notify(runID leaf.RunID) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.stopping {
+		s.mu.Unlock()
+		return
+	}
+	s.pending[runID] = struct{}{}
+	s.mu.Unlock()
+	s.signalWake()
+}
+
+// Wait stops accepting work, cancels the worker and waits for it to exit.
+func (s *StepScheduler) Wait(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	s.stopping = true
+	cancel := s.cancel
+	started := s.started
+	done := s.done
+	s.mu.Unlock()
+	s.stopOnce.Do(func() { close(s.stop) })
+	if cancel != nil {
+		cancel()
+	}
+	if !started {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *StepScheduler) addPending(runID leaf.RunID) {
+	s.mu.Lock()
+	if !s.stopping {
+		s.pending[runID] = struct{}{}
+	}
+	s.mu.Unlock()
+	s.signalWake()
+}
+
+func (s *StepScheduler) removePending(runID leaf.RunID) {
+	s.mu.Lock()
+	delete(s.pending, runID)
+	s.mu.Unlock()
+}
+
+func (s *StepScheduler) popPending() (leaf.RunID, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var next leaf.RunID
+	found := false
+	for runID := range s.pending {
+		if !found || runID < next {
+			next = runID
+			found = true
+		}
+	}
+	if !found {
+		return "", false
+	}
+	delete(s.pending, next)
+	return next, true
+}
+
+func (s *StepScheduler) signalWake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}

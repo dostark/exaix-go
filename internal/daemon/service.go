@@ -155,7 +155,9 @@ type Startup struct {
 	RequestSubmit  RequestSubmitter
 	RequestClarify RequestClarifier
 	// PlanControl serves plan.show and plan.approve for the owner peer.
-	PlanControl        PlanController
+	PlanControl PlanController
+	// ExecutionScheduler runs approved steps serially after readiness.
+	ExecutionScheduler *StepScheduler
 	Provider           ProviderBroker
 	ProviderConfigured bool
 	// PortalTools executes planning read-tool rounds through the portal broker.
@@ -297,6 +299,14 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 		)
 	}
 	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateReady))
+	if startup.ExecutionScheduler != nil {
+		startup.ExecutionScheduler.Start(ctx)
+		if err := startup.ExecutionScheduler.Reconcile(ctx); err != nil {
+			return svc.finishLifecycle(
+				ctx, StopReasonJournalFailed, err, cancelWatch, watchErrCh, cancelControl, controlErrCh,
+			)
+		}
+	}
 
 	reason, runErr := waitLifecycle(ctx, svc.operatorStop, controlErrCh, watchErrCh)
 	return svc.finishLifecycle(ctx, reason, runErr, cancelWatch, watchErrCh, cancelControl, controlErrCh)
@@ -360,7 +370,8 @@ func (s *service) finishLifecycle(
 	if ctrlErr != nil && runErr == nil {
 		runErr = ctrlErr
 	}
-	if timedOut || ctrlTimedOut || s.joinController(teardownCtx) != nil {
+	schedulerErr := s.waitScheduler(teardownCtx, "finish_lifecycle")
+	if timedOut || ctrlTimedOut || s.joinController(teardownCtx) != nil || schedulerErr != nil {
 		return reason, ErrDrainTimeout
 	}
 	// The teardown cancels the watcher context, so that cancellation is not a run failure.
@@ -422,6 +433,7 @@ func (s *service) stopOnSignal(
 	defer cancelTeardown()
 	defer s.drainStopJournal(teardownCtx)
 	s.stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	_ = s.waitScheduler(teardownCtx, "stop_on_signal")
 	teardownJournal(ctx, s.startup, s.logger, StopReasonSignal)
 }
 
@@ -453,6 +465,7 @@ func (s *service) abortStart(
 	defer cancelTeardown()
 	defer s.drainStopJournal(teardownCtx)
 	s.stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	_ = s.waitScheduler(teardownCtx, "abort_start")
 	teardownJournal(ctx, s.startup, s.logger, reason)
 }
 
@@ -464,6 +477,20 @@ func (s *service) stopBackground(
 	_, _ = drainWatcher(ctx, cancelWatch, watchErrCh)
 	_, _ = drainWatcher(ctx, cancelControl, controlErrCh)
 	_ = s.joinController(ctx)
+}
+
+// waitScheduler cancels and waits for the execution scheduler before the stopped row and journal close.
+func (s *service) waitScheduler(ctx context.Context, operation string) error {
+	scheduler := s.startup.ExecutionScheduler
+	if scheduler == nil {
+		return nil
+	}
+	if err := scheduler.Wait(ctx); err != nil {
+		s.logger.Error(RecordExecutionSchedulerDrainTimeout,
+			fieldOperation, operation, fieldTimeoutMS, s.drainLimit().Milliseconds())
+		return err
+	}
+	return nil
 }
 
 // joinController waits for the request controller after the watcher context is canceled.

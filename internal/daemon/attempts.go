@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"log/slog"
 	"slices"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -115,6 +117,15 @@ const (
 // ErrAttemptSeams reports a startup without the journal, clock, ID source or attempt seams.
 var ErrAttemptSeams = errors.New("attempt_seams_invalid")
 
+// ErrAttemptBusy reports that another attempt owns the single attempt slot.
+var ErrAttemptBusy = errors.New(AttemptReasonBusy)
+
+var errAttemptRequestInvalid = errors.New("attempt_request_invalid")
+
+type attemptPrepareError struct{ reason string }
+
+func (e *attemptPrepareError) Error() string { return e.reason }
+
 // errSecondReport refuses a second report_result from one worker.
 var errSecondReport = errors.New("report_already_received")
 
@@ -127,6 +138,9 @@ type WorkerRuntime interface {
 	HandOverStaging(ctx context.Context, stagingDir string) error
 	InspectStagingOwnership(ctx context.Context, stagingDir string) (attempt.StagingOwnershipReport, error)
 	ReclaimStaging(ctx context.Context, stagingDir string) error
+	HandOverWork(ctx context.Context, workDir string) error
+	InspectWorkOwnership(ctx context.Context, workDir string) (attempt.StagingOwnershipReport, error)
+	ReclaimWork(ctx context.Context, workDir string) error
 }
 
 // AttemptAssets holds the resolved Blueprint, the selected skills and the files staged at /assets.
@@ -153,13 +167,31 @@ type AttemptWorkspace interface {
 	Inspect(
 		ctx context.Context, proof attempt.RemovalProof, policy attempt.StagingPolicy,
 	) (attempt.StagingReport, error)
+	RemoveToken() error
+	Release(keep bool) (keptDir string, err error)
+}
+
+// StagedReplyReader reads staged provider completion and plan replies from an attempt workspace.
+type StagedReplyReader interface {
 	ReadCompletion(
 		ctx context.Context, proof attempt.RemovalProof, expectedDigest string,
 	) (attempt.ProviderCompletion, error)
 	ReadPlanReply(
 		ctx context.Context, proof attempt.RemovalProof, expectedDigest string,
 	) (attempt.ProviderCompletion, error)
-	Release(keep bool) (keptDir string, err error)
+}
+
+// ExecutionWorkspace exposes the work-tree and step-result operations of an execute-step workspace.
+type ExecutionWorkspace interface {
+	WorkDir() string
+	BaseTreeSink() broker.BaseTreeSink
+	WalkWorkTree(ctx context.Context, format l0.GitObjectFormat) (l0.TreeManifest, error)
+	OpenTreeFile(
+		ctx context.Context, proof attempt.RemovalProof, entry l0.TreeEntry,
+	) (io.ReadCloser, error)
+	OpenStepResult(
+		ctx context.Context, proof attempt.RemovalProof, expectedDigest string,
+	) (attempt.StepResult, error)
 }
 
 // AttemptIdentity names one attempt, its trace and its worker token.
@@ -362,6 +394,203 @@ type attemptRun struct {
 	attemptID string
 	assets    AttemptAssets
 	ipcDenied int
+	prepared  *PreparedAttempt
+}
+
+// PreparedAttempt owns one reserved execute-step attempt until RunPrepared consumes it.
+type PreparedAttempt struct {
+	coordinator *AttemptCoordinator
+	run         *attemptRun
+	workspace   AttemptWorkspace
+	mu          sync.Mutex
+	token       string
+	proof       attempt.RemovalProof
+	report      attempt.WorkerReport
+	hasReport   bool
+	consumed    bool
+	released    bool
+}
+
+// Workspace returns the prepared workspace.
+func (p *PreparedAttempt) Workspace() AttemptWorkspace {
+	if p == nil {
+		return nil
+	}
+	return p.workspace
+}
+
+// Proof returns the removal proof set by RunPrepared.
+func (p *PreparedAttempt) Proof() attempt.RemovalProof {
+	if p == nil {
+		return attempt.RemovalProof{}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.proof
+}
+
+// AttemptID returns the attempt identifier allocated by PrepareExecution.
+func (p *PreparedAttempt) AttemptID() string {
+	if p == nil || p.run == nil {
+		return ""
+	}
+	return p.run.attemptID
+}
+
+// Report returns the worker report captured by RunPrepared.
+func (p *PreparedAttempt) Report() (attempt.WorkerReport, bool) {
+	if p == nil {
+		return attempt.WorkerReport{}, false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.report, p.hasReport
+}
+
+// Release frees the single attempt slot when RunPrepared did not consume the attempt.
+func (p *PreparedAttempt) Release() error {
+	if p == nil || p.coordinator == nil {
+		return nil
+	}
+	p.mu.Lock()
+	if p.consumed || p.released {
+		p.mu.Unlock()
+		return nil
+	}
+	p.released = true
+	coordinator := p.coordinator
+	p.mu.Unlock()
+	<-coordinator.slots
+	return nil
+}
+
+func (p *PreparedAttempt) setProof(proof attempt.RemovalProof) {
+	p.mu.Lock()
+	p.proof = proof
+	p.mu.Unlock()
+}
+
+func (p *PreparedAttempt) setReport(report *attempt.WorkerReport) {
+	if report == nil {
+		return
+	}
+	p.mu.Lock()
+	p.report = *report
+	p.hasReport = true
+	p.mu.Unlock()
+}
+
+// PrepareExecution reserves the single slot, admits the host and image, and prepares the workspace.
+func (c *AttemptCoordinator) PrepareExecution(
+	ctx context.Context, req AttemptRunRequest,
+) (*PreparedAttempt, error) {
+	if req.Task != AttemptTaskExecuteStep || !validAttemptRequest(&req) {
+		return nil, errAttemptRequestInvalid
+	}
+	traceID := req.TraceID
+	if traceID == "" {
+		id, err := c.startup.NewID()
+		if err != nil {
+			return nil, &attemptPrepareError{reason: AttemptReasonJournalUnavailable}
+		}
+		traceID = id
+	}
+	run := &attemptRun{req: req, traceID: traceID}
+	select {
+	case c.slots <- struct{}{}:
+	default:
+		return nil, ErrAttemptBusy
+	}
+	held := true
+	defer func() {
+		if held {
+			<-c.slots
+		}
+	}()
+	if reason, ok := c.admit(ctx, run); !ok {
+		return nil, &attemptPrepareError{reason: reason}
+	}
+	assets, err := c.resolveAttemptAssets(ctx, req)
+	if err != nil {
+		return nil, &attemptPrepareError{reason: assetRefusalReason(err)}
+	}
+	run.assets = assets
+	attemptID, err := c.startup.NewID()
+	if err != nil {
+		return nil, &attemptPrepareError{reason: AttemptReasonJournalUnavailable}
+	}
+	token, err := c.seams.NewToken()
+	if err != nil {
+		return nil, &attemptPrepareError{reason: AttemptReasonIsolationUnavailable}
+	}
+	run.attemptID = attemptID
+	identity := AttemptIdentity{
+		AttemptID: attemptID, TraceID: traceID, Token: token, Task: req.Task,
+		CompletionTimeout: req.EffectiveTimeout(),
+	}
+	ws, err := c.seams.Workspaces.Prepare(ctx, identity, run.assets)
+	if err != nil {
+		if errors.Is(err, attempt.ErrAssetBudgetExceeded) {
+			return nil, &attemptPrepareError{reason: attempt.ReasonAssetBudgetExceeded}
+		}
+		return nil, &attemptPrepareError{reason: AttemptReasonIsolationUnavailable}
+	}
+	prepared := &PreparedAttempt{coordinator: c, run: run, workspace: ws, token: token}
+	run.prepared = prepared
+	held = false
+	return prepared, nil
+}
+
+// RunPrepared hands over the prepared workspace, runs the worker and judges its outcome.
+func (c *AttemptCoordinator) RunPrepared(
+	ctx context.Context, prepared *PreparedAttempt,
+) AttemptRunResponse {
+	if prepared == nil || prepared.coordinator != c || prepared.run == nil {
+		return AttemptRunResponse{Category: AttemptCategoryRefused, Reason: AttemptReasonBadRequest}
+	}
+	prepared.mu.Lock()
+	if prepared.consumed || prepared.released {
+		prepared.mu.Unlock()
+		return AttemptRunResponse{Category: AttemptCategoryRefused, Reason: AttemptReasonBadRequest}
+	}
+	prepared.consumed = true
+	token := prepared.token
+	prepared.token = ""
+	prepared.mu.Unlock()
+	defer func() { <-c.slots }()
+	run, ws := prepared.run, prepared.workspace
+	identity := AttemptIdentity{
+		AttemptID: run.attemptID, TraceID: run.traceID, Token: token,
+		Task: run.req.Task, CompletionTimeout: run.req.EffectiveTimeout(),
+	}
+	if err := c.seams.Runtime.HandOverStaging(ctx, ws.StagingDir()); err != nil {
+		c.release(run, ws)
+		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
+	}
+	execWS, ok := ws.(ExecutionWorkspace)
+	if !ok {
+		c.release(run, ws)
+		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
+	}
+	if err := c.seams.Runtime.HandOverWork(ctx, execWS.WorkDir()); err != nil {
+		c.release(run, ws)
+		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
+	}
+	ch, err := c.seams.Channels.Open(ctx, ws, identity)
+	if err != nil {
+		c.release(run, ws)
+		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
+	}
+	agentSHA := ws.AgentSHA256()
+	if err := c.appendRow(ctx, run, EventAttemptStarted, c.startedPayload(run, agentSHA)); err != nil {
+		_ = ch.Close()
+		c.release(run, ws)
+		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
+	}
+	handler := &attemptHandler{coordinator: c, run: run}
+	outcome, runErr := c.runWorker(ctx, run, ws, ch, handler)
+	run.ipcDenied = handler.deniedCount()
+	return c.judge(ctx, run, ws, outcome, runErr, handler.result())
 }
 
 // Run executes one attempt and always answers. Every row of the attempt carries one trace ID.
@@ -776,14 +1005,8 @@ func (c *AttemptCoordinator) judge(
 	outcome attempt.AttemptOutcome, runErr error, result workerResult,
 ) AttemptRunResponse {
 	cleanupCtx := context.WithoutCancel(ctx)
-	removed, verifyErr := c.seams.Runtime.VerifyRemoved(cleanupCtx, run.attemptID)
-	proof, proofErr := attempt.NewRemovalProof(attempt.AttemptOutcome{
-		CleanedUp: verifyErr == nil && removed, Quarantined: outcome.Quarantined,
-	}, run.attemptID)
-	if proofErr != nil {
-		return c.quarantine(cleanupCtx, run, ws, AttemptReasonCleanupFailed, nil)
-	}
-	if reason, ok := c.readyStagingOwnership(cleanupCtx, ws.StagingDir()); !ok {
+	proof, reason, ready := c.readyJudgement(cleanupCtx, run, ws, outcome, result)
+	if !ready {
 		return c.quarantine(cleanupCtx, run, ws, reason, nil)
 	}
 	staging, inspectErr := ws.Inspect(cleanupCtx, proof, stagingPolicy(run.req.Task))
@@ -822,6 +1045,37 @@ func (c *AttemptCoordinator) judge(
 	return resp
 }
 
+// readyJudgement verifies removal, ownership and the removal proof before staging inspection.
+func (c *AttemptCoordinator) readyJudgement(
+	ctx context.Context, run *attemptRun, ws AttemptWorkspace,
+	outcome attempt.AttemptOutcome, result workerResult,
+) (attempt.RemovalProof, string, bool) {
+	removed, verifyErr := c.seams.Runtime.VerifyRemoved(ctx, run.attemptID)
+	proof, proofErr := attempt.NewRemovalProof(attempt.AttemptOutcome{
+		CleanedUp: verifyErr == nil && removed, Quarantined: outcome.Quarantined,
+	}, run.attemptID)
+	if run.prepared != nil {
+		run.prepared.setProof(proof)
+		run.prepared.setReport(result.report)
+	}
+	if proofErr != nil {
+		return proof, AttemptReasonCleanupFailed, false
+	}
+	if reason, ok := c.readyStagingOwnership(ctx, ws.StagingDir()); !ok {
+		return proof, reason, false
+	}
+	if run.req.Task == AttemptTaskExecuteStep {
+		execWS, ok := ws.(ExecutionWorkspace)
+		if !ok {
+			return proof, AttemptReasonStagingUnreadable, false
+		}
+		if reason, ok := c.readyWorkOwnership(ctx, execWS.WorkDir()); !ok {
+			return proof, reason, false
+		}
+	}
+	return proof, "", true
+}
+
 func checkTaskReply(
 	ctx context.Context, run *attemptRun, ws AttemptWorkspace, proof attempt.RemovalProof,
 	staging attempt.StagingReport, result workerResult, resp *AttemptRunResponse,
@@ -854,6 +1108,9 @@ func (c *AttemptCoordinator) judgeExecuteStep(
 			return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
 		}
 	}
+	if err := ws.RemoveToken(); err != nil {
+		return c.quarantine(ctx, run, ws, AttemptReasonCleanupFailed, nil)
+	}
 	resp := run.response(category, reason)
 	for _, entry := range staging.Entries {
 		resp.StagedFiles++
@@ -864,8 +1121,8 @@ func (c *AttemptCoordinator) judgeExecuteStep(
 		StagedFiles: resp.StagedFiles, StagedBytes: resp.StagedBytes, IPCDenied: run.ipcDenied,
 		SeccompProfileSHA256: reportSeccompProfile(result.report),
 	})
-	c.release(run, ws)
 	if journalErr != nil {
+		c.release(run, ws)
 		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
 	}
 	return resp
@@ -881,6 +1138,21 @@ func (c *AttemptCoordinator) readyStagingOwnership(ctx context.Context, stagingD
 		return AttemptReasonWorkerUIDMapped, false
 	}
 	if reclaimErr := c.seams.Runtime.ReclaimStaging(ctx, stagingDir); reclaimErr != nil {
+		return AttemptReasonStagingReclaimFailed, false
+	}
+	return "", true
+}
+
+// readyWorkOwnership inspects and reclaims the execute-step work tree, returning a quarantine reason on failure.
+func (c *AttemptCoordinator) readyWorkOwnership(ctx context.Context, workDir string) (string, bool) {
+	ownership, ownershipErr := c.seams.Runtime.InspectWorkOwnership(ctx, workDir)
+	if ownershipErr != nil {
+		return AttemptReasonStagingUnreadable, false
+	}
+	if ownership.DaemonOwned > 0 {
+		return AttemptReasonWorkerUIDMapped, false
+	}
+	if reclaimErr := c.seams.Runtime.ReclaimWork(ctx, workDir); reclaimErr != nil {
 		return AttemptReasonStagingReclaimFailed, false
 	}
 	return "", true
@@ -942,6 +1214,10 @@ func (c *AttemptCoordinator) quarantine(
 ) AttemptRunResponse {
 	if violations == nil {
 		violations = []string{}
+	}
+	if err := ws.RemoveToken(); err != nil {
+		c.logger.Error(RecordAttemptReleaseFailed,
+			fieldAttemptID, run.attemptID, fieldTraceID, run.traceID)
 	}
 	c.journal(ctx, run, EventAttemptQuarantined, attemptQuarantinedPayload{
 		AttemptID: run.attemptID, Reason: reason, Violations: violations, IPCDenied: run.ipcDenied,

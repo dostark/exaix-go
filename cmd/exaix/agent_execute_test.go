@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -993,6 +995,18 @@ func (r *execTestRuntime) InspectStagingOwnership(
 
 func (r *execTestRuntime) ReclaimStaging(context.Context, string) error { return nil }
 
+func (r *execTestRuntime) HandOverWork(context.Context, string) error { return nil }
+
+func (r *execTestRuntime) InspectWorkOwnership(
+	context.Context, string,
+) (attempt.StagingOwnershipReport, error) {
+	return attempt.StagingOwnershipReport{}, nil
+}
+
+func (r *execTestRuntime) ReclaimWork(context.Context, string) error { return nil }
+
+func (r *execTestRuntime) ReclaimAttempt(context.Context, string) error { return nil }
+
 type execTestWorkspace struct {
 	ipcDir     string
 	stagingDir string
@@ -1005,8 +1019,42 @@ func (w *execTestWorkspace) Mounts() []attempt.MountSpec { return nil }
 func (w *execTestWorkspace) EnvFile() string             { return "/attempt/token.env" }
 func (w *execTestWorkspace) IPCDir() string              { return w.ipcDir }
 func (w *execTestWorkspace) StagingDir() string          { return w.stagingDir }
+func (w *execTestWorkspace) WorkDir() string             { return "/attempt/work" }
 func (w *execTestWorkspace) SeccompProfile() string      { return "/attempt/seccomp.json" }
 func (w *execTestWorkspace) AgentSHA256() leaf.Digest    { return "" }
+
+var _ daemon.ExecutionWorkspace = (*execTestWorkspace)(nil)
+
+func (w *execTestWorkspace) RemoveToken() error { return nil }
+func (w *execTestWorkspace) BaseTreeSink() broker.BaseTreeSink {
+	return execTestSink{}
+}
+
+func (w *execTestWorkspace) WalkWorkTree(
+	context.Context, l0.GitObjectFormat,
+) (l0.TreeManifest, error) {
+	return l0.TreeManifest{}, nil
+}
+
+func (w *execTestWorkspace) OpenTreeFile(
+	context.Context, attempt.RemovalProof, l0.TreeEntry,
+) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("")), nil
+}
+
+func (w *execTestWorkspace) OpenStepResult(
+	context.Context, attempt.RemovalProof, string,
+) (attempt.StepResult, error) {
+	return attempt.StepResult{}, nil
+}
+
+type execTestSink struct{}
+
+func (execTestSink) WriteEntry(
+	context.Context, l0.TreeEntry, func(func([]byte) error) error,
+) error {
+	return nil
+}
 
 func (w *execTestWorkspace) Inspect(
 	_ context.Context, proof attempt.RemovalProof, _ attempt.StagingPolicy,
