@@ -1159,12 +1159,15 @@ func (b *providerBroker) recordTerminalSuccess(
 		usagePayload = l0.BuildOpenRouterUsage(route, result, usageCost)
 		settlement = openRouterSuccessSettlement(usageCost, reservedNUSD)
 	} else {
-		costPtr, costField = b.priceCompatibleResult(route, result)
+		var source string
+		costPtr, costField, source = b.priceCompatibleSuccess(run, result)
 		usagePayload = l0.BuildCompatibleUsage(route, result, costPtr)
-		settlement = successSettlement(costPtr, reservedNUSD, "", "")
+		usagePayload.CostSource = source
+		settlement = successSettlement(costPtr, reservedNUSD, source, "")
 	}
 	defer run.reservation.settle()
 	completedPayload := l0.BuildCompatibleCallCompleted(route, result, call.TraceID, elapsed, costPtr)
+	completedPayload.CostSource = usagePayload.CostSource
 	if route.Kind == l0.RouteKindOpenRouter {
 		reserved := reservedNUSD
 		completedPayload.CostStatus = settlement.CostStatus
@@ -1236,6 +1239,19 @@ func openRouterSuccessSettlement(cost l0.OpenRouterUsageCost, reservedNUSD int64
 		}
 	}
 	return successSettlement(cost.CostUSD, reservedNUSD, cost.CostSource, cost.Status)
+}
+
+// priceCompatibleSuccess prices a delivered compatible reply. A paid reply that names no tokens
+// cannot be priced from its usage, so it takes the reserved upper bound as an estimate.
+func (b *providerBroker) priceCompatibleSuccess(
+	run providerDispatch, result l0.CompatibleChatResult,
+) (costUSD *float64, field schemas.Field[float64], source string) {
+	cost, costField := b.priceCompatibleResult(run.route, result)
+	if cost == nil || !run.reservation.capped || !result.Usage.HasNoTokens() {
+		return cost, costField, ""
+	}
+	reserved := float64(run.reservation.estimate.EstimatedNUSD) / nanoUSDPerUSD
+	return &reserved, schemas.Set(reserved), l0.UsageCostSourceEstimated
 }
 
 func (b *providerBroker) priceCompatibleResult(

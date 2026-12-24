@@ -1106,6 +1106,9 @@ type openRouterFailureExpectation struct {
 	retryAfter time.Duration
 }
 
+// openRouterFailureExpectations holds the Go classification of each recorded error case.
+// The recorded reference retries 408. Go does not: the request was sent and can be billed,
+// so a second send can bill the same call twice.
 func openRouterFailureExpectations() map[string]openRouterFailureExpectation {
 	const default429 = 60 * time.Second
 	return map[string]openRouterFailureExpectation{

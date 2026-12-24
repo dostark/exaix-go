@@ -519,6 +519,7 @@ type ReportedCost struct {
 // ResolveOpenRouterUsageCost maps one decoded response onto the typed OpenRouter cost contract.
 // Provider-reported credits are authoritative; an own-key receipt stays partial at the reserved bound;
 // a present invalid reported value resolves unknown; an absent report uses the static estimate;
+// usage that names no tokens cannot size that estimate, so it takes the reserved upper bound;
 // an absent price remains unknown.
 func ResolveOpenRouterUsageCost(
 	model string, usage CompatibleChatUsage, reported *ReportedCost, reservedNUSD int64,
@@ -550,6 +551,9 @@ func ResolveOpenRouterUsageCost(
 	}
 	if staticCost, priced := PriceOpenRouterUsage(model, usage); priced {
 		costUSD := staticCost
+		if usage.HasNoTokens() && cost.EstimatedUSD != nil {
+			costUSD = *cost.EstimatedUSD
+		}
 		cost.CostUSD = &costUSD
 		cost.CostSource = UsageCostSourceEstimated
 		cost.DeltaUSD = costEstimateDelta(costUSD, cost.EstimatedUSD)

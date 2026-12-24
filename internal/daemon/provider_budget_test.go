@@ -1417,3 +1417,151 @@ func TestSettlementRejectsMalformedAndNegativeAmounts(t *testing.T) {
 		assertInvalidSettlementWriteRejected(t)
 	})
 }
+
+const openRouterNoUsageReply = `{"model":"openai/gpt-4o-mini",` +
+	`"choices":[{"message":{"role":"assistant","content":"verified completion"},"finish_reason":"stop"}]%s}`
+
+const openRouterZeroUsage = `,"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}`
+
+// decodedOpenRouterReply decodes one wire reply with the given usage member, as the transport does.
+func decodedOpenRouterReply(t *testing.T, usage string) daemon.ProviderHTTPResult {
+	t.Helper()
+	result, reported, err := l0.DecodeOpenRouterResponse(
+		fmt.Appendf(nil, openRouterNoUsageReply, usage),
+		l0.OpenRouterDefaultResponseBytes, "openai/gpt-4o-mini",
+	)
+	if err != nil {
+		t.Fatalf("DecodeOpenRouterResponse: %v", err)
+	}
+	return daemon.ProviderHTTPResult{
+		StatusCode: providerTestStatusOK, ReportedCost: reported,
+		Result: l0.CompatibleChatResult{
+			Model: result.Model, Content: result.Content,
+			FinishReason: leaf.ProviderFinishStop, Usage: result.Usage,
+		},
+	}
+}
+
+// openRouterReplySender answers completions and tool rounds with the same decoded reply.
+func openRouterReplySender(reply daemon.ProviderHTTPResult) *fakeProviderSender {
+	return &fakeProviderSender{
+		onSend: func(context.Context, broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+			return reply, nil
+		},
+		onSendRound: func(context.Context, broker.EgressPermit) (daemon.ProviderRoundHTTPResult, error) {
+			content := reply.Result.Content
+			return daemon.ProviderRoundHTTPResult{
+				StatusCode: reply.StatusCode, Stage: daemon.ProviderSendStagePostWrite,
+				ReportedCost: reply.ReportedCost,
+				Result: l0.CompatibleChatToolRoundResult{
+					Model: reply.Result.Model, Content: &content,
+					FinishReason: reply.Result.FinishReason, Usage: reply.Result.Usage,
+				},
+			}, nil
+		},
+	}
+}
+
+type paidCallShape struct {
+	name string
+	call func(context.Context, daemon.ProviderBroker) error
+}
+
+func paidCallShapes(round daemon.AdmittedRound) []paidCallShape {
+	return []paidCallShape{
+		{"completion", func(ctx context.Context, provider daemon.ProviderBroker) error {
+			_, err := provider.Complete(ctx, sampleAdmittedCall())
+			return err
+		}},
+		{"tool round", func(ctx context.Context, provider daemon.ProviderBroker) error {
+			_, err := provider.CompleteRound(ctx, round)
+			return err
+		}},
+	}
+}
+
+// TestOpenRouterReplyWithoutUsageSettlesReservedBound checks that a paid reply which names no
+// tokens and no cost is delivered and charged at the reserved upper bound.
+func TestOpenRouterReplyWithoutUsageSettlesReservedBound(t *testing.T) {
+	t.Parallel()
+	usages := []struct{ name, member string }{
+		{"absent", ""},
+		{"null", `,"usage":null`},
+		{"all zero", openRouterZeroUsage},
+	}
+	for _, usage := range usages {
+		for _, shape := range paidCallShapes(openRouterInternalRound(false)) {
+			t.Run(usage.name+" "+shape.name, func(t *testing.T) {
+				t.Parallel()
+				journal := &providerTestJournal{}
+				provider := openRouterBudgetBroker(t, openRouterBudgetConfig(t, 10, 100), journal,
+					openRouterReplySender(decodedOpenRouterReply(t, usage.member)))
+				if err := shape.call(t.Context(), provider); err != nil {
+					t.Fatalf("reply not delivered: %v", err)
+				}
+				reserved := openRouterReservationNUSD(t, journal)
+				reservedUSD := float64(reserved) / 1e9
+				assertOneOpenRouterSettlement(t, journal, reserved, reserved,
+					l0.UsageCostSourceEstimated, "")
+				assertOneOpenRouterUsage(t, journal, openRouterExpectedUsage{
+					Model: "openai/gpt-4o-mini", CostUSD: new(reservedUSD),
+					CostSource: l0.UsageCostSourceEstimated, EstimatedUSD: reservedUSD, DeltaUSD: new(0.0),
+				})
+				assertOneOpenRouterCompleted(t, journal, reserved, new(reservedUSD),
+					l0.UsageCostSourceEstimated, "")
+			})
+		}
+	}
+}
+
+// TestOpenRouterReportedCostWinsWithoutTokens checks that a reported cost, zero included, is charged
+// as reported when the reply names no tokens.
+func TestOpenRouterReportedCostWinsWithoutTokens(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		cost     string
+		wantNUSD int64
+	}{{"0", 0}, {"0.000002", 2000}}
+	for _, tc := range cases {
+		t.Run(tc.cost, func(t *testing.T) {
+			t.Parallel()
+			journal := &providerTestJournal{}
+			usage := strings.TrimSuffix(openRouterZeroUsage, "}") + `,"cost":` + tc.cost + `}`
+			provider := openRouterBudgetBroker(t, openRouterBudgetConfig(t, 10, 100), journal,
+				openRouterReplySender(decodedOpenRouterReply(t, usage)))
+			if _, err := provider.Complete(t.Context(), sampleAdmittedCall()); err != nil {
+				t.Fatalf("Complete: %v", err)
+			}
+			assertOneOpenRouterSettlement(t, journal, openRouterReservationNUSD(t, journal), tc.wantNUSD,
+				l0.UsageCostSourceProviderReported, "")
+		})
+	}
+}
+
+// TestPaidCompatibleZeroUsageSettlesReservedBound applies the same bound to a priced compatible route.
+func TestPaidCompatibleZeroUsageSettlesReservedBound(t *testing.T) {
+	t.Parallel()
+	round := openRouterInternalRound(false)
+	for _, shape := range paidCallShapes(round) {
+		t.Run(shape.name, func(t *testing.T) {
+			t.Parallel()
+			journal := &providerTestJournal{}
+			sender := openRouterReplySender(admissionReplyWithUsage("deepseek-flash", 0, 0))
+			provider := budgetProvider(t, journal, sender)
+			if err := shape.call(t.Context(), provider); err != nil {
+				t.Fatalf("reply not delivered: %v", err)
+			}
+			reserved := openRouterReservationNUSD(t, journal)
+			reservedUSD := float64(reserved) / 1e9
+			assertOneOpenRouterSettlement(t, journal, reserved, reserved,
+				l0.UsageCostSourceEstimated, "")
+			for _, action := range []string{l0.CompatibleCallCompleted, l0.CompatibleUsageRecorded} {
+				rows := decodeOpenRouterRows[openRouterCostCompletedRow](t, journal, action)
+				if len(rows) != 1 || rows[0].CostSource != l0.UsageCostSourceEstimated || rows[0].CostStatus != "" {
+					t.Fatalf("%s rows = %+v, want one estimated row", action, rows)
+				}
+				assertOptionalCostFloat(t, action+" cost_usd", rows[0].CostUSD, new(reservedUSD))
+			}
+		})
+	}
+}

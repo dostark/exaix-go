@@ -234,8 +234,8 @@ func TestPricedCallJournalsCost(t *testing.T) {
 			returned: pro, wantCost: new(pricingDeepSeekPro),
 		},
 		{
-			name: "zero tokens", providerLine: compatibleProvider, requested: flash, returned: flash,
-			wantCost: new(0.0), zeroUsage: true,
+			name: "zero tokens take the reserved bound", providerLine: compatibleProvider,
+			requested: flash, returned: flash, zeroUsage: true,
 		},
 		{
 			name: "unknown snapshot", providerLine: compatibleProvider, requested: flash,
@@ -270,7 +270,7 @@ func runPricedCallCase(t *testing.T, tc pricedCallCase) {
 	}
 	ps := startDeepSeekPricingTLS(t, reply)
 	config := deepSeekRealConfig(tc.providerLine, tc.modelLine)
-	if tc.wantCost == nil {
+	if tc.wantCost == nil && !tc.zeroUsage {
 		config += "\n[rate_limiting]\nenabled = false\n"
 	}
 	rows, completeErr := runPricedProviderCompletion(t, config, ps.senderOpts)
@@ -284,7 +284,32 @@ func runPricedCallCase(t *testing.T, tc pricedCallCase) {
 	if got := ps.lastReqModel.Load(); got != tc.requested {
 		t.Fatalf("sent model = %v, want %s", got, tc.requested)
 	}
-	assertJournaledCostRows(t, rows, tc.wantCost)
+	wantCost := tc.wantCost
+	if tc.zeroUsage {
+		wantCost = new(reservedCostUSD(t, rows))
+	}
+	assertJournaledCostRows(t, rows, wantCost)
+}
+
+// reservedCostUSD returns the upper bound that the paid permit reserved.
+func reservedCostUSD(t *testing.T, rows []journalstore.ActivityRow) float64 {
+	t.Helper()
+	for i := range rows {
+		if rows[i].ActionType != daemon.EventEgressAllowed {
+			continue
+		}
+		var permit struct {
+			EstimateNUSD int64 `json:"estimate_nusd"`
+		}
+		if err := json.Unmarshal([]byte(rows[i].Payload), &permit); err != nil {
+			t.Fatalf("permit payload JSON: %v", err)
+		}
+		if permit.EstimateNUSD > 0 {
+			return float64(permit.EstimateNUSD) / 1e9
+		}
+	}
+	t.Fatalf("no paid permit reservation in %d rows", len(rows))
+	return 0
 }
 
 func runPricedProviderCompletion(
