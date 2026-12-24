@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -66,8 +67,8 @@ func TestSettlementClaimWritesOneSettledRow(t *testing.T) {
 	}
 	payload := settledPayloadFromBatch(t, first)
 	assertChargedSettlement(t, payload, callID, reserved)
-	if reservation.claimSettlement() {
-		t.Fatal("a settled reservation was claimed again")
+	if _, claimed, err := reservation.claimValidatedSettlement(settlement); err != nil || claimed {
+		t.Fatalf("settled reservation claimValidatedSettlement = (%v, %v), want (false, nil)", claimed, err)
 	}
 }
 
@@ -115,7 +116,12 @@ func TestSettlementClaimRejectsMissingReservation(t *testing.T) {
 	t.Parallel()
 	broker := settlementTestBroker()
 	call := AdmittedCompletion{AttemptID: "attempt-1", TraceID: "trace-1"}
-	settlement := callSettlement{Outcome: l0.SettlementCharged}
+	cost, reserved := int64(50_000), int64(50_000)
+	settlement := callSettlement{
+		Outcome: l0.SettlementCharged, CostNUSD: &cost,
+		CostStatus: l0.UsageCostSourceEstimated, CostSource: l0.UsageCostSourceEstimated,
+		ReservedNUSD: &reserved,
+	}
 	inputs := []l1.JournalInput{{ID: "terminal-1", ActionType: l0.CompatibleCallCompleted}}
 	for name, run := range map[string]providerDispatch{
 		"nil reservation": {route: l0.CompatibleRoute{ProviderID: "openrouter-model"}},
@@ -138,11 +144,12 @@ func TestSettlementClaimRejectsMissingReservation(t *testing.T) {
 		})
 	}
 	var nilReservation *providerReservation
-	if nilReservation.claimSettlement() {
-		t.Fatal("nil reservation was claimed")
+	if _, claimed, err := nilReservation.claimValidatedSettlement(settlement); err != nil || claimed {
+		t.Fatalf("nil reservation claimValidatedSettlement = (%v, %v), want (false, nil)", claimed, err)
 	}
-	if (&providerReservation{id: "call-1"}).claimSettlement() {
-		t.Fatal("reservation without an owner was claimed")
+	ownerless := &providerReservation{id: "call-1"}
+	if _, claimed, err := ownerless.claimValidatedSettlement(settlement); err != nil || claimed {
+		t.Fatalf("ownerless reservation claimValidatedSettlement = (%v, %v), want (false, nil)", claimed, err)
 	}
 }
 
@@ -171,4 +178,58 @@ func TestReservationFinishIsIdempotent(t *testing.T) {
 	var nilReservation *providerReservation
 	nilReservation.release()
 	nilReservation.settle()
+}
+
+// TestSendMayHaveStartedFailsClosed checks that only confirmed pre-send policy or dial failures return false.
+func TestSendMayHaveStartedFailsClosed(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		statusCode int
+		stage      ProviderSendStage
+		sendErr    error
+		want       bool
+	}{
+		{"nil error zero status empty stage", 0, "", nil, true},
+		{"nil error zero status dial stage", 0, ProviderSendStageDial, nil, true},
+		{"nil error ok status", 200, "", nil, true},
+		{
+			"status code present with dial error", 200, ProviderSendStageDial,
+			&ProviderSendError{Stage: ProviderSendStageDial}, true,
+		},
+		{
+			"post-write stage with dial error", 0, ProviderSendStagePostWrite,
+			&ProviderSendError{Stage: ProviderSendStageDial}, true,
+		},
+		{"empty stage on send error", 0, "", &ProviderSendError{}, true},
+		{"unknown stage on send error", 0, "", &ProviderSendError{Stage: ProviderSendStage("unknown")}, true},
+		{
+			"write may have begun on dial error", 0, "",
+			&ProviderSendError{Stage: ProviderSendStageDial, WriteMayHaveBegun: true}, true,
+		},
+		{
+			"write may have begun on policy error", 0, "",
+			&ProviderSendError{Stage: ProviderSendStagePolicy, WriteMayHaveBegun: true}, true,
+		},
+		{
+			"post-write send error", 0, "",
+			&ProviderSendError{Stage: ProviderSendStagePostWrite}, true,
+		},
+		{"non-ProviderSendError", 0, "", errors.New("transport failed"), true},
+		{"confirmed pre-send policy failure", 0, "", &ProviderSendError{Stage: ProviderSendStagePolicy}, false},
+		{"confirmed pre-send dial failure", 0, "", &ProviderSendError{Stage: ProviderSendStageDial}, false},
+		{
+			"confirmed pre-send dial failure with dial stage", 0, ProviderSendStageDial,
+			&ProviderSendError{Stage: ProviderSendStageDial}, false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := sendMayHaveStarted(tc.statusCode, tc.stage, tc.sendErr); got != tc.want {
+				t.Fatalf("sendMayHaveStarted(%d, %q, %v) = %v, want %v",
+					tc.statusCode, tc.stage, tc.sendErr, got, tc.want)
+			}
+		})
+	}
 }

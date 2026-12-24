@@ -830,11 +830,112 @@ func TestDailyUsageFoldsReleasedChargedUnknownPartialAndDestinationRows(t *testi
 		{"negative reserved", prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":-1}`, false},
 		{"released non-zero cost", prefix + `"outcome":"released","cost_nusd":25}`, false},
 		{"released missing cost", prefix + `"outcome":"released"}`, false},
+		{
+			"duplicate cost_nusd key",
+			prefix + `"outcome":"charged","cost_nusd":999,"cost_nusd":100,"reserved_nusd":100}`,
+			true,
+		},
+		{"duplicate outcome key", prefix + `"outcome":"unknown","outcome":"released","cost_nusd":0}`, true},
+		{"null reserved_nusd", prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":null}`, false},
+		{"null reserved_nusd on released", prefix + `"outcome":"released","cost_nusd":0,"reserved_nusd":null}`, false},
+		{
+			"invalid cost_source",
+			prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":100,"cost_source":"bogus"}`,
+			false,
+		},
+		{
+			"invalid cost_status",
+			prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":100,"cost_status":"bogus"}`,
+			false,
+		},
+		{
+			"non-string cost_source",
+			prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":100,"cost_source":123}`,
+			false,
+		},
+		{
+			"non-string cost_status",
+			prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":100,"cost_status":true}`,
+			false,
+		},
+		{"trailing json tokens", prefix + `"outcome":"released","cost_nusd":0} {"extra":1}`, true},
 		{"malformed json", `{broken`, true},
 	}
 	for _, tc := range hostileCases {
 		t.Run("hostile/"+tc.name, func(t *testing.T) {
 			assertHostileSQLiteSettlementFold(t, from, to, tc.name, tc.payload, tc.rawSQL)
+		})
+	}
+}
+
+func assertCorruptUsageRowFailsClosed(
+	t *testing.T, from, to time.Time, actionType, payload string,
+) {
+	t.Helper()
+	store := createdJournal(t)
+	rows := &usageRows{t: t}
+	rows.reserveDestination("good", "openrouter", usageDay, "openrouter", from.Add(time.Hour))
+	rows.settle("good", usageDay, l0.SettlementCharged, 250, from.Add(time.Hour+time.Minute))
+	if _, err := store.AppendInputs(t.Context(), rows.inputs); err != nil {
+		t.Fatal(err)
+	}
+	stamp := from.Add(2 * time.Hour)
+	_, err := store.db.ExecContext(t.Context(),
+		`INSERT INTO activity (id, trace_id, actor, action_type, payload, timestamp)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		"corrupt-row", "usage-trace", "test", actionType,
+		payload, stamp.UTC().Format(usageTimeLayout),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.DailyUsage(t.Context(), usageDay, from, to)
+	if err != nil {
+		t.Fatalf("DailyUsage error: %v", err)
+	}
+	if got.ChargedNUSD != 250 || got.ByDestination["openrouter"].ChargedNUSD != 250 {
+		t.Fatalf("DailyUsage = %+v, want good spend 250 preserved", got)
+	}
+	if got.UnknownCalls != 1 || got.Unattributed.UnknownCalls != 1 {
+		t.Fatalf("DailyUsage = %+v, want 1 unattributed unknown call", got)
+	}
+}
+
+// TestDailyUsageFailsClosedOnCorruptPermitsAndEmptySettlementCallID checks that corrupt permit rows
+// and empty call_id settlement rows increment unknown calls rather than being silently dropped.
+func TestDailyUsageFailsClosedOnCorruptPermitsAndEmptySettlementCallID(t *testing.T) {
+	from, to := localDayBounds(t)
+	cases := []struct {
+		name       string
+		actionType string
+		payload    string
+	}{
+		{"malformed permit json", daemon.EventEgressAllowed, `{broken`},
+		{"non-object permit json", daemon.EventEgressAllowed, `[]`},
+		{
+			"paid permit missing call_id",
+			daemon.EventEgressAllowed,
+			`{"ordinal":1,"billing":"paid","budget_day":"2026-03-29","estimate_nusd":1000}`,
+		},
+		{
+			"paid permit empty call_id",
+			daemon.EventEgressAllowed,
+			`{"ordinal":1,"call_id":"","billing":"paid","budget_day":"2026-03-29","estimate_nusd":1000}`,
+		},
+		{
+			"paid permit non-text call_id",
+			daemon.EventEgressAllowed,
+			`{"ordinal":1,"call_id":123,"billing":"paid","budget_day":"2026-03-29","estimate_nusd":1000}`,
+		},
+		{
+			"settlement empty call_id",
+			daemon.EventProviderCallSettled,
+			`{"call_id":"","budget_day":"2026-03-29","outcome":"charged","cost_nusd":100,"reserved_nusd":100}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertCorruptUsageRowFailsClosed(t, from, to, tc.actionType, tc.payload)
 		})
 	}
 }

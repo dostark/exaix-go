@@ -57,17 +57,15 @@ func localDay(now time.Time) (day string, from, to time.Time) {
 // sendMayHaveStarted reports whether a transport send may have written request bytes.
 // Only a confirmed pre-send policy or dial failure without write uncertainty returns false.
 func sendMayHaveStarted(statusCode int, stage ProviderSendStage, sendErr error) bool {
-	if sendErr != nil {
-		if sendFailure, ok := errors.AsType[*ProviderSendError](sendErr); ok {
-			if sendFailure.WriteMayHaveBegun || sendFailure.Stage == ProviderSendStagePostWrite {
-				return true
-			}
-			return sendFailure.Stage != ProviderSendStagePolicy &&
-				sendFailure.Stage != ProviderSendStageDial
-		}
+	if sendErr == nil || statusCode > 0 || stage == ProviderSendStagePostWrite {
 		return true
 	}
-	return statusCode > 0 || stage == ProviderSendStagePostWrite
+	sendFailure, ok := errors.AsType[*ProviderSendError](sendErr)
+	if !ok || sendFailure.WriteMayHaveBegun {
+		return true
+	}
+	return sendFailure.Stage != ProviderSendStagePolicy &&
+		sendFailure.Stage != ProviderSendStageDial
 }
 
 func isPostSendFailureReason(reason leaf.ProviderReason) bool {
@@ -147,20 +145,6 @@ func successSettlement(cost *float64, reservedNUSD int64, source, status string)
 		CostStatus: costStatusUnknown, CostSource: l0.UsageCostSourceUnknown,
 		ReservedNUSD: &reserved,
 	}
-}
-
-// claimSettlement keeps one settlement row per paid reservation identity.
-func (r *providerReservation) claimSettlement() bool {
-	if r == nil || r.owner == nil {
-		return false
-	}
-	r.owner.mu.Lock()
-	defer r.owner.mu.Unlock()
-	if r.settled || r.id == "" || r.day == nil {
-		return false
-	}
-	r.settled = true
-	return true
 }
 
 func (r *providerReservation) claimValidatedSettlement(

@@ -5,9 +5,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"io"
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -20,21 +23,39 @@ const (
 	// The permit range is wider than the day, so a permit stamped after midnight counts on its reservation day.
 	usageStampSlack = 24 * time.Hour
 	// The query reads each paid reservation of a budget day and its settlement rows.
-	// A reservation is the first paid permit of its call ID, at any global permit ordinal.
-	// Settlement rows without valid JSON or a text call_id stay visible as unattributed invalid rows.
+	// Corrupt permit rows and settlement rows without a non-empty text call_id count as unattributed unknown rows.
 	// The timestamp ranges use idx_activity_time.
-	dailyUsageQuery = `WITH reserved AS (
-	SELECT json_extract(payload, '$.call_id') AS call_id,
-		min(json_extract(payload, '$.destination_id')) AS destination_id FROM activity
+	dailyUsageQuery = `WITH allowed AS (
+	SELECT
+		CASE
+			WHEN NOT json_valid(payload) THEN NULL
+			WHEN json_type(payload) != 'object' THEN NULL
+			WHEN json_extract(payload, '$.billing') = ? AND json_extract(payload, '$.budget_day') = ? THEN
+				CASE
+					WHEN json_type(payload, '$.call_id') = 'text' AND json_extract(payload, '$.call_id') != ''
+						THEN json_extract(payload, '$.call_id')
+					ELSE NULL
+				END
+			ELSE ''
+		END AS call_id,
+		CASE
+			WHEN json_valid(payload) AND json_type(payload) = 'object'
+				THEN json_extract(payload, '$.destination_id')
+		END AS destination_id
+	FROM activity
 	WHERE timestamp >= ? AND timestamp < ? AND action_type = ?
-		AND json_valid(payload)
-		AND json_extract(payload, '$.billing') = ?
-		AND json_extract(payload, '$.budget_day') = ? AND json_type(payload, '$.call_id') = 'text'
+), reserved AS (
+	SELECT call_id, min(destination_id) AS destination_id
+	FROM allowed
+	WHERE call_id IS NOT NULL AND call_id != ''
 	GROUP BY call_id
 ), settled AS (
 	SELECT
-		CASE WHEN json_valid(payload) AND json_type(payload, '$.call_id') = 'text'
-			THEN json_extract(payload, '$.call_id')
+		CASE
+			WHEN json_valid(payload) AND json_type(payload) = 'object'
+				AND json_type(payload, '$.call_id') = 'text'
+				AND json_extract(payload, '$.call_id') != ''
+				THEN json_extract(payload, '$.call_id')
 		END AS call_id,
 		payload
 	FROM activity
@@ -42,6 +63,8 @@ const (
 )
 SELECT reserved.call_id, reserved.destination_id, settled.payload FROM reserved
 LEFT JOIN settled ON settled.call_id = reserved.call_id
+UNION ALL
+SELECT '', '', '' FROM allowed WHERE call_id IS NULL
 UNION ALL
 SELECT '', '', payload FROM settled WHERE call_id IS NULL
 ORDER BY 1`
@@ -56,10 +79,41 @@ type usageSettlement struct {
 	destination sql.NullString
 }
 
-type rawSettlementPayload struct {
-	Outcome      json.RawMessage `json:"outcome"`
-	CostNUSD     json.RawMessage `json:"cost_nusd"`
-	ReservedNUSD json.RawMessage `json:"reserved_nusd"`
+func readJSONDelim(dec *json.Decoder, want json.Delim) bool {
+	tok, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	delim, ok := tok.(json.Delim)
+	return ok && delim == want
+}
+
+func decodeStrictJSONObject(raw string) (map[string]json.RawMessage, bool) {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if !readJSONDelim(dec, '{') {
+		return nil, false
+	}
+	fields := map[string]json.RawMessage{}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		key, ok := keyTok.(string)
+		if err != nil || !ok {
+			return nil, false
+		}
+		if _, dup := fields[key]; dup {
+			return nil, false
+		}
+		var value json.RawMessage
+		if err = dec.Decode(&value); err != nil {
+			return nil, false
+		}
+		fields[key] = value
+	}
+	if !readJSONDelim(dec, '}') {
+		return nil, false
+	}
+	_, err := dec.Token()
+	return fields, errors.Is(err, io.EOF)
 }
 
 func parseStrictJSONInt64(raw json.RawMessage) (int64, bool) {
@@ -91,31 +145,53 @@ func parseStrictJSONString(raw json.RawMessage) (string, bool) {
 
 func validOptionalJSONInt64(raw json.RawMessage, minValue int64) bool {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+	if len(trimmed) == 0 {
 		return true
 	}
 	value, ok := parseStrictJSONInt64(trimmed)
 	return ok && value >= minValue && value < math.MaxInt64
 }
 
-func parseSettlementPayload(raw string) (outcome string, cost int64, valid bool) {
-	var parsed rawSettlementPayload
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return "", 0, false
+func validOptionalSettlementCostTag(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return true
 	}
-	outcome, ok := parseStrictJSONString(parsed.Outcome)
+	tag, ok := parseStrictJSONString(trimmed)
+	if !ok {
+		return false
+	}
+	switch tag {
+	case "", l0.UsageCostSourceProviderReported, l0.UsageCostSourcePartial,
+		l0.UsageCostSourceEstimated, l0.UsageCostSourceUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+func parseSettlementPayload(raw string) (outcome string, cost int64, valid bool) {
+	fields, ok := decodeStrictJSONObject(raw)
 	if !ok {
 		return "", 0, false
 	}
-	value, hasCost := parseStrictJSONInt64(parsed.CostNUSD)
+	if !validOptionalSettlementCostTag(fields["cost_source"]) ||
+		!validOptionalSettlementCostTag(fields["cost_status"]) {
+		return "", 0, false
+	}
+	outcome, ok = parseStrictJSONString(fields["outcome"])
+	if !ok {
+		return "", 0, false
+	}
+	value, hasCost := parseStrictJSONInt64(fields["cost_nusd"])
 	switch outcome {
 	case l0.SettlementReleased:
-		if !hasCost || value != 0 || !validOptionalJSONInt64(parsed.ReservedNUSD, 0) {
+		if !hasCost || value != 0 || !validOptionalJSONInt64(fields["reserved_nusd"], 0) {
 			return "", 0, false
 		}
 		return outcome, 0, true
 	case l0.SettlementCharged:
-		if !hasCost || value < 0 || value == math.MaxInt64 || !validOptionalJSONInt64(parsed.ReservedNUSD, 1) {
+		if !hasCost || value < 0 || value == math.MaxInt64 || !validOptionalJSONInt64(fields["reserved_nusd"], 1) {
 			return "", 0, false
 		}
 		return outcome, value, true
@@ -130,8 +206,9 @@ func parseSettlementPayload(raw string) (outcome string, cost int64, valid bool)
 // A malformed, negative, overflowing or duplicate settlement row counts as an unknown call.
 func (s *Store) DailyUsage(ctx context.Context, day string, from, to time.Time) (l0.DailyUsage, error) {
 	rows, err := s.db.QueryContext(ctx, dailyUsageQuery,
+		l0.PaidBilling, day,
 		from.UTC().Add(-usageStampSlack).Format(usageTimeLayout), to.UTC().Add(usageStampSlack).Format(usageTimeLayout),
-		daemon.EventEgressAllowed, l0.PaidBilling, day,
+		daemon.EventEgressAllowed,
 		from.UTC().Format(usageTimeLayout), daemon.EventProviderCallSettled,
 	)
 	if err != nil {

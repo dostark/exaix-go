@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"slices"
@@ -89,44 +90,106 @@ func parseTestStrictString(raw json.RawMessage) (string, bool) {
 	return value, true
 }
 
+func readTestJSONDelim(dec *json.Decoder, want json.Delim) bool {
+	tok, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	delim, ok := tok.(json.Delim)
+	return ok && delim == want
+}
+
+func decodeTestStrictJSONObject(raw string) (map[string]json.RawMessage, bool) {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if !readTestJSONDelim(dec, '{') {
+		return nil, false
+	}
+	fields := map[string]json.RawMessage{}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		key, ok := keyTok.(string)
+		if err != nil || !ok {
+			return nil, false
+		}
+		if _, dup := fields[key]; dup {
+			return nil, false
+		}
+		var value json.RawMessage
+		if err = dec.Decode(&value); err != nil {
+			return nil, false
+		}
+		fields[key] = value
+	}
+	if !readTestJSONDelim(dec, '}') {
+		return nil, false
+	}
+	_, err := dec.Token()
+	return fields, errors.Is(err, io.EOF)
+}
+
 func validTestOptionalInt64(raw json.RawMessage, minValue int64) bool {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+	if len(trimmed) == 0 {
 		return true
 	}
 	value, ok := parseTestStrictInt64(trimmed)
 	return ok && value >= minValue && value < math.MaxInt64
 }
 
-func parseTestSettlementPayload(raw string) parsedTestSettlement {
-	var parsed struct {
-		CallID       json.RawMessage `json:"call_id"`
-		Outcome      json.RawMessage `json:"outcome"`
-		CostNUSD     json.RawMessage `json:"cost_nusd"`
-		ReservedNUSD json.RawMessage `json:"reserved_nusd"`
+func validTestOptionalCostTag(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return true
 	}
-	if json.Unmarshal([]byte(raw), &parsed) != nil {
+	tag, ok := parseTestStrictString(trimmed)
+	if !ok {
+		return false
+	}
+	switch tag {
+	case "", l0.UsageCostSourceProviderReported, l0.UsageCostSourcePartial,
+		l0.UsageCostSourceEstimated, l0.UsageCostSourceUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+func parseTestSettlementOutcome(
+	outcome string, fields map[string]json.RawMessage,
+) (cost int64, valid bool) {
+	value, hasCost := parseTestStrictInt64(fields["cost_nusd"])
+	switch outcome {
+	case l0.SettlementReleased:
+		return 0, hasCost && value == 0 && validTestOptionalInt64(fields["reserved_nusd"], 0)
+	case l0.SettlementCharged:
+		if hasCost && value >= 0 && value < math.MaxInt64 && validTestOptionalInt64(fields["reserved_nusd"], 1) {
+			return value, true
+		}
+	}
+	return 0, false
+}
+
+func parseTestSettlementPayload(raw string) parsedTestSettlement {
+	fields, ok := decodeTestStrictJSONObject(raw)
+	if !ok {
 		return parsedTestSettlement{}
 	}
-	callID, ok := parseTestStrictString(parsed.CallID)
+	callID, ok := parseTestStrictString(fields["call_id"])
 	if !ok || callID == "" {
 		return parsedTestSettlement{}
 	}
 	res := parsedTestSettlement{callID: callID, hasCallID: true}
-	outcome, ok := parseTestStrictString(parsed.Outcome)
+	if !validTestOptionalCostTag(fields["cost_source"]) ||
+		!validTestOptionalCostTag(fields["cost_status"]) {
+		return res
+	}
+	outcome, ok := parseTestStrictString(fields["outcome"])
 	if !ok {
 		return res
 	}
-	cost, hasCost := parseTestStrictInt64(parsed.CostNUSD)
-	switch outcome {
-	case l0.SettlementReleased:
-		if hasCost && cost == 0 && validTestOptionalInt64(parsed.ReservedNUSD, 0) {
-			res.outcome, res.valid = outcome, true
-		}
-	case l0.SettlementCharged:
-		if hasCost && cost >= 0 && cost < math.MaxInt64 && validTestOptionalInt64(parsed.ReservedNUSD, 1) {
-			res.outcome, res.cost, res.valid = outcome, cost, true
-		}
+	cost, valid := parseTestSettlementOutcome(outcome, fields)
+	if valid {
+		res.outcome, res.cost, res.valid = outcome, cost, true
 	}
 	return res
 }
@@ -1533,6 +1596,28 @@ func TestSettlementRejectsMalformedAndNegativeAmounts(t *testing.T) {
 			{"float cost type", prefix + `"outcome":"charged","cost_nusd":12.5,"reserved_nusd":100}`},
 			{"zero reserved", prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":0}`},
 			{"released non-zero cost", prefix + `"outcome":"released","cost_nusd":50}`},
+			{
+				"duplicate cost_nusd key",
+				prefix + `"outcome":"charged","cost_nusd":999,"cost_nusd":100,"reserved_nusd":100}`,
+			},
+			{"null reserved_nusd", prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":null}`},
+			{
+				"invalid cost_source",
+				prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":100,"cost_source":"bogus"}`,
+			},
+			{
+				"invalid cost_status",
+				prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":100,"cost_status":"bogus"}`,
+			},
+			{
+				"non-string cost_source",
+				prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":100,"cost_source":123}`,
+			},
+			{
+				"non-string cost_status",
+				prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":100,"cost_status":null}`,
+			},
+			{"trailing json tokens", prefix + `"outcome":"released","cost_nusd":0} {"extra":1}`},
 			{"malformed json", `{not-valid-json`},
 		}
 		for _, tc := range cases {
