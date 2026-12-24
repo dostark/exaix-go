@@ -594,3 +594,51 @@ func TestOpenRouterPaidCapRefusesUnpricedModel(t *testing.T) {
 	}
 	assertAdmissionRefusal(t, journal, priceUnavailable, "openrouter")
 }
+
+// TestUnresolvedReservationRefusesNextPaidCall checks that a terminal settlement append failure leaves
+// an unresolved durable reservation and blocks the next paid call across a broker restart.
+func TestUnresolvedReservationRefusesNextPaidCall(t *testing.T) {
+	t.Parallel()
+	journal := &providerTestJournal{}
+	journal.intercept = func(_ int, inputs []l1.JournalInput, ack l1.JournalAck) (l1.JournalAck, error) {
+		for _, input := range inputs {
+			if input.ActionType == daemon.EventProviderCallSettled {
+				return l1.JournalAck{}, errJournalDown
+			}
+		}
+		return ack, nil
+	}
+	sender := admissionSender("deepseek-flash")
+	cfg := admissionProviderConfig(journal, sender, &logBuffer{}, admissionSettings(t, "max_cost_per_day = 0.5\n"))
+	_, err := admittedProvider(t, cfg).Complete(t.Context(), sampleAdmittedCall())
+	assertProviderReason(t, err, leaf.ProviderAuditUnavailable)
+	permits := journal.ledgerRows(t, daemon.EventEgressAllowed)
+	if len(permits) != 1 || permits[0].CallID == "" {
+		t.Fatalf("permits = %+v, want one durable paid reservation", permits)
+	}
+	if settled := journal.ledgerRows(t, daemon.EventProviderCallSettled); len(settled) != 0 {
+		t.Fatalf("settlements = %+v, want none after append failure", settled)
+	}
+	usage, err := journal.DailyUsage(t.Context(), budgetDay, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(usage.Unresolved, []string{permits[0].CallID}) {
+		t.Fatalf("DailyUsage.Unresolved = %v, want [%s]", usage.Unresolved, permits[0].CallID)
+	}
+	// Restart a fresh broker over the same journal with journal writes restored.
+	journal.intercept = nil
+	restartedSender := admissionSender("deepseek-flash")
+	restartedCfg := admissionProviderConfig(
+		journal, restartedSender, &logBuffer{}, admissionSettings(t, "max_cost_per_day = 0.5\n"),
+	)
+	_, err = admittedProvider(t, restartedCfg).Complete(t.Context(), otherwiseSameCall())
+	assertProviderReason(t, err, priceUnavailable)
+	if restartedSender.count() != 0 {
+		t.Fatalf("unresolved reservation after restart reached transport %d times", restartedSender.count())
+	}
+	if after := journal.ledgerRows(t, daemon.EventEgressAllowed); len(after) != 1 {
+		t.Fatalf("unresolved reservation after restart wrote extra permits: %+v", after)
+	}
+	assertAdmissionRefusal(t, journal, priceUnavailable, "local-fixture")
+}

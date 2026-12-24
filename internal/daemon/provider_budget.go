@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"math"
 	"time"
 
@@ -16,6 +17,8 @@ const (
 
 	costStatusUnknown = "unknown"
 )
+
+var errInvalidSettlement = errors.New("invalid_settlement")
 
 // UsageReader reads the journaled paid ledger of one budget day.
 // The from and to instants bound the local day in UTC.
@@ -51,15 +54,80 @@ func localDay(now time.Time) (day string, from, to time.Time) {
 	return now.Format(time.DateOnly), start.UTC(), end.UTC()
 }
 
-// failureSettlement returns the ledger outcome of a terminal failure.
-// Only an uncertain answer can have generated output. Every other failure generated nothing.
-func failureSettlement(reason leaf.ProviderReason) callSettlement {
+// sendMayHaveStarted reports whether a transport send may have written request bytes.
+// Only a confirmed pre-send policy or dial failure without write uncertainty returns false.
+func sendMayHaveStarted(statusCode int, stage ProviderSendStage, sendErr error) bool {
+	if sendErr != nil {
+		if sendFailure, ok := errors.AsType[*ProviderSendError](sendErr); ok {
+			if sendFailure.WriteMayHaveBegun || sendFailure.Stage == ProviderSendStagePostWrite {
+				return true
+			}
+			return sendFailure.Stage != ProviderSendStagePolicy &&
+				sendFailure.Stage != ProviderSendStageDial
+		}
+		return true
+	}
+	return statusCode > 0 || stage == ProviderSendStagePostWrite
+}
+
+func isPostSendFailureReason(reason leaf.ProviderReason) bool {
 	switch reason {
 	case leaf.ProviderOutcomeUnknown, leaf.ProviderResponseInvalid, leaf.ProviderResponseTooLarge:
-		return callSettlement{Outcome: l0.SettlementUnknown, CostStatus: costStatusUnknown}
+		return true
 	default:
+		return false
+	}
+}
+
+// failureSettlement returns the ledger outcome of a terminal failure.
+// Only a confirmed pre-send failure releases the reservation; post-send failures retain the reserved bound.
+func failureSettlement(sendStarted bool, reason leaf.ProviderReason, reservedNUSD int64) callSettlement {
+	if !sendStarted && !isPostSendFailureReason(reason) {
 		zero := int64(0)
 		return callSettlement{Outcome: l0.SettlementReleased, CostNUSD: &zero}
+	}
+	reserved := reservedNUSD
+	return callSettlement{
+		Outcome: l0.SettlementCharged, CostNUSD: &reserved,
+		CostStatus: costStatusUnknown, CostSource: l0.UsageCostSourceUnknown,
+		ReservedNUSD: &reserved,
+	}
+}
+
+func validSettlementCostTag(tag string) bool {
+	switch tag {
+	case "", l0.UsageCostSourceProviderReported, l0.UsageCostSourcePartial,
+		l0.UsageCostSourceEstimated, l0.UsageCostSourceUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+func validSettlementAmount(value *int64, minValue int64) bool {
+	return value != nil && *value >= minValue && *value < math.MaxInt64
+}
+
+func validateSettlement(settlement callSettlement) error {
+	if !validSettlementCostTag(settlement.CostSource) || !validSettlementCostTag(settlement.CostStatus) {
+		return errInvalidSettlement
+	}
+	switch settlement.Outcome {
+	case l0.SettlementReleased:
+		if settlement.CostNUSD == nil || *settlement.CostNUSD != 0 {
+			return errInvalidSettlement
+		}
+		if settlement.ReservedNUSD != nil && !validSettlementAmount(settlement.ReservedNUSD, 0) {
+			return errInvalidSettlement
+		}
+		return nil
+	case l0.SettlementCharged:
+		if !validSettlementAmount(settlement.CostNUSD, 0) || !validSettlementAmount(settlement.ReservedNUSD, 1) {
+			return errInvalidSettlement
+		}
+		return nil
+	default:
+		return errInvalidSettlement
 	}
 }
 
@@ -88,11 +156,34 @@ func (r *providerReservation) claimSettlement() bool {
 	}
 	r.owner.mu.Lock()
 	defer r.owner.mu.Unlock()
-	if r.settled {
+	if r.settled || r.id == "" || r.day == nil {
 		return false
 	}
 	r.settled = true
 	return true
+}
+
+func (r *providerReservation) claimValidatedSettlement(
+	settlement callSettlement,
+) (callSettledPayload, bool, error) {
+	if r == nil || r.owner == nil {
+		return callSettledPayload{}, false, nil
+	}
+	r.owner.mu.Lock()
+	defer r.owner.mu.Unlock()
+	if r.settled || r.id == "" || r.day == nil {
+		return callSettledPayload{}, false, nil
+	}
+	if err := validateSettlement(settlement); err != nil {
+		return callSettledPayload{}, false, err
+	}
+	r.settled = true
+	return callSettledPayload{
+		CallID: r.id, BudgetDay: r.day.date,
+		DestinationID: r.destinationID, Outcome: settlement.Outcome,
+		CostNUSD: settlement.CostNUSD, CostStatus: settlement.CostStatus,
+		CostSource: settlement.CostSource, ReservedNUSD: settlement.ReservedNUSD,
+	}, true, nil
 }
 
 // withSettlement appends the settlement row of a paid reservation to a terminal batch.
@@ -100,18 +191,12 @@ func (r *providerReservation) claimSettlement() bool {
 func (b *providerBroker) withSettlement(
 	call AdmittedCompletion, run providerDispatch, inputs []l1.JournalInput, settlement callSettlement,
 ) ([]l1.JournalInput, error) {
-	reservation := run.reservation
-	if reservation == nil || reservation.id == "" || !reservation.claimSettlement() {
+	payload, claimed, err := run.reservation.claimValidatedSettlement(settlement)
+	if err != nil {
+		return nil, err
+	}
+	if !claimed {
 		return inputs, nil
-	}
-	payload := callSettledPayload{
-		CallID: reservation.id, BudgetDay: reservation.day.date,
-		DestinationID: reservation.destinationID, Outcome: settlement.Outcome,
-		CostNUSD: settlement.CostNUSD, CostStatus: settlement.CostStatus,
-		CostSource: settlement.CostSource, ReservedNUSD: settlement.ReservedNUSD,
-	}
-	if payload.CostStatus == "" && settlement.CostNUSD == nil {
-		payload.CostStatus = costStatusUnknown
 	}
 	input, err := b.newJournalInput(call.TraceID, run.route.ProviderID, EventProviderCallSettled, payload)
 	if err != nil {

@@ -342,6 +342,7 @@ type providerDispatch struct {
 	budget            *logicalAttemptBudget
 	ordinals          *attemptOrdinalCounter
 	openRouterRequest *l0.OpenRouterRequest
+	sendStarted       bool
 }
 
 type completionAttemptResult struct {
@@ -655,6 +656,7 @@ func (b *providerBroker) executeRoundWithRetries(
 		sendCtx, sendCancel := context.WithTimeout(ctx, settings.requestTimeout)
 		httpRes, sendErr := b.cfg.Sender.SendRound(sendCtx, current)
 		sendCancel()
+		run.sendStarted = run.sendStarted || sendMayHaveStarted(httpRes.StatusCode, httpRes.Stage, sendErr)
 		attempts++
 		decision := retryDecisionForRoute(
 			run.route.Kind, httpRes.StatusCode, httpRes.RetryAfter, httpRes.RawErrorBody, sendErr,
@@ -733,7 +735,7 @@ func (b *providerBroker) finishRoundSend(
 	httpRes ProviderRoundHTTPResult, decision retryDecision,
 ) (l0.ProviderRoundResponse, error) {
 	if decision.Failure.Reason != "" {
-		terminalErr := b.recordDispatchFailure(ctx, completion, permit, run, decision.Failure.Reason)
+		terminalErr := b.recordTerminalFailure(ctx, completion, permit, run, decision.Failure.Reason)
 		if circuitErr := b.recordCircuitDecision(ctx, completion, run, decision); circuitErr != nil {
 			return l0.ProviderRoundResponse{}, circuitErr
 		}
@@ -743,7 +745,7 @@ func (b *providerBroker) finishRoundSend(
 	if run.route.Kind == l0.RouteKindOpenRouter && len(bytes.TrimSpace(call.Request.JSONSchema)) > 0 {
 		validated, err := validateOpenRouterRoundOutput(call.Request.JSONSchema, result)
 		if err != nil {
-			terminalErr := b.recordDispatchFailure(
+			terminalErr := b.recordTerminalFailure(
 				ctx, completion, permit, run, leaf.ProviderResponseInvalid,
 			)
 			if circuitErr := b.recordCircuitOutcome(
@@ -916,6 +918,7 @@ func (b *providerBroker) executeWithRetries(
 		sendCtx, sendCancel := context.WithTimeout(ctx, settings.requestTimeout)
 		httpRes, sendErr := b.cfg.Sender.Send(sendCtx, current)
 		sendCancel()
+		run.sendStarted = run.sendStarted || sendMayHaveStarted(httpRes.StatusCode, httpRes.Stage, sendErr)
 		attempts++
 		decision := retryDecisionForRoute(
 			run.route.Kind, httpRes.StatusCode, httpRes.RetryAfter, httpRes.RawErrorBody, sendErr,
@@ -1101,7 +1104,7 @@ func (b *providerBroker) finishSend(
 	decision retryDecision,
 ) (attempt.ProviderCompletion, error) {
 	if decision.Failure.Reason != "" {
-		terminalErr := b.recordDispatchFailure(ctx, call, permit, run, decision.Failure.Reason)
+		terminalErr := b.recordTerminalFailure(ctx, call, permit, run, decision.Failure.Reason)
 		if circuitErr := b.recordCircuitDecision(ctx, call, run, decision); circuitErr != nil {
 			return attempt.ProviderCompletion{}, circuitErr
 		}
@@ -1113,7 +1116,7 @@ func (b *providerBroker) finishSend(
 		FinishReason: httpRes.Result.FinishReason,
 	}
 	if _, err := encodeTaskReply(call.Task, completion); err != nil {
-		terminalErr := b.recordDispatchFailure(ctx, call, permit, run, leaf.ProviderResponseInvalid)
+		terminalErr := b.recordTerminalFailure(ctx, call, permit, run, leaf.ProviderResponseInvalid)
 		if circuitErr := b.recordCircuitOutcome(
 			ctx, call, run, l0.CircuitResultNotCounted, leaf.ProviderResponseInvalid, 0,
 		); circuitErr != nil {
@@ -1131,19 +1134,6 @@ func (b *providerBroker) finishSend(
 		return attempt.ProviderCompletion{}, terminalErr
 	}
 	return result, nil
-}
-
-func (b *providerBroker) recordDispatchFailure(
-	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
-	reason leaf.ProviderReason,
-) error {
-	err := b.recordTerminalFailure(ctx, call, permit, run, reason)
-	if slices.Contains([]leaf.ProviderReason{
-		leaf.ProviderOutcomeUnknown, leaf.ProviderResponseInvalid, leaf.ProviderResponseTooLarge,
-	}, reason) {
-		run.reservation.settle()
-	}
-	return err
 }
 
 func (b *providerBroker) recordTerminalSuccess(
@@ -1272,6 +1262,12 @@ func (b *providerBroker) recordTerminalFailure(
 	if !reason.Valid() {
 		reason = leaf.ProviderErrorReason
 	}
+	reservedNUSD := int64(0)
+	if run.reservation != nil {
+		reservedNUSD = run.reservation.estimate.EstimatedNUSD
+	}
+	settlement := failureSettlement(run.sendStarted, reason, reservedNUSD)
+	defer run.reservation.finish(settlement.Outcome == l0.SettlementCharged)
 	route := run.route
 	elapsed := b.cfg.Clock().UTC().Sub(run.startedAt)
 	failedPayload := l0.BuildCompatibleCallFailed(route, reason, call.TraceID, elapsed)
@@ -1279,7 +1275,6 @@ func (b *providerBroker) recordTerminalFailure(
 	if err != nil {
 		return b.auditUnavailable(call, l0.CompatibleCallFailed)
 	}
-	settlement := failureSettlement(reason)
 	inputs, err := b.withSettlement(call, run, []l1.JournalInput{failedInput}, settlement)
 	if err != nil {
 		return b.auditUnavailable(call, EventProviderCallSettled)

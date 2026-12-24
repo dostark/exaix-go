@@ -57,6 +57,7 @@ type providerReservation struct {
 	id            string
 	capped        bool
 	settled       bool
+	finished      bool
 	destinationID string
 }
 
@@ -276,11 +277,19 @@ func (r *providerReservation) settle() {
 	r.finish(true)
 }
 
-// finish resolves the window reservation and drops the open paid estimate. The settlement row is the charge.
+// finish resolves the window reservation and drops the open paid estimate once.
+// The settlement row is the durable charge.
 func (r *providerReservation) finish(generated bool) {
+	if r == nil || r.owner == nil {
+		return
+	}
 	a := r.owner
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if r.finished {
+		return
+	}
+	r.finished = true
 	if !generated {
 		a.windows.Release(&r.estimate)
 	} else {

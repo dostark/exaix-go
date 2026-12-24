@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -99,4 +101,33 @@ func (p *CircuitRegistryProbe) Record(
 ) l0.CircuitTransition {
 	key := circuitKey{DestinationID: destinationID, ProviderID: providerID, Model: model}
 	return p.registry.Record(key, result, cause, now, cooldown)
+}
+
+// ValidateSettlementWrite exercises the real settlement write path on one active paid reservation.
+func ValidateSettlementWrite(
+	outcome string, costNUSD, reservedNUSD *int64, source, status string,
+) error {
+	rowID := 0
+	b := &providerBroker{cfg: ProviderConfig{
+		NewID: func() (string, error) {
+			rowID++
+			return fmt.Sprintf("validate-row-%d", rowID), nil
+		},
+		Clock: func() time.Time { return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) },
+	}}
+	owner := &providerAdmission{}
+	reservation := &providerReservation{
+		owner: owner, id: "validate-call",
+		day:           &providerDay{date: "2026-12-08", open: map[string]int64{"validate-call": 100}},
+		destinationID: "openrouter", estimate: l0.Admission{EstimatedNUSD: 100},
+	}
+	run := providerDispatch{
+		route:       l0.CompatibleRoute{ProviderID: "openrouter-openai/gpt-4o-mini", Model: "openai/gpt-4o-mini"},
+		reservation: reservation,
+	}
+	call := AdmittedCompletion{AttemptID: "validate-attempt", TraceID: "validate-trace"}
+	_, err := b.withSettlement(call, run, []l1.JournalInput{{ID: "term-1"}}, callSettlement{
+		Outcome: outcome, CostNUSD: costNUSD, CostStatus: status, CostSource: source, ReservedNUSD: reservedNUSD,
+	})
+	return err
 }

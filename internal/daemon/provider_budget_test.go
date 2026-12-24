@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -47,50 +49,156 @@ type ledgerRow struct {
 	CostUSD       float64 `json:"cost_usd"`
 }
 
+type testSettledState struct {
+	rows    int
+	outcome string
+	cost    int64
+	valid   bool
+}
+
+func parseTestStrictInt64(raw json.RawMessage) (int64, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) ||
+		trimmed[0] == '"' || bytes.ContainsAny(trimmed, ".eE") {
+		return 0, false
+	}
+	value, err := strconv.ParseInt(string(trimmed), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return value, true
+}
+
+type parsedTestSettlement struct {
+	callID    string
+	outcome   string
+	cost      int64
+	hasCallID bool
+	valid     bool
+}
+
+func parseTestStrictString(raw json.RawMessage) (string, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return "", false
+	}
+	var value string
+	if json.Unmarshal(trimmed, &value) != nil {
+		return "", false
+	}
+	return value, true
+}
+
+func validTestOptionalInt64(raw json.RawMessage, minValue int64) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return true
+	}
+	value, ok := parseTestStrictInt64(trimmed)
+	return ok && value >= minValue && value < math.MaxInt64
+}
+
+func parseTestSettlementPayload(raw string) parsedTestSettlement {
+	var parsed struct {
+		CallID       json.RawMessage `json:"call_id"`
+		Outcome      json.RawMessage `json:"outcome"`
+		CostNUSD     json.RawMessage `json:"cost_nusd"`
+		ReservedNUSD json.RawMessage `json:"reserved_nusd"`
+	}
+	if json.Unmarshal([]byte(raw), &parsed) != nil {
+		return parsedTestSettlement{}
+	}
+	callID, ok := parseTestStrictString(parsed.CallID)
+	if !ok || callID == "" {
+		return parsedTestSettlement{}
+	}
+	res := parsedTestSettlement{callID: callID, hasCallID: true}
+	outcome, ok := parseTestStrictString(parsed.Outcome)
+	if !ok {
+		return res
+	}
+	cost, hasCost := parseTestStrictInt64(parsed.CostNUSD)
+	switch outcome {
+	case l0.SettlementReleased:
+		if hasCost && cost == 0 && validTestOptionalInt64(parsed.ReservedNUSD, 0) {
+			res.outcome, res.valid = outcome, true
+		}
+	case l0.SettlementCharged:
+		if hasCost && cost >= 0 && cost < math.MaxInt64 && validTestOptionalInt64(parsed.ReservedNUSD, 1) {
+			res.outcome, res.cost, res.valid = outcome, cost, true
+		}
+	}
+	return res
+}
+
+func (j *providerTestJournal) recordPaidPermit(
+	day, payload string, reserved *[]string, destinations map[string]string,
+) {
+	var row ledgerRow
+	if json.Unmarshal([]byte(payload), &row) != nil {
+		return
+	}
+	if _, seen := destinations[row.CallID]; !seen &&
+		row.Billing == l0.PaidBilling && row.BudgetDay == day && row.CallID != "" {
+		*reserved = append(*reserved, row.CallID)
+		destinations[row.CallID] = row.DestinationID
+	}
+}
+
 // DailyUsage folds the recorded paid permits and settlements of day, as the journal store does.
 func (j *providerTestJournal) DailyUsage(_ context.Context, day string, _, _ time.Time) (l0.DailyUsage, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	var reserved []string
 	destinations := map[string]string{}
-	settled := map[string]ledgerRow{}
+	settled := map[string]*testSettledState{}
+	var invalidUnattributed int64
 	for _, rec := range j.records {
-		var row ledgerRow
-		if json.Unmarshal([]byte(rec.Payload), &row) != nil {
-			continue
-		}
 		switch rec.ActionType {
 		case daemon.EventEgressAllowed:
-			if _, seen := destinations[row.CallID]; !seen &&
-				row.Billing == l0.PaidBilling && row.BudgetDay == day && row.CallID != "" {
-				reserved = append(reserved, row.CallID)
-				destinations[row.CallID] = row.DestinationID
-			}
+			j.recordPaidPermit(day, rec.Payload, &reserved, destinations)
 		case daemon.EventProviderCallSettled:
-			settled[row.CallID] = row
+			entry := parseTestSettlementPayload(rec.Payload)
+			if !entry.hasCallID {
+				invalidUnattributed++
+				continue
+			}
+			state := settled[entry.callID]
+			if state == nil {
+				state = &testSettledState{}
+				settled[entry.callID] = state
+			}
+			state.rows++
+			state.outcome, state.cost, state.valid = entry.outcome, entry.cost, entry.valid
 		}
 	}
-	var usage l0.DailyUsage
+	usage := l0.DailyUsage{
+		UnknownCalls: invalidUnattributed,
+		Unattributed: l0.DestinationUsage{UnknownCalls: invalidUnattributed},
+	}
 	foldProviderDayUsage(&usage, reserved, destinations, settled)
 	slices.Sort(usage.Unresolved)
 	return usage, nil
 }
 
 func foldProviderDayUsage(
-	usage *l0.DailyUsage, reserved []string, destinations map[string]string, settled map[string]ledgerRow,
+	usage *l0.DailyUsage, reserved []string, destinations map[string]string, settled map[string]*testSettledState,
 ) {
 	for _, id := range reserved {
-		row, ok := settled[id]
+		state := settled[id]
 		destination := destinations[id]
 		dest := l0.DestinationUsage{}
 		switch {
-		case !ok:
+		case state == nil || state.rows == 0:
 			usage.Unresolved = append(usage.Unresolved, id)
 			dest.Unresolved = append(dest.Unresolved, id)
-		case row.Outcome == l0.SettlementCharged && row.CostNUSD != nil && *row.CostNUSD >= 0:
-			usage.ChargedNUSD += *row.CostNUSD
-			dest.ChargedNUSD += *row.CostNUSD
-		case row.Outcome == l0.SettlementReleased:
+		case state.rows > 1 || !state.valid:
+			usage.UnknownCalls++
+			dest.UnknownCalls++
+		case state.outcome == l0.SettlementCharged && state.cost <= math.MaxInt64-usage.ChargedNUSD:
+			usage.ChargedNUSD += state.cost
+			dest.ChargedNUSD += state.cost
+		case state.outcome == l0.SettlementReleased:
 		default:
 			usage.UnknownCalls++
 			dest.UnknownCalls++
@@ -225,15 +333,15 @@ func TestSettlementOutcomes(t *testing.T) {
 		},
 		{
 			name: "provider error", sender: sequenceSender(status(statusBadRequest)),
-			reason: leaf.ProviderErrorReason, outcome: l0.SettlementReleased,
+			reason: leaf.ProviderErrorReason, outcome: l0.SettlementCharged, chargedReserved: true,
 		},
 		{
 			name: "outcome unknown", sender: sequenceSender(status(statusUnavailable)),
-			reason: leaf.ProviderOutcomeUnknown, outcome: l0.SettlementUnknown,
+			reason: leaf.ProviderOutcomeUnknown, outcome: l0.SettlementCharged, chargedReserved: true,
 		},
 		{
 			name: "response invalid", sender: sequenceSender(invalid),
-			reason: leaf.ProviderResponseInvalid, outcome: l0.SettlementUnknown,
+			reason: leaf.ProviderResponseInvalid, outcome: l0.SettlementCharged, chargedReserved: true,
 		},
 		{
 			name: "unpriced success", sender: sequenceSender(reply("deepseek-flash-2026-12")),
@@ -1045,5 +1153,393 @@ func TestBYOKReceiptStaysPartialWithUpperBoundReservation(t *testing.T) {
 			CostSource: l0.UsageCostSourcePartial, CostStatus: l0.UsageCostSourcePartial,
 			ReportedCreditsUSD: new(0.0002), EstimatedUSD: float64(reserved) / 1e9,
 		})
+	})
+}
+
+func assertReservedChargedSettlement(t *testing.T, journal *providerTestJournal, wantEstimate int64) {
+	t.Helper()
+	settled := journal.ledgerRows(t, daemon.EventProviderCallSettled)
+	if len(settled) != 1 {
+		t.Fatalf("settlement rows = %d, want 1", len(settled))
+	}
+	row := settled[0]
+	if row.Outcome != l0.SettlementCharged || row.CostStatus != "unknown" ||
+		row.CostSource != l0.UsageCostSourceUnknown || row.CostNUSD == nil ||
+		*row.CostNUSD != wantEstimate || row.ReservedNUSD == nil || *row.ReservedNUSD != wantEstimate {
+		t.Fatalf("settlement = %+v, want charged unknown at reserved %d", row, wantEstimate)
+	}
+}
+
+func assertPreSendRelease(t *testing.T, stage daemon.ProviderSendStage, reason leaf.ProviderReason) {
+	t.Helper()
+	journal := &providerTestJournal{}
+	failOnce := true
+	sender := &fakeProviderSender{onSend: func(
+		context.Context, broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		if failOnce {
+			return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{Reason: reason, Stage: stage}
+		}
+		return admissionReply("deepseek-flash"), nil
+	}}
+	cfg := admissionProviderConfig(
+		journal, sender, &logBuffer{},
+		admissionSettings(t, "max_calls_per_minute = 1\nmax_cost_per_day = 0.08\n"),
+	)
+	cfg.Config.AIRetry.MaxAttempts = 1
+	provider := admittedProvider(t, cfg)
+	_, err := provider.Complete(t.Context(), sampleAdmittedCall())
+	assertProviderReason(t, err, reason)
+	settled := journal.ledgerRows(t, daemon.EventProviderCallSettled)
+	if len(settled) != 1 || settled[0].Outcome != l0.SettlementReleased ||
+		settled[0].CostNUSD == nil || *settled[0].CostNUSD != 0 {
+		t.Fatalf("settlement = %+v, want one released row with cost 0", settled)
+	}
+	usage, err := journal.DailyUsage(t.Context(), budgetDay, time.Time{}, time.Time{})
+	if err != nil || usage.ChargedNUSD != 0 || usage.UnknownCalls != 0 || len(usage.Unresolved) != 0 {
+		t.Fatalf("DailyUsage = %+v (%v), want zero charged and resolved", usage, err)
+	}
+	failOnce = false
+	if _, err = provider.Complete(t.Context(), otherwiseSameCall()); err != nil {
+		t.Fatalf("released reservation blocked follow-up call: %v", err)
+	}
+}
+
+// TestFailedCallReleasesReservation checks confirmed pre-send dial and policy failures release cost 0.
+func TestFailedCallReleasesReservation(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		stage  daemon.ProviderSendStage
+		reason leaf.ProviderReason
+	}{
+		{"pre-send dial refusal", daemon.ProviderSendStageDial, leaf.ProviderErrorReason},
+		{"pre-send policy refusal", daemon.ProviderSendStagePolicy, leaf.ProviderCredentialMissing},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertPreSendRelease(t, tc.stage, tc.reason)
+		})
+	}
+}
+
+// TestPostSendExplicitRejectionKeepsReservation checks post-send 400 and 429 rejections charge reserved spend.
+func TestPostSendExplicitRejectionKeepsReservation(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		status int
+	}{
+		{"post-send 400 rejection", statusBadRequest},
+		{"post-send 429 rejection", statusTooManyRequests},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			journal := &providerTestJournal{}
+			now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+			sender := sequenceSender(func() (daemon.ProviderHTTPResult, error) {
+				return daemon.ProviderHTTPResult{
+					StatusCode: tc.status, Stage: daemon.ProviderSendStagePostWrite,
+				}, nil
+			})
+			cfg := admissionProviderConfig(
+				journal, sender, &logBuffer{}, admissionSettings(t, "max_cost_per_day = 0.08\n"),
+			)
+			cfg.Clock = func() time.Time { return now }
+			cfg.Config.AIRetry.MaxAttempts = 1
+			provider := admittedProvider(t, cfg)
+			_, err := provider.Complete(t.Context(), sampleAdmittedCall())
+			assertProviderReason(t, err, leaf.ProviderErrorReason)
+			permits := journal.ledgerRows(t, daemon.EventEgressAllowed)
+			if len(permits) != 1 || permits[0].EstimateNUSD == nil || *permits[0].EstimateNUSD <= 0 {
+				t.Fatalf("permits = %+v, want one paid reservation", permits)
+			}
+			reserved := *permits[0].EstimateNUSD
+			assertReservedChargedSettlement(t, journal, reserved)
+			usage, err := journal.DailyUsage(t.Context(), budgetDay, time.Time{}, time.Time{})
+			if err != nil || usage.ChargedNUSD != reserved || usage.UnknownCalls != 0 || len(usage.Unresolved) != 0 {
+				t.Fatalf("DailyUsage = %+v (%v), want charged %d", usage, err, reserved)
+			}
+			now = now.Add(l0.CircuitDefaultPlain429Cooldown + time.Second)
+			_, err = provider.Complete(t.Context(), otherwiseSameCall())
+			assertProviderReason(t, err, leaf.ProviderBudgetExceeded)
+			if sender.count() != 1 {
+				t.Fatalf("post-send rejection failed to hold cap: sends = %d, want 1", sender.count())
+			}
+		})
+	}
+}
+
+// TestUnknownOutcomeKeepsReservation checks outcome_unknown charges reserved spend with one settlement row.
+func TestUnknownOutcomeKeepsReservation(t *testing.T) {
+	t.Parallel()
+	journal := &providerTestJournal{}
+	sender := sequenceSender(func() (daemon.ProviderHTTPResult, error) {
+		return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
+			Reason: leaf.ProviderOutcomeUnknown, Stage: daemon.ProviderSendStagePostWrite,
+			WriteMayHaveBegun: true,
+		}
+	})
+	provider := budgetProvider(t, journal, sender)
+	_, err := provider.Complete(t.Context(), sampleAdmittedCall())
+	assertProviderReason(t, err, leaf.ProviderOutcomeUnknown)
+	permits := journal.ledgerRows(t, daemon.EventEgressAllowed)
+	if len(permits) != 1 || permits[0].EstimateNUSD == nil || *permits[0].EstimateNUSD <= 0 {
+		t.Fatalf("permits = %+v, want one paid reservation", permits)
+	}
+	reserved := *permits[0].EstimateNUSD
+	assertReservedChargedSettlement(t, journal, reserved)
+	usage, err := journal.DailyUsage(t.Context(), budgetDay, time.Time{}, time.Time{})
+	if err != nil || usage.ChargedNUSD != reserved || usage.UnknownCalls != 0 || len(usage.Unresolved) != 0 {
+		t.Fatalf("DailyUsage = %+v (%v), want charged %d", usage, err, reserved)
+	}
+}
+
+// TestUnknownOutcomeStaysChargedAcrossRestart checks that an unknown outcome stays charged across restart.
+func TestUnknownOutcomeStaysChargedAcrossRestart(t *testing.T) {
+	t.Parallel()
+	journal := &providerTestJournal{}
+	unknownSender := sequenceSender(func() (daemon.ProviderHTTPResult, error) {
+		return daemon.ProviderHTTPResult{
+			StatusCode: statusUnavailable, Stage: daemon.ProviderSendStagePostWrite,
+		}, nil
+	})
+	// DeepSeek reservation for 50k max tokens is ~$0.0600; cap $0.13 allows two reservations, not three.
+	capLimits := admissionSettings(t, "max_cost_per_day = 0.13\n")
+	firstBroker := admittedProvider(t, admissionProviderConfig(journal, unknownSender, &logBuffer{}, capLimits))
+	_, err := firstBroker.Complete(t.Context(), sampleAdmittedCall())
+	assertProviderReason(t, err, leaf.ProviderOutcomeUnknown)
+	reserved := *journal.ledgerRows(t, daemon.EventEgressAllowed)[0].EstimateNUSD
+	assertReservedChargedSettlement(t, journal, reserved)
+
+	// Restart a fresh broker over the same journal: one call within remaining cap succeeds, next exceeds cap.
+	restartedSender := &fakeProviderSender{onSend: func(
+		context.Context, broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		return admissionReplyWithUsage("deepseek-flash", 10, 50_000), nil
+	}}
+	restartedCfg := admissionProviderConfig(journal, restartedSender, &logBuffer{}, capLimits)
+	var restartedIDs atomic.Int64
+	restartedCfg.NewID = func() (string, error) {
+		return fmt.Sprintf("restarted-%d", restartedIDs.Add(1)), nil
+	}
+	restarted := admittedProvider(t, restartedCfg)
+	if _, err = restarted.Complete(t.Context(), otherwiseSameCall()); err != nil {
+		t.Fatalf("second call within remaining cap after restart: %v", err)
+	}
+	_, err = restarted.Complete(t.Context(), thirdAdmittedCall())
+	assertProviderReason(t, err, leaf.ProviderBudgetExceeded)
+	if restartedSender.count() != 1 {
+		t.Fatalf("restarted sender calls = %d, want 1", restartedSender.count())
+	}
+}
+
+func assertDuplicateReceiptBlocked(t *testing.T, duplicateFmt string) {
+	t.Helper()
+	journal := &providerTestJournal{}
+	sender := admissionSender("deepseek-flash")
+	provider := budgetProvider(t, journal, sender)
+	if _, err := provider.Complete(t.Context(), sampleAdmittedCall()); err != nil {
+		t.Fatalf("first Complete: %v", err)
+	}
+	callID := journal.ledgerRows(t, daemon.EventEgressAllowed)[0].CallID
+	dup := l1.JournalInput{
+		ID: "dup-settlement", TraceID: "dup-trace", Actor: "test",
+		ActionType: daemon.EventProviderCallSettled,
+		Payload:    []byte(fmt.Sprintf(duplicateFmt, callID, budgetDay)),
+		Timestamp:  time.Date(2026, 12, 8, 12, 1, 0, 0, time.UTC),
+	}
+	if _, err := journal.AppendInputs(t.Context(), []l1.JournalInput{dup}); err != nil {
+		t.Fatal(err)
+	}
+	usage, err := journal.DailyUsage(t.Context(), budgetDay, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usage.UnknownCalls != 1 || usage.ChargedNUSD != 0 {
+		t.Fatalf("DailyUsage = %+v, want 1 unknown call and no doubled charge", usage)
+	}
+	_, err = provider.Complete(t.Context(), otherwiseSameCall())
+	assertProviderReason(t, err, priceUnavailable)
+	if sender.count() != 1 {
+		t.Fatalf("duplicate receipt allowed another send: %d", sender.count())
+	}
+}
+
+// TestDuplicateReceiptDoesNotFreeOrDoubleCharge checks duplicate settlement rows fail closed without freeing spend.
+func TestDuplicateReceiptDoesNotFreeOrDoubleCharge(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		duplicate string
+	}{
+		{
+			"duplicate release cannot free charge",
+			`{"call_id":%q,"budget_day":%q,"outcome":"released","cost_nusd":0}`,
+		},
+		{
+			"duplicate charge cannot double charge",
+			`{"call_id":%q,"budget_day":%q,"outcome":"charged","cost_nusd":100,"reserved_nusd":100}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertDuplicateReceiptBlocked(t, tc.duplicate)
+		})
+	}
+}
+
+// TestInitialPermitAuditFailureReleasesWithoutCharge checks an initial permit failure releases cleanly.
+func TestInitialPermitAuditFailureReleasesWithoutCharge(t *testing.T) {
+	t.Parallel()
+	journal := &providerTestJournal{}
+	journal.intercept = func(call int, _ []l1.JournalInput, ack l1.JournalAck) (l1.JournalAck, error) {
+		if call == 1 {
+			return l1.JournalAck{}, errJournalDown
+		}
+		return ack, nil
+	}
+	sender := admissionSender("deepseek-flash")
+	cfg := admissionProviderConfig(
+		journal, sender, &logBuffer{},
+		admissionSettings(t, "max_calls_per_minute = 1\nmax_cost_per_day = 0.08\n"),
+	)
+	provider := admittedProvider(t, cfg)
+	_, err := provider.Complete(t.Context(), sampleAdmittedCall())
+	assertProviderReason(t, err, leaf.ProviderAuditUnavailable)
+	if sender.count() != 0 {
+		t.Fatalf("initial permit audit failure reached transport %d times", sender.count())
+	}
+	if permits := journal.ledgerRows(t, daemon.EventEgressAllowed); len(permits) != 0 {
+		t.Fatalf("initial permit audit failure wrote permits: %+v", permits)
+	}
+	if settled := journal.ledgerRows(t, daemon.EventProviderCallSettled); len(settled) != 0 {
+		t.Fatalf("initial permit audit failure wrote settlements: %+v", settled)
+	}
+	if _, err = provider.Complete(t.Context(), otherwiseSameCall()); err != nil {
+		t.Fatalf("released initial audit failure blocked follow-up call: %v", err)
+	}
+}
+
+func assertInvalidSettlementWriteRejected(t *testing.T) {
+	t.Helper()
+	zero, neg, pos, overflow := int64(0), int64(-1), int64(100), int64(math.MaxInt64)
+	cases := []struct {
+		name     string
+		outcome  string
+		cost     *int64
+		reserved *int64
+		source   string
+		status   string
+	}{
+		{"negative cost", l0.SettlementCharged, &neg, &pos, l0.UsageCostSourceEstimated, ""},
+		{"overflow cost", l0.SettlementCharged, &overflow, &pos, l0.UsageCostSourceEstimated, ""},
+		{"missing cost on charged", l0.SettlementCharged, nil, &pos, l0.UsageCostSourceEstimated, ""},
+		{"zero reserved on charged", l0.SettlementCharged, &pos, &zero, l0.UsageCostSourceEstimated, ""},
+		{"negative reserved on charged", l0.SettlementCharged, &pos, &neg, l0.UsageCostSourceEstimated, ""},
+		{"missing reserved on charged", l0.SettlementCharged, &pos, nil, l0.UsageCostSourceEstimated, ""},
+		{"overflow reserved on charged", l0.SettlementCharged, &pos, &overflow, l0.UsageCostSourceEstimated, ""},
+		{"missing cost on released", l0.SettlementReleased, nil, nil, "", ""},
+		{"non-zero cost on released", l0.SettlementReleased, &pos, nil, "", ""},
+		{"negative cost on released", l0.SettlementReleased, &neg, nil, "", ""},
+		{"unknown outcome", l0.SettlementUnknown, nil, nil, "", "unknown"},
+		{"empty outcome", "", &zero, nil, "", ""},
+		{"invalid cost source", l0.SettlementCharged, &pos, &pos, "bogus", ""},
+		{"invalid cost status", l0.SettlementCharged, &pos, &pos, l0.UsageCostSourceEstimated, "bogus"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := daemon.ValidateSettlementWrite(
+				tc.outcome, tc.cost, tc.reserved, tc.source, tc.status,
+			); err == nil {
+				t.Fatalf("ValidateSettlementWrite(%s) = nil, want error", tc.name)
+			}
+		})
+	}
+}
+
+func assertMalformedSettlementFoldCase(t *testing.T, payload string) {
+	t.Helper()
+	journal := &providerTestJournal{}
+	sender := admissionSender("deepseek-flash")
+	provider := budgetProvider(t, journal, sender)
+	if _, err := provider.Complete(t.Context(), sampleAdmittedCall()); err != nil {
+		t.Fatalf("baseline Complete: %v", err)
+	}
+	baseline, err := journal.DailyUsage(t.Context(), budgetDay, time.Time{}, time.Time{})
+	if err != nil || baseline.ChargedNUSD <= 0 {
+		t.Fatalf("baseline usage = %+v (%v), want positive charged spend", baseline, err)
+	}
+	at := time.Date(2026, 12, 8, 12, 5, 0, 0, time.UTC)
+	permitInput := l1.JournalInput{
+		ID: "bad-permit", TraceID: "bad-trace", Actor: "test",
+		ActionType: daemon.EventEgressAllowed,
+		Payload: []byte(`{"ordinal":1,"call_id":"bad-call","billing":"paid",` +
+			`"profile":"deepseek","estimate_nusd":100,"budget_day":"2026-12-08",` +
+			`"destination_id":"local-fixture","outcome":"allowed"}`),
+		Timestamp: at,
+	}
+	if _, err = journal.AppendInputs(t.Context(), []l1.JournalInput{permitInput}); err != nil {
+		t.Fatal(err)
+	}
+	journal.mu.Lock()
+	journal.records = append(journal.records, l1.JournalActivity{
+		ID: "bad-settle", TraceID: "bad-trace", Actor: "test",
+		ActionType: daemon.EventProviderCallSettled,
+		Payload:    payload,
+		Timestamp:  at.Add(time.Second).Format(time.RFC3339Nano),
+	})
+	journal.mu.Unlock()
+	after, err := journal.DailyUsage(t.Context(), budgetDay, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ChargedNUSD != baseline.ChargedNUSD {
+		t.Fatalf("charged spend changed from %d to %d", baseline.ChargedNUSD, after.ChargedNUSD)
+	}
+	if after.UnknownCalls == 0 && len(after.Unresolved) == 0 {
+		t.Fatalf("malformed row folded cleanly: %+v", after)
+	}
+	_, err = provider.Complete(t.Context(), otherwiseSameCall())
+	assertProviderReason(t, err, priceUnavailable)
+	if sender.count() != 1 {
+		t.Fatalf("malformed settlement allowed another send: %d", sender.count())
+	}
+}
+
+// TestSettlementRejectsMalformedAndNegativeAmounts checks write validation and fold fail-closed handling.
+func TestSettlementRejectsMalformedAndNegativeAmounts(t *testing.T) {
+	t.Parallel()
+	t.Run("write path rejects invalid settlement payloads", func(t *testing.T) {
+		t.Parallel()
+		assertInvalidSettlementWriteRejected(t)
+	})
+	t.Run("fold treats malformed negative and overflow rows as unknown without reducing spend", func(t *testing.T) {
+		t.Parallel()
+		const prefix = `{"call_id":"bad-call","budget_day":"2026-12-08",`
+		cases := []struct {
+			name    string
+			payload string
+		}{
+			{"negative cost", prefix + `"outcome":"charged","cost_nusd":-1,"reserved_nusd":100}`},
+			{"overflow cost", prefix + `"outcome":"charged","cost_nusd":9223372036854775808,"reserved_nusd":100}`},
+			{"max int64 cost", prefix + `"outcome":"charged","cost_nusd":9223372036854775807,"reserved_nusd":100}`},
+			{"missing cost", prefix + `"outcome":"charged","reserved_nusd":100}`},
+			{"string cost type", prefix + `"outcome":"charged","cost_nusd":"100","reserved_nusd":100}`},
+			{"float cost type", prefix + `"outcome":"charged","cost_nusd":12.5,"reserved_nusd":100}`},
+			{"zero reserved", prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":0}`},
+			{"released non-zero cost", prefix + `"outcome":"released","cost_nusd":50}`},
+			{"malformed json", `{not-valid-json`},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				assertMalformedSettlementFoldCase(t, tc.payload)
+			})
+		}
 	})
 }

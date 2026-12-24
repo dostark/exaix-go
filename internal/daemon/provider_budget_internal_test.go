@@ -145,3 +145,30 @@ func TestSettlementClaimRejectsMissingReservation(t *testing.T) {
 		t.Fatal("reservation without an owner was claimed")
 	}
 }
+
+// TestReservationFinishIsIdempotent checks repeated finish calls do not double-release or overwrite settle.
+func TestReservationFinishIsIdempotent(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	owner := &providerAdmission{
+		limits:  l0.RateLimits{Enabled: true, CallsPerMinute: 1, TokensPerHour: 1000},
+		windows: l0.NewRateWindows(now),
+	}
+	est := l0.Admission{EstimatedTokens: 500, EstimatedNUSD: 100}
+	if reason := owner.windows.Admit(now, owner.limits, &est); reason != "" {
+		t.Fatalf("Admit: %s", reason)
+	}
+	day := &providerDay{date: "2026-12-08", open: map[string]int64{"call-1": 100}}
+	reservation := &providerReservation{owner: owner, estimate: est, day: day, id: "call-1"}
+	reservation.settle()
+	reservation.release()
+	if len(day.open) != 0 {
+		t.Fatalf("open reservations = %+v, want empty", day.open)
+	}
+	if reason := owner.windows.CheckCalls(now, owner.limits); reason != "calls_per_minute_exceeded" {
+		t.Fatalf("second release undid settled call window: CheckCalls = %q", reason)
+	}
+	var nilReservation *providerReservation
+	nilReservation.release()
+	nilReservation.settle()
+}

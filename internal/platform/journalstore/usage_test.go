@@ -86,13 +86,13 @@ func (r *usageRows) settle(id, day, outcome string, cost any, at time.Time) {
 	r.add(daemon.EventProviderCallSettled, at, payload)
 }
 
-func (r *usageRows) usage(day string, from, to time.Time) l0.DailyUsage {
+func (r *usageRows) usage(from, to time.Time) l0.DailyUsage {
 	r.t.Helper()
 	store := createdJournal(r.t)
 	if _, err := store.AppendInputs(r.t.Context(), r.inputs); err != nil {
 		r.t.Fatal(err)
 	}
-	got, err := store.DailyUsage(r.t.Context(), day, from, to)
+	got, err := store.DailyUsage(r.t.Context(), usageDay, from, to)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestDailyUsageSumsLocalDay(t *testing.T) {
 	rows.add(l0.CompatibleCallCompleted, from.Add(6*time.Hour), map[string]any{"cost_usd": 0.25})
 
 	want := l0.DailyUsage{ChargedNUSD: 300_000_000 + 200_000_000 + 100 + 50}
-	if got := rows.usage(usageDay, from, to); got.ChargedNUSD != want.ChargedNUSD || got.UnknownCalls != 0 ||
+	if got := rows.usage(from, to); got.ChargedNUSD != want.ChargedNUSD || got.UnknownCalls != 0 ||
 		len(got.Unresolved) != 0 {
 		t.Fatalf("DailyUsage = %+v, want %+v", got, want)
 	}
@@ -155,7 +155,7 @@ func TestDailyUsageCountsUnknownAndUnresolved(t *testing.T) {
 		"ordinal": 1, "call_id": "no-billing", "budget_day": usageDay,
 	})
 
-	got := rows.usage(usageDay, from, to)
+	got := rows.usage(from, to)
 	wantUnresolved := []string{"unsettled-a", "unsettled-b"}
 	if got.ChargedNUSD != 42 || got.UnknownCalls != 2 || !slices.Equal(got.Unresolved, wantUnresolved) {
 		t.Fatalf("DailyUsage = %+v, want 42 nUSD charged, 2 unknown and unsettled-a, unsettled-b unresolved", got)
@@ -178,7 +178,7 @@ func TestDailyUsageFoldsPerDestination(t *testing.T) {
 	rows.reserveDestination("unattributed", "deepseek", usageDay, "", from.Add(10*time.Hour))
 	rows.settle("unattributed", usageDay, l0.SettlementCharged, 40, from.Add(11*time.Hour))
 
-	got := rows.usage(usageDay, from, to)
+	got := rows.usage(from, to)
 	assertDailyUsageByDestination(t, got)
 }
 
@@ -508,17 +508,15 @@ func fallbackLedgerSettlementFor(
 	return fallbackLedgerSettlement{}
 }
 
-func assertFallbackLedgerUsage(
-	t *testing.T, usage l0.DailyUsage, chargedNUSD, unknownCalls int64,
-) {
+func assertFallbackLedgerUsage(t *testing.T, usage l0.DailyUsage, chargedNUSD int64) {
 	t.Helper()
 	if usage.ChargedNUSD != chargedNUSD ||
 		usage.ByDestination["openrouter"].ChargedNUSD != chargedNUSD ||
-		usage.UnknownCalls != unknownCalls ||
-		usage.ByDestination["openrouter"].UnknownCalls != unknownCalls ||
+		usage.UnknownCalls != 0 ||
+		usage.ByDestination["openrouter"].UnknownCalls != 0 ||
 		len(usage.Unresolved) != 0 || len(usage.ByDestination["openrouter"].Unresolved) != 0 {
-		t.Fatalf("DailyUsage = %+v, want charged %d and %d unknown for openrouter",
-			usage, chargedNUSD, unknownCalls)
+		t.Fatalf("DailyUsage = %+v, want charged %d and 0 unknown for openrouter",
+			usage, chargedNUSD)
 	}
 }
 
@@ -564,7 +562,7 @@ func TestDailyUsageCountsFallbackHopPaidReservations(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DailyUsage: %v", err)
 		}
-		assertFallbackLedgerUsage(t, usage, charged, 0)
+		assertFallbackLedgerUsage(t, usage, charged)
 		if err = store.Close(); err != nil {
 			t.Fatalf("Close: %v", err)
 		}
@@ -574,7 +572,7 @@ func TestDailyUsageCountsFallbackHopPaidReservations(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DailyUsage after restart: %v", err)
 		}
-		assertFallbackLedgerUsage(t, after, charged, 0)
+		assertFallbackLedgerUsage(t, after, charged)
 		callsBefore := sender.count()
 		_, err = restarted.Complete(t.Context(), fallbackLedgerCall("charged-restart"))
 		var providerErr *attempt.ProviderError
@@ -615,10 +613,10 @@ func TestDailyUsageCountsFallbackHopPaidReservations(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DailyUsage: %v", err)
 		}
-		assertFallbackLedgerUsage(t, usage, 0, 0)
+		assertFallbackLedgerUsage(t, usage, 0)
 	})
 
-	t.Run("unknown fallback outcome counts as unknown", func(t *testing.T) {
+	t.Run("unknown fallback outcome charges reserved amount", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "journal.db")
 		cfg := fallbackLedgerConfig(t, 1000)
 		nextID := 0
@@ -640,16 +638,203 @@ func TestDailyUsageCountsFallbackHopPaidReservations(t *testing.T) {
 		}
 		permits, settled := fallbackLedgerJournalRows(t, store)
 		fallbackCallID := assertFallbackPaidPermits(t, permits, fallbackLedgerDay)
+		fallbackReserved := *permits[1].EstimateNUSD
 		fallbackSettlement := fallbackLedgerSettlementFor(t, settled, fallbackCallID)
-		if fallbackSettlement.Outcome != l0.SettlementUnknown ||
-			fallbackSettlement.CostStatus != "unknown" {
-			t.Fatalf("fallback settlement = %+v, want unknown outcome status unknown", fallbackSettlement)
+		if fallbackSettlement.Outcome != l0.SettlementCharged ||
+			fallbackSettlement.CostNUSD == nil || *fallbackSettlement.CostNUSD != fallbackReserved ||
+			fallbackSettlement.ReservedNUSD == nil || *fallbackSettlement.ReservedNUSD != fallbackReserved ||
+			fallbackSettlement.CostStatus != "unknown" ||
+			fallbackSettlement.CostSource != l0.UsageCostSourceUnknown {
+			t.Fatalf("fallback settlement = %+v, want charged unknown at %d", fallbackSettlement, fallbackReserved)
 		}
 		day, from, to := fallbackLedgerDayBounds()
 		usage, err := store.DailyUsage(t.Context(), day, from, to)
 		if err != nil {
 			t.Fatalf("DailyUsage: %v", err)
 		}
-		assertFallbackLedgerUsage(t, usage, 0, 1)
+		assertFallbackLedgerUsage(t, usage, fallbackReserved)
 	})
+}
+
+func assertPostSendSettlements(
+	t *testing.T, permits []fallbackLedgerPermit, settled []fallbackLedgerSettlement,
+) int64 {
+	t.Helper()
+	if len(permits) != 2 || len(settled) != 2 {
+		t.Fatalf("permits = %d, settled = %d, want 2 each", len(permits), len(settled))
+	}
+	var wantCharged int64
+	for i := range 2 {
+		if permits[i].EstimateNUSD == nil || *permits[i].EstimateNUSD <= 0 {
+			t.Fatalf("permit %d = %+v, want positive estimate", i, permits[i])
+		}
+		est := *permits[i].EstimateNUSD
+		wantCharged += est
+		row := fallbackLedgerSettlementFor(t, settled, permits[i].CallID)
+		if row.Outcome != l0.SettlementCharged || row.CostNUSD == nil || *row.CostNUSD != est ||
+			row.ReservedNUSD == nil || *row.ReservedNUSD != est ||
+			row.CostStatus != "unknown" || row.CostSource != l0.UsageCostSourceUnknown {
+			t.Fatalf("settlement %d = %+v, want charged unknown at %d", i, row, est)
+		}
+	}
+	return wantCharged
+}
+
+// TestDailyUsageCountsPostSendReservedCharge drives the real SQLite fold on post-send charged rejections,
+// settled unknown outcomes and unsettled reservations.
+func TestDailyUsageCountsPostSendReservedCharge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.db")
+	cfg := fallbackLedgerConfig(t, 1000)
+	nextID := 0
+	callNum := 0
+	sender := &fallbackLedgerSender{}
+	sender.send = func(broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+		callNum++
+		if callNum == 1 {
+			return daemon.ProviderHTTPResult{StatusCode: 400, Stage: daemon.ProviderSendStagePostWrite}, nil
+		}
+		return daemon.ProviderHTTPResult{StatusCode: 500, Stage: daemon.ProviderSendStagePostWrite}, nil
+	}
+	store, provider := openFallbackLedgerBroker(t, path, true, cfg, sender, &nextID)
+	t.Cleanup(func() { _ = store.Close() })
+	if _, err := provider.Complete(t.Context(), fallbackLedgerCall("post-send-400")); err == nil {
+		t.Fatal("expected post-send 400 error")
+	}
+	if _, err := provider.Complete(t.Context(), fallbackLedgerCall("post-send-500")); err == nil {
+		t.Fatal("expected post-send 500 error")
+	}
+	permits, settled := fallbackLedgerJournalRows(t, store)
+	wantCharged := assertPostSendSettlements(t, permits, settled)
+	day, from, to := fallbackLedgerDayBounds()
+	unsettled := appendInput("unsettled-permit", "unsettled-trace")
+	unsettled.ActionType = daemon.EventEgressAllowed
+	unsettled.Timestamp = from.Add(2 * time.Hour)
+	unsettled.Payload = []byte(`{"ordinal":1,"call_id":"unsettled-call","billing":"paid",` +
+		`"profile":"openrouter","estimate_nusd":1000,"budget_day":"2026-12-22",` +
+		`"destination_id":"openrouter","outcome":"allowed"}`)
+	if _, err := store.AppendInputs(t.Context(), []l1.JournalInput{unsettled}); err != nil {
+		t.Fatal(err)
+	}
+	usage, err := store.DailyUsage(t.Context(), day, from, to)
+	if err != nil {
+		t.Fatalf("DailyUsage: %v", err)
+	}
+	if usage.ChargedNUSD != wantCharged || usage.UnknownCalls != 0 ||
+		!slices.Equal(usage.Unresolved, []string{"unsettled-call"}) ||
+		usage.ByDestination["openrouter"].ChargedNUSD != wantCharged ||
+		!slices.Equal(usage.ByDestination["openrouter"].Unresolved, []string{"unsettled-call"}) {
+		t.Fatalf("DailyUsage = %+v, want charged %d and unsettled-call unresolved", usage, wantCharged)
+	}
+}
+
+func assertValidMixedDailyUsageFold(t *testing.T, from, to time.Time) {
+	t.Helper()
+	rows := &usageRows{t: t}
+	rows.reserveDestination("or-released", "openrouter", usageDay, "openrouter", from.Add(time.Hour))
+	rows.settle("or-released", usageDay, l0.SettlementReleased, 0, from.Add(time.Hour+time.Minute))
+	rows.reserveDestination("or-partial", "openrouter", usageDay, "openrouter", from.Add(2*time.Hour))
+	rows.add(daemon.EventProviderCallSettled, from.Add(2*time.Hour+time.Minute), map[string]any{
+		"call_id": "or-partial", "budget_day": usageDay, "outcome": l0.SettlementCharged,
+		"cost_nusd": 500, "reserved_nusd": 500,
+		"cost_status": l0.UsageCostSourcePartial, "cost_source": l0.UsageCostSourcePartial,
+	})
+	rows.reserveDestination("ds-unknown-charged", "deepseek", usageDay, "deepseek", from.Add(3*time.Hour))
+	rows.add(daemon.EventProviderCallSettled, from.Add(3*time.Hour+time.Minute), map[string]any{
+		"call_id": "ds-unknown-charged", "budget_day": usageDay, "outcome": l0.SettlementCharged,
+		"cost_nusd": 300, "reserved_nusd": 300,
+		"cost_status": "unknown", "cost_source": l0.UsageCostSourceUnknown,
+	})
+	rows.reserveDestination("or-dup", "openrouter", usageDay, "openrouter", from.Add(4*time.Hour))
+	rows.settle("or-dup", usageDay, l0.SettlementCharged, 200, from.Add(4*time.Hour+time.Minute))
+	rows.settle("or-dup", usageDay, l0.SettlementReleased, 0, from.Add(4*time.Hour+2*time.Minute))
+	rows.reserveDestination("ds-unsettled", "deepseek", usageDay, "deepseek", from.Add(5*time.Hour))
+
+	got := rows.usage(from, to)
+	if got.ChargedNUSD != 800 || got.UnknownCalls != 1 ||
+		!slices.Equal(got.Unresolved, []string{"ds-unsettled"}) {
+		t.Fatalf("DailyUsage = %+v, want charged 800, 1 unknown, ds-unsettled unresolved", got)
+	}
+	if or := got.ByDestination["openrouter"]; or.ChargedNUSD != 500 || or.UnknownCalls != 1 ||
+		len(or.Unresolved) != 0 {
+		t.Fatalf("openrouter usage = %+v, want charged 500 and 1 unknown", or)
+	}
+	if ds := got.ByDestination["deepseek"]; ds.ChargedNUSD != 300 || ds.UnknownCalls != 0 ||
+		!slices.Equal(ds.Unresolved, []string{"ds-unsettled"}) {
+		t.Fatalf("deepseek usage = %+v, want charged 300 and ds-unsettled unresolved", ds)
+	}
+}
+
+func assertHostileSQLiteSettlementFold(
+	t *testing.T, from, to time.Time, name, payload string, rawSQL bool,
+) {
+	t.Helper()
+	store := createdJournal(t)
+	rows := &usageRows{t: t}
+	rows.reserveDestination("good", "openrouter", usageDay, "openrouter", from.Add(time.Hour))
+	rows.settle("good", usageDay, l0.SettlementCharged, 250, from.Add(time.Hour+time.Minute))
+	rows.reserveDestination("hostile", "openrouter", usageDay, "openrouter", from.Add(2*time.Hour))
+	if _, err := store.AppendInputs(t.Context(), rows.inputs); err != nil {
+		t.Fatal(err)
+	}
+	stamp := from.Add(2*time.Hour + time.Minute)
+	if rawSQL {
+		_, err := store.db.ExecContext(t.Context(),
+			`INSERT INTO activity (id, trace_id, actor, action_type, payload, timestamp)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			"hostile-raw", "usage-trace", "test", daemon.EventProviderCallSettled,
+			payload, stamp.UTC().Format(usageTimeLayout),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		bad := appendInput("hostile-settle", "usage-trace")
+		bad.ActionType = daemon.EventProviderCallSettled
+		bad.Timestamp = stamp
+		bad.Payload = []byte(payload)
+		if _, err := store.AppendInputs(t.Context(), []l1.JournalInput{bad}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := store.DailyUsage(t.Context(), usageDay, from, to)
+	if err != nil {
+		t.Fatalf("DailyUsage(%s) error: %v", name, err)
+	}
+	if got.ChargedNUSD != 250 || got.ByDestination["openrouter"].ChargedNUSD != 250 {
+		t.Fatalf("DailyUsage(%s) = %+v, want good spend 250 preserved", name, got)
+	}
+	if got.UnknownCalls == 0 {
+		t.Fatalf("DailyUsage(%s) = %+v, want UnknownCalls > 0", name, got)
+	}
+}
+
+// TestDailyUsageFoldsReleasedChargedUnknownPartialAndDestinationRows checks every valid and hostile
+// settlement payload class through the real SQLite fold.
+func TestDailyUsageFoldsReleasedChargedUnknownPartialAndDestinationRows(t *testing.T) {
+	from, to := localDayBounds(t)
+	t.Run("folds valid released charged partial unknown duplicate and unsettled rows", func(t *testing.T) {
+		assertValidMixedDailyUsageFold(t, from, to)
+	})
+	const prefix = `{"call_id":"hostile","budget_day":"2026-03-29",`
+	hostileCases := []struct {
+		name    string
+		payload string
+		rawSQL  bool
+	}{
+		{"negative cost", prefix + `"outcome":"charged","cost_nusd":-5,"reserved_nusd":100}`, false},
+		{"overflow cost", prefix + `"outcome":"charged","cost_nusd":9223372036854775808,"reserved_nusd":100}`, false},
+		{"max int64 cost", prefix + `"outcome":"charged","cost_nusd":9223372036854775807,"reserved_nusd":100}`, false},
+		{"string cost", prefix + `"outcome":"charged","cost_nusd":"100","reserved_nusd":100}`, false},
+		{"float cost", prefix + `"outcome":"charged","cost_nusd":10.5,"reserved_nusd":100}`, false},
+		{"zero reserved", prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":0}`, false},
+		{"negative reserved", prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":-1}`, false},
+		{"released non-zero cost", prefix + `"outcome":"released","cost_nusd":25}`, false},
+		{"released missing cost", prefix + `"outcome":"released"}`, false},
+		{"malformed json", `{broken`, true},
+	}
+	for _, tc := range hostileCases {
+		t.Run("hostile/"+tc.name, func(t *testing.T) {
+			assertHostileSQLiteSettlementFold(t, from, to, tc.name, tc.payload, tc.rawSQL)
+		})
+	}
 }
