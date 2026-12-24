@@ -352,8 +352,151 @@ func TestStepSchedulerReconcileErrorClosesReadyAndStopsWorker(t *testing.T) {
 			if err := f.scheduler.Wait(timeoutCtx); err != nil {
 				t.Fatalf("Wait after reconcile error = %v", err)
 			}
+			if name == "reclaim attempt" {
+				assertReclaimFailureParked(t, f)
+			}
 		})
 	}
+}
+
+func assertReclaimFailureParked(t *testing.T, f *schedulerFixture) {
+	t.Helper()
+	assertParkedWithEscalation(t, f, "effect_reconciliation_required", leaf.EscalationKindOutcomeUnknown)
+	securityRows := f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)
+	if len(securityRows) != 1 {
+		t.Fatalf("security rows = %d, want 1", len(securityRows))
+	}
+	event, err := schemas.DecodeSecurityEvent(securityRows[0].Payload, schemas.DefaultLimits())
+	if err != nil || event.Outcome != schemas.SecurityOutcomeUnknown {
+		t.Fatalf("security event = %+v, %v, want outcome_unknown", event, err)
+	}
+	records := f.f.records(daemon.RecordExecutionSchedulerResume)
+	if len(records) != 1 || records[0]["run_id"] != planRunIDValue ||
+		records[0]["step"] != float64(1) || records[0]["reason"] != "reclaim_failed" {
+		t.Fatalf("reclaim failure log records = %v", records)
+	}
+}
+
+func TestFixStepSchedulerReconcileFailureBlocksQueuedRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newSchedulerFixture(t, errors.New("scanner failed"))
+		f.scheduler.Start(t.Context())
+		f.scheduler.Notify(planRunIDValue)
+		synctest.Wait()
+		if err := f.scheduler.Reconcile(t.Context()); err == nil {
+			t.Fatal("Reconcile succeeded, want error")
+		}
+		synctest.Wait()
+		if calls, _ := f.executor.snapshot(); len(calls) != 0 {
+			t.Fatalf("executor ran %d times after failed Reconcile: %+v", len(calls), calls)
+		}
+		f.scheduler.Notify(planRunIDValue)
+		synctest.Wait()
+		if calls, _ := f.executor.snapshot(); len(calls) != 0 {
+			t.Fatalf("executor ran %d times after post-failure Notify: %+v", len(calls), calls)
+		}
+		if err := f.scheduler.Wait(t.Context()); err != nil {
+			t.Fatalf("Wait after reconcile error = %v", err)
+		}
+	})
+}
+
+func TestStepSchedulerQuarantinedPaths(t *testing.T) {
+	t.Run("reconcile executing quarantined run parks with reason", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			inputReason string
+			wantReason  string
+		}{
+			"explicit reason": {daemon.AttemptReasonStagingViolation, daemon.AttemptReasonStagingViolation},
+			"empty fallback":  {"", daemon.AttemptReasonAttemptFailed},
+		} {
+			t.Run(name, func(t *testing.T) {
+				testReconcileExecutingQuarantinedRun(t, tc.inputReason, tc.wantReason)
+			})
+		}
+	})
+	t.Run("reconcile already parked quarantined run is no-op", testReconcileAlreadyParkedQuarantinedRun)
+	t.Run("runStep quarantined guard parks without executing", testRunStepQuarantinedGuard)
+}
+
+func testReconcileExecutingQuarantinedRun(t *testing.T, inputReason, wantReason string) {
+	t.Helper()
+	f := newSchedulerFixture(t, nil)
+	f.progress.progress[planRunIDValue] = l1.StepProgress{
+		PendingStep: 1, PendingRound: 1,
+		TerminalAttemptAction: daemon.EventAttemptQuarantined,
+		TerminalAttemptReason: inputReason,
+	}
+	f.scheduler.Start(t.Context())
+	if err := f.scheduler.Reconcile(t.Context()); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if err := f.scheduler.Wait(t.Context()); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if calls, _ := f.executor.snapshot(); len(calls) != 0 {
+		t.Fatalf("quarantined run executed: %+v", calls)
+	}
+	assertParkedWithEscalation(t, f, wantReason, leaf.EscalationKindBlocked)
+}
+
+func testReconcileAlreadyParkedQuarantinedRun(t *testing.T) {
+	t.Helper()
+	f := newSchedulerFixture(t, nil)
+	if err := f.parks.ParkStepRun(
+		t.Context(), planRunIDValue, daemon.AttemptReasonStagingViolation, f.f.grant(f.f.grantSlots()[0]), nil,
+	); err != nil {
+		t.Fatalf("ParkStepRun: %v", err)
+	}
+	parkedEvents := f.f.journal.eventsOf(schemas.FactoryEventRunStateChanged)
+	f.state.events[planRunIDValue] = parkedEvents
+	beforeCount := len(parkedEvents)
+	f.progress.progress[planRunIDValue] = l1.StepProgress{
+		PendingStep: 1, PendingRound: 1,
+		TerminalAttemptAction: daemon.EventAttemptQuarantined,
+		TerminalAttemptReason: daemon.AttemptReasonStagingViolation,
+	}
+	f.scheduler.Start(t.Context())
+	if err := f.scheduler.Reconcile(t.Context()); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if err := f.scheduler.Wait(t.Context()); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if calls, _ := f.executor.snapshot(); len(calls) != 0 {
+		t.Fatalf("already-parked quarantined run executed: %+v", calls)
+	}
+	if got := len(f.f.journal.eventsOf(schemas.FactoryEventRunStateChanged)); got != beforeCount {
+		t.Fatalf("state events = %d, want unchanged %d", got, beforeCount)
+	}
+}
+
+func testRunStepQuarantinedGuard(t *testing.T) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		f := newSchedulerFixture(t, nil)
+		f.state.runs = nil
+		f.scheduler.Start(t.Context())
+		if err := f.scheduler.Reconcile(t.Context()); err != nil {
+			t.Fatalf("Reconcile: %v", err)
+		}
+		f.progress.mu.Lock()
+		f.progress.progress[planRunIDValue] = l1.StepProgress{
+			PendingStep: 1, PendingRound: 1,
+			TerminalAttemptAction: daemon.EventAttemptQuarantined,
+			TerminalAttemptReason: daemon.AttemptReasonStagingViolation,
+		}
+		f.progress.mu.Unlock()
+		f.scheduler.Notify(planRunIDValue)
+		synctest.Wait()
+		if err := f.scheduler.Wait(t.Context()); err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+		if calls, _ := f.executor.snapshot(); len(calls) != 0 {
+			t.Fatalf("runStep executed quarantined run: %+v", calls)
+		}
+		assertParkedWithEscalation(t, f, daemon.AttemptReasonStagingViolation, leaf.EscalationKindBlocked)
+	})
 }
 
 type schedulerServiceJournal struct {

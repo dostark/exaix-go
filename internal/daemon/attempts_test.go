@@ -133,6 +133,8 @@ type fakeRuntime struct {
 	workReclaimErr       error
 	handOverWorkErr      error
 	reclaimAttemptErr    error
+	reclaimStagingCtxErr error
+	reclaimWorkCtxErr    error
 	order                *[]string
 }
 
@@ -201,10 +203,11 @@ func (r *fakeRuntime) InspectStagingOwnership(context.Context, string) (attempt.
 	return r.ownership, r.ownershipErr
 }
 
-func (r *fakeRuntime) ReclaimStaging(context.Context, string) error {
+func (r *fakeRuntime) ReclaimStaging(ctx context.Context, _ string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.reclaims++
+	r.reclaimStagingCtxErr = ctx.Err()
 	return r.reclaimErr
 }
 
@@ -227,10 +230,11 @@ func (r *fakeRuntime) InspectWorkOwnership(
 	return r.workOwnership, r.workOwnershipErr
 }
 
-func (r *fakeRuntime) ReclaimWork(context.Context, string) error {
+func (r *fakeRuntime) ReclaimWork(ctx context.Context, _ string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.workReclaims++
+	r.reclaimWorkCtxErr = ctx.Err()
 	return r.workReclaimErr
 }
 
@@ -452,6 +456,8 @@ type fakeChannels struct {
 	mu           sync.Mutex
 	script       func(ctx context.Context, h daemon.WorkerHandler)
 	lastIdentity daemon.AttemptIdentity
+	openErr      error
+	onOpen       func()
 }
 
 type fakeChannel struct {
@@ -464,7 +470,15 @@ func (f *fakeChannels) Open(
 ) (daemon.AttemptChannel, error) {
 	f.mu.Lock()
 	f.lastIdentity = identity
+	openErr := f.openErr
+	onOpen := f.onOpen
 	f.mu.Unlock()
+	if onOpen != nil {
+		onOpen()
+	}
+	if openErr != nil {
+		return nil, openErr
+	}
 	return &fakeChannel{script: f.script}, nil
 }
 
@@ -1621,5 +1635,129 @@ func TestExecuteStepPrepareExportsBeforeHandover(t *testing.T) {
 	}
 	if mounts := probe.workspaces.last(t).Mounts(); len(mounts) != 4 {
 		t.Fatalf("ordinary attempt mounts = %d, want 4", len(mounts))
+	}
+}
+
+func TestFixPreparedAttemptReleaseCleansWorkspace(t *testing.T) {
+	h := newHarness(t)
+	prepared, err := h.coord.PrepareExecution(t.Context(), executionRequest())
+	if err != nil {
+		t.Fatalf("PrepareExecution: %v", err)
+	}
+	ws := preparedFakeWorkspace(t, prepared)
+	if releaseErr := prepared.Release(); releaseErr != nil {
+		t.Fatalf("Release: %v", releaseErr)
+	}
+	if !slices.Equal(ws.released, []bool{false}) {
+		t.Fatalf("unconsumed Release workspace releases = %v, want [false]", ws.released)
+	}
+	if releaseErr := prepared.Release(); releaseErr != nil {
+		t.Fatalf("second Release: %v", releaseErr)
+	}
+	if !slices.Equal(ws.released, []bool{false}) {
+		t.Fatalf("second Release duplicated workspace release: %v", ws.released)
+	}
+
+	consumed := newHarness(t)
+	req := executionRequest()
+	report := executeStepReportFor(t, req)
+	consumed.channels.script = reportScript(&report)
+	consumed.workspaces.report = attempt.StagingReport{
+		OK: true,
+		Entries: []attempt.StagingEntry{{
+			RelPath: attempt.StepResultFilename, Kind: attempt.EntryKindRegular,
+			Size: 4, Links: 1, SHA256: execResultHex,
+		}},
+	}
+	p2, err := consumed.coord.PrepareExecution(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws2 := preparedFakeWorkspace(t, p2)
+	if resp := consumed.coord.RunPrepared(t.Context(), p2); resp.Category != daemon.AttemptCategoryCompleted {
+		t.Fatalf("RunPrepared = %+v, want completed", resp)
+	}
+	if releaseErr := p2.Release(); releaseErr != nil {
+		t.Fatalf("consumed Release: %v", releaseErr)
+	}
+	if len(ws2.released) != 0 {
+		t.Fatalf("consumed Release dropped retained workspace: %v", ws2.released)
+	}
+}
+
+func TestFixRunPreparedReclaimsHandedOverDirsOnFailure(t *testing.T) {
+	cases := map[string]struct {
+		setup        func(h *harness, cancel context.CancelFunc)
+		wantCategory string
+		wantReason   string
+		wantWork     int
+		wantStaging  int
+	}{
+		"handover work failure reclaims staging": {
+			setup: func(h *harness, _ context.CancelFunc) {
+				h.runtime.handOverWorkErr = errors.New("work handover failed")
+			},
+			wantCategory: daemon.AttemptCategoryRefused,
+			wantReason:   daemon.AttemptReasonIsolationUnavailable,
+			wantWork:     0,
+			wantStaging:  1,
+		},
+		"channels open failure reclaims work and staging": {
+			setup: func(h *harness, cancel context.CancelFunc) {
+				h.channels.onOpen = cancel
+				h.channels.openErr = errors.New("open failed")
+			},
+			wantCategory: daemon.AttemptCategoryRefused,
+			wantReason:   daemon.AttemptReasonIsolationUnavailable,
+			wantWork:     1,
+			wantStaging:  1,
+		},
+		"attempt.started journal failure reclaims work and staging": {
+			setup: func(h *harness, cancel context.CancelFunc) {
+				h.channels.onOpen = cancel
+				h.journal.failOn = daemon.EventAttemptStarted
+			},
+			wantCategory: daemon.AttemptCategoryFailed,
+			wantReason:   daemon.AttemptReasonJournalUnavailable,
+			wantWork:     1,
+			wantStaging:  1,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			prepared, err := h.coord.PrepareExecution(ctx, executionRequest())
+			if err != nil {
+				t.Fatalf("PrepareExecution: %v", err)
+			}
+			ws := preparedFakeWorkspace(t, prepared)
+			tc.setup(h, cancel)
+			resp := h.coord.RunPrepared(ctx, prepared)
+			if resp.Category != tc.wantCategory || resp.Reason != tc.wantReason {
+				t.Fatalf("response = %+v, want %q/%q", resp, tc.wantCategory, tc.wantReason)
+			}
+			assertReclaimState(t, h.runtime, ws, tc.wantWork, tc.wantStaging)
+		})
+	}
+}
+
+func assertReclaimState(
+	t *testing.T, rt *fakeRuntime, ws *fakeWorkspace, wantWork, wantStaging int,
+) {
+	t.Helper()
+	rt.mu.Lock()
+	gotWork, gotStaging := rt.workReclaims, rt.reclaims
+	workCtxErr, stagingCtxErr := rt.reclaimWorkCtxErr, rt.reclaimStagingCtxErr
+	rt.mu.Unlock()
+	if gotWork != wantWork || gotStaging != wantStaging {
+		t.Fatalf("reclaims work=%d staging=%d, want %d %d", gotWork, gotStaging, wantWork, wantStaging)
+	}
+	if workCtxErr != nil || stagingCtxErr != nil {
+		t.Fatalf("reclaim saw canceled context: work=%v staging=%v", workCtxErr, stagingCtxErr)
+	}
+	if !slices.Equal(ws.released, []bool{false}) {
+		t.Fatalf("workspace releases = %v, want [false]", ws.released)
 	}
 }

@@ -56,18 +56,19 @@ type StepSchedulerConfig struct {
 type StepScheduler struct {
 	cfg StepSchedulerConfig
 
-	mu          sync.Mutex
-	pending     map[leaf.RunID]struct{}
-	ready       chan struct{}
-	readyOnce   *sync.Once
-	reconciling bool
-	wake        chan struct{}
-	stop        chan struct{}
-	stopOnce    sync.Once
-	started     bool
-	stopping    bool
-	cancel      context.CancelFunc
-	done        chan struct{}
+	mu              sync.Mutex
+	pending         map[leaf.RunID]struct{}
+	ready           chan struct{}
+	readyOnce       *sync.Once
+	reconciling     bool
+	reconcileFailed bool
+	wake            chan struct{}
+	stop            chan struct{}
+	stopOnce        sync.Once
+	started         bool
+	stopping        bool
+	cancel          context.CancelFunc
+	done            chan struct{}
 }
 
 // NewStepScheduler validates the scheduler dependencies and requires a park writer.
@@ -143,8 +144,12 @@ func (s *StepScheduler) waitReady(ctx context.Context) bool {
 	for {
 		s.mu.Lock()
 		reconciling := s.reconciling
+		failed := s.reconcileFailed
 		ready := s.ready
 		s.mu.Unlock()
+		if failed {
+			return false
+		}
 		if !reconciling {
 			return true
 		}
@@ -164,7 +169,16 @@ func (s *StepScheduler) Reconcile(ctx context.Context) error {
 		return nil
 	}
 	ready, once := s.installReady()
-	defer s.releaseReady(ready, once)
+	failed := true
+	defer func() { s.releaseReady(ready, once, failed) }()
+	if err := s.reconcileAll(ctx); err != nil {
+		return err
+	}
+	failed = false
+	return nil
+}
+
+func (s *StepScheduler) reconcileAll(ctx context.Context) error {
 	if err := s.cfg.Handoff.ReconcileApproved(ctx); err != nil {
 		return err
 	}
@@ -185,25 +199,34 @@ func (s *StepScheduler) Reconcile(ctx context.Context) error {
 
 func (s *StepScheduler) installReady() (chan struct{}, *sync.Once) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.readyOnce != nil {
-		previous := s.readyOnce
-		previous.Do(func() { close(s.ready) })
-	}
+	previousReady := s.ready
+	previousOnce := s.readyOnce
 	s.ready = make(chan struct{})
 	s.readyOnce = &sync.Once{}
 	s.reconciling = true
-	return s.ready, s.readyOnce
+	s.reconcileFailed = false
+	ready, once := s.ready, s.readyOnce
+	s.mu.Unlock()
+	if previousOnce != nil {
+		previousOnce.Do(func() { close(previousReady) })
+	}
+	return ready, once
 }
 
-func (s *StepScheduler) releaseReady(ready chan struct{}, once *sync.Once) {
-	once.Do(func() { close(ready) })
+func (s *StepScheduler) releaseReady(ready chan struct{}, once *sync.Once, failed bool) {
 	s.mu.Lock()
 	if s.ready == ready {
 		s.reconciling = false
+		s.reconcileFailed = failed
+		if failed {
+			clear(s.pending)
+		}
 	}
 	s.mu.Unlock()
-	s.signalWake()
+	once.Do(func() { close(ready) })
+	if !failed {
+		s.signalWake()
+	}
 }
 
 func (s *StepScheduler) reconcileRun(ctx context.Context, runID leaf.RunID) error {
@@ -417,7 +440,7 @@ func (s *StepScheduler) Notify(runID leaf.RunID) {
 		return
 	}
 	s.mu.Lock()
-	if s.stopping {
+	if s.stopping || s.reconcileFailed {
 		s.mu.Unlock()
 		return
 	}

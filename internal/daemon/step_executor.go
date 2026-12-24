@@ -27,11 +27,12 @@ const (
 )
 
 const (
-	minExecutionIterations = 1
-	maxExecutionIterations = 100
-	executionMillisPerSec  = 1000
-	selectionNone          = ""
-	zeroRevisionLength     = 40
+	minExecutionIterations     = 1
+	maxExecutionIterations     = 100
+	executionMillisPerSec      = 1000
+	selectionNone              = ""
+	zeroRevisionLength         = 40
+	stepResultOutcomeCompleted = "completed"
 )
 
 // ErrExecutionConfig reports a persisted execution configuration that has no valid core task.
@@ -273,6 +274,10 @@ func (s *stepExecutor) exportAndExecute(
 		ctx, runCtx.portalRef, runCtx.baseCommit, execWS.BaseTreeSink(),
 	)
 	if err != nil {
+		if ctx.Err() != nil {
+			_ = prepared.releaseWorkspace()
+			return StepOutcome{}, ctx.Err()
+		}
 		return StepOutcome{}, s.failPrepared(
 			ctx, runID, step, runCtx.round, grant, prepared, parkReasonExportFailed,
 		)
@@ -281,14 +286,14 @@ func (s *stepExecutor) exportAndExecute(
 		RunID: runID, Step: step, Round: runCtx.round, Commit: string(base.Commit),
 		ObjectFormat: string(base.ObjectFormat), Entries: base.Entries, Bytes: base.Bytes,
 	}); err != nil {
-		_ = releaseExecutionWorkspace(prepared.Workspace())
+		_ = prepared.releaseWorkspace()
 		return StepOutcome{}, err
 	}
 	if err := s.appendRow(ctx, runID, EventExecutionStepStarted, executionStepStartedPayload{
 		RunID: runID, Step: step, Round: runCtx.round, AttemptID: prepared.AttemptID(),
 		BaseCommit: string(runCtx.baseCommit),
 	}); err != nil {
-		_ = releaseExecutionWorkspace(prepared.Workspace())
+		_ = prepared.releaseWorkspace()
 		return StepOutcome{}, err
 	}
 	response := s.cfg.Attempts.RunPrepared(ctx, prepared)
@@ -304,6 +309,10 @@ func (s *stepExecutor) loadBinding(
 ) (executionBinding, error) {
 	if _, err := leaf.ParseRunID(string(runID)); err != nil || step < 1 {
 		return executionBinding{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	approval, err := s.loadApproval(ctx, runID)
+	if err != nil {
+		return executionBinding{}, err
 	}
 	directory, err := s.cfg.Runs(runID)
 	if err != nil {
@@ -321,7 +330,8 @@ func (s *stepExecutor) loadBinding(
 	if err != nil {
 		return executionBinding{}, err
 	}
-	if stored != grant || !grantHasCoreScope(stored, run, runID) {
+	if stored != grant || !grantHasCoreScope(stored, run, runID) ||
+		!approvalMatchesBinding(approval, run, stored, runID) {
 		return executionBinding{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
 	objective, err := s.loadObjective(ctx, directory, run)
@@ -338,6 +348,26 @@ func (s *stepExecutor) loadBinding(
 		run: run, plan: plan, step: stepPlan, grant: stored, blueprint: blueprint,
 		objective: objective, alias: alias, planDigest: grant.PlanDigest,
 	}, nil
+}
+
+func (s *stepExecutor) loadApproval(
+	ctx context.Context, runID leaf.RunID,
+) (l1.PlanApprovalState, error) {
+	approval, found, err := s.cfg.Approvals.PlanApprovalByRun(ctx, runID)
+	if err != nil {
+		return l1.PlanApprovalState{}, err
+	}
+	if !found || approval.RunID != runID || approval.Outcome != planApprovalOutcome {
+		return l1.PlanApprovalState{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	return approval, nil
+}
+
+func approvalMatchesBinding(
+	approval l1.PlanApprovalState, run schemas.Run, stored schemas.ApprovalGrant, runID leaf.RunID,
+) bool {
+	return approval.RequestID == run.RequestID && approval.RepositoryID == run.Repository.ID &&
+		grantMatchesApproval(stored, approval, run, runID)
 }
 
 func loadRunAndAlias(
@@ -485,8 +515,12 @@ func (s *stepExecutor) resolveBase(
 	if _, parseErr := l0.ParseGitOID(format, string(resolved)); parseErr != nil {
 		return "", "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
+	format, baseCommit, err := resolveFirstRound(format, resolved, binding.grant.BaseRevision)
+	if err != nil {
+		return "", "", err
+	}
 	if binding.step.Step == 1 && round == 1 {
-		return resolveFirstRound(format, resolved, binding.grant.BaseRevision)
+		return format, baseCommit, nil
 	}
 	previous, err := l0.ParseGitOID(format, progress.Head)
 	if err != nil {
@@ -615,6 +649,12 @@ func (s *stepExecutor) finishExecution(ctx context.Context, state stepAttemptSta
 		return s.finishQuarantined(ctx, state)
 	case AttemptCategoryCompleted:
 		return s.finishCompletedAttempt(ctx, state)
+	case AttemptCategoryCancelled:
+		if ctx.Err() != nil {
+			_ = state.prepared.releaseWorkspace()
+			return StepOutcome{}, ctx.Err()
+		}
+		return s.finishFailedAttempt(ctx, state)
 	default:
 		return s.finishFailedAttempt(ctx, state)
 	}
@@ -639,15 +679,10 @@ func (s *stepExecutor) finishFailedAttempt(ctx context.Context, state stepAttemp
 	if reason == "" {
 		reason = AttemptReasonAttemptFailed
 	}
-	if err := s.appendStepFailed(ctx, state.runID, state.step, state.round, reason); err != nil {
+	if err := s.failPrepared(
+		ctx, state.runID, state.step, state.round, state.grant, state.prepared, reason,
+	); err != nil {
 		return StepOutcome{}, err
-	}
-	releaseErr := releaseExecutionWorkspace(state.prepared.Workspace())
-	if parkErr := s.park(ctx, state.runID, reason, state.grant); parkErr != nil {
-		return StepOutcome{}, parkErr
-	}
-	if releaseErr != nil {
-		return StepOutcome{}, releaseErr
 	}
 	return StepOutcome{Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round}, nil
 }
@@ -664,7 +699,7 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 	result, err := execWS.OpenStepResult(
 		ctx, state.prepared.Proof(), string(report.StepResultSHA256),
 	)
-	if err != nil {
+	if err != nil || result.Outcome != stepResultOutcomeCompleted {
 		return s.failAccepted(ctx, state, AttemptReasonStepResultMismatch)
 	}
 	candidate, err := execWS.WalkWorkTree(ctx, state.format)
@@ -689,10 +724,11 @@ func (s *stepExecutor) failPrepared(
 	ctx context.Context, runID leaf.RunID, step, round int, grant schemas.ApprovalGrant,
 	prepared *PreparedAttempt, reason string,
 ) error {
-	if err := s.appendStepFailed(ctx, runID, step, round, reason); err != nil {
-		return err
+	appendErr := s.appendStepFailed(ctx, runID, step, round, reason)
+	releaseErr := prepared.releaseWorkspace()
+	if appendErr != nil {
+		return appendErr
 	}
-	releaseErr := releaseExecutionWorkspace(prepared.Workspace())
 	if parkErr := s.park(ctx, runID, reason, grant); parkErr != nil {
 		return parkErr
 	}
@@ -718,14 +754,6 @@ func (s *stepExecutor) failAccepted(
 	return StepOutcome{
 		Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round,
 	}, nil
-}
-
-func releaseExecutionWorkspace(ws AttemptWorkspace) error {
-	if ws == nil {
-		return nil
-	}
-	_, err := ws.Release(false)
-	return err
 }
 
 func treeWalkReason(err error) string {

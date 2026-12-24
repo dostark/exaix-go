@@ -888,3 +888,148 @@ func TestProviderRoundCarriesCoreOptions(t *testing.T) {
 		}
 	})
 }
+
+type blockingExecutionRuntime struct {
+	executionTestRuntime
+	started chan struct{}
+	release chan struct{}
+}
+
+func (r *blockingExecutionRuntime) Attest(context.Context) (attempt.ProfileAttestation, error) {
+	return attempt.ProfileAttestation{
+		Backend: attempt.BackendPodman, ProfileClass: attempt.ProfileClassLinuxRootless, Rootless: true,
+	}, nil
+}
+
+func (r *blockingExecutionRuntime) Qualify(_ context.Context, image string) (attempt.QualificationReport, error) {
+	return attempt.QualificationReport{
+		QualifyID: "q-exec", Qualified: true, ImageDigest: image,
+		Profile: attempt.ProfileAttestation{
+			Backend: attempt.BackendPodman, ProfileClass: attempt.ProfileClassLinuxRootless, Rootless: true,
+		},
+	}, nil
+}
+
+func (r *blockingExecutionRuntime) RunWorker(
+	context.Context, attempt.WorkerRunSpec,
+) (attempt.AttemptOutcome, error) {
+	close(r.started)
+	<-r.release
+	return attempt.AttemptOutcome{Category: attempt.OutcomeOK, CleanedUp: true}, nil
+}
+
+type executionTestWorkspaces struct {
+	last *executionTestWorkspace
+}
+
+func (w *executionTestWorkspaces) Prepare(
+	context.Context, AttemptIdentity, AttemptAssets,
+) (AttemptWorkspace, error) {
+	ws := &executionTestWorkspace{report: attempt.StagingReport{OK: true}}
+	w.last = ws
+	return ws, nil
+}
+
+type executionTestChannels struct{}
+
+func (executionTestChannels) Open(context.Context, AttemptWorkspace, AttemptIdentity) (AttemptChannel, error) {
+	return executionTestChannel{}, nil
+}
+
+type executionTestChannel struct{}
+
+func (executionTestChannel) Serve(ctx context.Context, _ WorkerHandler) error {
+	<-ctx.Done()
+	return nil
+}
+
+func (executionTestChannel) Close() error { return nil }
+
+type executionTestAssets struct{}
+
+func (executionTestAssets) Resolve(context.Context, string, attempt.AttemptLanguage) (AttemptAssets, error) {
+	return AttemptAssets{}, nil
+}
+
+func newPreparedInternalCoordinator(
+	t *testing.T, rt WorkerRuntime,
+) (*AttemptCoordinator, *executionTestWorkspaces) {
+	t.Helper()
+	ws := &executionTestWorkspaces{}
+	nextID := 0
+	coord, err := NewAttemptCoordinator(Startup{
+		Journal: &executionTestJournal{},
+		Clock:   func() time.Time { return time.Unix(1, 0).UTC() },
+		NewID: func() (string, error) {
+			nextID++
+			return "id-" + string(rune('a'+nextID)), nil
+		},
+		Logger: slog.New(slog.DiscardHandler),
+		Attempts: &AttemptSeams{
+			Runtime: rt, Assets: executionTestAssets{}, Workspaces: ws,
+			Channels: executionTestChannels{},
+			NewToken: func() (string, error) { return strings.Repeat("a", 64), nil },
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewAttemptCoordinator: %v", err)
+	}
+	return coord, ws
+}
+
+func preparedInternalRequest() AttemptRunRequest {
+	runID := leaf.RunID("11111111-2222-4333-8444-555555555555")
+	task := executionTestTask(10)
+	task.RunID = runID
+	return AttemptRunRequest{
+		Image: "registry.example/worker@sha256:" + strings.Repeat("3", 64),
+		Task:  AttemptTaskExecuteStep, RunID: runID, Step: 1,
+		ExecuteStep: &ExecuteStepSpec{RunID: runID, Step: 1, Prompt: "execute step", Task: task},
+	}
+}
+
+func TestFixPreparedAttemptReleaseZeroesToken(t *testing.T) {
+	rt := &blockingExecutionRuntime{started: make(chan struct{}), release: make(chan struct{})}
+	coord, ws := newPreparedInternalCoordinator(t, rt)
+	prepared, err := coord.PrepareExecution(t.Context(), preparedInternalRequest())
+	if err != nil {
+		t.Fatalf("PrepareExecution: %v", err)
+	}
+	if prepared.token == "" {
+		t.Fatal("prepared token empty before Release")
+	}
+	if err := prepared.Release(); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	if prepared.token != "" {
+		t.Fatalf("prepared token not zeroed after Release: %q", prepared.token)
+	}
+	if len(ws.last.released) != 1 || ws.last.released[0] {
+		t.Fatalf("workspace releases = %v, want [false]", ws.last.released)
+	}
+}
+
+func TestFixRunPreparedSetsCompletionActiveForDrainLimit(t *testing.T) {
+	rt := &blockingExecutionRuntime{started: make(chan struct{}), release: make(chan struct{})}
+	coord, _ := newPreparedInternalCoordinator(t, rt)
+	const baseLimit = 3 * time.Second
+	svc := &service{startup: Startup{DrainLimit: baseLimit}, attempts: coord}
+	prepared, err := coord.PrepareExecution(t.Context(), preparedInternalRequest())
+	if err != nil {
+		t.Fatalf("PrepareExecution: %v", err)
+	}
+	done := make(chan AttemptRunResponse, 1)
+	go func() { done <- coord.RunPrepared(t.Context(), prepared) }()
+	<-rt.started
+	wantActive := baseLimit + attempt.DefaultCleanupTimeout + ProviderTerminalAuditBudget
+	if got := svc.drainLimit(); got != wantActive {
+		close(rt.release)
+		<-done
+		t.Fatalf("drainLimit during RunPrepared = %v, want %v", got, wantActive)
+	}
+	close(rt.release)
+	<-done
+	if got := svc.drainLimit(); got != baseLimit {
+		t.Fatalf("drainLimit after RunPrepared = %v, want %v", got, baseLimit)
+	}
+}

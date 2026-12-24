@@ -409,6 +409,7 @@ type PreparedAttempt struct {
 	hasReport   bool
 	consumed    bool
 	released    bool
+	wsReleased  bool
 }
 
 // Workspace returns the prepared workspace.
@@ -447,7 +448,7 @@ func (p *PreparedAttempt) Report() (attempt.WorkerReport, bool) {
 	return p.report, p.hasReport
 }
 
-// Release frees the single attempt slot when RunPrepared did not consume the attempt.
+// Release frees the single attempt slot, token and workspace when RunPrepared did not consume the attempt.
 func (p *PreparedAttempt) Release() error {
 	if p == nil || p.coordinator == nil {
 		return nil
@@ -458,10 +459,36 @@ func (p *PreparedAttempt) Release() error {
 		return nil
 	}
 	p.released = true
+	p.token = ""
 	coordinator := p.coordinator
+	ws := p.workspace
+	needRelease := !p.wsReleased && ws != nil
+	if needRelease {
+		p.wsReleased = true
+	}
 	p.mu.Unlock()
+	var err error
+	if needRelease {
+		_, err = ws.Release(false)
+	}
 	<-coordinator.slots
-	return nil
+	return err
+}
+
+func (p *PreparedAttempt) releaseWorkspace() error {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	if p.wsReleased || p.workspace == nil {
+		p.mu.Unlock()
+		return nil
+	}
+	p.wsReleased = true
+	ws := p.workspace
+	p.mu.Unlock()
+	_, err := ws.Release(false)
+	return err
 }
 
 func (p *PreparedAttempt) setProof(proof attempt.RemovalProof) {
@@ -558,6 +585,8 @@ func (c *AttemptCoordinator) RunPrepared(
 	prepared.token = ""
 	prepared.mu.Unlock()
 	defer func() { <-c.slots }()
+	c.completionActive.Store(true)
+	defer c.completionActive.Store(false)
 	run, ws := prepared.run, prepared.workspace
 	identity := AttemptIdentity{
 		AttemptID: run.attemptID, TraceID: run.traceID, Token: token,
@@ -569,21 +598,25 @@ func (c *AttemptCoordinator) RunPrepared(
 	}
 	execWS, ok := ws.(ExecutionWorkspace)
 	if !ok {
+		c.reclaimHandedOver(ctx, ws.StagingDir(), "")
 		c.release(run, ws)
 		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
 	}
 	if err := c.seams.Runtime.HandOverWork(ctx, execWS.WorkDir()); err != nil {
+		c.reclaimHandedOver(ctx, ws.StagingDir(), "")
 		c.release(run, ws)
 		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
 	}
 	ch, err := c.seams.Channels.Open(ctx, ws, identity)
 	if err != nil {
+		c.reclaimHandedOver(ctx, ws.StagingDir(), execWS.WorkDir())
 		c.release(run, ws)
 		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
 	}
 	agentSHA := ws.AgentSHA256()
 	if err := c.appendRow(ctx, run, EventAttemptStarted, c.startedPayload(run, agentSHA)); err != nil {
 		_ = ch.Close()
+		c.reclaimHandedOver(ctx, ws.StagingDir(), execWS.WorkDir())
 		c.release(run, ws)
 		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
 	}
@@ -591,6 +624,16 @@ func (c *AttemptCoordinator) RunPrepared(
 	outcome, runErr := c.runWorker(ctx, run, ws, ch, handler)
 	run.ipcDenied = handler.deniedCount()
 	return c.judge(ctx, run, ws, outcome, runErr, handler.result())
+}
+
+func (c *AttemptCoordinator) reclaimHandedOver(ctx context.Context, stagingDir, workDir string) {
+	reclaimCtx := context.WithoutCancel(ctx)
+	if workDir != "" {
+		_ = c.seams.Runtime.ReclaimWork(reclaimCtx, workDir)
+	}
+	if stagingDir != "" {
+		_ = c.seams.Runtime.ReclaimStaging(reclaimCtx, stagingDir)
+	}
 }
 
 // Run executes one attempt and always answers. Every row of the attempt carries one trace ID.
@@ -1160,7 +1203,13 @@ func (c *AttemptCoordinator) readyWorkOwnership(ctx context.Context, workDir str
 
 // release removes the attempt directory and logs a failed removal.
 func (c *AttemptCoordinator) release(run *attemptRun, ws AttemptWorkspace) {
-	if _, err := ws.Release(false); err != nil {
+	var err error
+	if run.prepared != nil {
+		err = run.prepared.releaseWorkspace()
+	} else {
+		_, err = ws.Release(false)
+	}
+	if err != nil {
 		c.logger.Error(RecordAttemptReleaseFailed, fieldAttemptID, run.attemptID, fieldTraceID, run.traceID)
 	}
 }

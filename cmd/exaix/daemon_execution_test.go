@@ -3,15 +3,30 @@
 package main
 
 import (
-	"os"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+const (
+	wiringBlueprint = "---\nagent_role: \"coder\"\nname: \"Coder\"\n" +
+		"capabilities: [read_file, write_file]\n---\n\nBe concise.\n"
+	wiringWorkerImage = "registry.example/worker@sha256:" +
+		"1111111111111111111111111111111111111111111111111111111111111111"
 )
 
 var (
@@ -19,139 +34,470 @@ var (
 	_ daemonExecutionJournal = (*checkpointedJournal)(nil)
 )
 
-func readSource(t *testing.T, rel string) string {
+type wiringBlueprintSource struct{}
+
+func (wiringBlueprintSource) ScopeKey() string { return "wiring" }
+func (wiringBlueprintSource) ReadBlueprint(_ context.Context, role string) ([]byte, error) {
+	if role != "coder" {
+		return nil, io.EOF
+	}
+	return []byte(wiringBlueprint), nil
+}
+
+func (wiringBlueprintSource) ListBlueprints(context.Context) ([]string, error) {
+	return []string{"coder"}, nil
+}
+
+type wiringBroker struct{}
+
+func (wiringBroker) ExportBase(
+	context.Context, broker.PortalRef, l0.GitOID, broker.BaseTreeSink,
+) (l0.BaseExport, error) {
+	return l0.BaseExport{}, errors.New("unexpected export")
+}
+
+type wiringReclaimer struct {
+	err error
+}
+
+func (r wiringReclaimer) ReclaimAttempt(context.Context, string) error { return r.err }
+
+type wiringPortalGit struct {
+	onResolve func(ctx context.Context, ref broker.PortalRef, baseRef string) (l0.GitObjectFormat, l0.GitOID, error)
+}
+
+func (g *wiringPortalGit) ObjectFormat(context.Context, broker.PortalRef) (l0.GitObjectFormat, error) {
+	return l0.GitObjectFormatSHA1, nil
+}
+func (g *wiringPortalGit) CheckConfig(context.Context, broker.PortalRef) error { return nil }
+func (g *wiringPortalGit) ResolveBase(
+	ctx context.Context, ref broker.PortalRef, baseRef string,
+) (l0.GitObjectFormat, l0.GitOID, error) {
+	if g.onResolve != nil {
+		return g.onResolve(ctx, ref, baseRef)
+	}
+	return "", "", errors.New("git unavailable")
+}
+
+func (g *wiringPortalGit) ListTree(context.Context, broker.PortalRef, l0.GitOID) ([]l0.GitTreeEntry, error) {
+	return nil, nil
+}
+
+func (g *wiringPortalGit) ReadBlob(
+	context.Context, broker.PortalRef, l0.GitOID, int64, func([]byte) error,
+) error {
+	return nil
+}
+
+func (g *wiringPortalGit) ReadRef(context.Context, broker.PortalRef, string) (l0.GitOID, bool, error) {
+	return "", false, nil
+}
+
+func (g *wiringPortalGit) TreeOIDOfCommit(context.Context, broker.PortalRef, l0.GitOID) (l0.GitOID, error) {
+	return "", nil
+}
+
+type wiringGitResolver struct {
+	git broker.PortalGit
+}
+
+func (r *wiringGitResolver) Git(broker.PortalRef) (broker.PortalGit, error) { return r.git, nil }
+
+type executionWiringHarness struct {
+	setup   *planningSetup
+	store   *journalstore.Store
+	runs    daemon.RunDirectoryFactory
+	config  daemon.PlanningConfigSource
+	coord   *daemon.AttemptCoordinator
+	git     *wiringPortalGit
+	reclaim *wiringReclaimer
+	closeFn func()
+}
+
+func newExecutionWiringHarness(t *testing.T) *executionWiringHarness {
 	t.Helper()
-	raw, err := os.ReadFile(rel)
+	s := newPlanningSetup(t)
+	store, ok := s.journal.(*journalstore.Store)
+	if !ok {
+		t.Fatalf("journal type = %T", s.journal)
+	}
+	runRoot, cleanupRuns, err := openPlanningRunRoot(s.root, s.startup)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(raw)
+	files, err := openPlanningFiles(s.root, s.startup)
+	if err != nil {
+		cleanupRuns()
+		t.Fatal(err)
+	}
+	closeFn := func() {
+		files.Close()
+		cleanupRuns()
+	}
+	t.Cleanup(closeFn)
+	cfg := staticPlanningSource{snapshot: daemon.PlanningConfigSnapshot{
+		Config: schemas.Config{
+			Portals: []schemas.PortalPermissions{{Alias: "app"}},
+			Agents:  schemas.AgentsConfig{DefaultModel: "mock", MaxIterations: 10, TimeoutSec: 60},
+		},
+		Generation: "gen-1",
+	}}
+	coord, err := daemon.NewAttemptCoordinator(daemon.Startup{
+		Journal: store, Clock: time.Now, NewID: newUUIDv4,
+		Attempts: s.seams, Logger: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatalf("NewAttemptCoordinator: %v", err)
+	}
+	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
+		return l1.NewRunDirectory(string(runID), runRoot)
+	}
+	return &executionWiringHarness{
+		setup: s, store: store, runs: runs, config: cfg, coord: coord,
+		git: &wiringPortalGit{}, reclaim: &wiringReclaimer{}, closeFn: closeFn,
+	}
 }
 
-//nolint:gocognit,gocyclo // The test checks each required wiring point.
+func (h *executionWiringHarness) resources() executionResources {
+	return executionResources{
+		Journal: h.store, Runs: h.runs, Blueprints: wiringBlueprintSource{},
+		Config: h.config, Git: &wiringGitResolver{git: h.git}, Broker: wiringBroker{},
+		Attempts: h.coord, Runtime: h.reclaim,
+		ProviderSelection: l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock", ID: "mock"},
+		Image:             wiringWorkerImage, Clock: time.Now, NewID: newUUIDv4,
+		Logger: slog.New(slog.DiscardHandler),
+	}
+}
+
+func (h *executionWiringHarness) seedApprovedRun(t *testing.T) {
+	t.Helper()
+	digest := seedPlanRun(t, h.setup, h.runs)
+	reqBytes, err := schemas.EncodeFactoryRequest(schemas.FactoryRequest{
+		RequestID: planControllerRequest, Deliverable: leaf.DeliverablePlan, Objective: "edit a file",
+		Scope: schemas.RequestScope{},
+		Ingress: schemas.IngressProvenance{
+			Source: leaf.IngressLocal, SourceRef: "request.md", ExternalEventID: "request.md",
+			SenderClaim: "local-operator",
+		},
+		Requester: schemas.RunRequesterClaim{Subject: "local-operator"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publishPlanSlot(t, h.runs, l1.RunSlotRequest, "ingress", reqBytes)
+	files, err := openPlanningFiles(h.setup.root, h.setup.startup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer files.Close()
+	ctrl, err := daemon.NewPlanController(daemon.PlanControllerConfig{
+		Journal: h.store, State: h.store, Runs: h.runs, Approvals: h.store, Submissions: h.store,
+		Views: files, Config: h.config, OwnerUID: h.setup.owner, Clock: time.Now, NewID: newUUIDv4,
+		Logger: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatalf("NewPlanController: %v", err)
+	}
+	approved := ctrl.Approve(t.Context(), daemon.ControlRequest{
+		Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanApprove,
+		RunID: planControllerRunID, PlanDigest: digest, RequestID: "approve-wiring-1",
+		Peer: daemon.PeerIdentity{UID: h.setup.owner},
+	})
+	if !approved.OK || approved.Plan == nil || approved.Plan.State != leaf.RunStateAwaitingPlanApproval {
+		t.Fatalf("seed approve = %+v", approved)
+	}
+}
+
+type notifyingExecutionJournal struct {
+	*journalstore.Store
+	committed chan struct{}
+}
+
+func (j *notifyingExecutionJournal) WithWriteTx(
+	ctx context.Context, fn func(l1.JournalTx) error,
+) (l1.JournalAck, error) {
+	ack, err := j.Store.WithWriteTx(ctx, fn)
+	if err == nil && j.committed != nil {
+		select {
+		case j.committed <- struct{}{}:
+		default:
+		}
+	}
+	return ack, err
+}
+
+func waitRunState(
+	t *testing.T, store *journalstore.Store, committed <-chan struct{}, runID leaf.RunID, want leaf.RunState,
+) {
+	t.Helper()
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	for {
+		events, err := store.RunEvents(t.Context(), runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state, foldErr := l0.FoldRunState(runID, events); foldErr == nil && state == want {
+			return
+		}
+		select {
+		case <-committed:
+		case <-timer.C:
+			events, _ = store.RunEvents(t.Context(), runID)
+			state, _ := l0.FoldRunState(runID, events)
+			t.Fatalf("run %s state = %q, want %q", runID, state, want)
+		}
+	}
+}
+
 func TestBuiltDaemonWiresExecutionScheduler(t *testing.T) {
-	t.Run("openExecution returns zero for absent image or attempts", func(t *testing.T) {
+	t.Run("openExecution returns zero for absent image, attempts or journal", func(t *testing.T) {
 		execution, err := openExecution(executionResources{})
 		if err != nil || execution.handoff != nil || execution.scheduler != nil {
 			t.Fatalf("zero execution = %+v, err=%v", execution, err)
 		}
 	})
 
+	t.Run("openExecution validates required dependencies", func(t *testing.T) {
+		h := newExecutionWiringHarness(t)
+		for name, mutate := range map[string]func(*executionResources){
+			"missing config": func(r *executionResources) { r.Config = nil },
+			"missing git":    func(r *executionResources) { r.Git = nil },
+			"missing broker": func(r *executionResources) { r.Broker = nil },
+		} {
+			t.Run(name, func(t *testing.T) {
+				res := h.resources()
+				mutate(&res)
+				if _, err := openExecution(res); !errors.Is(err, daemon.ErrInvalidStartup) {
+					t.Fatalf("openExecution(%s) err = %v, want ErrInvalidStartup", name, err)
+				}
+			})
+		}
+	})
+
 	t.Run("planning constructs execution and wires the approved hook", func(t *testing.T) {
-		s := newPlanningSetup(t)
-		s.config = staticPlanningSource{snapshot: daemon.PlanningConfigSnapshot{
-			Config: schemas.Config{
-				Portals: []schemas.PortalPermissions{{Alias: "app"}},
-				Agents:  schemas.AgentsConfig{DefaultModel: "mock", MaxIterations: 10, TimeoutSec: 60},
-			},
-			Generation: "gen-1",
-		}}
-		planning, err := s.open()
-		if err != nil {
-			t.Fatalf("openDaemonPlanning: %v", err)
-		}
-		if planning.planControl == nil || planning.controller == nil || planning.execution.handoff == nil ||
-			planning.execution.scheduler == nil || planning.close == nil {
-			t.Fatalf("planning wiring = %+v", planning)
-		}
-		digest := seedPlanRun(t, s, planning.runs)
-		shown := planning.planControl.Show(t.Context(), daemon.ControlRequest{
-			Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanShow,
-			RunID: planControllerRunID, Peer: daemon.PeerIdentity{UID: s.owner},
-		})
-		if !shown.OK || shown.Plan == nil || shown.Plan.State != leaf.RunStateAwaitingPlanApproval {
-			t.Fatalf("plan show = %+v", shown)
-		}
-		approved := planning.planControl.Approve(t.Context(), daemon.ControlRequest{
-			Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanApprove,
-			RunID: planControllerRunID, PlanDigest: digest, RequestID: "approve-wire-1",
-			Peer: daemon.PeerIdentity{UID: s.owner},
-		})
-		if !approved.OK || approved.Plan == nil {
-			t.Fatalf("plan approve = %+v", approved)
-		}
-		if approved.Plan.State != leaf.RunStateExecuting {
-			t.Fatalf("approved state = %q, want executing after OnApproved handoff", approved.Plan.State)
-		}
-		store, ok := s.journal.(*journalstore.Store)
-		if !ok {
-			t.Fatalf("journal type = %T", s.journal)
-		}
-		events, err := store.RunEvents(t.Context(), planControllerRunID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		state, err := l0.FoldRunState(planControllerRunID, events)
-		if err != nil || state != leaf.RunStateExecuting {
-			t.Fatalf("journal state = %q, %v, want executing", state, err)
-		}
-		planning.close()
-		planning.close()
+		testPlanningExecutionApprovedHook(t)
 	})
 
-	t.Run("shared park writer, scheduler placement and lifecycle wiring", func(t *testing.T) {
-		execution := readSource(t, "daemon_execution.go")
-		for _, want := range []string{
-			"daemon.NewParkWriter(daemon.ParkWriterConfig{",
-			"Parks: parks,", "daemon.NewExecutionHandoff(",
-			"daemon.NewStepExecutor(daemon.StepExecutorConfig{",
-			"daemon.NewStepScheduler(daemon.StepSchedulerConfig{",
-			"return daemonExecution{handoff: handoff, scheduler: scheduler}",
-		} {
-			if !strings.Contains(execution, want) {
-				t.Errorf("daemon_execution.go omits %q", want)
-			}
-		}
-		if strings.Count(execution, "Parks: parks,") != 2 {
-			t.Errorf("openExecution does not inject one shared Parks into both configs")
-		}
-		if strings.Count(execution, "daemon.NewParkWriter(") != 1 {
-			t.Errorf("openExecution creates more than one ParkWriter")
-		}
-		planningSource := readSource(t, "daemon_planning.go")
-		if !strings.Contains(planningSource, "openExecution(executionResources{") ||
-			!strings.Contains(planningSource, "OnApproved: approvalHook(") ||
-			!strings.Contains(planningSource, "newDaemonPlanController(") ||
-			!strings.Contains(planningSource, "Broker: portal.broker") ||
-			!strings.Contains(planningSource, "OnApproved") {
-			t.Errorf("daemon_planning.go misses execution or OnApproved wiring")
-		}
-		openIndex := strings.Index(planningSource, "execution, err := openExecution(executionResources{")
-		if openIndex < 0 ||
-			!strings.Contains(planningSource[openIndex:], "planControl, err := newDaemonPlanController(") {
-			t.Errorf("openExecution is not called before the plan controller")
-		}
-		daemonSource := readSource(t, "daemon.go")
-		if !strings.Contains(daemonSource, "layer.planning") ||
-			!strings.Contains(daemonSource, "ExecutionScheduler: planning.execution.scheduler") ||
-			!strings.Contains(daemonSource, "defer planning.close()") ||
-			!strings.Contains(daemonSource, "PlanControl:") {
-			t.Errorf("daemon.go misses planning seam, scheduler assignment or close ownership")
-		}
-		serviceSource := readSource(t, "../../internal/daemon/service.go")
-		for _, want := range []string{
-			"ExecutionScheduler *StepScheduler",
-			"startup.ExecutionScheduler.Start(ctx)",
-			"startup.ExecutionScheduler.Reconcile(ctx)",
-			"waitScheduler(teardownCtx, \"finish_lifecycle\")",
-			"waitScheduler(teardownCtx, \"stop_on_signal\")",
-			"waitScheduler(teardownCtx, \"abort_start\")",
-		} {
-			if !strings.Contains(serviceSource, want) {
-				t.Errorf("service.go omits %q", want)
-			}
-		}
-		if strings.Index(serviceSource, "waitScheduler(teardownCtx, \"finish_lifecycle\")") >
-			strings.Index(serviceSource, "EventDaemonStopped, reason, false") {
-			t.Errorf("scheduler wait is not before daemon.stopped")
-		}
+	t.Run("openExecution wires handoff notify into scheduler, executor and shared park writer", func(t *testing.T) {
+		testOpenExecutionHandoffNotifyAndParks(t)
 	})
 
-	t.Run("handoff config seam carries the notification hook", func(t *testing.T) {
-		execution := readSource(t, "daemon_execution.go")
-		if !strings.Contains(execution, "Notify: func(runID leaf.RunID)") ||
-			!strings.Contains(execution, "scheduler.Notify(runID)") {
-			t.Errorf("openExecution does not wire scheduler notification")
-		}
+	t.Run("daemon.Run reconciles execution scheduler and drains before daemon.stopped", func(t *testing.T) {
+		testDaemonRunDrainsBeforeStopped(t)
+		testDaemonRunAbortsOnReconcileFailure(t)
 	})
+}
+
+func requireJournalState(t *testing.T, store *journalstore.Store, runID leaf.RunID, want leaf.RunState) {
+	t.Helper()
+	events, err := store.RunEvents(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := l0.FoldRunState(runID, events)
+	if err != nil || state != want {
+		t.Fatalf("journal state = %q, %v, want %q", state, err, want)
+	}
+}
+
+func testPlanningExecutionApprovedHook(t *testing.T) {
+	t.Helper()
+	s := newPlanningSetup(t)
+	s.config = staticPlanningSource{snapshot: daemon.PlanningConfigSnapshot{
+		Config: schemas.Config{
+			Portals: []schemas.PortalPermissions{{Alias: "app"}},
+			Agents:  schemas.AgentsConfig{DefaultModel: "mock", MaxIterations: 10, TimeoutSec: 60},
+		},
+		Generation: "gen-1",
+	}}
+	planning, err := s.open()
+	if err != nil {
+		t.Fatalf("openDaemonPlanning: %v", err)
+	}
+	requirePlanningExecutionWired(t, planning)
+	digest := seedPlanRun(t, s, planning.runs)
+	shown := planning.planControl.Show(t.Context(), daemon.ControlRequest{
+		Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanShow,
+		RunID: planControllerRunID, Peer: daemon.PeerIdentity{UID: s.owner},
+	})
+	if !shown.OK || shown.Plan == nil || shown.Plan.State != leaf.RunStateAwaitingPlanApproval {
+		t.Fatalf("plan show = %+v", shown)
+	}
+	approved := planning.planControl.Approve(t.Context(), daemon.ControlRequest{
+		Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanApprove,
+		RunID: planControllerRunID, PlanDigest: digest, RequestID: "approve-wire-1",
+		Peer: daemon.PeerIdentity{UID: s.owner},
+	})
+	if !approved.OK || approved.Plan == nil || approved.Plan.State != leaf.RunStateExecuting {
+		t.Fatalf("plan approve = %+v, want executing after OnApproved handoff", approved)
+	}
+	store, ok := s.journal.(*journalstore.Store)
+	if !ok {
+		t.Fatalf("journal type = %T", s.journal)
+	}
+	requireJournalState(t, store, planControllerRunID, leaf.RunStateExecuting)
+	planning.close()
+	planning.close()
+}
+
+func requirePlanningExecutionWired(t *testing.T, planning daemonPlanning) {
+	t.Helper()
+	if planning.planControl == nil || planning.controller == nil || planning.execution.handoff == nil ||
+		planning.execution.scheduler == nil || planning.close == nil {
+		t.Fatalf("planning wiring = %+v", planning)
+	}
+}
+
+func testOpenExecutionHandoffNotifyAndParks(t *testing.T) {
+	t.Helper()
+	h := newExecutionWiringHarness(t)
+	h.seedApprovedRun(t)
+	resolveCalled := make(chan broker.PortalRef, 1)
+	h.git.onResolve = func(
+		_ context.Context, ref broker.PortalRef, _ string,
+	) (l0.GitObjectFormat, l0.GitOID, error) {
+		resolveCalled <- ref
+		return "", "", errors.New("git resolve blocked")
+	}
+	committed := make(chan struct{}, 8)
+	res := h.resources()
+	res.Journal = &notifyingExecutionJournal{Store: h.store, committed: committed}
+	execution, err := openExecution(res)
+	if err != nil {
+		t.Fatalf("openExecution: %v", err)
+	}
+	execution.scheduler.Start(t.Context())
+	defer func() { _ = execution.scheduler.Wait(t.Context()) }()
+	if reconcileErr := execution.scheduler.Reconcile(t.Context()); reconcileErr != nil {
+		t.Fatalf("Reconcile: %v", reconcileErr)
+	}
+	// ReconcileApproved transitions the approved run to executing and notifies the scheduler.
+	select {
+	case ref := <-resolveCalled:
+		if ref.Alias != "app" || ref.RepositoryID != "portal/app" {
+			t.Fatalf("resolved ref = %+v, want portal/app", ref)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("handoff Notify did not wake scheduler and invoke executor")
+	}
+	waitRunState(t, h.store, committed, planControllerRunID, leaf.RunStateParked)
+	rows, err := h.store.ChainRows(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	securityCount := 0
+	for _, row := range rows {
+		if row.ActionType == l1.JournalActionSecurityEvaluated {
+			securityCount++
+		}
+	}
+	if securityCount != 1 {
+		t.Fatalf("security rows = %d, want 1 from wired ParkWriter", securityCount)
+	}
+}
+
+type daemonRunOutcome struct {
+	reason daemon.StopReason
+	err    error
+}
+
+func assertActionBeforeStopped(t *testing.T, store *journalstore.Store, action string) {
+	t.Helper()
+	rows, err := store.ChainRows(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	actionSeq, stoppedSeq := int64(-1), int64(-1)
+	for _, row := range rows {
+		if row.ActionType == action {
+			actionSeq = row.Sequence
+		}
+		if row.ActionType == daemon.EventDaemonStopped {
+			stoppedSeq = row.Sequence
+		}
+	}
+	if actionSeq < 0 || stoppedSeq < 0 || actionSeq >= stoppedSeq {
+		t.Fatalf("actionSeq=%d stoppedSeq=%d, want %s before daemon.stopped", actionSeq, stoppedSeq, action)
+	}
+}
+
+func testDaemonRunDrainsBeforeStopped(t *testing.T) {
+	t.Helper()
+	h := newExecutionWiringHarness(t)
+	h.seedApprovedRun(t)
+	entered := make(chan struct{})
+	var recordOnce sync.Once
+	h.git.onResolve = func(
+		ctx context.Context, _ broker.PortalRef, _ string,
+	) (l0.GitObjectFormat, l0.GitOID, error) {
+		recordOnce.Do(func() { close(entered) })
+		<-ctx.Done()
+		payload, _ := json.Marshal(map[string]any{"stage": "drained"})
+		_, _ = h.store.AppendInputs(context.WithoutCancel(ctx), []l1.JournalInput{{
+			ID: "drain-marker-row", TraceID: string(planControllerRunID), Actor: "system",
+			ActionType: "test.scheduler.drained", Payload: payload, Timestamp: time.Now().UTC(),
+		}})
+		return "", "", ctx.Err()
+	}
+	execution, err := openExecution(h.resources())
+	if err != nil {
+		t.Fatalf("openExecution: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan daemonRunOutcome, 1)
+	go func() {
+		reason, runErr := daemon.Run(ctx, daemon.Startup{
+			InstanceID: "inst-wiring", Journal: h.store, ExecutionScheduler: execution.scheduler,
+			Clock: time.Now, NewID: newUUIDv4, DrainLimit: 2 * time.Second,
+			Logger: slog.New(slog.DiscardHandler),
+		})
+		done <- daemonRunOutcome{reason: reason, err: runErr}
+	}()
+	select {
+	case <-entered:
+	case res := <-done:
+		t.Fatalf("daemon exited before scheduler reconciled: reason=%q err=%v", res.reason, res.err)
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("timed out waiting for daemon.Run to reconcile scheduler")
+	}
+	cancel()
+	res := <-done
+	if res.err != nil || res.reason != daemon.StopReasonSignal {
+		t.Fatalf("daemon.Run stop = %q %v, want signal nil", res.reason, res.err)
+	}
+	assertActionBeforeStopped(t, h.store, "test.scheduler.drained")
+}
+
+func testDaemonRunAbortsOnReconcileFailure(t *testing.T) {
+	t.Helper()
+	h := newExecutionWiringHarness(t)
+	h.seedApprovedRun(t)
+	h.reclaim.err = errors.New("stale container stuck")
+	exec, err := openExecution(h.resources())
+	if err != nil {
+		t.Fatalf("openExecution: %v", err)
+	}
+	if err = exec.handoff.StartApprovedRun(t.Context(), planControllerRunID); err != nil {
+		t.Fatalf("StartApprovedRun: %v", err)
+	}
+	startedPayload, _ := json.Marshal(map[string]any{
+		"run_id": string(planControllerRunID), "step": 1, "round": 1,
+		"attempt_id": "aaaaaaaa-0000-4000-8000-000000000001", "base_commit": strings.Repeat("0", 40),
+	})
+	if _, err = h.store.AppendInputs(t.Context(), []l1.JournalInput{{
+		ID: "stale-attempt-start", TraceID: string(planControllerRunID), Actor: "system",
+		ActionType: daemon.EventExecutionStepStarted, Payload: startedPayload, Timestamp: time.Now().UTC(),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	reason, runErr := daemon.Run(t.Context(), daemon.Startup{
+		InstanceID: "inst-reconcile-fail", Journal: h.store, ExecutionScheduler: exec.scheduler,
+		Clock: time.Now, NewID: newUUIDv4, DrainLimit: time.Second,
+		Logger: slog.New(slog.DiscardHandler),
+	})
+	if runErr == nil || reason != daemon.StopReasonJournalFailed {
+		t.Fatalf("daemon.Run on reconcile failure = %q %v, want journal_failed error", reason, runErr)
+	}
 }
