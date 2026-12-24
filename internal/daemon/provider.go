@@ -125,6 +125,8 @@ type ProviderRoundHTTPResult struct {
 type ProviderSender interface {
 	Send(ctx context.Context, permit broker.EgressPermit) (ProviderHTTPResult, error)
 	SendRound(ctx context.Context, permit broker.EgressPermit) (ProviderRoundHTTPResult, error)
+	// CredentialAvailable reports only whether the named credential resolves. It returns no bytes.
+	CredentialAvailable(ctx context.Context, keyEnv string) bool
 }
 
 // AdmittedCompletion binds one provider completion request to an admitted attempt.
@@ -343,6 +345,8 @@ type providerDispatch struct {
 	ordinals          *attemptOrdinalCounter
 	openRouterRequest *l0.OpenRouterRequest
 	sendStarted       bool
+	// managedHop keeps the upstream pin on every retry of a fallback hop.
+	managedHop bool
 }
 
 type completionAttemptResult struct {
@@ -957,11 +961,11 @@ func (b *providerBroker) authorizeOrdinalOne(call AdmittedCompletion) (ordinalOn
 }
 
 func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) (ordinalOnePlan, bool) {
-	return b.authorizeOrdinalForRoute(call, ordinal, b.cfg.Selection.RouteID)
+	return b.authorizeOrdinalForRoute(call, ordinal, b.cfg.Selection.RouteID, false)
 }
 
 func (b *providerBroker) authorizeOrdinalForRoute(
-	call AdmittedCompletion, ordinal int, routeID l0.RouteID,
+	call AdmittedCompletion, ordinal int, routeID l0.RouteID, managedHop bool,
 ) (ordinalOnePlan, bool) {
 	denied := egressAuditPayload{
 		AttemptID:        call.AttemptID,
@@ -987,7 +991,9 @@ func (b *providerBroker) authorizeOrdinalForRoute(
 		return ordinalOnePlan{denied: denied, reason: mapRouteError(err)}, false
 	}
 	setDeniedRoute(&denied, resolved)
-	chatReq, buildReason := b.buildAdmittedOrdinalRequest(call, &resolved, task, classification, routeID)
+	chatReq, buildReason := b.buildAdmittedOrdinalRequest(
+		call, &resolved, task, classification, routeID, managedHop,
+	)
 	if buildReason != "" {
 		return ordinalOnePlan{denied: denied, reason: buildReason}, false
 	}
@@ -996,7 +1002,7 @@ func (b *providerBroker) authorizeOrdinalForRoute(
 
 func (b *providerBroker) buildAdmittedOrdinalRequest(
 	call AdmittedCompletion, resolved *l0.CompatibleRoute, task string,
-	classification leaf.DataClassification, routeID l0.RouteID,
+	classification leaf.DataClassification, routeID l0.RouteID, managedHop bool,
 ) (l0.CompatibleChatRequest, leaf.ProviderReason) {
 	if call.MaxTokens != nil {
 		resolved.MaxCompletionTokens = *call.MaxTokens
@@ -1011,7 +1017,7 @@ func (b *providerBroker) buildAdmittedOrdinalRequest(
 				TraceID: call.TraceID, Classification: classification, Prompt: call.Prompt,
 				MaxTokens: call.MaxTokens, Temperature: call.Temperature,
 			},
-			false,
+			managedHop,
 		)
 		if err != nil {
 			return l0.CompatibleChatRequest{}, mapBuildError(err)

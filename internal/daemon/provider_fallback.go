@@ -369,7 +369,7 @@ func (b *providerBroker) executeFallbackCompletionHop(
 	run := providerDispatch{
 		route: admission.Route, routeID: candidate, startedAt: b.cfg.Clock().UTC(),
 		reservation: admission.Reservation, decision: &retryDecision{}, circuit: admission.circuit,
-		budget: state.budget, ordinals: state.ordinals,
+		budget: state.budget, ordinals: state.ordinals, managedHop: true,
 	}
 	if err := b.commitFallbackPermit(ctx, state.call, admission.Permit, run); err != nil {
 		admission.Reservation.release()
@@ -544,6 +544,9 @@ func (b *providerBroker) admitFallbackHop(
 	if !egressDecision.Allowed {
 		return RouteAdmission{}, fallbackDestinationSkipReason(egressDecision.Reason)
 	}
+	if skip := b.checkFallbackCredential(ctx, resolved.KeyEnv); skip != "" {
+		return RouteAdmission{}, skip
+	}
 	circuit, skip := b.claimFallbackCircuit(
 		ctx, completion, egressDecision.DestinationID, resolved,
 	)
@@ -574,6 +577,18 @@ func (b *providerBroker) admitFallbackHop(
 		Route: resolved, Permit: permit, Reservation: reservation,
 		DestinationID: egressDecision.DestinationID, circuit: circuit,
 	}, ""
+}
+
+// checkFallbackCredential skips a hop without a resolvable credential before any circuit probe or permit.
+func (b *providerBroker) checkFallbackCredential(ctx context.Context, keyEnv string) leaf.ProviderReason {
+	available := b.cfg.Sender.CredentialAvailable(ctx, keyEnv)
+	if ctx.Err() != nil {
+		return leaf.ProviderCancelled
+	}
+	if !available {
+		return leaf.ProviderFallbackCredentialMissing
+	}
+	return ""
 }
 
 func (b *providerBroker) fallbackAllowNet() []string {
@@ -661,7 +676,7 @@ func (b *providerBroker) fallbackHopRequest(
 	)
 	switch {
 	case resolved.Kind == l0.RouteKindOpenRouter:
-		chatReq, err = buildRouteRequest(b.cfg.Config, b.cfg.RoutePlan, routeID, resolved, req, false)
+		chatReq, err = buildRouteRequest(b.cfg.Config, b.cfg.RoutePlan, routeID, resolved, req, true)
 	case req.Round != nil:
 		chatReq, err = l0.BuildCompatibleChatToolRequest(resolved, *req.Round)
 	default:

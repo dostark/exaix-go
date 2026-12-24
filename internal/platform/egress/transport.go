@@ -116,6 +116,15 @@ func NewSender(opts SenderOptions) (*Sender, error) {
 	}, nil
 }
 
+// CredentialAvailable reports whether the named credential resolves. It discards the secret.
+func (s *Sender) CredentialAvailable(ctx context.Context, keyEnv string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	res, err := s.credentials.Lookup(ctx, keyEnv)
+	return err == nil && !res.Secret.IsZero()
+}
+
 // Send validates permit, resolves the credential, and performs one single-use HTTP request.
 func (s *Sender) Send(ctx context.Context, permit broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
 	return sendWithCredential(ctx, s, permit,

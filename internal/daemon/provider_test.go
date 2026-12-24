@@ -113,6 +113,12 @@ type fakeProviderSender struct {
 	permits     []broker.EgressPermit
 	onSend      func(ctx context.Context, permit broker.EgressPermit) (daemon.ProviderHTTPResult, error)
 	onSendRound func(ctx context.Context, permit broker.EgressPermit) (daemon.ProviderRoundHTTPResult, error)
+	// missingKeys names the credential variables the sender cannot resolve.
+	missingKeys []string
+}
+
+func (s *fakeProviderSender) CredentialAvailable(_ context.Context, keyEnv string) bool {
+	return !slices.Contains(s.missingKeys, keyEnv)
 }
 
 func (s *fakeProviderSender) Send(

@@ -1070,3 +1070,28 @@ func TestOpenRouterTLSRequestAndBoundedErrorBody(t *testing.T) {
 		}
 	})
 }
+
+func TestCredentialAvailableReturnsAvailabilityOnly(t *testing.T) {
+	const apiKeyEnv = openRouterTestKeyEnv
+	t.Setenv(apiKeyEnv, openRouterTestSecret)
+	boot := platform.SnapshotBootEnvironment(apiKeyEnv)
+	var logs bytes.Buffer
+	sender := newOpenRouterCountingSender(t, &testPublicNetwork{answers: publicAnswers()},
+		credential.NewProfileResolver(credential.NewEnvSource(boot, apiKeyEnv), nil, apiKeyEnv), &logs)
+	if !sender.CredentialAvailable(t.Context(), apiKeyEnv) {
+		t.Fatal("present credential reported unavailable")
+	}
+	for name, keyEnv := range map[string]string{"missing": "DEEPSEEK_API_KEY", "mismatch": "OTHER_PROVIDER_KEY"} {
+		if sender.CredentialAvailable(t.Context(), keyEnv) {
+			t.Fatalf("%s credential reported available", name)
+		}
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if sender.CredentialAvailable(cancelled, apiKeyEnv) {
+		t.Fatal("cancelled lookup reported available")
+	}
+	if strings.Contains(logs.String(), openRouterTestSecret) {
+		t.Fatalf("availability check logged the secret: %s", logs.String())
+	}
+}

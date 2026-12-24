@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -130,4 +131,24 @@ func ValidateSettlementWrite(
 		Outcome: outcome, CostNUSD: costNUSD, CostStatus: status, CostSource: source, ReservedNUSD: reservedNUSD,
 	})
 	return err
+}
+
+// AdmitFallbackHop exposes one hop admission to external daemon tests.
+func AdmitFallbackHop(
+	ctx context.Context, broker ProviderBroker, route l0.RouteID, req l0.RouteRequest, ordinal int,
+) (RouteAdmission, leaf.ProviderReason) {
+	b, ok := broker.(*providerBroker)
+	if !ok {
+		return RouteAdmission{}, leaf.ProviderErrorReason
+	}
+	return b.admitFallbackHop(ctx, route, req, ordinal)
+}
+
+// BrokerCircuits exposes the breaker registry of one broker to external daemon tests.
+func BrokerCircuits(broker ProviderBroker) *CircuitRegistryProbe {
+	b, ok := broker.(*providerBroker)
+	if !ok {
+		return nil
+	}
+	return &CircuitRegistryProbe{registry: b.circuits}
 }

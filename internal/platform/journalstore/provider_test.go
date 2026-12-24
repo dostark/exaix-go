@@ -88,6 +88,8 @@ func (s *realStoreSender) Send(
 	}, nil
 }
 
+func (s *realStoreSender) CredentialAvailable(context.Context, string) bool { return true }
+
 func (s *realStoreSender) SendRound(
 	context.Context, broker.EgressPermit,
 ) (daemon.ProviderRoundHTTPResult, error) {

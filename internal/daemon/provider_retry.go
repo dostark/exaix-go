@@ -317,7 +317,7 @@ func (b *providerBroker) prepareRetryOrdinal(
 			ctx, call, current, run, leaf.ProviderCancelled,
 		)
 	}
-	nextPlan, ok := b.authorizeOrdinalForRoute(call, ordinal, run.routeID)
+	nextPlan, ok := b.authorizeOrdinalForRoute(call, ordinal, run.routeID, run.managedHop)
 	if !ok {
 		return broker.EgressPermit{}, b.recordTerminalFailure(
 			ctx, call, current, run, nextPlan.reason,

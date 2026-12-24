@@ -208,6 +208,8 @@ func (s *countingSender) Send(context.Context, brokerpkg.EgressPermit) (daemon.P
 	return daemon.ProviderHTTPResult{}, errors.New("unexpected send")
 }
 
+func (s *countingSender) CredentialAvailable(context.Context, string) bool { return true }
+
 func (s *countingSender) SendRound(
 	context.Context, brokerpkg.EgressPermit,
 ) (daemon.ProviderRoundHTTPResult, error) {

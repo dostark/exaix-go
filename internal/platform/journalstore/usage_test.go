@@ -318,6 +318,8 @@ func (s *fallbackLedgerSender) Send(
 	return s.send(permit)
 }
 
+func (s *fallbackLedgerSender) CredentialAvailable(context.Context, string) bool { return true }
+
 func (s *fallbackLedgerSender) SendRound(
 	context.Context, broker.EgressPermit,
 ) (daemon.ProviderRoundHTTPResult, error) {
@@ -350,6 +352,10 @@ max_tokens = 1000
 
 [ai_openrouter]
 api_key_env = "OPENROUTER_API_KEY"
+
+[ai_openrouter.routing.provider]
+only = ["openai"]
+order = ["openai"]
 
 [provider_strategy]
 fallback_enabled = true

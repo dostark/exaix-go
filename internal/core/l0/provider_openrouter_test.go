@@ -2840,3 +2840,119 @@ func TestOpenRouterCacheControlPreservesReplay(t *testing.T) {
 		t.Fatalf("cache part = %#v", part)
 	}
 }
+
+func managedPins(only, order []string) schemas.AIOpenRouterConfig {
+	return schemas.AIOpenRouterConfig{Routing: &schemas.OpenRouterRoutingConfig{
+		Provider: &schemas.OpenRouterProviderRouting{Only: only, Order: order},
+	}}
+}
+
+// encodeManagedRouting returns the provider routing object of one encoded request.
+func encodeManagedRouting(
+	t *testing.T, cfg schemas.AIOpenRouterConfig, class leaf.DataClassification, managed bool,
+) (map[string]any, error) {
+	t.Helper()
+	req, err := EncodeOpenRouterRequest(OpenRouterRequest{
+		Model: OpenRouterDefaultModel, Prompt: "plan", MaxTokens: 100, TraceID: "trace",
+		Config: cfg, Classification: class, ManagedHop: managed,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var body struct {
+		Provider map[string]any `json:"provider"`
+	}
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	return body.Provider, nil
+}
+
+func assertPrivacyRefused(
+	t *testing.T, name string, cfg schemas.AIOpenRouterConfig, class leaf.DataClassification, managed bool,
+) {
+	t.Helper()
+	if _, err := encodeManagedRouting(t, cfg, class, managed); !errors.Is(err, ErrOpenRouterPrivacyUnenforceable) {
+		t.Fatalf("%s %s managed=%t = %v, want privacy refusal", class, name, managed, err)
+	}
+}
+
+func assertManagedPinAtHighPrivacy(t *testing.T, class leaf.DataClassification) {
+	t.Helper()
+	pin := []string{"openai"}
+	provider, err := encodeManagedRouting(t, managedPins(pin, pin), class, true)
+	if err != nil {
+		t.Fatalf("%s managed pin: %v", class, err)
+	}
+	want := map[string]any{
+		"only": []any{"openai"}, "order": []any{"openai"}, "allow_fallbacks": false,
+		"zdr": true, "data_collection": "deny",
+	}
+	if !reflect.DeepEqual(provider, want) {
+		t.Fatalf("%s managed provider = %+v", class, provider)
+	}
+	for name, cfg := range map[string]schemas.AIOpenRouterConfig{
+		"missing":        {},
+		"empty":          managedPins([]string{}, []string{}),
+		"only alone":     managedPins(pin, nil),
+		"order alone":    managedPins(nil, pin),
+		"multiple":       managedPins([]string{"a", "b"}, []string{"a", "b"}),
+		"mismatched":     managedPins([]string{"a"}, []string{"b"}),
+		"blank":          managedPins([]string{" "}, []string{" "}),
+		"multiple order": managedPins(pin, []string{"openai", "b"}),
+	} {
+		assertPrivacyRefused(t, name, cfg, class, true)
+	}
+}
+
+func TestManagedOpenRouterHopPinsOneUpstream(t *testing.T) {
+	t.Parallel()
+	assertManagedPinAtHighPrivacy(t, leaf.DataClassificationConfidential)
+	assertManagedPinAtHighPrivacy(t, leaf.DataClassificationRestricted)
+	pin := []string{"openai"}
+	provider, err := encodeManagedRouting(t, managedPins(pin, pin), leaf.DataClassificationInternal, true)
+	if err != nil || !reflect.DeepEqual(provider["allow_fallbacks"], false) || provider["zdr"] != nil {
+		t.Fatalf("internal managed = %+v, %v", provider, err)
+	}
+	assertPrivacyRefused(t, "only alone", managedPins(pin, nil), leaf.DataClassificationInternal, true)
+	if _, err := encodeManagedRouting(t, managedPins(pin, nil), leaf.DataClassificationRestricted, false); err != nil {
+		t.Fatalf("direct only pin: %v", err)
+	}
+	assertPrivacyRefused(t, "only and order", managedPins(pin, pin), leaf.DataClassificationRestricted, false)
+}
+
+func TestOpenRouterPrivacyForbiddenOperatorConflicts(t *testing.T) {
+	t.Parallel()
+	pin := []string{"openai"}
+	zdrOff := managedPins(pin, pin)
+	zdrOff.Routing.ZDR = schemas.Set(false)
+	collect := managedPins(pin, pin)
+	collect.Routing.DataCollection = schemas.Set("allow")
+	fallbacks := managedPins(pin, pin)
+	fallbacks.Routing.Provider.AllowFallbacks = schemas.Set(true)
+	for name, cfg := range map[string]schemas.AIOpenRouterConfig{
+		"zdr": zdrOff, "data collection": collect, "allow fallbacks": fallbacks,
+	} {
+		for _, class := range []leaf.DataClassification{
+			leaf.DataClassificationConfidential, leaf.DataClassificationRestricted,
+		} {
+			if _, err := OpenRouterPrivacyPlan(cfg, class, true); !errors.Is(err, ErrOpenRouterPrivacyUnenforceable) {
+				t.Fatalf("%s %s = %v", name, class, err)
+			}
+		}
+		// Internal direct calls keep operator routing.
+		got, err := OpenRouterPrivacyPlan(cfg, leaf.DataClassificationInternal, false)
+		if err != nil || !reflect.DeepEqual(got, *cfg.Routing) {
+			t.Fatalf("%s internal direct = %+v, %v", name, got, err)
+		}
+	}
+	ignored := managedPins(pin, pin)
+	ignored.Routing.Provider.Ignore = []string{"other"}
+	for _, class := range []leaf.DataClassification{
+		leaf.DataClassificationInternal, leaf.DataClassificationRestricted,
+	} {
+		if _, err := OpenRouterPrivacyPlan(ignored, class, true); !errors.Is(err, ErrOpenRouterPrivacyUnenforceable) {
+			t.Fatalf("ignore %s = %v", class, err)
+		}
+	}
+}
