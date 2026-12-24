@@ -682,7 +682,7 @@ func TestOpenRouterRetryAndTimeoutOverrides(t *testing.T) {
 		},
 		{
 			"openrouter 408", 408, openRouterErrorBody(408, "timeout", ""), l0.RouteKindOpenRouter,
-			true, l0.OpenRouterFailureCountedFailure, leaf.ProviderErrorReason, "status_408",
+			false, l0.OpenRouterFailureCountedFailure, leaf.ProviderErrorReason, "",
 		},
 		{
 			"openrouter 413", 413, openRouterErrorBody(413, "large", ""), l0.RouteKindOpenRouter,

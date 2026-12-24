@@ -1669,8 +1669,8 @@ func TestOpenRouterErrorMappingWired(t *testing.T) {
 			leaf.ProviderErrorReason, 1, false, l0.OpenRouterFailureNotCounted, false,
 		},
 		{
-			"408", 408, errorBody(408, "timeout "+secretSentinel, ""), leaf.ProviderErrorReason, 3,
-			true, l0.OpenRouterFailureCountedFailure, true,
+			"408", 408, errorBody(408, "timeout "+secretSentinel, ""), leaf.ProviderErrorReason, 1,
+			false, l0.OpenRouterFailureCountedFailure, false,
 		},
 		{
 			"413", 413, errorBody(413, "too large "+secretSentinel, ""), leaf.ProviderErrorReason, 1,

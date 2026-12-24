@@ -1120,7 +1120,7 @@ func openRouterFailureExpectations() map[string]openRouterFailureExpectation {
 		"404-routing-message":           {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
 		"404-routing-marker":            {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
 		"404-other":                     {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
-		"408-timeout":                   {OpenRouterFailureCountedFailure, leaf.ProviderErrorReason, true, 0},
+		"408-timeout":                   {OpenRouterFailureCountedFailure, leaf.ProviderErrorReason, false, 0},
 		"413-too-large":                 {OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false, 0},
 		"429-plain-retry-after-seconds": {OpenRouterFailureCooldown, leaf.ProviderErrorReason, true, 2 * time.Second},
 		"429-plain-retry-after-capped": {

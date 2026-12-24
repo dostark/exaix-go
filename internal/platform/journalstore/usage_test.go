@@ -822,6 +822,7 @@ func TestDailyUsageFoldsReleasedChargedUnknownPartialAndDestinationRows(t *testi
 		rawSQL  bool
 	}{
 		{"negative cost", prefix + `"outcome":"charged","cost_nusd":-5,"reserved_nusd":100}`, false},
+		{"missing cost on charged", prefix + `"outcome":"charged","reserved_nusd":100}`, false},
 		{"overflow cost", prefix + `"outcome":"charged","cost_nusd":9223372036854775808,"reserved_nusd":100}`, false},
 		{"max int64 cost", prefix + `"outcome":"charged","cost_nusd":9223372036854775807,"reserved_nusd":100}`, false},
 		{"string cost", prefix + `"outcome":"charged","cost_nusd":"100","reserved_nusd":100}`, false},

@@ -942,7 +942,7 @@ func TestNoFallbackAfterOpenAtOnceOr408(t *testing.T) {
 			name: "moderation 403", status: 403, body: guardrailBody,
 			want: leaf.ProviderModerationBlocked, sends: 1,
 		},
-		{name: "408 after retries", status: 408, want: leaf.ProviderErrorReason, sends: 2},
+		{name: "408", status: 408, want: leaf.ProviderErrorReason, sends: 1},
 		{name: "500", status: 500, want: leaf.ProviderOutcomeUnknown, sends: 1},
 		{name: "502", status: 502, want: leaf.ProviderOutcomeUnknown, sends: 1},
 		{name: "503 generic", status: 503, want: leaf.ProviderOutcomeUnknown, sends: 1},

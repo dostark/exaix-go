@@ -537,7 +537,7 @@ func openRouterTaxonomyCases() []circuitTaxonomyCase {
 		{
 			name: "408 counted", status: 408, body: body(408, "timeout", ""),
 			trigger: "counted", wantReason: leaf.ProviderErrorReason,
-			wantClass: l0.OpenRouterFailureCountedFailure, retryable: true,
+			wantClass: l0.OpenRouterFailureCountedFailure,
 		},
 		{
 			name: "500 counted", status: 500, body: body(500, "down", ""),

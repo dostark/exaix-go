@@ -1746,7 +1746,8 @@ func classifyOpenRouterError(
 	case openRouterHTTPNotFound:
 		return OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false
 	case openRouterHTTPRequestTimeout:
-		return OpenRouterFailureCountedFailure, leaf.ProviderErrorReason, true
+		// The sent request can be billed, so a retry can charge one call twice.
+		return OpenRouterFailureCountedFailure, leaf.ProviderErrorReason, false
 	case openRouterHTTPPayloadTooLarge:
 		return OpenRouterFailureNotCounted, leaf.ProviderErrorReason, false
 	case openRouterHTTPTooManyRequests:
