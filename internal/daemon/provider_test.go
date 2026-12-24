@@ -164,6 +164,7 @@ func (s *fakeProviderSender) count() int {
 func validProviderConfig(
 	journal daemon.Journal, sender daemon.ProviderSender, logs *logBuffer,
 ) daemon.ProviderConfig {
+	var clockMu sync.Mutex // Concurrent broker calls share the clock and the ID counter.
 	nextID := 0
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	cfg := schemas.Config{
@@ -205,10 +206,14 @@ func validProviderConfig(
 		Sender:           sender,
 		Journal:          journal,
 		Clock: func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
 			now = now.Add(25 * time.Millisecond)
 			return now
 		},
 		NewID: func() (string, error) {
+			clockMu.Lock()
+			defer clockMu.Unlock()
 			nextID++
 			return fmt.Sprintf("row-%d", nextID), nil
 		},

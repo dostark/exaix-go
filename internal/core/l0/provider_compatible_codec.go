@@ -46,7 +46,8 @@ type CompatibleChatUsage struct {
 }
 
 // HasNoTokens reports usage that names no prompt and no completion tokens.
-// An absent, null or all-zero usage member decodes to this state.
+// Compatible responses reach this state only with explicit all-zero counts: parseCompatibleUsage
+// rejects absent or null usage. The OpenRouter decoder also yields it for absent or null usage.
 func (u CompatibleChatUsage) HasNoTokens() bool {
 	return u.PromptTokens == 0 && u.CompletionTokens == 0
 }
