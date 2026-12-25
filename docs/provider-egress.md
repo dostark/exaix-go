@@ -320,8 +320,9 @@ config-valid but is primary-only: the mock chain hop skips with `fallback_unsupp
 issues zero hop permits. The mock remains available as the selected primary route.
 
 A fallback runs after a fallback-eligible failure: a confirmed pre-send failure (not
-cancellation), a plain HTTP `429` after retries, or an HTTP `503` routing refusal after
-retries. Hops run in chain order after the failed route. The loop stops without another hop on
+cancellation), a plain HTTP `429`, or an HTTP `503` routing refusal. The failed route first uses
+its retries within its share of the attempt budget. Hops run in chain order after the failed
+route. The loop stops without another hop on
 delivered or staged output, `outcome_unknown`, `response_invalid`, `response_too_large`,
 moderation, cancellation, a route restriction, budget exhaustion or a budget refusal. An
 open-at-once response (`401`, `402`, auth or billing `403`), `408`, other `5xx` and moderation
@@ -334,9 +335,27 @@ portal content (`portal_content`) journal `provider.fallback.skipped` with
 `fallback_privacy_unenforceable`, `fallback_credential_missing`, `fallback_circuit_open` and
 `fallback_budget`.
 
-One attempt budget covers the whole logical call. Each physical send, including a retry or a
-dispatched hop, consumes one attempt and one permit ordinal; a skipped hop consumes neither,
-and an exhausted budget stops before the next hop. Each hop is admitted in one order: request
+One attempt budget covers the whole logical call. The budget is the global
+`ai_retry.max_attempts`. A `[ai_retry.providers.<name>]` override limits the attempts of that
+provider within the budget and never raises the budget. Each physical send, including a retry or
+a dispatched hop, consumes one attempt and one permit ordinal; a skipped hop consumes neither,
+and an exhausted budget stops before the next hop.
+
+The primary route leaves the last send of the budget to the chain. It stops its retries when one
+send remains, the failure can start a fallback and the chain has a route after the primary:
+
+| Global `max_attempts` | Primary sends | Sends left for the chain |
+| --- | --- | --- |
+| 1 | 1 | 0, so no fallback runs |
+| 2 | 1 | 1 |
+| 3 (default) | 2 | 1 |
+
+A primary override below these limits leaves more sends for the chain. The primary does not get
+the reserved send back when every hop is skipped. The primary keeps all sends of the budget when
+no chain is active, when no route follows it in the chain, and for planning tool rounds and
+portal content.
+
+Each hop is admitted in one order: request
 restriction, target support and route resolution, OpenRouter privacy pins, request build,
 destination registry, `allow_net`, purpose and ceiling, credential availability, circuit, then
 token and paid budget. A destination ceiling below the call classification skips with
@@ -586,7 +605,7 @@ capability entry lacks `tools`, journals `planning.tools.skipped` with
 | Provider response | `ai.compatible.max_response_bytes`, default 8,388,608 |
 | Provider key | 1 to 4,096 visible ASCII bytes with no whitespace |
 | Secret Service lookup | 5 s for the connection, the search and the read |
-| Logical calls per attempt | One. Retries of that call count against `ai_retry.max_attempts`. |
+| Logical calls per attempt | One. Retries and fallback hops of that call count against the global `ai_retry.max_attempts`. |
 
 A response with more content than the completion limits fails with `response_invalid`. A larger
 body fails with `response_too_large`.
@@ -635,7 +654,8 @@ A compatible `openai-chat` route retries only HTTP `429` and a connection that f
 request was written. Each retry journals a new `broker.egress.allowed` row with the next
 `ordinal`. The default is 3 attempts and a 1,000 ms backoff base. `max_attempts = 1` disables
 retries. `[ai_retry.providers.openrouter]` and `[ai_retry.providers.openai-chat]` override
-attempts and backoff per provider.
+attempts and backoff per provider. The global `max_attempts` stays the limit for the whole call,
+as [Fallback rules](#fallback-rules) describes.
 
 An OpenRouter route also retries a routing refusal on HTTP `503` and retries HTTP `429`. It does
 not retry `408`, other `5xx` statuses, other `4xx` statuses or an invalid `200` reply. A `503`
@@ -655,11 +675,11 @@ backoff delay and writes no `provider.retry` log.
 | `403` with `limit_source` | `provider_billing_failed` | open at once | no | no |
 | `403` otherwise | `provider_auth_failed` | open at once | no | no |
 | `408` | `provider_error` | counted | no | no |
-| `429` plain | `provider_error` | cooldown | yes | after retries |
+| `429` plain | `provider_error` | cooldown | yes | after the retries of the primary within its share of the budget |
 | `500`, `502`, `504`, other `5xx`, non-routing `503` | `outcome_unknown` | counted | no | no |
-| `503` routing refusal | `provider_error` | not counted | yes, unchanged request body | after retries |
+| `503` routing refusal | `provider_error` | not counted | yes, unchanged request body | after the retries of the primary within its share of the budget |
 | `200` error envelope, `finish_reason: "error"`, model mismatch, truncation, invalid UTF-8 | `response_invalid` | not counted | no | no |
-| Pre-send dial failure | `provider_error` | counted | yes | after retries |
+| Pre-send dial failure | `provider_error` | counted | yes | after the retries of the primary within its share of the budget |
 | Post-write timeout, lost reply or cancellation | `outcome_unknown` | counted | no | no |
 | Cancellation before send | `cancelled` | not counted | no | no |
 

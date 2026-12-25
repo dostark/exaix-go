@@ -1442,10 +1442,194 @@ func TestFallbackAttemptBudgetShared(t *testing.T) {
 			t.Fatalf("hop boundary sends=%d ordinals=%v",
 				sender.count(), allowedOrdinals(t, h.journal))
 		}
-		if len(readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted)) != 0 {
-			t.Fatal("exhausted budget dispatched a hop")
+		attempted := readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted)
+		if len(attempted) != 1 || attempted[0].Ordinal != 2 {
+			t.Fatalf("attempted rows = %+v, want one hop on the reserved last send", attempted)
 		}
 	})
+}
+
+const (
+	budgetDeepSeekModel   = "deepseek-flash"
+	budgetOpenRouterModel = "openai/gpt-4o-mini"
+	budgetSecondModel     = "~deepseek/deepseek-flash-latest"
+)
+
+// retryOverrideRaw renders one per-provider retry override block.
+func retryOverrideRaw(provider string, attempts int) string {
+	return fmt.Sprintf("[ai_retry.providers.%s]\nmax_attempts = %d\nbackoff_base_ms = 100\n", provider, attempts)
+}
+
+func dialFailure() (daemon.ProviderHTTPResult, error) {
+	return daemon.ProviderHTTPResult{}, preSendDialError()
+}
+
+func statusFailure(status int, body string) func() (daemon.ProviderHTTPResult, error) {
+	return func() (daemon.ProviderHTTPResult, error) {
+		return daemon.ProviderHTTPResult{
+			StatusCode: status, RawErrorBody: []byte(body), Stage: daemon.ProviderSendStagePostWrite,
+		}, nil
+	}
+}
+
+type attemptBudgetCase struct {
+	name        string
+	raw         string
+	failure     func() (daemon.ProviderHTTPResult, error)
+	restriction leaf.RouteRestriction
+	// wantRoutes lists the model of every physical send in order. Every send fails.
+	wantRoutes []string
+}
+
+// assertAttemptBudget runs one call whose sends all fail and checks permits, ordinals and routes.
+func assertAttemptBudget(t *testing.T, tc attemptBudgetCase) {
+	t.Helper()
+	sender := &fakeProviderSender{onSend: func(
+		_ context.Context, _ broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		return tc.failure()
+	}}
+	h := newFallbackHarness(t, decodeFallbackConfig(t, tc.raw), sender)
+	call := fallbackCall(1)
+	call.Restriction = tc.restriction
+	_, err := h.broker.Complete(t.Context(), call)
+	if err == nil {
+		t.Fatal("Complete succeeded, want a provider failure")
+	}
+	routes := make([]string, 0, len(sender.permits))
+	for _, permit := range sender.permits {
+		routes = append(routes, permit.Route().Model)
+	}
+	ordinals := make([]int, 0, len(tc.wantRoutes))
+	for index := range tc.wantRoutes {
+		ordinals = append(ordinals, index+1)
+	}
+	if !slices.Equal(routes, tc.wantRoutes) || !slices.Equal(allowedOrdinals(t, h.journal), ordinals) {
+		t.Fatalf("sends = %v ordinals = %v, want %v ordinals %v",
+			routes, allowedOrdinals(t, h.journal), tc.wantRoutes, ordinals)
+	}
+	wantHop := slices.ContainsFunc(tc.wantRoutes, func(model string) bool { return model != tc.wantRoutes[0] })
+	attempted := readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted)
+	if (len(attempted) > 0) != wantHop {
+		t.Fatalf("attempted hop rows = %+v, want a dispatched hop: %t", attempted, wantHop)
+	}
+}
+
+// A provider override bounds the attempts of that provider only and never raises the shared budget.
+func TestFallbackAttemptBudgetProviderOverrideBound(t *testing.T) {
+	t.Parallel()
+	const primary, hop = budgetDeepSeekModel, budgetOpenRouterModel
+	cases := []attemptBudgetCase{
+		{
+			name: "fallback override above global", failure: dialFailure,
+			raw:        deepSeekOpenRouterConfigRaw(3, retryOverrideRaw("openrouter", 10)),
+			wantRoutes: []string{primary, primary, hop},
+		},
+		{
+			name: "primary override above global", failure: dialFailure,
+			raw:        deepSeekOpenRouterConfigRaw(3, retryOverrideRaw("openai-chat", 5)),
+			wantRoutes: []string{primary, primary, hop},
+		},
+		{
+			name: "primary override below global leaves the rest to the hop", failure: dialFailure,
+			raw: deepSeekOpenRouterConfigRaw(3,
+				retryOverrideRaw("openai-chat", 1)+retryOverrideRaw("openrouter", 10)),
+			wantRoutes: []string{primary, hop, hop},
+		},
+		{
+			name: "restricted call with primary override above global", failure: dialFailure,
+			raw:         deepSeekOpenRouterConfigRaw(3, retryOverrideRaw("openai-chat", 10)),
+			restriction: leaf.RouteRestrictionPortalContent,
+			wantRoutes:  []string{primary, primary, primary},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertAttemptBudget(t, tc)
+		})
+	}
+
+	t.Run("tool round with primary override above global", func(t *testing.T) {
+		t.Parallel()
+		sender := &fakeProviderSender{onSendRound: func(
+			_ context.Context, _ broker.EgressPermit,
+		) (daemon.ProviderRoundHTTPResult, error) {
+			return daemon.ProviderRoundHTTPResult{}, preSendDialError()
+		}}
+		h := newFallbackHarness(t, decodeFallbackConfig(t,
+			deepSeekOpenRouterConfigRaw(3, retryOverrideRaw("openai-chat", 10))), sender)
+		_, err := h.broker.CompleteRound(t.Context(), daemon.AdmittedRound{
+			AttemptID: "round-budget", TraceID: "round-budget-trace", Mode: attempt.WorkerModeSandboxed,
+			Task: daemon.AttemptTaskPlan, Classification: leaf.DataClassificationInternal,
+			Request: l0.ProviderRoundRequest{Prompt: "plan the work"},
+		})
+		assertProviderReason(t, err, leaf.ProviderErrorReason)
+		if sender.count() != 3 || !slices.Equal(allowedOrdinals(t, h.journal), []int{1, 2, 3}) {
+			t.Fatalf("round sends = %d ordinals = %v, want 3 primary sends",
+				sender.count(), allowedOrdinals(t, h.journal))
+		}
+	})
+}
+
+// The primary leaves the last send of the shared budget to the chain only when a fallback can use it.
+func TestFallbackPrimaryReservesLastSend(t *testing.T) {
+	t.Parallel()
+	const primary, hop = budgetDeepSeekModel, budgetOpenRouterModel
+	defaults := deepSeekOpenRouterConfigRaw(3, "")
+	routingRefusal := statusFailure(503,
+		`{"error":{"message":"no endpoints found","metadata":{"failed_routing_step":"router"}}}`)
+	noChain := strings.Replace(defaults, `default_model = "balanced"`, `default_model = "deepseek"`, 1)
+	lastInChain := strings.Replace(defaults,
+		`balanced = ["deepseek", "openrouter"]`, `balanced = ["deepseek"]`, 1)
+	skippedHop := strings.Replace(defaults,
+		`"api.deepseek.com", "openrouter.ai"`, `"api.deepseek.com"`, 1)
+	cases := []attemptBudgetCase{
+		{
+			name: "dial failure", raw: defaults, failure: dialFailure,
+			wantRoutes: []string{primary, primary, hop},
+		},
+		{
+			name: "429", raw: defaults, failure: statusFailure(429, ""),
+			wantRoutes: []string{primary, primary, hop},
+		},
+		{
+			name: "503 routing refusal", raw: openRouterTwoHopConfigRaw(3, ""), failure: routingRefusal,
+			wantRoutes: []string{budgetOpenRouterModel, budgetOpenRouterModel, budgetSecondModel},
+		},
+		{
+			name: "global one leaves no fallback", raw: deepSeekOpenRouterConfigRaw(1, ""),
+			failure: dialFailure, wantRoutes: []string{primary},
+		},
+		{
+			name: "no active chain", raw: noChain, failure: dialFailure,
+			wantRoutes: []string{primary, primary, primary},
+		},
+		{
+			name: "no candidate after the primary", raw: lastInChain, failure: dialFailure,
+			wantRoutes: []string{primary, primary, primary},
+		},
+		{
+			name: "portal content", raw: defaults, failure: dialFailure,
+			restriction: leaf.RouteRestrictionPortalContent,
+			wantRoutes:  []string{primary, primary, primary},
+		},
+		{
+			name: "tool round completion", raw: defaults, failure: dialFailure,
+			restriction: leaf.RouteRestrictionPlanningToolRound,
+			wantRoutes:  []string{primary, primary, primary},
+		},
+		{
+			name: "skipped hop does not return the reserved send", raw: skippedHop, failure: dialFailure,
+			wantRoutes: []string{primary, primary},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertAttemptBudget(t, tc)
+		})
+	}
 }
 
 //nolint:gocognit,gocyclo // The journal test checks attempted and skipped rows, logs and secret exclusion together.

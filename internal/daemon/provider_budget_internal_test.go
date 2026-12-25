@@ -9,6 +9,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 func settlementTestBroker() *providerBroker {
@@ -229,6 +230,42 @@ func TestSendMayHaveStartedFailsClosed(t *testing.T) {
 			if got := sendMayHaveStarted(tc.statusCode, tc.stage, tc.sendErr); got != tc.want {
 				t.Fatalf("sendMayHaveStarted(%d, %q, %v) = %v, want %v",
 					tc.statusCode, tc.stage, tc.sendErr, got, tc.want)
+			}
+		})
+	}
+}
+
+// No provider status is retryable without being fallback-eligible today, so this drives the rule directly.
+func TestReservesSendForFallbackRequiresEligiblePrimaryFailure(t *testing.T) {
+	t.Parallel()
+	primary := l0.RouteID{Provider: leaf.ProviderOpenRouter, Model: "primary-model"}
+	hop := l0.RouteID{Provider: leaf.ProviderOpenRouter, Model: "hop-model"}
+	b := &providerBroker{cfg: ProviderConfig{RoutePlan: l0.ProviderRoutePlan{Chain: []l0.RouteID{primary, hop}}}}
+	decide := func(class l0.OpenRouterFailureClass) retryDecision {
+		return retryDecision{Retryable: true, Failure: l0.OpenRouterFailure{Retryable: true, Class: class}}
+	}
+	cases := []struct {
+		name       string
+		decision   retryDecision
+		remaining  int
+		managedHop bool
+		want       bool
+	}{
+		{name: "eligible at the last send", decision: decide(l0.OpenRouterFailureCooldown), remaining: 1, want: true},
+		{name: "eligible with two sends left", decision: decide(l0.OpenRouterFailureCooldown), remaining: 2},
+		{name: "retryable but not eligible", decision: decide(l0.OpenRouterFailureCountedFailure), remaining: 1},
+		{name: "fallback hop", decision: decide(l0.OpenRouterFailureCooldown), remaining: 1, managedHop: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			run := providerDispatch{
+				route:      l0.CompatibleRoute{Kind: l0.RouteKindOpenRouter, Model: primary.Model},
+				budget:     &logicalAttemptBudget{remaining: tc.remaining},
+				managedHop: tc.managedHop,
+			}
+			if got := b.reservesSendForFallback(AdmittedCompletion{}, run, tc.decision, nil); got != tc.want {
+				t.Fatalf("reservesSendForFallback = %t, want %t", got, tc.want)
 			}
 		})
 	}

@@ -92,33 +92,27 @@ func (c *attemptOrdinalCounter) take() int {
 	return ordinal
 }
 
-func logicalAttemptLimit(
-	cfg schemas.Config, plan l0.ProviderRoutePlan, primary l0.CompatibleRoute,
-) int {
-	limit := floorBoundedInt(
+// logicalAttemptLimit returns the physical-send budget that retries and fallback hops share.
+// A provider override bounds the attempts of that provider and never raises this budget.
+func logicalAttemptLimit(cfg schemas.Config) int {
+	return floorBoundedInt(
 		cfg.AIRetry.MaxAttempts,
 		schemas.MinAIRetryMaxAttempts, schemas.MaxAIRetryMaxAttempts, schemas.DefaultAIRetryMaxAttempts,
 	)
-	consider := func(provider leaf.ProviderType) {
-		if provider != leaf.ProviderOpenRouter && provider != leaf.ProviderOpenAIChat {
-			return
-		}
-		if attempts := resolveProviderRetrySettingsFor(cfg, provider).maxAttempts; attempts > limit {
-			limit = attempts
-		}
+}
+
+// reservesSendForFallback reports whether the primary route must leave the last send of the shared
+// budget to the fallback chain. It holds only when this failure can start a hop for this call.
+func (b *providerBroker) reservesSendForFallback(
+	call AdmittedCompletion, run providerDispatch, decision retryDecision, sendErr error,
+) bool {
+	if run.managedHop || run.budget.remaining > 1 || !fallbackEligible(decision, sendErr) {
+		return false
 	}
-	consider(providerTypeForRoute(primary))
-	for _, id := range plan.Chain {
-		provider := id.Provider
-		if target, ok := plan.Targets[id]; ok && target.Provider != "" {
-			provider = target.Provider
-		}
-		consider(provider)
-	}
-	if limit < 1 {
-		return 1
-	}
-	return limit
+	candidates, err := l0.PlanFallback(
+		b.cfg.RoutePlan.Chain, routeIDForRoute(run.route), completionRouteRequest(call),
+	)
+	return err == nil && len(candidates) > 0
 }
 
 func routeIDForRoute(route l0.CompatibleRoute) l0.RouteID {

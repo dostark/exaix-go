@@ -384,7 +384,7 @@ func (b *providerBroker) CompleteRound(
 	chain := slices.Clone(b.cfg.RoutePlan.Chain)
 	failedRoute := routeIDForRoute(plan.route)
 	budget := &logicalAttemptBudget{
-		remaining: logicalAttemptLimit(b.cfg.Config, b.cfg.RoutePlan, plan.route),
+		remaining: logicalAttemptLimit(b.cfg.Config),
 	}
 	ordinals := &attemptOrdinalCounter{next: initialPermitOrdinal + 1}
 	result, err := b.dispatchAdmittedRound(ctx, call, completion, plan, budget, ordinals)
@@ -840,7 +840,7 @@ func (b *providerBroker) Complete(
 	chain := slices.Clone(b.cfg.RoutePlan.Chain)
 	failedRoute := routeIDForRoute(plan.route)
 	budget := &logicalAttemptBudget{
-		remaining: logicalAttemptLimit(b.cfg.Config, b.cfg.RoutePlan, plan.route),
+		remaining: logicalAttemptLimit(b.cfg.Config),
 	}
 	ordinals := &attemptOrdinalCounter{next: initialPermitOrdinal + 1}
 	result, err := b.dispatchAdmittedCall(ctx, call, plan, budget, ordinals)
@@ -922,7 +922,8 @@ func (b *providerBroker) executeWithRetries(
 		decision := retryDecisionForRoute(
 			run.route.Kind, httpRes.StatusCode, httpRes.RetryAfter, httpRes.RawErrorBody, sendErr,
 		)
-		if retryableDecision(ctx, decision, attempts, settings.maxAttempts) && run.budget.available() {
+		if retryableDecision(ctx, decision, attempts, settings.maxAttempts) && run.budget.available() &&
+			!b.reservesSendForFallback(call, run, decision, sendErr) {
 			if err := b.waitForRetryDecision(
 				ctx, call, current, run, decision, attempts, settings,
 			); err != nil {

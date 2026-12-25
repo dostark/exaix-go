@@ -116,7 +116,9 @@ Each connection carries one request. The transport refuses redirects and uses no
 Retries use `[ai_retry]` (`max_attempts`, `backoff_base_ms`, `timeout_per_request_ms` and
 `retry_after_max_ms`) with optional `[ai_retry.providers.openai-chat]` and
 `[ai_retry.providers.openrouter]` overrides. Total attempts default to 3 with a 1,000 ms
-backoff base; `max_attempts = 1` disables retries. A compatible `openai-chat` route retries
+backoff base; `max_attempts = 1` disables retries. The global `max_attempts` limits all physical
+sends of one call; a provider override limits only that provider and never raises the global
+limit. A compatible `openai-chat` route retries
 only HTTP `429` and confirmed pre-send connection setup failures, and each retry journals a new
 `broker.egress.allowed` ordinal before sending. An OpenRouter route also retries HTTP `503`
 routing refusals; neither route retries HTTP `408` or another `5xx`. A failure after a request
@@ -300,13 +302,16 @@ route. Without an active chain, the daemon resolves `[models][default_model]`, t
 `[models]["default"]`, then `[ai]`, then the mock.
 
 A fallback runs after a fallback-eligible failure: a confirmed pre-send failure without
-cancellation, a plain HTTP `429` after retries, or an HTTP `503` routing refusal after retries.
+cancellation, a plain HTTP `429`, or an HTTP `503` routing refusal. The failed route first uses
+its retries within its share of the attempt budget.
 Open-at-once statuses, `408`, other `5xx`, moderation, cancellation, unknown outcomes, invalid
 or too-large responses and delivered output never fall back. Planning tool rounds and portal
 content never fall back. Each hop applies one admission order: restriction, target support,
 OpenRouter privacy pins, destination, `allow_net`, purpose and ceiling, credential
-availability, circuit, then token and paid budget. One attempt budget covers retries and hops;
-a skipped hop consumes no permit ordinal or attempt. The [provider egress
+availability, circuit, then token and paid budget. One attempt budget, the global
+`ai_retry.max_attempts`, covers retries and hops. The primary route leaves the last send to the
+chain, so the default of 3 gives two primary sends and one fallback send, and
+`max_attempts = 1` gives no fallback. A skipped hop consumes no permit ordinal or attempt. The [provider egress
 guide](provider-egress.md#fallback-rules) lists every skip reason, row and log field.
 
 ### OpenRouter options
@@ -314,7 +319,7 @@ guide](provider-egress.md#fallback-rules) lists every skip reason, row and log f
 An `openrouter` route uses the default model `openai/gpt-4o-mini`, the pinned origin
 `https://openrouter.ai`, the path `/api/v1/chat/completions`, a 60,000 ms timeout, 3 attempts
 with a 1,000 ms backoff base and an 8,388,608 byte response cap. `[ai_retry.providers.openrouter]`
-overrides attempts and backoff. Timeout precedence is the target `timeout_ms`,
+overrides attempts and backoff within the global `ai_retry.max_attempts`. Timeout precedence is the target `timeout_ms`,
 `[ai].timeout_ms`, `[ai_timeout.providers] openrouter`, then 60,000 ms. The [provider egress
 guide](provider-egress.md#openrouter-route-and-fallback) gives the request headers, privacy
 pins, static capability table and refusal rules.

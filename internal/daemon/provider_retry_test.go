@@ -116,7 +116,7 @@ func testProviderRetries429ThenSucceeds(t *testing.T) {
 	cfg.Wait = waits.wait
 	cfg.Jitter = func() float64 { return 0.5 }
 	cfg.Config.AIRetry = schemas.AIRetryConfig{
-		MaxAttempts: 2, BackoffBaseMs: 500, TimeoutPerRequestMs: 5000, RetryAfterMaxMs: 3000,
+		MaxAttempts: 3, BackoffBaseMs: 500, TimeoutPerRequestMs: 5000, RetryAfterMaxMs: 3000,
 		Providers: map[string]schemas.AIRetryProviderOverride{
 			string(leaf.ProviderOpenAIChat): {MaxAttempts: 3, BackoffBaseMs: 1000},
 		},
