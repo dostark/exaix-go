@@ -32,6 +32,8 @@ const (
 	RunSlotGrant = "grant"
 	// RunSlotHeldChange holds one held-change descriptor of a quarantined attempt.
 	RunSlotHeldChange = "held-change"
+	// RunSlotEffect holds one round-scoped effect intent of one run.
+	RunSlotEffect = "effect"
 
 	// MaxRunContentBytes is the largest content that one slot accepts.
 	MaxRunContentBytes = 4 << 20
@@ -124,7 +126,7 @@ func NewRunSlot(kind, item string) (RunSlot, error) {
 	}
 	switch kind {
 	case RunSlotPlan, RunSlotSummary, RunSlotEvidence, RunSlotEscalation, RunSlotSpecification,
-		RunSlotRequest, RunSlotRun:
+		RunSlotRequest, RunSlotRun, RunSlotEffect:
 	default:
 		return RunSlot{}, &RunDirectoryError{Category: RunErrorInvalidSlot}
 	}
@@ -162,7 +164,7 @@ func validUUIDHex(uuid string) bool {
 }
 
 func isListableSlotKind(kind string) bool {
-	return kind == RunSlotGrant || kind == RunSlotHeldChange
+	return kind == RunSlotGrant || kind == RunSlotHeldChange || kind == RunSlotEffect
 }
 
 // RunStore reads, lists and writes one managed run root. The platform implements it.
@@ -291,7 +293,7 @@ func (d *RunDirectory) ReadRunContent(ctx context.Context, slot RunSlot) ([]byte
 	return slices.Clone(data), nil
 }
 
-// ListRunContent lists valid grant or held-change descriptors of one run in ascending item order.
+// ListRunContent lists valid grant, held-change or effect descriptors of one run in ascending item order.
 func (d *RunDirectory) ListRunContent(ctx context.Context, kind string) ([]RunSlot, error) {
 	if !isListableSlotKind(kind) {
 		return nil, &RunDirectoryError{Category: RunErrorInvalidSlot}
@@ -320,7 +322,7 @@ func (d *RunDirectory) ListRunContent(ctx context.Context, kind string) ([]RunSl
 	return slots, nil
 }
 
-// RemoveRunContent removes one grant or held-change descriptor without removing its object bytes.
+// RemoveRunContent removes one grant, held-change or effect descriptor without removing its object bytes.
 func (d *RunDirectory) RemoveRunContent(ctx context.Context, slot RunSlot) error {
 	if !isListableSlotKind(slot.Kind) {
 		return &RunDirectoryError{Category: RunErrorInvalidSlot}

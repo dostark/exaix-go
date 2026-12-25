@@ -20,6 +20,8 @@ import (
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/gitport"
+	"github.com/dostark/exaix-go/internal/platform/journalstore"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 type slowToolRoots struct{ broker.PortalRoots }
@@ -427,5 +429,87 @@ func assertDaemonStartRefusesOldGit(t *testing.T, binary string, withPortal bool
 	journalPath := filepath.Join(root, ".exa", "journal.db")
 	if rows, exists := journalHasAction(t, journalPath, daemon.EventDaemonReady); exists && rows != 0 {
 		t.Fatalf("daemon.ready rows = %d, want none", rows)
+	}
+}
+
+type countingIntentVerifierJournal struct {
+	*journalstore.Store
+	mu       sync.Mutex
+	verified int
+}
+
+func (j *countingIntentVerifierJournal) VerifyEffectIntent(
+	ctx context.Context, receipt l1.EffectIntentReceipt,
+) error {
+	j.mu.Lock()
+	j.verified++
+	j.mu.Unlock()
+	return j.Store.VerifyEffectIntent(ctx, receipt)
+}
+
+func (j *countingIntentVerifierJournal) verifiedCalls() int {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.verified
+}
+
+type journalWithoutVerifier struct{ broker.Journal }
+
+func TestOpenDaemonPortalUsesStoreIntentVerifier(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	store, err := journalstore.Open(filepath.Join(root, "journal.db"), journalstore.Options{Create: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if schemaErr := store.EnsureSchema(t.Context()); schemaErr != nil {
+		t.Fatal(schemaErr)
+	}
+	startup := l1.StartupConfig{Config: schemas.Config{
+		Portals: []schemas.PortalPermissions{{Alias: "docs", TargetPath: root}},
+	}}
+	if _, openErr := openDaemonPortalWithGitTrustedDirs(
+		startup, "instance", &journalWithoutVerifier{Journal: store}, nil,
+		func() time.Time { return time.Unix(100, 0).UTC() }, testGitTrustedDirs(t),
+	); !errors.Is(openErr, broker.ErrInvalidConfig) {
+		t.Fatalf("open portal without intent verifier = %v, want %v", openErr, broker.ErrInvalidConfig)
+	}
+	journal := &countingIntentVerifierJournal{Store: store}
+	portal, err := openDaemonPortalWithGitTrustedDirs(
+		startup, "instance", journal, nil,
+		func() time.Time { return time.Unix(100, 0).UTC() }, testGitTrustedDirs(t),
+	)
+	if err != nil {
+		t.Fatalf("open portal: %v", err)
+	}
+	t.Cleanup(func() { _ = portal.Close() })
+	runID := leaf.RunID("11111111-2222-4333-8444-555555555555")
+	effectID, err := l1.EffectID(runID, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operationID, err := l1.OperationID(runID, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipts := []l1.EffectIntentReceipt{
+		{},
+		{
+			RowID: "missing-row", Sequence: 1, HeadHash: strings.Repeat("b", 64),
+			RunID: runID, EffectID: effectID, OperationID: string(operationID),
+			IntentDigest: leaf.Digest(strings.Repeat("a", 64)),
+		},
+	}
+	for index, receipt := range receipts {
+		if _, commitErr := portal.broker.CommitStep(t.Context(), broker.CommitRequest{
+			IntentReceipt: receipt,
+		}); !errors.Is(commitErr, broker.ErrEffectPreconditionsMismatch) {
+			t.Fatalf("missing/mismatched receipt %d error = %v, want %v",
+				index, commitErr, broker.ErrEffectPreconditionsMismatch)
+		}
+	}
+	if got := journal.verifiedCalls(); got != len(receipts) {
+		t.Fatalf("verifier calls = %d, want %d through the journal seam", got, len(receipts))
 	}
 }

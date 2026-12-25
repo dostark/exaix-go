@@ -51,6 +51,7 @@ type daemonPlanning struct {
 	runs         daemon.RunDirectoryFactory
 	planControl  daemon.PlanController
 	execution    daemonExecution
+	lease        l1.EffectLease
 	close        func()
 }
 
@@ -159,6 +160,7 @@ type daemonPlanningJournal interface {
 	l1.RunStateReader
 	l1.ApprovalReader
 	l1.PortalSubmissionReader
+	SetRunSlotReader(journalstore.RunSlotReader)
 	PortalSubmission(ctx context.Context, trace string) (journalstore.PortalSubmission, bool, error)
 }
 
@@ -191,7 +193,7 @@ func openDaemonPlanningWith(
 		resources.close()
 		return daemonPlanning{close: func() {}}, err
 	}
-	e, err := openPlanningStores(root, startup, resources)
+	e, err := openPlanningStores(root, startup, journal, resources)
 	if err != nil {
 		return failed(err)
 	}
@@ -249,7 +251,7 @@ func openDaemonPlanningWith(
 	reclaimer, _ := attempts.Runtime.(daemon.AttemptReclaimer)
 	execution, err := openExecution(executionResources{
 		Journal: execJournal, Runs: runs, Blueprints: agents, Config: configSource,
-		Git: portal, Broker: portal.broker, Attempts: coordinator, Runtime: reclaimer,
+		Git: portal, Broker: portal.broker, Lease: e.lease, Attempts: coordinator, Runtime: reclaimer,
 		ProviderSelection: selection, Image: image, Clock: time.Now, NewID: newUUIDv4, Logger: logger,
 	})
 	if err != nil {
@@ -301,7 +303,7 @@ func openDaemonPlanningWith(
 // openPlanningStores opens the view roots and the run root and returns the borrowed directory seams.
 // Each opened root joins resources, so the caller releases them on every path.
 func openPlanningStores(
-	root string, startup l1.StartupConfig, resources *planningResources,
+	root string, startup l1.StartupConfig, journal daemonPlanningJournal, resources *planningResources,
 ) (daemonPlanning, error) {
 	requests, err := openPlanningFiles(root, startup)
 	if err != nil {
@@ -316,7 +318,13 @@ func openPlanningStores(
 	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
 		return l1.NewRunDirectory(string(runID), runRoot)
 	}
-	return daemonPlanning{requests: requests, runs: runs, close: resources.close}, nil
+	if journal != nil {
+		journal.SetRunSlotReader(daemon.NewEffectSlotReader(runs))
+	}
+	return daemonPlanning{
+		requests: requests, runs: runs, lease: runEffectLease{root: runRoot},
+		close: resources.close,
+	}, nil
 }
 
 func newDaemonPlanController(

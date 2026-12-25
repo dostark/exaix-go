@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -27,6 +28,8 @@ const (
 	executionTraceRows = "SELECT payload FROM activity WHERE trace_id = ? AND action_type = ? ORDER BY rowid"
 	executionTermQuery = "SELECT rowid, action_type, payload FROM activity WHERE trace_id = ? " +
 		"AND action_type IN (?, ?) ORDER BY rowid"
+	executionEffectQuery = "SELECT action_type, payload FROM activity WHERE trace_id = ? " +
+		"AND action_type IN (?, ?, ?, ?) ORDER BY rowid"
 	progressReasonMaxBytes   = 128
 	maxQuarantinePayloadPath = 20
 )
@@ -208,30 +211,38 @@ func (s *Store) approvedRunIDs(ctx context.Context) ([]leaf.RunID, error) {
 }
 
 // RunStepProgress reads the durable step progress of one run: committed steps, pending attempt
-// and terminal attempt state, and the selected pending step and round.
+// and terminal attempt state, effect intent/status and the selected pending step and round.
 func (s *Store) RunStepProgress(ctx context.Context, runID leaf.RunID) (l1.StepProgress, error) {
 	if _, err := leaf.ParseRunID(string(runID)); err != nil {
 		return l1.StepProgress{}, fmt.Errorf("%w: %w", l1.ErrInvalidJournalInput, err)
 	}
 	var progress l1.StepProgress
-	if err := s.readCommitProgress(ctx, runID, &progress); err != nil {
+	commitRounds := map[[2]int]bool{}
+	if err := s.readCommitProgress(ctx, runID, &progress, commitRounds); err != nil {
 		return l1.StepProgress{}, err
 	}
-	if err := s.readAttemptProgress(ctx, runID, &progress); err != nil {
+	startedRounds, err := s.readAttemptProgress(ctx, runID, &progress)
+	if err != nil {
 		return l1.StepProgress{}, err
 	}
-	if err := s.readHeldProgress(ctx, runID, &progress); err != nil {
+	if heldErr := s.readHeldProgress(ctx, runID, &progress); heldErr != nil {
+		return l1.StepProgress{}, heldErr
+	}
+	groups, states, err := s.readEffectProgress(ctx, runID)
+	if err != nil {
 		return l1.StepProgress{}, err
 	}
-	if progress.AttemptID != "" {
-		progress.PendingStep, progress.PendingRound = progress.AttemptStep, progress.AttemptRound
-	} else {
-		progress.PendingStep, progress.PendingRound = progress.Committed+1, 1
+	extendCommittedRound(&progress, runID, groups)
+	selectPendingStep(&progress, runID, groups, states, startedRounds, commitRounds)
+	if err := s.readSelectedEffect(ctx, runID, &progress, states); err != nil {
+		return l1.StepProgress{}, err
 	}
 	return progress, nil
 }
 
-func (s *Store) readCommitProgress(ctx context.Context, runID leaf.RunID, progress *l1.StepProgress) error {
+func (s *Store) readCommitProgress(
+	ctx context.Context, runID leaf.RunID, progress *l1.StepProgress, commitRounds map[[2]int]bool,
+) error {
 	rows, err := s.db.QueryContext(ctx, executionTraceRows, string(runID), gitCommitCreatedAction)
 	if err != nil {
 		return failure(ctx, err, StoreNotJournal)
@@ -254,9 +265,166 @@ func (s *Store) readCommitProgress(ctx context.Context, runID leaf.RunID, progre
 		if orderErr := applyCommitPayload(progress, payload); orderErr != nil {
 			return failure(ctx, orderErr, StoreNotJournal)
 		}
+		commitRounds[[2]int{payload.Step, payload.Round}] = true
 	}
 	if err = rows.Err(); err != nil {
 		return failure(ctx, err, StoreNotJournal)
+	}
+	return nil
+}
+
+//nolint:gocritic // Progress scan returns groups, states and error.
+func (s *Store) readEffectProgress(
+	ctx context.Context, runID leaf.RunID,
+) (map[leaf.EffectID][]schemas.FactoryEvent, map[leaf.EffectID]l0.EffectState, error) {
+	rows, err := s.db.QueryContext(ctx, executionEffectQuery, string(runID),
+		string(schemas.FactoryEventEffectIntended), string(schemas.FactoryEventEffectFinished),
+		string(schemas.FactoryEventEffectOutcomeUnknown), string(schemas.FactoryEventEffectReconciled))
+	if err != nil {
+		return nil, nil, failure(ctx, err, StoreNotJournal)
+	}
+	defer func() { _ = rows.Close() }()
+	groups := map[leaf.EffectID][]schemas.FactoryEvent{}
+	for rows.Next() {
+		var action, raw string
+		if err = rows.Scan(&action, &raw); err != nil {
+			return nil, nil, failure(ctx, err, StoreNotJournal)
+		}
+		event, decodeErr := schemas.DecodeFactoryEvent([]byte(raw), schemas.DefaultLimits())
+		if decodeErr != nil || string(event.Type) != action ||
+			!strings.HasPrefix(action, "factory.effect.") {
+			return nil, nil, fmt.Errorf("%w: malformed effect row", l0.ErrIllegalEffectTransition)
+		}
+		effectID := leaf.EffectID(event.RecordID)
+		parsedRun, _, _, parseErr := l1.ParseEffectID(effectID)
+		if parseErr != nil || parsedRun != runID {
+			return nil, nil, fmt.Errorf("%w: effect record id", l0.ErrIllegalEffectTransition)
+		}
+		groups[effectID] = append(groups[effectID], event)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, nil, failure(ctx, err, StoreNotJournal)
+	}
+	states := make(map[leaf.EffectID]l0.EffectState, len(groups))
+	for effectID, events := range groups {
+		state, foldErr := l0.FoldEffectState(effectID, events)
+		if foldErr != nil {
+			return nil, nil, fmt.Errorf("%w: %w", l0.ErrIllegalEffectTransition, foldErr)
+		}
+		states[effectID] = state
+	}
+	return groups, states, nil
+}
+
+func extendCommittedRound(
+	progress *l1.StepProgress, runID leaf.RunID, groups map[leaf.EffectID][]schemas.FactoryEvent,
+) {
+	if progress.Committed <= 0 {
+		return
+	}
+	for effectID := range groups {
+		parsedRun, step, round, err := l1.ParseEffectID(effectID)
+		if err != nil || parsedRun != runID || step != progress.Committed {
+			continue
+		}
+		if round > progress.Round {
+			progress.Round = round
+		}
+	}
+}
+
+func selectPendingStep(
+	progress *l1.StepProgress, runID leaf.RunID,
+	groups map[leaf.EffectID][]schemas.FactoryEvent, states map[leaf.EffectID]l0.EffectState,
+	startedRounds, commitRounds map[[2]int]bool,
+) {
+	if progress.AttemptID != "" {
+		progress.PendingStep, progress.PendingRound = progress.AttemptStep, progress.AttemptRound
+		return
+	}
+	if progress.Committed > 0 {
+		if round := greatestNonTerminalRound(progress, runID, groups, states); round > 0 {
+			progress.PendingStep, progress.PendingRound = progress.Committed, round
+			return
+		}
+		if repairRound := startedRepairRound(progress, runID, groups, startedRounds, commitRounds); repairRound > 0 {
+			progress.PendingStep, progress.PendingRound = progress.Committed, repairRound
+			return
+		}
+	}
+	progress.PendingStep, progress.PendingRound = progress.Committed+1, 1
+}
+
+func greatestNonTerminalRound(
+	progress *l1.StepProgress, runID leaf.RunID,
+	groups map[leaf.EffectID][]schemas.FactoryEvent, states map[leaf.EffectID]l0.EffectState,
+) int {
+	best := 0
+	for effectID := range groups {
+		parsedRun, step, round, err := l1.ParseEffectID(effectID)
+		if err != nil || parsedRun != runID || step != progress.Committed {
+			continue
+		}
+		state, ok := states[effectID]
+		if !ok {
+			continue
+		}
+		if (state.Status == leaf.EffectStatusIntended || state.Status == leaf.EffectStatusOutcomeUnknown) &&
+			round > best {
+			best = round
+		}
+	}
+	return best
+}
+
+func startedRepairRound(
+	progress *l1.StepProgress, runID leaf.RunID,
+	groups map[leaf.EffectID][]schemas.FactoryEvent,
+	startedRounds, commitRounds map[[2]int]bool,
+) int {
+	nextRound := progress.Round + 1
+	if !startedRounds[[2]int{progress.Committed, nextRound}] ||
+		commitRounds[[2]int{progress.Committed, nextRound}] {
+		return 0
+	}
+	effectID, err := l1.EffectID(runID, progress.Committed, nextRound)
+	if err != nil {
+		return 0
+	}
+	if _, hasEvents := groups[effectID]; hasEvents {
+		return 0
+	}
+	return nextRound
+}
+
+func (s *Store) readSelectedEffect(
+	ctx context.Context, runID leaf.RunID, progress *l1.StepProgress,
+	states map[leaf.EffectID]l0.EffectState,
+) error {
+	if s.runSlots == nil {
+		return ErrRunSlotReaderMissing
+	}
+	effectID, err := l1.EffectID(runID, progress.PendingStep, progress.PendingRound)
+	if err != nil {
+		return err
+	}
+	raw, present, slotErr := s.runSlots.EffectSlot(ctx, runID, progress.PendingStep, progress.PendingRound)
+	if slotErr != nil {
+		return slotErr
+	}
+	if present {
+		intent, decodeErr := schemas.DecodeEffectIntent(raw, schemas.DefaultLimits())
+		if decodeErr != nil {
+			return fmt.Errorf("%w: effect slot", l0.ErrIllegalEffectTransition)
+		}
+		if intent.RunID != runID || intent.EffectID != effectID {
+			return fmt.Errorf("%w: effect slot identity", l0.ErrIllegalEffectTransition)
+		}
+		progress.EffectIntent = &intent
+	}
+	progress.EffectStatus = ""
+	if state, ok := states[effectID]; ok {
+		progress.EffectStatus = state.Status
 	}
 	return nil
 }
@@ -301,14 +469,16 @@ type terminalAttempt struct {
 	reason    string
 }
 
-func (s *Store) readAttemptProgress(ctx context.Context, runID leaf.RunID, progress *l1.StepProgress) error {
+func (s *Store) readAttemptProgress(
+	ctx context.Context, runID leaf.RunID, progress *l1.StepProgress,
+) (map[[2]int]bool, error) {
 	terminals, err := s.readTerminalAttempts(ctx, runID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	started, err := s.latestStartedAttempt(ctx, runID)
+	started, startedRounds, err := s.latestStartedAttempt(ctx, runID)
 	if err != nil || started == nil {
-		return err
+		return startedRounds, err
 	}
 	var found *terminalAttempt
 	for index := range terminals {
@@ -321,44 +491,48 @@ func (s *Store) readAttemptProgress(ctx context.Context, runID leaf.RunID, progr
 		progress.AttemptID = started.payload.AttemptID
 		progress.AttemptStep = started.payload.Step
 		progress.AttemptRound = started.payload.Round
-		return nil
+		return startedRounds, nil
 	}
 	progress.TerminalAttemptID = started.payload.AttemptID
 	progress.TerminalAttemptAction = found.action
 	if found.action == attemptQuarantinedAct {
 		progress.TerminalAttemptReason = found.reason
 	}
-	return nil
+	return startedRounds, nil
 }
 
-func (s *Store) latestStartedAttempt(ctx context.Context, runID leaf.RunID) (*startedAttempt, error) {
+func (s *Store) latestStartedAttempt(
+	ctx context.Context, runID leaf.RunID,
+) (*startedAttempt, map[[2]int]bool, error) {
 	rows, err := s.db.QueryContext(ctx, executionTraceQueryRowID, string(runID), executionStartedAction)
 	if err != nil {
-		return nil, failure(ctx, err, StoreNotJournal)
+		return nil, nil, failure(ctx, err, StoreNotJournal)
 	}
 	defer func() { _ = rows.Close() }()
 	var latest *startedAttempt
+	startedRounds := map[[2]int]bool{}
 	for rows.Next() {
 		var rowID int64
 		var raw string
 		if err = rows.Scan(&rowID, &raw); err != nil {
-			return nil, failure(ctx, err, StoreNotJournal)
+			return nil, nil, failure(ctx, err, StoreNotJournal)
 		}
 		var payload executionStartedPayload
 		if decodeErr := schemas.DecodeJSONStruct(
 			[]byte(raw), &payload, schemas.DefaultLimits(), true,
 		); decodeErr != nil {
-			return nil, failure(ctx, decodeErr, StoreNotJournal)
+			return nil, nil, failure(ctx, decodeErr, StoreNotJournal)
 		}
 		if validateErr := validateExecutionStarted(payload, runID); validateErr != nil {
-			return nil, failure(ctx, validateErr, StoreNotJournal)
+			return nil, nil, failure(ctx, validateErr, StoreNotJournal)
 		}
+		startedRounds[[2]int{payload.Step, payload.Round}] = true
 		latest = &startedAttempt{rowID: rowID, payload: payload}
 	}
 	if err = rows.Err(); err != nil {
-		return nil, failure(ctx, err, StoreNotJournal)
+		return nil, nil, failure(ctx, err, StoreNotJournal)
 	}
-	return latest, nil
+	return latest, startedRounds, nil
 }
 
 const executionTraceQueryRowID = "SELECT rowid, payload FROM activity WHERE trace_id = ? " +

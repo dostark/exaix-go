@@ -120,9 +120,10 @@ var (
 
 // Store owns the SQLite handle of one journal file.
 type Store struct {
-	db      *sql.DB
-	create  bool
-	records recorder
+	db       *sql.DB
+	create   bool
+	records  recorder
+	runSlots RunSlotReader
 }
 
 // Open checks the file and opens the journal with the connection contract.

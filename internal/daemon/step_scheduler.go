@@ -59,6 +59,7 @@ type StepScheduler struct {
 
 	mu              sync.Mutex
 	pending         map[leaf.RunID]struct{}
+	repairs         map[leaf.RunID]struct{}
 	ready           chan struct{}
 	readyOnce       *sync.Once
 	reconciling     bool
@@ -80,7 +81,7 @@ func NewStepScheduler(cfg StepSchedulerConfig) (*StepScheduler, error) {
 	}
 	cfg.ExecutionRuntime = cfg.withDefaultLogger()
 	return &StepScheduler{
-		cfg: cfg, pending: map[leaf.RunID]struct{}{},
+		cfg: cfg, pending: map[leaf.RunID]struct{}{}, repairs: map[leaf.RunID]struct{}{},
 		ready: make(chan struct{}), readyOnce: &sync.Once{}, reconciling: true,
 		wake: make(chan struct{}, 1), stop: make(chan struct{}),
 	}, nil
@@ -256,6 +257,17 @@ func (s *StepScheduler) reconcileRun(ctx context.Context, runID leaf.RunID) erro
 	reason, err := s.reclaimStaleAttempt(ctx, runID, progress, grant)
 	if err != nil {
 		return err
+	}
+	if progress.EffectIntent != nil {
+		outcome, reconcileErr := s.cfg.Executor.ReconcilePendingEffect(ctx, runID)
+		if reconcileErr != nil {
+			return reconcileErr
+		}
+		if outcome.Parked {
+			s.removePending(runID)
+			return nil
+		}
+		progress = outcome.Progress
 	}
 	if err := s.recordResume(
 		ctx, runID, progress.PendingStep, progress.PendingRound, reason,
@@ -459,6 +471,12 @@ func (s *StepScheduler) recordResume(
 	return nil
 }
 
+type stepSelection struct {
+	step   int
+	round  int
+	repair bool
+}
+
 func (s *StepScheduler) runStep(ctx context.Context, runID leaf.RunID) {
 	grant, valid, err := s.readGrant(ctx, runID)
 	if err != nil || !valid {
@@ -487,7 +505,193 @@ func (s *StepScheduler) runStep(ctx context.Context, runID leaf.RunID) {
 		s.removePending(runID)
 		return
 	}
-	_, _ = s.cfg.Executor.ExecuteStep(ctx, runID, progress.PendingStep, grant)
+	progress, proceed := s.reconcileBeforeStep(ctx, runID, progress)
+	if !proceed {
+		s.removePending(runID)
+		return
+	}
+	selection, ok := s.selectStepExecution(runID, progress)
+	if !ok {
+		s.removePending(runID)
+		return
+	}
+	outcome, err := s.cfg.Executor.ExecuteStep(ctx, runID, selection.step, grant)
+	if err != nil {
+		s.removePending(runID)
+		return
+	}
+	s.finishSelectedStep(ctx, runID, grant, selection, progress, outcome)
+}
+
+func (s *StepScheduler) reconcileBeforeStep(
+	ctx context.Context, runID leaf.RunID, progress l1.StepProgress,
+) (l1.StepProgress, bool) {
+	if progress.EffectIntent == nil {
+		return progress, true
+	}
+	outcome, err := s.cfg.Executor.ReconcilePendingEffect(ctx, runID)
+	if err != nil || outcome.Parked {
+		return l1.StepProgress{}, false
+	}
+	return outcome.Progress, true
+}
+
+func (s *StepScheduler) selectStepExecution(
+	runID leaf.RunID, progress l1.StepProgress,
+) (stepSelection, bool) {
+	if progress.AttemptID != "" {
+		next, err := l1.NextRound(progress, progress.AttemptStep)
+		if err != nil || next != progress.AttemptRound {
+			return stepSelection{}, false
+		}
+		return stepSelection{step: progress.AttemptStep, round: progress.AttemptRound}, true
+	}
+	if s.hasRepairMark(runID) && progress.Committed > 0 {
+		next, err := l1.NextRound(progress, progress.Committed)
+		if err == nil {
+			return stepSelection{step: progress.Committed, round: next, repair: true}, true
+		}
+		s.clearRepair(runID)
+	}
+	if progress.PendingStep < 1 || progress.PendingRound < 1 {
+		return stepSelection{}, false
+	}
+	return stepSelection{step: progress.PendingStep, round: progress.PendingRound}, true
+}
+
+func (s *StepScheduler) finishSelectedStep(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	selection stepSelection, before l1.StepProgress, outcome StepOutcome,
+) {
+	if selection.repair && s.startedAttemptChanged(ctx, runID, before) {
+		s.clearRepair(runID)
+	}
+	if outcome.Quarantined || outcome.Held || outcome.Workspace == nil {
+		s.removePending(runID)
+		return
+	}
+	commitOutcome, err := s.cfg.Executor.CommitAcceptedStep(
+		ctx, runID, selection.step, grant, outcome,
+	)
+	if err != nil {
+		s.removePending(runID)
+		return
+	}
+	if commitOutcome.Parked {
+		s.removePending(runID)
+		return
+	}
+	if commitOutcome.Commit == "" {
+		s.removePending(runID)
+		return
+	}
+	if appendErr := appendExecutionRow(
+		ctx, s.cfg.Journal, s.cfg.Clock, s.cfg.NewID, runID,
+		EventExecutionStepFinished, executionStepFinishedPayload{
+			RunID: runID, Step: selection.step, Round: commitOutcome.Round,
+			Commit: string(commitOutcome.Commit), Tree: string(commitOutcome.Tree),
+		},
+	); appendErr != nil {
+		s.removePending(runID)
+		return
+	}
+	done, err := s.planComplete(ctx, runID, commitOutcome.Progress)
+	if err != nil {
+		s.removePending(runID)
+		return
+	}
+	if done {
+		if parkErr := s.cfg.Parks.ParkStepRun(
+			ctx, runID, "verification_unported", grant, nil,
+		); parkErr != nil {
+			s.removePending(runID)
+			return
+		}
+		s.removePending(runID)
+		return
+	}
+	s.Notify(runID)
+}
+
+func (s *StepScheduler) startedAttemptChanged(
+	ctx context.Context, runID leaf.RunID, before l1.StepProgress,
+) bool {
+	after, err := s.cfg.Progress.RunStepProgress(ctx, runID)
+	if err != nil {
+		return false
+	}
+	return after.AttemptID != before.AttemptID ||
+		after.TerminalAttemptID != before.TerminalAttemptID ||
+		after.HeldAttemptID != before.HeldAttemptID
+}
+
+func (s *StepScheduler) planComplete(
+	ctx context.Context, runID leaf.RunID, progress l1.StepProgress,
+) (bool, error) {
+	directory, err := s.cfg.Runs(runID)
+	if err != nil {
+		return false, err
+	}
+	slot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
+	if err != nil {
+		return false, err
+	}
+	raw, err := directory.ReadRunContent(ctx, slot)
+	if err != nil {
+		return false, err
+	}
+	plan, err := schemas.DecodePlan(raw, schemas.DefaultLimits())
+	if err != nil {
+		return false, err
+	}
+	if !plan.Steps.IsSet() || len(plan.Steps.Value) == 0 {
+		return false, ErrExecutionConfig
+	}
+	return progress.Committed >= len(plan.Steps.Value), nil
+}
+
+func (s *StepScheduler) hasRepairMark(runID leaf.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.repairs[runID]
+	return ok
+}
+
+func (s *StepScheduler) clearRepair(runID leaf.RunID) {
+	s.mu.Lock()
+	delete(s.repairs, runID)
+	s.mu.Unlock()
+}
+
+// RequestRepair marks a run with a committed step for one repair round and wakes the worker.
+func (s *StepScheduler) RequestRepair(runID leaf.RunID) {
+	if s == nil {
+		return
+	}
+	if _, err := leaf.ParseRunID(string(runID)); err != nil {
+		return
+	}
+	ctx := context.Background()
+	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
+	if err != nil || progress.Committed <= 0 {
+		return
+	}
+	heldSlots, err := s.listHeldChangeSlots(ctx, runID)
+	if err != nil {
+		return
+	}
+	if _, _, held := heldOrQuarantinedReason(progress, heldSlots); held {
+		return
+	}
+	s.mu.Lock()
+	if s.stopping || s.reconcileFailed {
+		s.mu.Unlock()
+		return
+	}
+	s.repairs[runID] = struct{}{}
+	s.pending[runID] = struct{}{}
+	s.mu.Unlock()
+	s.signalWake()
 }
 
 // Notify queues one run for execution and signals the worker.

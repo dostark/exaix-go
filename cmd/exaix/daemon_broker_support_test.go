@@ -58,6 +58,10 @@ func (j *toolBrokerJournal) ChainRows(context.Context) ([]l1.JournalChainRow, er
 	return nil, nil
 }
 
+func (j *toolBrokerJournal) VerifyEffectIntent(context.Context, l1.EffectIntentReceipt) error {
+	return nil
+}
+
 func (j *toolBrokerJournal) lastPayload(t *testing.T, action string) map[string]any {
 	t.Helper()
 	j.mu.Lock()
@@ -118,13 +122,14 @@ func newToolBrokerFixture(
 	var seqMu sync.Mutex
 	sequence := 0
 	b, err := broker.New(broker.Config{
-		InstanceID: "instance-tools",
-		Portals:    []schemas.PortalPermissions{{Alias: "docs", TargetPath: target}},
-		Policy:     policy,
-		Roots:      rootsAdapter,
-		Git:        portalRoots,
-		Journal:    journal,
-		Clock:      func() time.Time { return time.Unix(100, 0).UTC() },
+		InstanceID:     "instance-tools",
+		Portals:        []schemas.PortalPermissions{{Alias: "docs", TargetPath: target}},
+		Policy:         policy,
+		Roots:          rootsAdapter,
+		Git:            portalRoots,
+		IntentVerifier: journal,
+		Journal:        journal,
+		Clock:          func() time.Time { return time.Unix(100, 0).UTC() },
 		NewID: func() (string, error) {
 			seqMu.Lock()
 			defer seqMu.Unlock()

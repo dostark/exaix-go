@@ -297,14 +297,22 @@ func targetOf(resource leaf.ResourceID) *string {
 	return &text
 }
 
-func receiptMatches(receipt AuditReceipt, record JournalActivity, operationRef string) bool {
+// ValidateAuditReceipt checks that one audit receipt matches its committed journal record and operation.
+func ValidateAuditReceipt(receipt AuditReceipt, record JournalActivity, operationRef string) error {
 	if receipt.RecordID != record.ID || receipt.OperationRef != operationRef || receipt.Sequence <= 0 {
-		return false
+		return errors.New("audit receipt does not match its row")
 	}
 	if !validJournalHash(receipt.PrevHash) {
-		return false
+		return errors.New("audit receipt previous hash is invalid")
 	}
-	return receipt.Digest == HashJournalRecord(receipt.PrevHash, record)
+	if receipt.Digest != HashJournalRecord(receipt.PrevHash, record) {
+		return errors.New("audit receipt digest does not match its record")
+	}
+	return nil
+}
+
+func receiptMatches(receipt AuditReceipt, record JournalActivity, operationRef string) bool {
+	return ValidateAuditReceipt(receipt, record, operationRef) == nil
 }
 
 // IsReleaseError reports a withheld effect and returns its category.

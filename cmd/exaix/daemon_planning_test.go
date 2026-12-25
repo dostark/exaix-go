@@ -3,10 +3,13 @@
 package main
 
 import (
+	"encoding/json"
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -304,3 +307,103 @@ var (
 	_ daemonPlanningJournal     = (*journalstore.Store)(nil)
 	_ daemonPlanningJournal     = (*checkpointedJournal)(nil)
 )
+
+//nolint:gocritic // Test helper returns the effect id and encoded slot bytes.
+func cmdEffectIntentBytes(
+	t *testing.T, runID leaf.RunID, step, round int,
+) (leaf.EffectID, []byte) {
+	t.Helper()
+	effectID, err := l1.EffectID(runID, step, round)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operationID, err := l1.OperationID(runID, step, round)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := schemas.EncodeEffectIntent(schemas.EffectIntent{
+		EffectID: effectID, RunID: runID, OperationID: operationID,
+		IdempotencyKey: "idempotency-" + string(effectID),
+		Kind:           leaf.EffectKindRefUpdate,
+		Preconditions: []schemas.EffectPrecondition{
+			{Name: "base_commit", Value: strings.Repeat("1", 40)},
+		},
+		PinnedCommitDate: schemas.Set("2026-03-04T05:06:07Z"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return effectID, raw
+}
+
+//nolint:gocognit,gocyclo // The test checks slot binding and ignored terminal rounds together.
+func TestRunSlotReaderWiredToJournalStore(t *testing.T) {
+	t.Run("pending slot reads through RunStepProgress", func(t *testing.T) {
+		s := newPlanningSetup(t)
+		store, ok := s.journal.(*journalstore.Store)
+		if !ok {
+			t.Fatalf("journal = %T", s.journal)
+		}
+		resources := &planningResources{}
+		planning, err := openPlanningStores(s.root, s.startup, s.journal, resources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(resources.close)
+		seedPlanRun(t, s, planning.runs)
+		effectID, raw := cmdEffectIntentBytes(t, planControllerRunID, 1, 1)
+		publishRunSlot(t, planning.runs, planControllerRunID, l1.RunSlotEffect,
+			string(effectID), raw)
+		progress, err := store.RunStepProgress(t.Context(), planControllerRunID)
+		if err != nil {
+			t.Fatalf("RunStepProgress: %v", err)
+		}
+		if progress.PendingStep != 1 || progress.PendingRound != 1 ||
+			progress.EffectIntent == nil || progress.EffectIntent.EffectID != effectID ||
+			progress.EffectStatus != "" {
+			t.Fatalf("progress = %+v", progress)
+		}
+	})
+
+	t.Run("previous terminal round slot is ignored", func(t *testing.T) {
+		s := newPlanningSetup(t)
+		store, ok := s.journal.(*journalstore.Store)
+		if !ok {
+			t.Fatalf("journal = %T", s.journal)
+		}
+		resources := &planningResources{}
+		planning, err := openPlanningStores(s.root, s.startup, s.journal, resources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(resources.close)
+		seedPlanRun(t, s, planning.runs)
+		previousID, _ := cmdEffectIntentBytes(t, planControllerRunID, 1, 1)
+		publishRunSlot(t, planning.runs, planControllerRunID, l1.RunSlotEffect,
+			string(previousID), []byte("{"))
+		payload, err := json.Marshal(map[string]any{
+			"run_id": string(planControllerRunID), "step": 1, "round": 1,
+			"commit": strings.Repeat("a", 40), "tree": strings.Repeat("b", 40),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = store.AppendInputs(t.Context(), []l1.JournalInput{{
+			ID: "commit-row-1", TraceID: string(planControllerRunID), Actor: "system",
+			ActionType: "git.commit.created", Payload: payload, Timestamp: time.Now().UTC(),
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		pendingID, pendingRaw := cmdEffectIntentBytes(t, planControllerRunID, 2, 1)
+		publishRunSlot(t, planning.runs, planControllerRunID, l1.RunSlotEffect,
+			string(pendingID), pendingRaw)
+		progress, err := store.RunStepProgress(t.Context(), planControllerRunID)
+		if err != nil {
+			t.Fatalf("RunStepProgress: %v", err)
+		}
+		if progress.Committed != 1 || progress.PendingStep != 2 || progress.PendingRound != 1 ||
+			progress.EffectIntent == nil || progress.EffectIntent.EffectID != pendingID {
+			t.Fatalf("progress = %+v", progress)
+		}
+	})
+}

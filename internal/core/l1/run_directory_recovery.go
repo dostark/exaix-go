@@ -112,7 +112,7 @@ func (d *RunDirectory) recoverSlots(
 	slots := map[RunSlot]string{}
 	for _, kind := range []string{
 		RunSlotPlan, RunSlotSummary, RunSlotEvidence, RunSlotEscalation, RunSlotSpecification,
-		RunSlotRequest, RunSlotRun, RunSlotGrant, RunSlotHeldChange,
+		RunSlotRequest, RunSlotRun, RunSlotGrant, RunSlotHeldChange, RunSlotEffect,
 	} {
 		names, err := d.listRunDir(ctx, store, runSlotPrefix+kind)
 		if err != nil {
@@ -213,7 +213,7 @@ func markUnreferencedSlot(slot RunSlot, complete, incomplete map[RunSlot]bool) {
 }
 
 func isJournalExcludedSlotKind(kind string) bool {
-	return kind == RunSlotGrant || kind == RunSlotHeldChange
+	return kind == RunSlotGrant || kind == RunSlotHeldChange || kind == RunSlotEffect
 }
 
 func (d *RunDirectory) checkObjectBytes(

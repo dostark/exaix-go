@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	pathpkg "path"
 	"slices"
@@ -80,6 +81,30 @@ func (g *exportTestPortalGit) treeEntries(commit l0.GitOID) []l0.GitTreeEntry {
 
 func (g *exportTestPortalGit) ReadRef(context.Context, PortalRef, string) (l0.GitOID, bool, error) {
 	return "", false, errors.New("unused ReadRef")
+}
+
+func (g *exportTestPortalGit) HashBlob(
+	context.Context, PortalRef, int64, io.Reader,
+) (l0.GitOID, error) {
+	return "", errors.New("unused HashBlob")
+}
+
+func (g *exportTestPortalGit) WriteTree(
+	context.Context, PortalRef, []l0.GitTreeEntry,
+) (l0.GitOID, error) {
+	return "", errors.New("unused WriteTree")
+}
+
+func (g *exportTestPortalGit) CommitTree(
+	context.Context, PortalRef, GitCommitInput,
+) (l0.GitOID, error) {
+	return "", errors.New("unused CommitTree")
+}
+
+func (g *exportTestPortalGit) UpdateRef(
+	context.Context, PortalRef, string, l0.GitOID, l0.GitOID,
+) error {
+	return errors.New("unused UpdateRef")
 }
 
 func (g *exportTestPortalGit) TreeOIDOfCommit(
@@ -203,15 +228,16 @@ func newExportBrokerWithResolver(
 		logger = slog.New(slog.DiscardHandler)
 	}
 	b, err := New(Config{
-		InstanceID: "inst-git-export",
-		Portals:    []schemas.PortalPermissions{{Alias: "docs", TargetPath: "/private/target"}},
-		Policy:     newReadFixture(t).policy,
-		Roots:      &portalRootProbe{},
-		Journal:    &refusalJournal{ack: l1.JournalAck{Rows: 1}},
-		Git:        resolver,
-		Clock:      func() time.Time { return time.Unix(100, 0).UTC() },
-		NewID:      func() (string, error) { return "row-id", nil },
-		Logger:     logger,
+		InstanceID:     "inst-git-export",
+		Portals:        []schemas.PortalPermissions{{Alias: "docs", TargetPath: "/private/target"}},
+		Policy:         newReadFixture(t).policy,
+		Roots:          &portalRootProbe{},
+		Journal:        &refusalJournal{ack: l1.JournalAck{Rows: 1}},
+		Git:            resolver,
+		IntentVerifier: stubIntentVerifier{},
+		Clock:          func() time.Time { return time.Unix(100, 0).UTC() },
+		NewID:          func() (string, error) { return "row-id", nil },
+		Logger:         logger,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)

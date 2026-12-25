@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"errors"
+	"io"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -24,6 +25,8 @@ type PortalGitResolver interface {
 }
 
 // PortalGit is the read-only Git plumbing contract over one repository.
+//
+//nolint:interfacebloat // PortalGit groups the portal Git plumbing operations.
 type PortalGit interface {
 	ObjectFormat(ctx context.Context, ref PortalRef) (l0.GitObjectFormat, error)
 	CheckConfig(ctx context.Context, ref PortalRef) error
@@ -32,6 +35,15 @@ type PortalGit interface {
 	ReadBlob(ctx context.Context, ref PortalRef, oid l0.GitOID, size int64, write func([]byte) error) error
 	ReadRef(ctx context.Context, ref PortalRef, name string) (l0.GitOID, bool, error)
 	TreeOIDOfCommit(ctx context.Context, ref PortalRef, commit l0.GitOID) (l0.GitOID, error)
+	HashBlob(ctx context.Context, ref PortalRef, size int64, r io.Reader) (l0.GitOID, error)
+	WriteTree(ctx context.Context, ref PortalRef, entries []l0.GitTreeEntry) (l0.GitOID, error)
+	CommitTree(ctx context.Context, ref PortalRef, req GitCommitInput) (l0.GitOID, error)
+	UpdateRef(ctx context.Context, ref PortalRef, name string, newOID, oldOID l0.GitOID) error
+}
+
+// TreeContent opens one candidate tree entry for blob hashing.
+type TreeContent interface {
+	Open(ctx context.Context, entry l0.TreeEntry) (io.ReadCloser, error)
 }
 
 // BaseTreeSink receives every exported tree entry and its streamed bytes.

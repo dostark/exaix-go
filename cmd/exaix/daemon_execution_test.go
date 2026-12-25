@@ -56,6 +56,33 @@ func (wiringBroker) ExportBase(
 	return l0.BaseExport{}, errors.New("unexpected export")
 }
 
+func (wiringBroker) ReadRef(
+	context.Context, broker.PortalRef, string,
+) (l0.GitOID, bool, error) {
+	return "", false, errors.New("unexpected ref read")
+}
+
+func (wiringBroker) TreeOIDOfCommit(
+	context.Context, broker.PortalRef, l0.GitOID,
+) (l0.GitOID, error) {
+	return "", errors.New("unexpected tree read")
+}
+
+func (wiringBroker) CommitStep(
+	context.Context, broker.CommitRequest,
+) (broker.CommitResult, error) {
+	return broker.CommitResult{}, errors.New("unexpected commit")
+}
+
+type wiringLease struct{}
+
+func (wiringLease) Hold(ctx context.Context, fn func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fn()
+}
+
 type wiringReclaimer struct {
 	err error
 }
@@ -95,6 +122,30 @@ func (g *wiringPortalGit) ReadRef(context.Context, broker.PortalRef, string) (l0
 
 func (g *wiringPortalGit) TreeOIDOfCommit(context.Context, broker.PortalRef, l0.GitOID) (l0.GitOID, error) {
 	return "", nil
+}
+
+func (g *wiringPortalGit) HashBlob(
+	context.Context, broker.PortalRef, int64, io.Reader,
+) (l0.GitOID, error) {
+	return "", errors.New("unused HashBlob")
+}
+
+func (g *wiringPortalGit) WriteTree(
+	context.Context, broker.PortalRef, []l0.GitTreeEntry,
+) (l0.GitOID, error) {
+	return "", errors.New("unused WriteTree")
+}
+
+func (g *wiringPortalGit) CommitTree(
+	context.Context, broker.PortalRef, broker.GitCommitInput,
+) (l0.GitOID, error) {
+	return "", errors.New("unused CommitTree")
+}
+
+func (g *wiringPortalGit) UpdateRef(
+	context.Context, broker.PortalRef, string, l0.GitOID, l0.GitOID,
+) error {
+	return errors.New("unused UpdateRef")
 }
 
 type wiringGitResolver struct {
@@ -152,6 +203,7 @@ func newExecutionWiringHarness(t *testing.T) *executionWiringHarness {
 	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
 		return l1.NewRunDirectory(string(runID), runRoot)
 	}
+	store.SetRunSlotReader(daemon.NewEffectSlotReader(runs))
 	return &executionWiringHarness{
 		setup: s, store: store, runs: runs, config: cfg, coord: coord,
 		git: &wiringPortalGit{}, reclaim: &wiringReclaimer{}, closeFn: closeFn,
@@ -162,7 +214,7 @@ func (h *executionWiringHarness) resources() executionResources {
 	return executionResources{
 		Journal: h.store, Runs: h.runs, Blueprints: wiringBlueprintSource{},
 		Config: h.config, Git: &wiringGitResolver{git: h.git}, Broker: wiringBroker{},
-		Attempts: h.coord, Runtime: h.reclaim,
+		Lease: wiringLease{}, Attempts: h.coord, Runtime: h.reclaim,
 		ProviderSelection: l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock", ID: "mock"},
 		Image:             wiringWorkerImage, Clock: time.Now, NewID: newUUIDv4,
 		Logger: slog.New(slog.DiscardHandler),

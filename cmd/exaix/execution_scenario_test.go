@@ -649,3 +649,128 @@ func assertScenarioHeldSurvivesRestart(t *testing.T, f *execScenarioFixture, att
 		t.Fatalf("held-change descriptor mismatch after restart: %+v", desc)
 	}
 }
+
+func (f *execScenarioFixture) waitCommittedAndParked(t *testing.T) []daemonActivityRow {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		rows := readDaemonActivityRows(t, f.journal)
+		hasCommit := false
+		for _, row := range rows {
+			if row.TraceID == string(execScenarioRunID) && row.ActionType == "git.commit.created" {
+				hasCommit = true
+			}
+		}
+		if hasCommit && f.isParked(t) {
+			return rows
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		select {
+		case <-t.Context().Done():
+			t.Fatalf("context ended waiting for commit and park: %v", t.Context().Err())
+		case <-ticker.C:
+		}
+	}
+	t.Fatalf("timed out waiting for commit and park; rows = %+v", readDaemonActivityRows(t, f.journal))
+	return nil
+}
+
+//nolint:gocognit,gocyclo // The scenario test checks commit rows, Git objects and trailers together.
+func TestExecutionSingleStepCommitUsesVerifiedIntent(t *testing.T) {
+	replies := []string{
+		scenarioChatReply(
+			"THOUGHT: write approved file\n```toml\n[[actions]]\ntool = \"write_file\"\n" +
+				"[actions.params]\npath = \"src/a.txt\"\ncontent = \"covered\"\n```",
+		),
+		scenarioChatReply("THOUGHT: done\nSTATUS: COMPLETE\nSUMMARY: done"),
+	}
+	f := newExecScenarioFixture(t, execScenarioSingleWritePlan(), replies, "")
+	d := f.start(t)
+	f.activatePortal(t)
+	f.approve(t)
+	rows := f.waitCommittedAndParked(t)
+	d.stop()
+
+	var intendedRows, finishedRows []daemonActivityRow
+	var commitRow daemonActivityRow
+	for _, row := range rows {
+		if row.TraceID != string(execScenarioRunID) {
+			continue
+		}
+		switch row.ActionType {
+		case "factory.effect.intended":
+			intendedRows = append(intendedRows, row)
+		case "factory.effect.finished":
+			finishedRows = append(finishedRows, row)
+		case "git.commit.created":
+			commitRow = row
+		}
+	}
+	if len(intendedRows) != 1 || len(finishedRows) != 1 {
+		t.Fatalf("effect rows intended=%d finished=%d, want 1 and 1",
+			len(intendedRows), len(finishedRows))
+	}
+	var finishedPayload map[string]any
+	if err := json.Unmarshal([]byte(finishedRows[0].Payload), &finishedPayload); err != nil {
+		t.Fatal(err)
+	}
+	if finishedPayload["status"] != "succeeded" {
+		t.Fatalf("finished payload = %v, want succeeded", finishedPayload)
+	}
+	if commitRow.ActionType == "" {
+		t.Fatal("no git.commit.created row")
+	}
+	var commitPayload map[string]any
+	if err := json.Unmarshal([]byte(commitRow.Payload), &commitPayload); err != nil {
+		t.Fatal(err)
+	}
+	if commitPayload["run_id"] != string(execScenarioRunID) ||
+		commitPayload["step"] != float64(1) || commitPayload["round"] != float64(1) {
+		t.Fatalf("commit payload = %v", commitPayload)
+	}
+	commit, _ := commitPayload["commit"].(string)
+	tree, _ := commitPayload["tree"].(string)
+	if commit == "" || tree == "" {
+		t.Fatalf("commit payload missing OIDs: %v", commitPayload)
+	}
+	factoryRef := "refs/heads/factory/" + string(execScenarioRunID)
+	if got := testGitOutput(t, f.repo, "rev-parse", factoryRef); got != commit {
+		t.Fatalf("factory ref = %s, want %s", got, commit)
+	}
+	if got := testGitOutput(t, f.repo, "rev-parse", commit+"^{tree}"); got != tree {
+		t.Fatalf("commit tree = %s, want %s", got, tree)
+	}
+	if got := testGitOutput(t, f.repo, "rev-parse", commit+"^"); got != f.head {
+		t.Fatalf("commit parent = %s, want base %s", got, f.head)
+	}
+	if got := testGitOutput(t, f.repo, "rev-list", "--count", f.head+".."+factoryRef); got != "1" {
+		t.Fatalf("commits on factory ref = %s, want 1", got)
+	}
+	if got := testGitOutput(t, f.repo, "rev-parse", "HEAD"); got != f.head {
+		t.Fatalf("repo HEAD changed from %s to %s", f.head, got)
+	}
+	if got := testGitOutput(t, f.repo, "show", commit+":src/a.txt"); strings.TrimSpace(got) != "covered" {
+		t.Fatalf("committed src/a.txt = %q, want covered", got)
+	}
+	wantMessage := "Scenario plan: step 1 — Write a.txt\n" +
+		"Exaix-Run: " + string(execScenarioRunID) + "/1\n" +
+		"Exaix-Request: " + string(execScenarioRequestID) + "\n" +
+		"Exaix-Plan: " + string(f.digest) + "\n" +
+		"Assisted-by: Exaix <exaix@localhost>"
+	message := strings.TrimSpace(testGitOutput(t, f.repo, "log", "-1", "--format=%B", commit))
+	if message != wantMessage {
+		t.Fatalf("commit message = %q, want %q", message, wantMessage)
+	}
+	if got := testGitOutput(t, f.repo, "log", "-1", "--format=%an|%ae|%cn|%ce", commit); got !=
+		"Exaix|exaix@localhost|Exaix|exaix@localhost" {
+		t.Fatalf("commit identity = %q", got)
+	}
+	if authorDate, committerDate := testGitOutput(t, f.repo, "log", "-1", "--format=%aI", commit),
+		testGitOutput(t, f.repo, "log", "-1", "--format=%cI", commit); authorDate != committerDate {
+		t.Fatalf("pinned dates differ: author=%s committer=%s", authorDate, committerDate)
+	}
+}

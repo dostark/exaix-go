@@ -599,6 +599,16 @@ func TestRunDirectoryListRemoveRefusesOtherKinds(t *testing.T) {
 	if err = run.RemoveRunContent(t.Context(), heldSlot); err != nil {
 		t.Fatalf("RemoveRunContent(held-change) = %v, want nil", err)
 	}
+	effectSlot, err := l1.NewRunSlot(l1.RunSlotEffect, "effect-run-1-step-1-round-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = run.ListRunContent(t.Context(), l1.RunSlotEffect); err != nil {
+		t.Fatalf("ListRunContent(effect) = %v, want nil", err)
+	}
+	if err = run.RemoveRunContent(t.Context(), effectSlot); err != nil {
+		t.Fatalf("RemoveRunContent(effect) = %v, want nil", err)
+	}
 	for _, slot := range []l1.RunSlot{
 		{Kind: l1.RunSlotPlan, Item: "plan-1"},
 		{Kind: l1.RunSlotRun, Item: "definition"},

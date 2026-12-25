@@ -17,6 +17,12 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
+type stubIntentVerifier struct{}
+
+func (stubIntentVerifier) VerifyEffectIntent(context.Context, l1.EffectIntentReceipt) error {
+	return nil
+}
+
 type refusalJournal struct {
 	inputs      []l1.JournalInput
 	err         error
@@ -120,13 +126,14 @@ func refusalBroker(t *testing.T, journal *refusalJournal, log *bytes.Buffer) *Br
 	t.Helper()
 	ids := []string{"trace-id", "row-id"}
 	b, err := New(Config{
-		InstanceID: "inst-1",
-		Portals:    []schemas.PortalPermissions{{Alias: "docs", TargetPath: "/private/target"}},
-		Policy:     newReadFixture(t).policy,
-		Roots:      &portalRootProbe{},
-		Git:        stubPortalGitResolver{},
-		Journal:    journal,
-		Clock:      func() time.Time { return time.Unix(100, 0) },
+		InstanceID:     "inst-1",
+		Portals:        []schemas.PortalPermissions{{Alias: "docs", TargetPath: "/private/target"}},
+		Policy:         newReadFixture(t).policy,
+		Roots:          &portalRootProbe{},
+		Git:            stubPortalGitResolver{},
+		IntentVerifier: stubIntentVerifier{},
+		Journal:        journal,
+		Clock:          func() time.Time { return time.Unix(100, 0) },
 		NewID: func() (string, error) {
 			id := ids[0]
 			ids = ids[1:]
@@ -341,7 +348,7 @@ func newManagementFixture(t *testing.T, portals []schemas.PortalPermissions) *ma
 	var err error
 	f.broker, err = New(Config{
 		InstanceID: "inst-1", Portals: portals, Roots: f.roots, Git: stubPortalGitResolver{},
-		Journal: f.journal, Policy: newReadFixture(t).policy,
+		IntentVerifier: stubIntentVerifier{}, Journal: f.journal, Policy: newReadFixture(t).policy,
 		Clock: func() time.Time { return f.now },
 		NewID: func() (string, error) {
 			seqMu.Lock()

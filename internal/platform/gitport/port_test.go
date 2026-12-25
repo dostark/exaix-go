@@ -161,6 +161,30 @@ func (g portPortalGit) TreeOIDOfCommit(ctx context.Context, _ broker.PortalRef, 
 	return g.port.TreeOIDOfCommit(ctx, commit)
 }
 
+func (g portPortalGit) HashBlob(
+	ctx context.Context, _ broker.PortalRef, size int64, r io.Reader,
+) (l0.GitOID, error) {
+	return g.port.HashBlob(ctx, size, r)
+}
+
+func (g portPortalGit) WriteTree(
+	ctx context.Context, _ broker.PortalRef, entries []l0.GitTreeEntry,
+) (l0.GitOID, error) {
+	return g.port.WriteTree(ctx, entries)
+}
+
+func (g portPortalGit) CommitTree(
+	ctx context.Context, _ broker.PortalRef, req broker.GitCommitInput,
+) (l0.GitOID, error) {
+	return g.port.CommitTree(ctx, req)
+}
+
+func (g portPortalGit) UpdateRef(
+	ctx context.Context, _ broker.PortalRef, name string, newOID, oldOID l0.GitOID,
+) error {
+	return g.port.UpdateRef(ctx, name, newOID, oldOID)
+}
+
 type exportTestJournal struct{}
 
 func (exportTestJournal) Append(context.Context, l1.JournalActivity, string) (l1.AuditReceipt, error) {
@@ -172,6 +196,10 @@ func (exportTestJournal) AppendInputs(_ context.Context, inputs []l1.JournalInpu
 }
 
 func (exportTestJournal) ChainRows(context.Context) ([]l1.JournalChainRow, error) { return nil, nil }
+
+func (exportTestJournal) VerifyEffectIntent(context.Context, l1.EffectIntentReceipt) error {
+	return nil
+}
 
 type exportTestRoots struct{}
 
@@ -198,15 +226,16 @@ func newExportBroker(t *testing.T, port *Port) *broker.Broker {
 		t.Fatal(err)
 	}
 	b, err := broker.New(broker.Config{
-		InstanceID: "gitport-test",
-		Portals:    []schemas.PortalPermissions{{Alias: "docs", TargetPath: "/private/target"}},
-		Policy:     policy,
-		Roots:      exportTestRoots{},
-		Journal:    exportTestJournal{},
-		Git:        fixedPortalGitResolver{git: portPortalGit{port: port}},
-		Clock:      func() time.Time { return time.Unix(100, 0).UTC() },
-		NewID:      func() (string, error) { return "row-id", nil },
-		Logger:     slog.New(slog.DiscardHandler),
+		InstanceID:     "gitport-test",
+		Portals:        []schemas.PortalPermissions{{Alias: "docs", TargetPath: "/private/target"}},
+		Policy:         policy,
+		Roots:          exportTestRoots{},
+		Journal:        exportTestJournal{},
+		IntentVerifier: exportTestJournal{},
+		Git:            fixedPortalGitResolver{git: portPortalGit{port: port}},
+		Clock:          func() time.Time { return time.Unix(100, 0).UTC() },
+		NewID:          func() (string, error) { return "row-id", nil },
+		Logger:         slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)

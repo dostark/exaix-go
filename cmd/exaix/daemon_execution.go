@@ -17,6 +17,7 @@ type daemonExecutionJournal interface {
 	l1.StepProgressReader
 	l1.ApprovalRunScanner
 	l1.ApprovalReader
+	l1.PortalSubmissionReader
 }
 
 // executionResources carries the borrowed planning seams used to build the execution slice.
@@ -27,6 +28,7 @@ type executionResources struct {
 	Config            daemon.PlanningConfigSource
 	Git               daemon.PortalGitResolver
 	Broker            daemon.BrokerPort
+	Lease             l1.EffectLease
 	Attempts          *daemon.AttemptCoordinator
 	Runtime           daemon.AttemptReclaimer
 	ProviderSelection l0.ProviderSelection
@@ -74,6 +76,7 @@ func openExecution(res executionResources) (daemonExecution, error) {
 	}
 	executor, err := daemon.NewStepExecutor(daemon.StepExecutorConfig{
 		ExecutionRuntime: rt, Parks: parks, Progress: res.Journal, Approvals: res.Journal,
+		Submissions: res.Journal, Lease: res.Lease,
 		Git: res.Git, Broker: res.Broker, Attempts: res.Attempts, Blueprints: res.Blueprints,
 		Config: res.Config, ProviderSelection: res.ProviderSelection, Image: res.Image,
 	})

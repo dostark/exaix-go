@@ -44,15 +44,16 @@ type PortalRoots interface {
 // Config supplies the trusted state and adapters for one broker instance.
 // Roots supplies the managed root adapter.
 type Config struct {
-	InstanceID string
-	Portals    []schemas.PortalPermissions
-	Policy     l1.ActivatedPolicy
-	Roots      PortalRoots
-	Git        PortalGitResolver
-	Journal    Journal
-	Clock      func() time.Time
-	NewID      func() (string, error)
-	Logger     *slog.Logger
+	InstanceID     string
+	Portals        []schemas.PortalPermissions
+	Policy         l1.ActivatedPolicy
+	Roots          PortalRoots
+	Git            PortalGitResolver
+	IntentVerifier IntentVerifier
+	Journal        Journal
+	Clock          func() time.Time
+	NewID          func() (string, error)
+	Logger         *slog.Logger
 }
 
 // Broker authorizes portal operations against its daemon-owned state.
@@ -84,8 +85,8 @@ var ErrInvalidConfig = errors.New("invalid_broker_config")
 
 // New binds a broker to one daemon instance and the compiled Solo policy.
 func New(cfg Config) (*Broker, error) {
-	if cfg.InstanceID == "" || cfg.Roots == nil || cfg.Git == nil || cfg.Journal == nil ||
-		cfg.Clock == nil || cfg.NewID == nil ||
+	if cfg.InstanceID == "" || cfg.Roots == nil || cfg.Git == nil || cfg.IntentVerifier == nil ||
+		cfg.Journal == nil || cfg.Clock == nil || cfg.NewID == nil ||
 		cfg.Policy.Tenant() != soloTenant || cfg.Policy.Revision() != string(soloPolicyRev) ||
 		cfg.Policy.Source() != l1.PolicySourceInstallation {
 		return nil, ErrInvalidConfig

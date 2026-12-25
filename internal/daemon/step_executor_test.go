@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -70,6 +71,30 @@ func (g *executorPortalGit) TreeOIDOfCommit(context.Context, broker.PortalRef, l
 	return "", nil
 }
 
+func (g *executorPortalGit) HashBlob(
+	context.Context, broker.PortalRef, int64, io.Reader,
+) (l0.GitOID, error) {
+	return "", errors.New("unused HashBlob")
+}
+
+func (g *executorPortalGit) WriteTree(
+	context.Context, broker.PortalRef, []l0.GitTreeEntry,
+) (l0.GitOID, error) {
+	return "", errors.New("unused WriteTree")
+}
+
+func (g *executorPortalGit) CommitTree(
+	context.Context, broker.PortalRef, broker.GitCommitInput,
+) (l0.GitOID, error) {
+	return "", errors.New("unused CommitTree")
+}
+
+func (g *executorPortalGit) UpdateRef(
+	context.Context, broker.PortalRef, string, l0.GitOID, l0.GitOID,
+) error {
+	return errors.New("unused UpdateRef")
+}
+
 type executorGitResolver struct {
 	git  broker.PortalGit
 	err  error
@@ -85,9 +110,13 @@ func (r *executorGitResolver) Git(ref broker.PortalRef) (broker.PortalGit, error
 }
 
 type executorBroker struct {
-	exportFn func(context.Context, broker.PortalRef, l0.GitOID, broker.BaseTreeSink) (l0.BaseExport, error)
-	refs     []broker.PortalRef
-	bases    []l0.GitOID
+	exportFn   func(context.Context, broker.PortalRef, l0.GitOID, broker.BaseTreeSink) (l0.BaseExport, error)
+	refs       []broker.PortalRef
+	bases      []l0.GitOID
+	readRefFn  func(context.Context, broker.PortalRef, string) (l0.GitOID, bool, error)
+	treeOIDFn  func(context.Context, broker.PortalRef, l0.GitOID) (l0.GitOID, error)
+	commitFn   func(context.Context, broker.CommitRequest) (broker.CommitResult, error)
+	commitReqs []broker.CommitRequest
 }
 
 func (b *executorBroker) ExportBase(
@@ -101,13 +130,66 @@ func (b *executorBroker) ExportBase(
 	return l0.BaseExport{Commit: base, TreeOID: executorBaseTree, ObjectFormat: l0.GitObjectFormatSHA1}, nil
 }
 
+func (b *executorBroker) ReadRef(
+	ctx context.Context, ref broker.PortalRef, name string,
+) (l0.GitOID, bool, error) {
+	if b.readRefFn != nil {
+		return b.readRefFn(ctx, ref, name)
+	}
+	return "", false, nil
+}
+
+func (b *executorBroker) TreeOIDOfCommit(
+	ctx context.Context, ref broker.PortalRef, commit l0.GitOID,
+) (l0.GitOID, error) {
+	if b.treeOIDFn != nil {
+		return b.treeOIDFn(ctx, ref, commit)
+	}
+	return "", nil
+}
+
+func (b *executorBroker) CommitStep(
+	ctx context.Context, req broker.CommitRequest,
+) (broker.CommitResult, error) {
+	b.commitReqs = append(b.commitReqs, req)
+	if b.commitFn != nil {
+		return b.commitFn(ctx, req)
+	}
+	return broker.CommitResult{}, errors.New("unused CommitStep")
+}
+
+type executorLease struct {
+	inside bool
+}
+
+func (l *executorLease) Hold(_ context.Context, fn func() error) error {
+	l.inside = true
+	defer func() { l.inside = false }()
+	return fn()
+}
+
 type executorProgress struct {
+	mu       sync.Mutex
 	progress l1.StepProgress
 	err      error
 }
 
 func (p *executorProgress) RunStepProgress(context.Context, leaf.RunID) (l1.StepProgress, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	return p.progress, p.err
+}
+
+func (p *executorProgress) set(progress l1.StepProgress) {
+	p.mu.Lock()
+	p.progress = progress
+	p.mu.Unlock()
+}
+
+func (p *executorProgress) snapshot() l1.StepProgress {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.progress
 }
 
 type executorBlueprints struct {
@@ -234,6 +316,7 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 	cfg := daemon.StepExecutorConfig{
 		ExecutionRuntime: testExecutionRuntime(f, nil),
 		Parks:            parks, Progress: progress, Approvals: f.journal,
+		Submissions: f.journal, Lease: &executorLease{},
 		Git: resolver, Broker: exportBroker, Attempts: h.coord, Blueprints: blue,
 		Config:            f.config,
 		ProviderSelection: l0.ProviderSelection{Provider: opts.provider, Model: "mock", ID: "mock"},
@@ -1866,5 +1949,118 @@ func TestScopeRefusalParksAndStops(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("ExecuteStep calls = %d, want 1", calls)
+	}
+}
+
+//nolint:gocognit,gocyclo // The test checks scope recheck, quarantine and filter failures together.
+func TestCommitAcceptedStepRechecksScopeBeforeEffect(t *testing.T) {
+	t.Run("tampered outside candidate quarantines without effect", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		format := l0.GitObjectFormatSHA1
+		candidate := effectTestManifest(format,
+			scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "hello"),
+			scopeTreeFileEntry(t, format, "outside/extra.txt", 0o100644, "evil"),
+		)
+		ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+		markerBeforeRelease := false
+		ws.releaseHook = func(keep bool) {
+			if keep && len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)) == 1 {
+				markerBeforeRelease = true
+			}
+		}
+		outcome := outcomeForEffectTest(t, f, emptyBase(format), candidate, ws, 1, f.opts.resolved)
+		result, err := f.exec.CommitAcceptedStep(
+			t.Context(), planRunIDValue, 1, f.grant, outcome,
+		)
+		if err != nil {
+			t.Fatalf("CommitAcceptedStep: %v", err)
+		}
+		if !result.Parked || result.Reason != "out_of_scope_change" {
+			t.Fatalf("outcome = %+v", result)
+		}
+		if !markerBeforeRelease || !slices.Equal(ws.released, []bool{true}) {
+			t.Fatalf("markerBeforeRelease=%t released=%v, want marker before Release(true) once",
+				markerBeforeRelease, ws.released)
+		}
+		if len(f.f.journal.eventsOf(schemas.FactoryEventEffectIntended)) != 0 ||
+			len(f.broker.commitReqs) != 0 {
+			t.Fatal("scope recheck quarantine issued an effect or broker call")
+		}
+		qRows := f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)
+		if len(qRows) != 1 {
+			t.Fatalf("quarantine rows = %d, want 1", len(qRows))
+		}
+		desc := readHeldChangeDescriptor(t, f.f, ws.identity.AttemptID)
+		wantDigest, _ := l0.GitTreeDigest(format, mustTreeOID(t, candidate))
+		if desc.ManifestDigest != wantDigest ||
+			!slices.Equal(desc.ChangedPaths, []string{"outside/extra.txt", "src/a.txt"}) ||
+			desc.KeptDir != ws.keptDir {
+			t.Fatalf("descriptor = %+v", desc)
+		}
+		if len(f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 {
+			t.Fatal("out_of_scope_change quarantine wrote a security row")
+		}
+	})
+
+	t.Run("invalid filter input fails closed", func(t *testing.T) {
+		for name, build := range map[string]func(*executorFixture) (l0.TreeManifest, l0.TreeManifest){
+			"invalid utf8 gitignore": func(_ *executorFixture) (l0.TreeManifest, l0.TreeManifest) {
+				format := l0.GitObjectFormatSHA1
+				base := effectTestManifest(format,
+					scopeTreeFileEntry(t, format, ".gitignore", 0o100644, string([]byte{0xff, 0xfe})))
+				return base, candidateForAction(t, format, "hello")
+			},
+			"invalid after manifest": func(_ *executorFixture) (l0.TreeManifest, l0.TreeManifest) {
+				format := l0.GitObjectFormatSHA1
+				first := scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "hello")
+				second := scopeTreeFileEntry(t, format, "a.txt", 0o100644, "other")
+				base := emptyBase(format)
+				after := l0.TreeManifest{
+					ObjectFormat: format,
+					Entries:      []l0.TreeEntry{first, second},
+				}
+				return base, after
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				f := newExecutorFixture(t)
+				base, after := build(f)
+				ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+				outcome := outcomeForEffectTest(t, f, base, after, ws, 1, f.opts.resolved)
+				if _, err := f.exec.CommitAcceptedStep(
+					t.Context(), planRunIDValue, 1, f.grant, outcome,
+				); err == nil {
+					t.Fatal("invalid filter input accepted")
+				}
+				if len(f.f.journal.eventsOf(schemas.FactoryEventEffectIntended)) != 0 ||
+					len(f.broker.commitReqs) != 0 {
+					t.Fatal("invalid filter input issued an effect or broker call")
+				}
+			})
+		}
+	})
+}
+
+func TestPlanCoverageDoesNotReplaceFinalScopeCheck(t *testing.T) {
+	f := newExecutorFixture(t)
+	format := l0.GitObjectFormatSHA1
+	candidate := effectTestManifest(format,
+		scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "covered"),
+		scopeTreeFileEntry(t, format, "outside.txt", 0o100644, "unnamed"),
+	)
+	ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+	outcome := outcomeForEffectTest(t, f, emptyBase(format), candidate, ws, 1, f.opts.resolved)
+	outcome.AdvisoryFiles = []string{"src/a.txt"}
+	outcome.Result.Files = []string{"src/a.txt"}
+	result, err := f.exec.CommitAcceptedStep(t.Context(), planRunIDValue, 1, f.grant, outcome)
+	if err != nil {
+		t.Fatalf("CommitAcceptedStep: %v", err)
+	}
+	if !result.Parked || result.Reason != "out_of_scope_change" {
+		t.Fatalf("outcome = %+v", result)
+	}
+	if len(f.broker.commitReqs) != 0 ||
+		len(f.f.journal.eventsOf(schemas.FactoryEventEffectIntended)) != 0 {
+		t.Fatal("covered plan actions replaced the final scope check")
 	}
 }

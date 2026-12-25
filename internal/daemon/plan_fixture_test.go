@@ -217,11 +217,25 @@ func (j *planJournal) WithWriteTx(ctx context.Context, fn func(l1.JournalTx) err
 	if j.failCommit != nil {
 		return l1.JournalAck{}, j.failCommit
 	}
+	firstSequence := int64(len(j.rows)+len(j.events)) + 1
+	rows := len(tx.rows) + len(tx.events)
+	lastRowID := ""
+	if len(tx.ids) > 0 {
+		lastRowID = tx.ids[len(tx.ids)-1]
+	}
 	j.rows = append(j.rows, tx.rows...)
 	j.events = append(j.events, tx.events...)
 	j.envelopes = append(j.envelopes, tx.envelopes...)
 	j.appended = append(j.appended, tx.order...)
-	return l1.JournalAck{Rows: len(tx.rows) + len(tx.events)}, nil
+	var ack l1.JournalAck
+	if rows > 0 {
+		ack = l1.JournalAck{
+			Rows: rows, FirstSequence: firstSequence,
+			LastSequence: firstSequence + int64(rows) - 1,
+			LastRowID:    lastRowID, HeadHash: strings.Repeat("c", 64),
+		}
+	}
+	return ack, nil
 }
 
 func (j *planJournal) takeHook() func() {
@@ -352,6 +366,7 @@ type planTx struct {
 	events    []schemas.FactoryEvent
 	envelopes []l1.JournalEnvelope
 	order     []string
+	ids       []string
 }
 
 func (tx *planTx) pendingRows() []l1.JournalInput {
@@ -408,6 +423,7 @@ func (tx *planTx) AppendInputs(inputs []l1.JournalInput) error {
 	}
 	for _, input := range inputs {
 		tx.order = append(tx.order, input.ActionType)
+		tx.ids = append(tx.ids, input.ID)
 	}
 	tx.rows = append(tx.rows, inputs...)
 	return nil
@@ -433,6 +449,7 @@ func (tx *planTx) AppendFactoryEvents(runID leaf.RunID, entries []l1.FactoryJour
 			label += " " + string(entry.Event.GrantState.Value)
 		}
 		tx.order = append(tx.order, label)
+		tx.ids = append(tx.ids, entry.Envelope.ID)
 		tx.events = append(tx.events, entry.Event)
 		tx.envelopes = append(tx.envelopes, envelope)
 	}

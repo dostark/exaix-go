@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"path/filepath"
 	"sync"
@@ -72,10 +73,14 @@ func openDaemonPortalWithGitTrustedDirs(
 		roots: platform.NewScopedRoots(), tenant: string(policy.Tenant()),
 		gitRunner: gitRunner, active: map[portalGitKey]string{},
 	}
+	verifier, ok := journal.(broker.IntentVerifier)
+	if !ok {
+		return nil, broker.ErrInvalidConfig
+	}
 	service, err := broker.New(broker.Config{
 		InstanceID: instanceID, Portals: startup.Config.Portals, Policy: policy,
-		Roots: portalRoots, Git: portalRoots, Journal: journal, Clock: clock,
-		NewID: newUUIDv4, Logger: logger,
+		Roots: portalRoots, Git: portalRoots, IntentVerifier: verifier,
+		Journal: journal, Clock: clock, NewID: newUUIDv4, Logger: logger,
 	})
 	if err != nil {
 		_ = portalRoots.Close()
@@ -467,6 +472,59 @@ func (p portalGitPort) TreeOIDOfCommit(
 		return "", err
 	}
 	return oid, nil
+}
+
+func (p portalGitPort) HashBlob(
+	ctx context.Context, ref broker.PortalRef, size int64, r io.Reader,
+) (l0.GitOID, error) {
+	var oid l0.GitOID
+	err := p.runCall(ctx, ref, func(ctx context.Context, port *gitport.Port) error {
+		var hashErr error
+		oid, hashErr = port.HashBlob(ctx, size, r)
+		return hashErr
+	})
+	if err != nil {
+		return "", err
+	}
+	return oid, nil
+}
+
+func (p portalGitPort) WriteTree(
+	ctx context.Context, ref broker.PortalRef, entries []l0.GitTreeEntry,
+) (l0.GitOID, error) {
+	var oid l0.GitOID
+	err := p.runCall(ctx, ref, func(ctx context.Context, port *gitport.Port) error {
+		var treeErr error
+		oid, treeErr = port.WriteTree(ctx, entries)
+		return treeErr
+	})
+	if err != nil {
+		return "", err
+	}
+	return oid, nil
+}
+
+func (p portalGitPort) CommitTree(
+	ctx context.Context, ref broker.PortalRef, req broker.GitCommitInput,
+) (l0.GitOID, error) {
+	var oid l0.GitOID
+	err := p.runCall(ctx, ref, func(ctx context.Context, port *gitport.Port) error {
+		var commitErr error
+		oid, commitErr = port.CommitTree(ctx, req)
+		return commitErr
+	})
+	if err != nil {
+		return "", err
+	}
+	return oid, nil
+}
+
+func (p portalGitPort) UpdateRef(
+	ctx context.Context, ref broker.PortalRef, name string, newOID, oldOID l0.GitOID,
+) error {
+	return p.runCall(ctx, ref, func(ctx context.Context, port *gitport.Port) error {
+		return port.UpdateRef(ctx, name, newOID, oldOID)
+	})
 }
 
 func (r *daemonPortalRoots) Reader(alias string, generation uint64) (broker.PortalReader, error) {

@@ -227,6 +227,8 @@ type StepProgress struct {
 	HeldAttemptRound      int
 	PendingStep           int
 	PendingRound          int
+	EffectIntent          *schemas.EffectIntent
+	EffectStatus          leaf.EffectStatus
 }
 
 // NextRound returns the next effect round of step: 1 for the next uncommitted step and
