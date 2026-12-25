@@ -86,7 +86,7 @@ Factory state uses **two stores** and **zero mutable database tables**:
 - **Hash chain:** `row_hash` is lowercase SHA-256 of `prev_hash`, `id`, `trace_id`, `actor`, `action_type`, `timestamp` and `sha256(payload)` joined by `\n` (no trailing newline). The first row has an empty `prev_hash`.
 - **Typed events:** `l1.EncodeFactoryJournalEvent` sets `action_type` to the event type; `l1.EncodeSecurityJournalEvent` sets `action_type` to `factory.security.evaluated`. Both place correlation in `trace_id` and scope in `target`.
 - **Synchronous store:** `journalstore.Store.AppendInputs` and `Store.Append` read the head and insert inside one `BEGIN IMMEDIATE` transaction. The ack (`l1.JournalAck` or `l1.AuditReceipt`) arrives only after COMMIT.
-- **Head-linked sink:** `l1.AuditSink.Append` links the record to the head, recomputes the row hash and returns the committed `PrevHash` and `Digest`. `TrustedDispatch.ReleaseAfterAudit` releases the effect only when the receipt binds the record.
+- **Head-linked sink:** `l1.AuditSink.Append` links the record to the head, recomputes the row hash and returns the committed `PrevHash` and `Digest`. `l1.ReleaseScopedAfterAudit` releases the effect only when the receipt binds the record.
 - **Single-use transaction:** `Store.WithWriteTx` runs `RunEvents`, the pure decision rule and `AppendFactoryEvents` in one transaction. The store enforces the rule itself. Factory actions are refused outside `AppendFactoryEvents`. One transaction binds one run. A second `factory.decision.consumed` of one decision anywhere in the journal is refused. A failed call, a panic or an early exit commits nothing. An identity that encoding would change, such as one with invalid UTF-8, is refused before it is stored. The free-text observed result of an effect is not an identity and keeps replacement characters. A security event whose decision reference, effect reference or policy revision would change is refused too. A consumed row that is not JSON refuses every consumption as a row mismatch. The store does not guard the consumption of approval grants.
 - **Run events:** `AppendFactoryEvents` sets the trace to the run, and `RunEvents` reads only the closed Factory transition set.
 
@@ -222,12 +222,7 @@ The `internal/core/l1` package wraps `l0` rules and `schemas` decoders with scop
 
 ### Protected release
 
-The host supplies the admitted deliverable and classifies the exact registered operation as `implementer` or `other_work`. Planning and review use `other_work` and still pass the policy and approval checks. Dispatch with an unknown purpose or deliverable is denied.
-
-- `l1.TrustedDispatch` binds one `ActivatedPolicy` to one host-verified dispatch identity (tenant, resource, run, attempt, generation, decision, expected operation). `NewTrustedDispatch` rejects tenant or policy-revision mismatches.
-- `ReleaseAfterAudit` builds the `l0` input from that binding (never trusting caller-supplied decisions or flags), overwrites the authority revision with the activated revision, derives child-run approver/decision from the child decision, and proceeds only on `DispatchAllowed`.
-- On allow, it encodes `factory.security.evaluated` and obtains an audit sink receipt. The effect callback runs only when record ID, digest, operation reference and a positive sequence all match and the caller remains active, holding its scoped lease until return.
-- A plan-step child carries `l1.TrustedDispatchBinding.ChildClass` and `ChildStep`. `ChildStep` separates the broker binding from the admitted facts. The dispatched run request and working branch must match the binding. The release applies the effect only after the exact operation scope and a matching receipt. A denied binding or path never reaches the effect.
+`l1.ReleaseScopedAfterAudit` appends one permit record through the audit sink and applies the effect only after the receipt binds that record. The effect callback runs only when the record ID, digest, operation reference and a positive sequence all match and the caller remains active. The scoped lease is held from the append until the effect returns, and a lease refusal withholds the effect with no receipt. Every withheld release carries a bounded category from `l1.IsReleaseError` and no record content.
 
 ## Child decision binding
 

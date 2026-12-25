@@ -284,7 +284,6 @@ func TestLifecycleScenarios(t *testing.T) {
 	t.Run("terminal escalation", testTerminalEscalation)
 	t.Run("unrecoverable execution failure", testUnrecoverableFailure)
 	t.Run("code without CAS fixture", testCodeWithoutCASFixture)
-	t.Run("denied child release", testDeniedChildRelease)
 }
 
 func testCodeToIntegrated(t *testing.T) {
@@ -466,37 +465,6 @@ func testCodeWithoutCASFixture(t *testing.T) {
 		return event.RunState.IsSet() && event.RunState.Value == leaf.RunStateIntegrated
 	}) {
 		t.Error("the no-CAS route reached integrated")
-	}
-}
-
-func testDeniedChildRelease(t *testing.T) {
-	activated := mustActivated(t)
-	for name, change := range map[string]func(*l1.TrustedDispatchBinding){
-		"privileged": func(binding *l1.TrustedDispatchBinding) { binding.ChildStep.Facts.Privileged = true },
-		"denied path": func(binding *l1.TrustedDispatchBinding) {
-			binding.ChildStep.Facts.RequestedPaths = []string{"src/b"}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			binding := planStepBinding(t, activated)
-			change(&binding)
-			adapter, err := l1.NewTrustedDispatch(activated, binding)
-			if err != nil {
-				t.Fatal(err)
-			}
-			order := []string{}
-			effect := &recordingEffect{order: &order}
-			_, releaseErr := adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
-				Operation: releaseOperation, Identity: "effect-1",
-				Lease: &recordingLease{order: &order}, Apply: effect.Apply,
-			}, &recordingAuditSink{order: &order})
-			if category, ok := l1.IsReleaseError(releaseErr); !ok || category != l1.ReleaseRejectedDenied {
-				t.Fatalf("got %v, want a denied release", releaseErr)
-			}
-			if effect.applied || len(order) != 0 {
-				t.Error("a denied child release reached the effect")
-			}
-		})
 	}
 }
 

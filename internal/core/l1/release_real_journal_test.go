@@ -40,25 +40,30 @@ func copyJournalFixture(t *testing.T) (string, []l1.JournalChainRow) {
 	return path, rows
 }
 
-func releaseOnRealJournal(
-	t *testing.T, adapter *l1.TrustedDispatch, store *journalstore.Store, order *[]string,
-) l1.ReleaseResult {
+func releaseOnRealJournal(t *testing.T, store *journalstore.Store, order *[]string) l1.AuditReceipt {
 	t.Helper()
 	effect := &recordingEffect{order: order}
-	result, err := adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
-		Operation: releaseOperation, Identity: "effect-1", Lease: &recordingLease{order: order}, Apply: effect.Apply,
-	}, store)
+	receipt, err := releaseScoped(t, store, order, effect)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !effect.applied {
 		t.Fatal("the effect did not run")
 	}
-	return result
+	return receipt
 }
 
-func TestReleaseAfterAuditReleasesOnRealJournal(t *testing.T) {
-	adapter, _ := newReleaseFixture(t)
+func releaseScoped(
+	t *testing.T, store *journalstore.Store, order *[]string, effect *recordingEffect,
+) (l1.AuditReceipt, error) {
+	t.Helper()
+	return l1.ReleaseScopedAfterAudit(t.Context(), l1.ScopedRelease{
+		Record: scopedReleaseRecord(t), OperationRef: releaseOperation,
+		Lease: &recordingLease{order: order}, Apply: effect.Apply,
+	}, store)
+}
+
+func TestReleaseScopedAfterAuditReleasesOnRealJournal(t *testing.T) {
 	path, before := copyJournalFixture(t)
 	oldHead := *before[len(before)-1].RowHash
 	store, err := journalstore.Open(path, journalstore.Options{
@@ -69,9 +74,9 @@ func TestReleaseAfterAuditReleasesOnRealJournal(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 	order := []string{}
-	result := releaseOnRealJournal(t, adapter, store, &order)
-	if result.Receipt.PrevHash != oldHead || result.Record.PrevHash != oldHead {
-		t.Fatalf("receipt %+v did not link to the old head", result.Receipt)
+	receipt := releaseOnRealJournal(t, store, &order)
+	if receipt.PrevHash != oldHead {
+		t.Fatalf("receipt %+v did not link to the old head", receipt)
 	}
 	after, err := store.ChainRows(t.Context())
 	if err != nil {
@@ -82,16 +87,15 @@ func TestReleaseAfterAuditReleasesOnRealJournal(t *testing.T) {
 	}
 	last := after[len(after)-1]
 	if last.PrevHash == nil || *last.PrevHash != oldHead || last.RowHash == nil ||
-		*last.RowHash != result.Receipt.Digest {
-		t.Fatalf("stored row %+v does not bind the receipt %+v", last, result.Receipt)
+		*last.RowHash != receipt.Digest {
+		t.Fatalf("stored row %+v does not bind the receipt %+v", last, receipt)
 	}
 	if verified := l1.VerifyJournalChain(after); !verified.OK {
 		t.Fatalf("the extended chain did not verify: %+v", verified)
 	}
 }
 
-func TestReleaseAfterAuditDoesNotReleaseWithoutAck(t *testing.T) {
-	adapter, _ := newReleaseFixture(t)
+func TestReleaseScopedAfterAuditDoesNotReleaseWithoutAck(t *testing.T) {
 	path, _ := copyJournalFixture(t)
 	store, err := journalstore.Open(path, journalstore.Options{
 		JournalMode: leaf.SqliteJournalWAL, Create: true,
@@ -104,9 +108,7 @@ func TestReleaseAfterAuditDoesNotReleaseWithoutAck(t *testing.T) {
 	}
 	order := []string{}
 	effect := &recordingEffect{order: &order}
-	_, err = adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
-		Operation: releaseOperation, Identity: "effect-1", Lease: &recordingLease{order: &order}, Apply: effect.Apply,
-	}, store)
+	_, err = releaseScoped(t, store, &order, effect)
 	category, ok := l1.IsReleaseError(err)
 	if !ok || category != l1.ReleaseRejectedSink {
 		t.Fatalf("got %v, want a sink refusal", err)
@@ -118,7 +120,6 @@ func TestReleaseAfterAuditDoesNotReleaseWithoutAck(t *testing.T) {
 
 // The definition check refuses this table before the insert, so no row and no effect result.
 func TestReleaseWithholdsOnAHostileDefinition(t *testing.T) {
-	adapter, _ := newReleaseFixture(t)
 	path, _ := copyJournalFixture(t)
 	store, err := journalstore.Open(path, journalstore.Options{
 		JournalMode: leaf.SqliteJournalWAL, Create: true,
@@ -155,9 +156,7 @@ func TestReleaseWithholdsOnAHostileDefinition(t *testing.T) {
 	}
 	order := []string{}
 	effect := &recordingEffect{order: &order}
-	_, err = adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
-		Operation: releaseOperation, Identity: "effect-1", Lease: &recordingLease{order: &order}, Apply: effect.Apply,
-	}, store)
+	_, err = releaseScoped(t, store, &order, effect)
 	if category, ok := l1.IsReleaseError(err); !ok || category != l1.ReleaseRejectedSink {
 		t.Fatalf("got %v, want a sink refusal", err)
 	}
@@ -166,8 +165,7 @@ func TestReleaseWithholdsOnAHostileDefinition(t *testing.T) {
 	}
 }
 
-func TestReleaseAfterAuditDoesNotReleaseOnTriggeredJournal(t *testing.T) {
-	adapter, _ := newReleaseFixture(t)
+func TestReleaseScopedAfterAuditDoesNotReleaseOnTriggeredJournal(t *testing.T) {
 	path, _ := copyJournalFixture(t)
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -187,9 +185,7 @@ func TestReleaseAfterAuditDoesNotReleaseOnTriggeredJournal(t *testing.T) {
 	}
 	order := []string{}
 	effect := &recordingEffect{order: &order}
-	_, err = adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
-		Operation: releaseOperation, Identity: "effect-1", Lease: &recordingLease{order: &order}, Apply: effect.Apply,
-	}, store)
+	_, err = releaseScoped(t, store, &order, effect)
 	if category, ok := l1.IsReleaseError(err); !ok || category != l1.ReleaseRejectedSink || effect.applied {
 		t.Fatalf("got %v, applied %t", err, effect.applied)
 	}
