@@ -8,10 +8,12 @@ The reserved trees are:
 | `internal/schemas`     | Imports only `internal/leaf`, the standard library, `github.com/goccy/go-yaml` and `github.com/pelletier/go-toml/v2`. |
 | `internal/core/l0`     | May import lower internal packages except `internal/core/l1` and `internal/platform`, and `golang.org/x/text/unicode/norm`. Imports no `os`, `net`, `os/exec` or `syscall`. |
 | `internal/core/l1`     | May use the lower layers. It reads platform state only through interfaces that it declares. It imports no host package and reads no wall clock. |
-| `internal/attempt`     | Pure attempt qualification policy and validation. Imports only non-host standard library packages, `internal/leaf`, and `internal/core/l1`; no `internal/platform`, host packages, or wall clock. |
-| `internal/broker`      | Pure portal and egress authorization. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and itself. Reads no wall clock. |
-| `internal/daemon`      | Foreground daemon lifecycle state machine, provider broker and attempt coordinator. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1`, `internal/attempt` and `internal/broker`; no `internal/platform`, host packages, or wall clock. |
-| `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces. |
+| `internal/attempt`     | Pure attempt qualification policy, validation and strict `execute-step` task, result and worker-report codecs. Imports only non-host standard library packages, `internal/leaf`, and `internal/core/l1`; no `internal/platform`, host packages, or wall clock. |
+| `internal/broker`      | Pure portal and egress authorization, plus the trusted Git export and commit contracts over injected ports. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and itself. Reads no wall clock. |
+| `internal/daemon`      | Foreground daemon lifecycle state machine, provider broker, attempt coordinator, approved-run handoff, serial step scheduler, step executor, park writer and effect authority. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1`, `internal/attempt` and `internal/broker`; no `internal/platform`, host packages, or wall clock. |
+| `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces, per-attempt workspaces with the execute-step work tree, and work-tree writing and walking. |
+| `internal/platform/trustedbin` | Resolves trusted binaries from fixed absolute system directories outside `PATH`. Rejects relative directories, path separators, symlink escapes and group- or world-writable files. |
+| `internal/platform/gitport` | Bounded hardened Git plumbing over explicit argument slices: version floor, repository configuration refusal, object-format detection, base ref resolution, base tree and blob export, commit and ref compare-and-swap. It never invokes a shell or runs inside `/work`. |
 | `internal/platform/journalstore` | Owns the journal. It imports `internal/core/l1` and may import the SQLite driver. |
 | `internal/platform/configstore` | Owns durable configuration reads and may import the SQLite driver. |
 | `internal/platform/memorystore` | Owns the canonical Memory tree and the derived memory index. It may import the SQLite driver. |
@@ -54,6 +56,7 @@ organized by file, one file per domain.
 | `func_*.go`, `portal_knowledge_*.go`, `parsing.go` | Prompt and skill rendering, flow transforms, JSON repair, redaction, the code response parser, portal knowledge scoring and the request frontmatter parser. |
 | `cost.go`, `capabilities.go`, `request.go`, `retry.go`, `observability.go`, `prompt_budget.go` | Cost arithmetic, edition tier eligibility, request types, the retry delay, the milestone projection and the prompt section budgets. |
 | `run_state.go`, `decision.go`, `policy.go`, `effect.go`, `evidence.go`, `escalation.go`, `dispatch.go` | The [Factory rules](factory-model.md#factory-rules). |
+| `execution_tree.go`, `execution_scope.go`, `execution_ignore.go`, `git_config.go`, `execution_tools.go`, `execution_react.go` | The Git tree, OID and digest rules, step scope and sensitive-path rules, tracked `.gitignore` filtering, repository config refusal, the five core execution tools and the core text ReAct parser and prompt rules. |
 
 - **Facts come in as arguments.** A function reads no clock, file, environment variable or random
   source. The caller passes the journal events, the identifiers, the time and the random values.
@@ -190,7 +193,11 @@ in `internal/platform/sqlitefile`, in the qualification tool and in `cmd/exaix` 
 `l1.ReleaseScopedAfterAudit` appends the permit inside the effect lease. It checks the
 receipt against the permit and operation reference before it calls the effect. If the
 effect fails after the receipt checks, the caller receives the committed receipt with the
-error.
+error. `l1.ValidateAuditReceipt` and `l1.EffectIntentReceipt` project the committed
+`factory.effect.intended` row for the broker `IntentVerifier`; `l1.EffectLease` and
+`l1.RunWriterLock` serialize a step commit with other run writes. `l1.StepProgress` and
+`l1.NextRound` define the durable execution progress and the round identity shared by
+`journalstore.RunStepProgress`, the daemon and `daemon.EffectSlotReader`.
 
 `OpenQuery` uses `sqlitefile.OpenReadOnly` to admit the schema and reserve the same SQLite connection until close. It uses
 `mode=ro`, `query_only(1)` and `trusted_schema(0)`. `QueryStore.List` returns the bounded
@@ -248,11 +255,22 @@ After it acquires the lock, it holds the generation lease until its file operati
 the pass and waits for it to exit. The recovery facet then expires. It permits removal only of regular files
 with writer-owned temporary names.
 
+`internal/platform` also owns the execute-step workspace and work tree. `PrepareExecuteWorkspace`
+adds the owned `work` directory with mode `0700` to an attempt root. `WriteWorkTreeEntry` writes
+validated entries below a rooted `os.Root` without following links and uses temporary files and
+rename for regular files. `WalkWorkTree` walks with `Lstat`, refuses special files, hard links and
+unsafe modes, normalizes tree entry modes, and bounds entries, bytes and `.gitignore` content.
+The workspace exposes `RemoveToken`, `WorkDir`, `Work`, `WalkWorkTree`, `OpenTreeFile` and
+`OpenStepResult` for the daemon execute-step path. `internal/platform/trustedbin` and
+`internal/platform/gitport` own trusted binary resolution and Git plumbing respectively; the
+[portal broker guide](portal-broker.md#trusted-git-export-and-commit) states their rules.
+
 ## The schemas package
 
 `internal/schemas` holds the data types and bounded decoders for Exaix formats and the
 [Factory data model](factory-model.md#factory-data-types). It performs pure transformations,
-including validation, envelope hashing, and the projection of criteria into an implementer view.
+including validation, envelope hashing, canonical effect-intent encoding, the bounded held-change
+descriptor codec, and the projection of criteria into an implementer view.
 
 - **One package, one file per domain.** Organize the package by file, for example
   `config.go`, `request.go` and `plan.go`. Add no sub-package. The file-size rule in

@@ -234,6 +234,24 @@ An explicit null is rejected for a non-nullable definition. An unknown key retur
 `ConfigKeyNotFoundError`. `ResolveTier` returns `dangerous` for a restart-only or team-edition
 setting, and the registered tier when it sets one.
 
+### Core step execution settings
+
+The core step execution slice reads these existing `[agents]` settings. It registers no new
+configuration section or key. The slice is constructed when `[planning] image` names a
+digest-pinned worker image and the worker runtime is available.
+
+| Key | Default | Bounds | Effect in core step execution |
+| --- | --- | --- | --- |
+| `agents.max_iterations` | `10` | `1` to `100` | Maximum text ReAct loop iterations for one step. The value must be a whole number; a fractional value is refused with `execution_config_invalid` before the step runs. |
+| `agents.timeout_sec` | `60` | `1` to `300` | Attempt timeout in seconds, rounded to milliseconds. A value whose rounded duration is outside the attempt timeout bounds (`5 s` to `600 s`) parks the run with `attempt_timeout` before an attempt starts. |
+
+The execution task uses fixed core values that are not configurable: `max_tool_calls = 100`,
+`max_file_bytes = 8 MiB`, `temperature = 0.1`, `max_tokens = 8192` and
+`tool_result_history_max_chars = 4000`. There is no `[react]` section, no configurable
+`max_tool_calls`, no `tools.max_file_bytes` setting, no prompt section or history token budget,
+no ACI rendering or `[agents].inject_aci_docs` consumption in the core execution loop, and no
+native-tools branch. The fixed file byte bound matches the existing read-tool default.
+
 ### Guardrail timeout
 
 `l1.RegisterGuardrailScreenTimeout` registers the guardrail evaluation timeout.

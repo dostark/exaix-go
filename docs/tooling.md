@@ -512,8 +512,10 @@ exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-dig
 The run ID comes first. Each option takes a separate value or an equals sign and may appear once.
 `-o` and `--output` select `text`, the default, or `json`. An invalid run ID, digest, request ID or
 option prints the usage line. Without `--request-id`, `exactl` generates a UUIDv4 and prints
-nothing about it; a lost reply uses `plan show`. An approval leaves the run in
-`awaiting_plan_approval` and does not start execution.
+nothing about it; a lost reply uses `plan show`. The approval leaves the run in
+`awaiting_plan_approval` until the daemon's approved-run handoff moves a core five-tool plan to
+`executing`; a deferred execution tool stays in `awaiting_plan_approval` with
+`unsupported_execution_tool`.
 [Request planning](request-planning.md#show-and-approve-a-plan) lists the output fields and
 refusals.
 

@@ -2,7 +2,8 @@
 
 The Solo daemon lets its authenticated owner activate and deactivate a configured portal,
 issue and revoke short-lived grants, and read regular files. It reports
-`portal_broker: enabled` when the broker is attached.
+`portal_broker: enabled` when the broker is attached. The same broker runs the trusted Git
+export and commit plumbing for approved step execution.
 
 ## Activate, issue, read, revoke and deactivate
 
@@ -124,6 +125,101 @@ check, keeping the link-count check, fails both tests.
 {"id":"hard","tool":"read_file","params":{"path":"hard.md"},"result":{"success":false,"error":"Access denied: path is outside allowed roots"}}
 ```
 
+## Trusted Git export and commit
+
+The daemon resolves `git` once at startup through `internal/platform/trustedbin.Resolve` from the
+fixed system directories `/usr/bin`, `/usr/local/bin`, `/bin`, `/run/current-system/sw/bin` and
+`/usr/lib/cargo/bin/coreutils`. Ambient `PATH` is ignored. A resolved binary must be a regular
+executable inside a resolved trusted root, and must not be group- or world-writable. A symlink
+escape, a relative directory or a path separator in the binary name is refused. The daemon then
+runs `git --version` with the hardened environment and accepts exact `git version <major>.<minor>.<patch>`
+output when the major is above `2`, or the major is `2` and the minor is at least `30`. Below
+`2.30.0`, missing or malformed output refuses the daemon start with `git_version_unsupported`,
+even when no portal is configured.
+
+A portal Git port binds one `PortalRef` of alias, activation generation and repository ID. The
+alias is derived from the portal repository ID `portal/<alias>`. Each call rechecks the active
+alias, generation and repository ID map. The repository `<target>/.git` must be a real directory
+by `Lstat`; a symlinked or non-directory `.git` refuses `portal_git_not_active` before any Git
+argv. `Deactivate`, `Close` and a replacement activation cancel and wait for in-flight Git calls
+for the affected bindings. A stale or mismatched reference refuses `portal_git_not_active`.
+
+Before every Git operation the port runs `git config --no-includes --list --null` through a bounded
+stream and validates the repository configuration. Output over 1 MiB, more than 4096 records,
+truncation, a non-zero exit (except context cancellation), malformed keys or an empty record
+refuse `portal_git_config_unsafe`. The configuration is refused for these keys:
+
+| Key | Refusal rule |
+| --- | --- |
+| `filter.*` | Any entry. |
+| `core.fsmonitor`, `core.hooksPath` | Any entry. |
+| `include.*`, `includeIf.*` | Any entry. |
+| `extensions.partialClone` | Any entry, including a valueless entry. |
+| `remote.*.promisor` | A valueless or true value (`true`, `yes`, `on`, `1`) or any value outside the false set (`false`, `no`, `off`, `0`, empty). |
+| `extensions.objectFormat` | A valueless entry or a value other than `sha1` or `sha256`. |
+
+Every invocation uses the resolved binary, an explicit argument slice, no shell, `--git-dir=<repo>/.git`
+and no working directory inside `/work`. The fixed environment is `GIT_CONFIG_GLOBAL=/dev/null`,
+`GIT_CONFIG_NOSYSTEM=1`, `GIT_ATTR_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0` and an empty `HOME`. The
+global flags are `--no-replace-objects`, `--no-optional-locks`, `-c core.hooksPath=/dev/null`,
+`-c core.fsmonitor=false` and `-c protocol.allow=never`. There is no `--no-lazy-fetch` flag. A base
+ref is at most 1024 bytes and refuses an empty value, leading `-`, `..`, `\`, invalid UTF-8, control
+or format characters, line or paragraph separators, whitespace and refspec characters `^~{}:?*[]`
+with `base_ref_invalid` before any argv. Both SHA-1 and SHA-256 repositories are supported.
+
+Base export reads `git ls-tree -r -t -z --full-tree <base>` through a fail-closed streaming parser
+bounded by `TreeEntryCap` (50,000 entries with one record of headroom), a maximum record length and
+a total output bound. `git cat-file --batch -Z` streams each blob and verifies its Go-computed blob
+OID. No export attribute, `export-ignore` or `export-subst` runs, and the export never includes a
+`.git` directory or untracked file. The export refuses, with no partial manifest or sink output:
+
+- `.git` in any spelling, `.` or `..` segments, gitlinks, a symlinked `.gitmodules`, duplicate or
+  unsorted paths, path components or total paths over 4096 bytes, depth over 64, and symlink
+  targets over 4096 bytes;
+- symlink chains over 40 hops, a cycle, an escaping symlink, a `.git` component in a target, and
+  more than 1,000,000 aggregate symlink resolution component steps;
+- invalid UTF-8 and forbidden Unicode `\p{Cc}`, `\p{Cf}`, U+2028 or U+2029 in paths or symlink
+  targets;
+- bare-repository markers `HEAD`, `objects`, `refs` or `config`, entries over 50,000, and total
+  bytes over 2 GiB;
+- tracked `.gitignore` content over 256 KiB per file or 1 MiB in total, or invalid UTF-8.
+
+`Broker.ExportBase` computes the manifest tree OID and compares it with `TreeOIDOfCommit(base)`
+before writing any sink entry. A mismatch or read failure refuses `export_failed`. Refused exports
+write `portal.git.export_refused` at warning level with the normalized `reason` and no path.
+
+An exact commit verifies a single-row effect-intent receipt through the mandatory
+`IntentVerifier` before any Git call. It then validates the seven preconditions (`base_commit`,
+`candidate_tree_oid`, `expected_old_ref`, `plan_digest`, `portal_generation`, `repository_id` and
+`target_ref`), the intent digest and binding, the candidate tree OID and the identity and dates.
+`broker.CommitMessage` is the single message builder. It normalizes the subject and step title:
+every control character, line or paragraph separator becomes a space, space runs collapse, and
+both ends trim. An empty subject becomes `Exaix plan` and an empty step title becomes `step <n>`.
+The message has exactly five lines:
+
+```text
+<subject>: step <n> — <step title>
+Exaix-Run: <run-id>/<step>
+Exaix-Request: <request-id>
+Exaix-Plan: <plan-digest>
+Assisted-by: Exaix <exaix@localhost>
+```
+
+The commit identity is `Exaix <exaix@localhost>`. The author and committer dates are one pinned
+RFC3339 UTC second value derived from the approval time. The branch is
+`refs/heads/factory/<run-id>`. The single parent is the resolved base commit for step 1 round 1 and
+the previous factory commit for a later step or a repair round; the commit argv always passes `-p`,
+so the factory branch shares history with the base. Blobs are written with
+`git hash-object -w --stdin` and never with `--path`; the broker checks every returned blob and tree
+OID against its Go-computed OID. Trees are built bottom-up with `git mktree -z`, commits with
+`git commit-tree <tree> -p <parent> -F -`, and the ref with
+`git update-ref <ref> <new> <old>` as a compare-and-swap. A moved ref fails without overwriting
+the competing head: a failed ref update reads the ref and treats the current value as success only
+when it equals the new commit, as `commit_failed` when it still matches the expected old value, and
+as `effect_preconditions_mismatch` otherwise. Commit failures return `commit_failed`,
+`commit_outcome_unknown`, `effect_preconditions_mismatch`, `receipt_verifier_missing`,
+`commit_message_invalid` or `commit_date_invalid`. No error or log record carries a host path.
+
 ## Refusal reasons
 
 A broker refusal prints `broker error: <reason>` on standard error and exits `1`. Control
@@ -154,6 +250,18 @@ refusals before the broker sees the request, such as `not_ready`, `stopping` and
 | `unsupported` | The platform cannot supply the scoped file identity, so the read or listing is refused. |
 | `canceled` | The request was interrupted before the read finished. |
 | `audit_unavailable` | The journal did not acknowledge a required row. |
+| `portal_git_not_active` | The portal Git reference has no active alias, generation and repository ID binding, or its `.git` is not a real directory. |
+| `git_version_unsupported` | No trusted `git` exists, or its version is below `2.30.0` or malformed. |
+| `portal_git_config_unsafe` | The repository configuration could execute code, fetch lazily or change object identity, or the config stream was malformed or over bound. |
+| `base_ref_invalid` | The base ref is empty, oversized, option-like or contains a refused character or `..`. |
+| `unsupported_tree_entry` | The exported tree has a hostile or unsupported entry, invalid Unicode or an over-cap symlink target or `.gitignore` content. |
+| `tree_entry_limit` | The tree has more than 50,000 entries or its tracked `.gitignore` content exceeds a content bound. |
+| `tree_bytes_exceeded` | The exported tree exceeds 2 GiB. |
+| `export_failed` | The base export failed, the manifest tree OID did not equal the commit tree, or the sink returned a failure. |
+| `effect_preconditions_mismatch` | A commit intent precondition, tree OID, binding, identity or moved ref did not match. |
+| `receipt_verifier_missing` | The commit request had no intent verifier. |
+| `commit_failed` | The Git commit plumbing failed before the ref update, or the ref update failed while the ref still held the expected old value. |
+| `commit_outcome_unknown` | The ref update failed and its result could not be verified. |
 
 A refused activation, deactivation, grant issue or grant revocation records
 `broker.portal.request.denied`. A read refused by authorization records
@@ -175,7 +283,9 @@ activated root after the permit, so the read records `broker.portal.read.allowed
   the target directory and do not rely on a portal to cross a mount boundary.
 - Revocation and deactivation wait for reads in flight. The 2-second journal wait and the
   1 MiB read limit bound each read, but a stalled filesystem can extend the wait.
-- The broker reads regular files only. It does not write, publish, run Git or serve
-  attempt workers.
+- The broker reads regular files, runs hardened Git plumbing for base export and exact commit,
+  and serves no attempt worker. It does not expose a general command runner or a worker Git tool.
+- A step commit writes to `refs/heads/factory/<run-id>` only through the compare-and-swap path. The
+  original base ref is never advanced.
 - The journal is local. Replicated audit storage is not available.
 - The broker runs on Linux only. Other hosts report `unsupported_profile`.

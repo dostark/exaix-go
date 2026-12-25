@@ -260,7 +260,7 @@ $ echo $?
 
 ## Sandboxed worker mode
 
-Every worker runs in `Sandboxed` mode. It keeps the qualification flags above (`--network=none`, `--read-only`, `--read-only-tmpfs=false`, `--cap-drop=ALL`, `no-new-privileges`, the resource limits and `--user 65532:65532`), does not use `--userns=keep-id`, and adds `--security-opt=seccomp=<attempt>/seccomp.json`. The token reaches the worker through an `--env-file`, never through the command line. The container sees exactly four bind mounts:
+Every worker runs in `Sandboxed` mode. It keeps the qualification flags above (`--network=none`, `--read-only`, `--read-only-tmpfs=false`, `--cap-drop=ALL`, `no-new-privileges`, the resource limits and `--user 65532:65532`), does not use `--userns=keep-id`, and adds `--security-opt=seccomp=<attempt>/seccomp.json`. The token reaches the worker through an `--env-file`, never through the command line. Every container sees these four bind mounts:
 
 | Container path | Host source | Access |
 | --- | --- | --- |
@@ -269,7 +269,11 @@ Every worker runs in `Sandboxed` mode. It keeps the qualification flags above (`
 | `/run/exaix/worker.sock` | The attempt's worker socket | Socket |
 | `/opt/exaix/bin/exaix` | The running daemon executable | Read-only |
 
-The worker never sees the workspace, the runtime directory, `daemon.sock`, `journal.db`, the OCI runtime socket or the host environment. Each attempt directory is a fresh `exaix-attempt-*` directory in the system temporary directory, owned by the daemon user with mode `0711`. Its `ipc` directory has mode `0711`, asset directories have mode `0555`, asset files have mode `0444`, `staging` has mode `0700`, `seccomp.json` has mode `0444`, and `token.env` has mode `0600`.
+An `execute-step` attempt also gets a fifth read-write bind mount: the attempt's `work`
+directory at `/work`. No other task gets `/work`. The mount validator refuses a fifth mount on a
+non-execute task and refuses an execute-step attempt without it.
+
+The worker never sees the workspace, the runtime directory, `daemon.sock`, `journal.db`, the OCI runtime socket or the host environment. Each attempt directory is a fresh `exaix-attempt-*` directory in the system temporary directory, owned by the daemon user with mode `0711`. Its `ipc` directory has mode `0711`, asset directories have mode `0555`, asset files have mode `0444`, `staging` and `work` have mode `0700`, `seccomp.json` has mode `0444`, and `token.env` has mode `0600`.
 
 ### Worker channel
 
@@ -280,11 +284,13 @@ A missing, wrong or foreign token gets `unauthorized`. The daemon journals the f
 denials as `attempt.ipc.denied` rows. The terminal attempt row reports the full count in
 `ipc_denied`.
 
-The channel accepts `ping`, `report_result` and the task-scoped `provider_complete` operation.
-It serves at most four connections at once. Each connection carries one request and one reply
-with a limit of 16 KiB per line, including the newline. Request reads and reply writes use a
-5 s deadline. A completion operation uses the remaining attempt budget. The daemon closes the
-socket before it checks container removal.
+The channel accepts `ping`, `report_result` and the task-scoped `provider_complete`,
+`plan_complete` and `execution_complete` operations. It serves at most four connections at once.
+Each connection carries one request and one reply with a limit of 16 KiB per line, including the
+newline. A planning completion frame is at most `MaxPlanningFrameBytes`; an `execution_complete`
+request is at most 2 MiB and its reply is at most 1 MiB. Request reads and reply writes use a
+5 s deadline. A long operation uses the remaining attempt budget. The daemon closes the socket
+before it checks container removal.
 
 ### Blueprints and skills
 
@@ -326,8 +332,8 @@ directory. The profile is an allowlist for `SCMP_ARCH_X86_64` and `SCMP_ARCH_AAR
 that the static Go worker, container init and Landlock setup need. It allows `socket` only
 when the domain argument is `AF_UNIX`; it does not allow `AF_INET`, `ptrace`, `bpf`,
 `mount`, `keyctl` or `unshare`. Qualification containers keep the runtime default profile.
-The worker profile is for Exaix-binary tasks; repository-executing tasks use their separate
-profile owned by Phase 266.
+The worker profile is for Exaix-binary tasks. Repository-executing tasks use their separate
+profile.
 
 The probe calls `socket(AF_INET, SOCK_STREAM, 0)`. If the call
 succeeds, the seccomp filter is not tight and the probe fails with `seccomp_not_tight`. The
@@ -349,6 +355,97 @@ Before it reports, the probe checks the isolation of its own container. A failed
 | `runtime_socket_visible` | `/run/podman/podman.sock`, `/var/run/docker.sock`, `/run/docker.sock` or `/run/user`. |
 
 The environment check also covers the image. An image that sets other environment variables, for example `LANG`, fails every attempt with `host_env_visible`. Use an image that sets only `PATH`.
+
+### Step execution task
+
+`execute-step` is a daemon-scheduled worker task for one approved plan step. It is not an
+`exactl attempt run --task` option. The worker runs `exaix agent execute-step` inside the
+container. The daemon stages exactly two read-only assets under `/assets/task/`: a strict
+`ExecutionTask` in `step.json` of at most 256 KiB, and the rendered prompt in `prompt.txt` of at
+most `leaf.MaxPlanningPromptBytes`. The task carries the run and request IDs, step number, title,
+prompt inputs, the approved actions, the five offered tool names, the iteration bound, and fixed
+core values:
+
+| Field | Value |
+| --- | --- |
+| `max_iterations` | `[agents].max_iterations` (default `10`, whole number from `1` to `100`) |
+| `timeout` | `[agents].timeout_sec`, rounded to milliseconds within the attempt timeout bounds `5 s` to `600 s` |
+| `max_tool_calls` | `100` |
+| `max_file_bytes` | `8 MiB` |
+| `tool_result_history_max_chars` | `4000` |
+| `temperature` | `0.1` |
+| `max_tokens` | `8192` |
+
+The worker verifies the asset digests, reads the task and prompt through the read-only assets
+root, and opens `/work` through `os.Root`. The five offered tools are, in offer order,
+`read_file`, `write_file`, `list_directory`, `create_directory` and `delete_file`. Every path is
+canonical and relative to `/work`; absolute paths, `\`, NUL, `.`, `..`, `.git`-like components,
+symlink escapes, over-cap content and paths over the platform path bound are refused. `read_file`
+returns bounded text content as `data.content`; `list_directory` returns sorted
+`data.entries` objects `{name, isDirectory}`; `write_file`, `create_directory` and `delete_file`
+return `data.path` on success. Write tools use a temporary file in the destination directory or
+explicit directory creation and never follow a symlink. The fixed `8 MiB` file bound applies to
+`write_file`. A call to a tool outside the offer returns `Tool '<tool>' is not offered in
+execute-step`. Path refusals use `Access denied: path is outside the allowed directories` or
+`Access denied: Path traversal detected`.
+
+`write_file`, `create_directory` and `delete_file` are write-class. The worker refuses a write
+call whose canonical tool and path pair is not named by an approved task action with
+`Tool '<tool>' call denied: confirmation_required`, touches no file, and records the bounded
+refused call in `WorkerReport.RefusedCalls` (at most 16 entries, path at most 512 bytes).
+`read_file` and `list_directory` are read-class and are not gated this way. There is no
+interactive confirmation. The daemon's final scope check remains authoritative.
+
+The worker runs a text-mode ReAct loop with no native tools, no tool definitions, no prompt
+section or history budgets, no ACI guidance and no configurable `react.*` inputs. Each turn sends
+an authenticated `execution_complete` request with the prompt, call index, `max_tokens`,
+`temperature` and any pending parse errors. The daemon admits the round through the provider
+egress path, journals each parse error as `agent.react_action_parse_failed`, and returns the
+model text. The loop parses `THOUGHT: `, fenced `toml` action blocks, absent or null `params`
+as `{}`, `STATUS: COMPLETE`, and validates each action against the five tools. Parse errors are
+`invalid TOML action block`, `ReAct action is not an object`, `tool must be one of read_file,
+write_file, list_directory, create_directory, delete_file`, `ReAct action params must be an
+object` and `ReAct action description must be a string`. Valid actions in another block still
+run. History entries use `THOUGHT:`, `ACTION: CALLING TOOL: <tool>(<params>)` and `RESULT: Tool
+<tool> result: <text>`, joined by blank lines. The cap is 4000 runes plus `...`.
+
+A reply with no valid actions fails the step with `No actions generated in ReAct iteration`.
+The loop fails at the iteration bound with `Reached maximum iterations (<n>) without completing
+task` and over the tool-call bound with `Exceeded maximum tool calls (<n>)`. A completed turn
+sets `STATUS: COMPLETE`; the step result is the final model content. Other starts such as one
+malformed turn do not stop a later valid turn. A provider refusal, malformed reply, IPC failure,
+worker timeout or cancellation fails the attempt with the bounded reason.
+
+Before the attempt finishes, the raw `/work` tree is not trusted. After verified container removal
+the daemon inspects `/work` ownership through trusted `podman unshare find`, rejects daemon-owned
+entries with `worker_uid_mapped`, reclaims `/work` with trusted `podman unshare chown -R -h -P 0:0
+<work>`, and reclaims a failed ownership read or reclaim with `staging_unreadable` or
+`staging_reclaim_failed`. It walks `/work` with `Lstat` and `O_NOFOLLOW`/`O_NONBLOCK` opens,
+normalizes modes to `100644`, `100755`, `120000` and `040000`, computes SHA-256 and Git object IDs,
+and refuses special files (`special_file_refused`), hard links (`hardlink_refused`), setuid,
+setgid or sticky bits, `.git`-like components, `.gitmodules` symlinks, bare-repository markers
+(`HEAD`, `objects`, `refs`, `config`), invalid UTF-8 or forbidden Unicode, and the tree entry,
+depth, path, target and byte bounds. It records `step_result.json` as the only accepted staged
+artifact at most 256 KiB and verifies its digest against the worker report. A missing, changed or
+unexpected result quarantines the attempt with `step_result_mismatch`; an asset mismatch uses
+`asset_mismatch`. The worker token is removed before the attempt finishes.
+
+On attempt end the `execute-step` judge removes `token.env` with `RemoveToken` before it journals
+`attempt.finished`. On quarantine it removes the token before it journals `attempt.quarantined`.
+A retained or held workspace therefore keeps no worker token. The daemon then checks the candidate
+tree diff against the exported base, drops new paths ignored by tracked `.gitignore` files, and
+applies the step scope. A candidate with an out-of-scope change journals
+`execution.step.quarantined` before it releases the workspace with `Release(true)`, keeps the
+directory and publishes one `RunSlotHeldChange` descriptor at
+`runs/<run-id>/slots/held-change/<attempt-id>`. The descriptor has `schema_version`, `run_id`,
+`attempt_id`, `kept_dir`, `manifest_digest` and sorted unique `changed_paths`, bounded by
+`MaxHeldChangePaths` (10,000) and `MaxHeldChangeBytes` (1 MiB). It is the only durable record that
+carries `kept_dir`. A descriptor that fails validation, encode, bound or publish logs
+`execution.held_change_failed` with a bounded reason and publishes no descriptor, while the kept
+directory remains. Startup never queues, re-runs, reclaims or removes a held or quarantined
+attempt; it logs `held_change_missing` when a marker has no descriptor, preserves the kept
+directory and parks the run once while it is still `executing`. An owner approval decides later
+whether to keep or discard the held changes.
 
 ## Quarantine recovery
 

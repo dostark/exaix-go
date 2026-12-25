@@ -133,14 +133,11 @@ func docSection(t *testing.T, file, heading string) string {
 var (
 	planDocForbidden = regexp.MustCompile(
 		`Phase [0-9]|\bD-[0-9]{3}|TypeScript|\bDeno\b|exaix-dev-docs|parent repository|(?i:conformance)`)
-	planDocEffects       = regexp.MustCompile(`(?i:execut|schedul|worker)|\bGit\b`)
-	planDocNegation      = regexp.MustCompile(`(?i:\b(no|not|never|without|nothing)\b)`)
-	planDocCode          = regexp.MustCompile("(?s)```.*?```|`[^`]*`")
-	planDocSentence      = regexp.MustCompile(`\.\s+|\n\n|\n[|-] `)
 	planDocSpan          = regexp.MustCompile("`([^`]*)`")
 	planDocByteMax       = regexp.MustCompile(`at most (\d+) bytes`)
 	planDocIntBound      = regexp.MustCompile("at most `?(\\d+)`? digits")
-	planDocStaleApproval = regexp.MustCompile(`(?i)\bdoes not approve\b`)
+	planDocStaleApproval = regexp.MustCompile(
+		`(?i)\bdoes not approve\b|\bdoes not start execution\b`)
 )
 
 // planDocSpans returns the inline code spans of text that holds no fenced block.
@@ -164,25 +161,22 @@ func planDocBetween(t *testing.T, text, start, end string) string {
 	return part
 }
 
-// assertPlanDocClaims refuses a port term, and any sentence that names execution, a scheduler, Git or a
-// worker without a negation.
+// assertPlanDocClaims refuses a port term and requires every approval section to state the awaiting
+// state and the execution handoff.
 func assertPlanDocClaims(t *testing.T, docs map[string]string) {
 	t.Helper()
 	for name, text := range docs {
 		if found := planDocForbidden.FindString(text); found != "" {
 			t.Errorf("%s section names %q", name, found)
 		}
-		for _, sentence := range planDocSentence.Split(planDocCode.ReplaceAllString(text, "x"), -1) {
-			if planDocEffects.MatchString(sentence) && !planDocNegation.MatchString(sentence) {
-				t.Errorf("%s section makes an execution claim: %q", name, sentence)
-			}
-		}
 	}
 	for _, name := range []string{
 		planDocReadme, planDocCommands, planDocDaemon, planDocArchitecture, planDocFactory, planDocTooling,
 	} {
-		if !strings.Contains(docs[name], string(leaf.RunStateAwaitingPlanApproval)) {
-			t.Errorf("%s section does not state that the run stays awaiting_plan_approval", name)
+		for _, state := range []leaf.RunState{leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting} {
+			if !strings.Contains(docs[name], string(state)) {
+				t.Errorf("%s section does not name run state %q", name, state)
+			}
 		}
 	}
 }
@@ -220,7 +214,8 @@ func assertPlanDocApprovalBoundary(t *testing.T, docs map[string]string) {
 	for _, claim := range []string{
 		"planning flow ends at `awaiting_plan_approval`",
 		"`exactl plan approve` records approval through `plan.approve`",
-		"this release does not execute the plan",
+		"the approved-run handoff moves a core five-tool plan to `executing`",
+		"A deferred execution tool is refused at handoff with `unsupported_execution_tool`",
 	} {
 		if !strings.Contains(section, claim) {
 			t.Errorf("classification section omits %q", claim)
@@ -229,9 +224,10 @@ func assertPlanDocApprovalBoundary(t *testing.T, docs map[string]string) {
 	planDocContains(t, planDocCommands, docs[planDocCommands],
 		"Without it, `exactl` makes a UUIDv4 and does not print it, so a lost reply cannot reuse that generated ID.")
 	planDocContains(t, planDocCommands, docs[planDocCommands],
-		"The replay returns the stored result without reading or validating the grant slot.")
+		"The replay returns the stored approval fields without reading or validating the grant slot.")
 	planDocContains(t, planDocCommands, docs[planDocCommands],
-		"Its `state` is the stored `awaiting_plan_approval`, not a new fold of the run state.")
+		"Its `state` is the current folded run state after the handoff call, so a replay after the "+
+			"transition answers `executing`.")
 	planDocContains(t, planDocCommands, docs[planDocCommands],
 		"A malformed row fails the lookup closed")
 	planDocContains(t, planDocCommands, docs[planDocCommands],
@@ -253,7 +249,14 @@ func assertPlanDocApprovalBoundary(t *testing.T, docs map[string]string) {
 	planDocContains(t, planDocReadme, docs[planDocReadme],
 		"Without `--request-id`, the command generates a UUIDv4 and does not print it.")
 	planDocContains(t, planDocReadme, docs[planDocReadme],
-		"The replay does not read the grant slot, and its `state` field is the stored `awaiting_plan_approval`")
+		"The replay does not read the grant slot. It runs the same idempotent handoff and returns the "+
+			"stored approval fields with the current folded run state, so a replay after the handoff "+
+			"answers `executing`")
+	planDocContains(t, planDocCommands, docs[planDocCommands],
+		"A plan that names any of the five deferred tools `search_files`, `search_text`, `move_file`, "+
+			"`copy_file` or `patch_file` is approved by `plan.approve`, then refused at the approved-run "+
+			"handoff with `unsupported_execution_tool`; it leaves the run in `awaiting_plan_approval` "+
+			"and starts no attempt.")
 	planDocContains(t, planDocReadme, docs[planDocReadme],
 		"Startup refuses unsafe overlaps among the Requests, Plans, Active and Archive roots.")
 	planDocContains(t, planDocReadme, docs[planDocReadme],

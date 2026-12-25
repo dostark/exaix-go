@@ -41,7 +41,10 @@ record reporting its capability posture:
   DNS lookup or connection. See [Provider egress settings](config.md#provider-egress-settings) and
   the [provider egress guide](provider-egress.md).
 
-Startup performs zero outbound network calls.
+Startup performs zero outbound network calls. Startup also resolves trusted `git` and checks
+its version. The daemon refuses to start with `daemon error: git_version_unsupported` when no
+trusted `git` exists in the fixed system directories or its reported version is below `2.30.0` or
+malformed. This check runs even when no portal is configured.
 
 ## Runtime directory and files
 
@@ -145,7 +148,10 @@ exactl log wait --db ./.exa/journal.db --event daemon.ready --since-rowid 0
 ```
 
 Once `daemon.ready` commits, `status` reports `Status: Running ✓` and any stable `.md` file
-written into `<root>/<paths.workspace>/<paths.requests>` produces one `file.detected` row.
+written into `<root>/<paths.workspace>/<paths.requests>` produces one `file.detected` row. The
+daemon then starts the execution scheduler and runs its startup reconciliation before the worker
+accepts execution work. A reconciliation error ends the daemon with stop reason `journal_failed`
+after the drain completes.
 
 A signal that arrives during start is an ordered stop: the daemon exits `0` and writes no
 `daemon.start_failed` row.
@@ -280,11 +286,23 @@ and `busy`. [Plan refusals](request-planning.md#plan-refusals) explains each one
 that ID. The lookup reads committed `plan.approved` rows newest first and strictly decodes each row
 until `replay_request_id` matches; a malformed row fails the lookup closed, and the lookup cost
 grows with the number of approval rows. The same run and plan digest return the stored result and
-write no new row, slot or view. The replay does not read or verify the grant slot, and its `state`
-is the stored `awaiting_plan_approval`. Another run or digest gives `STATE_CONFLICT`. `plan show`
-folds the current state and validates the approval against the stored grant slot and the current
-configuration generation, policy revision and validation digest. The approval leaves the run in
-`awaiting_plan_approval`.
+write no new row, slot or view. The replay does not read or verify the grant slot. It calls the
+same idempotent approved-run handoff and returns the stored approval fields with the current folded
+run state, so a replay after the transition answers `executing`. Another run or digest gives
+`STATE_CONFLICT`. `plan show` folds the current state and validates the approval against the stored
+grant slot and the current configuration generation, policy revision and validation digest.
+
+After the approval transaction commits, the daemon runs the approved-run handoff independently of
+view publication. The handoff validates the committed approval row, the v2 grant slot, the plan
+digest, the run request IDs and the core five-tool plan offer. A valid plan with a configured
+execution image and worker runtime gets one `AwaitingPlanApproval → Executing` transition and is
+queued in the serial scheduler. A replayed approval or startup reconciliation accepts an already
+`Executing` run as a no-op. A plan that names a deferred execution tool is refused with
+`unsupported_execution_tool` and leaves the run in `awaiting_plan_approval` with no attempt. A
+handoff refusal or failure logs `execution.handoff.failed` with `run_id` and `reason`, keeps the
+approval, and leaves the run recoverable. The approval itself adds no `factory.run.state_changed`
+row; the handoff appends the transition row in its own transaction. Startup also retries an
+approved run that has no execution transition.
 
 A new approval adds these rows. A refused approval adds no approval row.
 
@@ -294,11 +312,88 @@ A new approval adds these rows. A refused approval adds no approval row.
 | `plan.approved` | Once for the run, in the same transaction. The [Factory model](factory-model.md#plan-approval-records) gives the payload |
 | `plan.view.write_failed` | The approved view was not published. The payload has `run_id`, `request_id` and `reason` |
 
-The approval appends no `factory.run.state_changed` row. The daemon writes three log records:
+The daemon writes three log records:
 `plan.approved` with `run_id`, `request_id`, `plan_digest`, `approved_by` and
 `approval_grant_id`; `plan.view.write_failed` with `run_id`, `request_id` and `reason`; and
 `plan.grant_slot_cleanup_failed` with `run_id`, `item` and `reason`. The last record reports a
-grant slot without a committed approval that was not removed. Such a slot grants nothing.
+grant slot without a committed approval that was not removed. Such a slot grants nothing. A
+successful handoff writes `execution.run.started` with `run_id`, `request_id`, `plan_digest` and
+`step_count`; a refused handoff writes `execution.handoff.failed` with `run_id` and `reason`.
+
+## Execution lifecycle and recovery
+
+With an execution image and worker runtime configured, `plan.approve` and startup recovery feed
+the serial `StepScheduler`. The scheduler owns one worker goroutine, a pending run set, a wake
+channel, a stop channel and a `ready` barrier. `Reconcile` closes the barrier on every return,
+including errors, and the worker waits on the barrier, the context and the stop channel. A
+reconcile error fails the lifecycle with `journal_failed` and drains before `daemon.stopped`.
+
+Startup reconciliation does these steps in order:
+
+1. Retries committed approvals that never entered `executing` through the handoff.
+1. Scans runs whose folded state is `executing`.
+1. Reads the single grant slot. A missing, malformed or multiple grant parks the run with
+   `approval_binding_missing` and drops it from the pending set.
+1. Reads durable `StepProgress` from the journal and run slots. A held or quarantined attempt is
+   never queued, re-run, reclaimed or removed. For a latest state that is still `executing`, recovery
+   completes one idempotent park with `out_of_scope_change` or the attempt reason.
+1. Reclaims a stale attempt container of a pending attempt. A failed reclaim logs
+   `execution.scheduler.resume` with reason `reclaim_failed` and parks the run with
+   `effect_reconciliation_required`.
+1. Reconciles a selected pending effect through `ReconcilePendingEffect`. A parked outcome drops
+   the run from the pending set; an active outcome updates progress and continues.
+1. Parks the run with `verification_unported` when the committed step count reaches the plan step
+   count and no repair work remains.
+1. Otherwise journals `execution.scheduler.resume` with `run_id`, `step`, `round` and reason
+   (`executing_run` or `stale_attempt_reclaimed`), logs the same record at info level with `run_id`,
+   `step` and `reason`, and queues the run.
+
+The pending step and round come only from durable journal state:
+
+- Pending attempt: the latest `execution.step.started` row with no later terminal
+  `attempt.finished` or `attempt.quarantined` row selects that attempt's step and round.
+- Pending effect: the greatest round of the last committed step whose folded effect is `intended`
+  or `outcome_unknown` selects that round for reconciliation.
+- Started repair round: an `execution.step.started` row for the committed step and the next round
+  with no matching effect or commit row resumes that round after a crash before intent.
+- Otherwise the next uncommitted step at round `1` is selected.
+
+`l1.NextRound` is the single round producer. It returns `1` for the next uncommitted step and
+`progress.Round + 1` for the last committed step. A new round gets a distinct effect ID, operation
+ID, slot and idempotency key, so a repair round on a committed step can commit. A retry of the same
+non-terminal round keeps its round and stays idempotent. A started repair round keeps its step and
+round in `execution.step.started` so a restart resumes the same round, not the next step. An older
+unmatched started row is stale and never becomes pending after a newer attempt starts.
+
+Teardown drains the execution scheduler before `daemon.stopped` and journal close in
+`finishLifecycle`, `stopOnSignal` and `abortStart`. The scheduler wait is nil-safe for a daemon
+without execution. While an attempt is in flight, the drain limit adds the attempt cleanup budget
+and, during a provider completion, the terminal provider audit budget. A scheduler that does not
+stop within the drain limit logs `execution.scheduler.drain_timeout` with `operation` and
+`timeout_ms` and makes the stop return `drain_timeout`; `daemon.stopped` is omitted.
+
+## Execution log records
+
+These structured `slog` records report execution without host paths, content, tokens or secrets:
+
+| Record | Level | Fields |
+| --- | --- | --- |
+| `execution.run.started` | info | `run_id`, `request_id`, `plan_digest`, `step_count` |
+| `execution.handoff.failed` | warn | `run_id`, `reason` |
+| `execution.scheduler.resume` | info | `run_id`, `step`, `reason` |
+| `execution.scheduler.drain_timeout` | error | `operation`, `timeout_ms` |
+| `execution.step.commit_failed` | warn | `run_id`, `step`, `reason` |
+| `execution.park_failed` | warn | `run_id`, `reason` |
+| `execution.scope_refused` | warn | `run_id`, `step`, `reason`, `path_count` |
+| `execution.held_change_failed` | warn | `run_id`, `step`, `attempt_id`, `reason` |
+| `execution.effect_slot_cleanup_failed` | warn | `run_id`, `item`, `reason` |
+| `execution.step.progress_failed` | warn | `run_id`, `step`, `reason` |
+| `run.parked` | warn | `run_id`, `escalation_id`, `kind`, `reason`, plus the caller's extra fields when present |
+
+`execution.held_change_failed` reasons are `workspace_release_failed`, `invalid_attempt_id`,
+`invalid_kept_dir`, `invalid_manifest`, `invalid_changed_path`, `changed_paths_limit`,
+`descriptor_encode_failed`, `descriptor_publish_failed` and `held_change_missing`. The journal rows
+of execution, scope, HITL and effects are in the [Factory model](factory-model.md#core-step-execution).
 
 ## Exit statuses
 
@@ -322,6 +417,7 @@ grant slot without a committed approval that was not removed. Such a slot grants
 | `journal_<kind>` | Journal open, schema check, or append failed (for example `journal_unsafe_mode`, `journal_not_journal`, `journal_write_failed`). |
 | `watch_failed` | Request directory is unsafe, exceeds the 1024-entry bound, or disappeared during run. |
 | `unsupported_profile` | Host OS is not Linux. |
+| `git_version_unsupported` | No trusted `git` exists in the fixed system directories, or its reported version is below `2.30.0` or malformed. The daemon start is refused. |
 | `provider_unsupported`, `capture_unsupported`, `mock_fixture_invalid`, `profile_mismatch` | The provider selection or the mock fixtures stop the start. The [mock provider guide](mock-provider.md#refusal-reasons) explains each reason. |
 | `unauthorized` | Peer UID from `SO_PEERCRED` does not match the daemon owner. |
 | `bad_request` | Malformed, unknown-field, wrong-version, or oversized control line. |
@@ -366,6 +462,15 @@ automatically while `daemon.sock` may remain as a stale socket owned by your UID
 
 An interrupted run is visible in the journal as a `daemon.ready` row with no matching
 `daemon.stopped` row for that `instance_id`.
+
+Execution recovery starts after the restarted daemon becomes ready. An approved run without its
+`executing` transition is handed off again. An `executing` run resumes from durable
+`StepProgress`, reconciles any pending effect before the next step, reclaims a stale attempt, and
+never queues a held or quarantined attempt. A held or quarantined attempt completes its one durable
+park while the run is still `executing`; a held marker with no descriptor logs
+`execution.held_change_failed` with reason `held_change_missing` and preserves the kept directory.
+No restart removes a kept workspace or descriptor. A run whose plan is complete parks with
+`verification_unported`.
 
 ## Security residual
 

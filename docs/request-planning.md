@@ -66,7 +66,10 @@ A request admits one run through `Queued → Planning → AwaitingPlanApproval`.
 
 After a successful run, review the plan in `Workspace/Plans/`. The request-to-plan workflow
 ends at `AwaitingPlanApproval`. Moving the Markdown file cannot approve the run or start execution.
-To record an approval, [show and approve the plan](#show-and-approve-a-plan).
+To record an approval, [show and approve the plan](#show-and-approve-a-plan). After the approval
+commits, the daemon runs the approved-run handoff. With an execution image and worker runtime, the
+handoff moves a core five-tool plan from `awaiting_plan_approval` to `executing`; a plan that names
+a deferred execution tool is refused at handoff with `unsupported_execution_tool`.
 
 A watched file must carry a UUID `trace_id`. The daemon uses its lowercase form as the run ID and refuses any other value with `frontmatter_invalid`. A `flow` key of any type is refused with `flow_unsupported`.
 
@@ -76,7 +79,13 @@ The daemon reads the request once, hashes it, and publishes write-once `request`
 
 `exactl plan show` prints the stored plan digest and binding of one run. `exactl plan approve`
 records the approval of that exact plan and publishes the [approved view](#approved-plan-view).
-An approval does not start execution: the run stays in `awaiting_plan_approval`.
+After the approval transaction commits, the daemon runs the approved-run handoff independently of
+view publication. When the execution image and worker runtime are configured, the handoff moves a
+plan whose actions use only the five core execution tools from `awaiting_plan_approval` to
+`executing` once and notifies the serial step scheduler. A plan that names a deferred execution
+tool is refused at handoff with `unsupported_execution_tool`; the run stays in
+`awaiting_plan_approval`, no attempt starts and no effect is recorded. Without an execution image
+or worker runtime, the run stays in `awaiting_plan_approval`.
 
 The run ID is the `trace_id` of the request file in lowercase. Both commands need a running daemon
 and the same user as the daemon.
@@ -101,10 +110,10 @@ changes the approved view and does not change the approved plan.
 lost reply cannot reuse that generated ID.
 
 - The same request ID, run and digest return the stored first result. The daemon writes no new
-  row, grant slot or view.
-- The replay returns the stored result without reading or validating the grant slot. Its `state`
-  is the stored `awaiting_plan_approval`, not a new fold of the run state. `plan show` reports the
-  current state.
+  row, grant slot or view, and it runs the same idempotent handoff.
+- The replay returns the stored approval fields without reading or validating the grant slot. Its
+  `state` is the current folded run state after the handoff call, so a replay after the transition
+  answers `executing`. `plan show` reports the current state.
 - The replay lookup reads the committed `plan.approved` rows from newest to oldest and strictly
   decodes each row until `replay_request_id` matches. A malformed row fails the lookup closed, and
   the lookup cost grows with the number of approval rows.
@@ -167,6 +176,13 @@ delete_file
 patch_file
 ```
 
+The approval gate accepts these eleven names. The core execution offer is the five tools
+`read_file`, `write_file`, `list_directory`, `create_directory` and `delete_file`. A plan that names
+any of the five deferred tools `search_files`, `search_text`, `move_file`, `copy_file` or
+`patch_file` is approved by `plan.approve`, then refused at the approved-run handoff with
+`unsupported_execution_tool`; it leaves the run in `awaiting_plan_approval` and starts no attempt.
+Only the five core tools execute in the current slice.
+
 ### Identifier and alias rules
 
 Identifiers are non-empty, valid UTF-8 and have no leading or trailing whitespace and no control
@@ -193,7 +209,7 @@ where the status is `pending`, `approved`, `completed` or `failed`, and exits `4
 | `unsupported_repository` | 4 | Approval of a `workspace` run or a malformed repository ID |
 | `approval_binding_missing` | 4 | The run, plan, submission, portal permission, grant or approval record is missing, malformed or different |
 | `unsupported_execution_plan` | 4 | The plan has no step |
-| `unsupported_execution_tool` | 4 | An action names a tool outside the list above |
+| `unsupported_execution_tool` | 4 | An action names a tool outside the list above, or the handoff refuses a deferred execution tool and logs it with reason `unsupported_execution_tool` |
 | `store_error` | 4 | The journal or the run directory failed |
 | `not_ready` | 4 | The daemon is not ready |
 | `stopping` | 4 | The daemon is stopping |
@@ -383,7 +399,7 @@ image = "registry.example/planner@sha256:111111111111111111111111111111111111111
 
 A local request is planned with `internal` classification. A bound portal request lists names through the broker and is planned as `restricted`; an `internal`-only destination refuses it with `classification_exceeds_destination`.
 
-The daemon parks a request with a missing or stale portal binding before it starts a planning attempt, and before each validation retry. A grant lives five minutes from submit and does not survive a daemon restart, so a portal request that waits in a backlog or across a restart parks with `portal_binding_stale`. A parked run is not resumed in this release: submit the request again with a new `--trace-id`. The planning flow ends at `awaiting_plan_approval`; `exactl plan approve` records approval through `plan.approve`, and this release does not execute the plan.
+The daemon parks a request with a missing or stale portal binding before it starts a planning attempt, and before each validation retry. A grant lives five minutes from submit and does not survive a daemon restart, so a portal request that waits in a backlog or across a restart parks with `portal_binding_stale`. A parked run is not resumed in this release: submit the request again with a new `--trace-id`. The planning flow ends at `awaiting_plan_approval`; `exactl plan approve` records approval through `plan.approve`, and the approved-run handoff moves a core five-tool plan to `executing` when the execution image and worker runtime are configured. A deferred execution tool is refused at handoff with `unsupported_execution_tool`.
 
 A request pins skills with `skills:` as a YAML list, one name, a comma-separated string or a JSON-array string. Pins come before the Blueprint `default_skills`, and each name appears once. A skill is critical when its optional `exaix.yaml` sidecar sets `critical: true`. Critical skills are rendered first, in full, and the budget never drops them. A sidecar that does not decode fails the load.
 
@@ -537,7 +553,7 @@ withheld, and `planning.tools.completed` with the final `rounds`, `toolCalls`, `
 `promptTokens` and `completionTokens` when the loop ends. Calls that change a tool alias journal
 `tool.alias.rewritten`; calls refused by daemon confinement or by the broker journal
 `security.path_access_denied` with `tool`, `params` and `error`. When the loop ends with
-`empty_final`, the session makes one Phase 261 single call with the base prompt and returns that
+`empty_final`, the session makes one single call with the base prompt and returns that
 reply instead. The fallback carries no tool results, and a revoked binding, paid-cap refusal or
 access-policy refusal parks the run instead of falling back.
 
@@ -545,7 +561,7 @@ access-policy refusal parks the run instead of falling back.
 
 A skipped gate journals `planning.tools.skipped` with one of these reasons. Checks 1–4 run
 before `planContext`; checks 5–7 run after `buildPrompt`. `tools_enabled = false` or
-`max_tool_rounds <= 1` skips without a row. Every skip continues on the Phase 261 single-call
+`max_tool_rounds <= 1` skips without a row. Every skip continues on the single-call
 path, which applies its own binding and destination checks to the base prompt.
 
 `planning.tools.skipped`, `planning.tools.unported`, `skills.match_completed` and
@@ -578,14 +594,15 @@ below names its kept caller, its release owner and the kept scenario that would 
 
 | Capability | Kept caller | Owner or disposition | Demonstrating scenario |
 | --- | --- | --- | --- |
-| `query_relationships` | `ToolRegistry.queryRelationshipsTool` | Unported; Phase 278 release disposition | `tools-relationship-query`, `portal-knowledge-strategies` |
-| `find_dependents` | `ToolRegistry.whoDependsOnTool` | Unported; Phase 278 release disposition | `tools-relationship-query` |
-| `query_symbols` | `ToolRegistry.querySymbolsTool` | Unported; Phase 278 release disposition | `portal-knowledge-adaptive-tools`, `tools-portal-symbols` |
-| `get_module_dependencies` | `ToolRegistry.getModuleDependenciesTool` | Unported; Phase 278 release disposition | No kept planning scenario; a cached-graph scenario is needed |
-| `guardrail_unported` skip | `PlanningToolLoop` guardrail runner | Unported; Phase 278 release disposition; an enabled guardrail skips before any tool result reaches the model | `guardrail-block-violation` (provider-live and Team; not passing) |
+| `query_relationships` | `ToolRegistry.queryRelationshipsTool` | Unported | `tools-relationship-query`, `portal-knowledge-strategies` |
+| `find_dependents` | `ToolRegistry.whoDependsOnTool` | Unported | `tools-relationship-query` |
+| `query_symbols` | `ToolRegistry.querySymbolsTool` | Unported | `portal-knowledge-adaptive-tools`, `tools-portal-symbols` |
+| `get_module_dependencies` | `ToolRegistry.getModuleDependenciesTool` | Unported | No kept planning scenario; a cached-graph scenario is needed |
+| `guardrail_unported` skip | `PlanningToolLoop` guardrail runner | Unported; an enabled guardrail skips before any tool result reaches the model | `guardrail-block-violation` (provider-live and Team; not passing) |
 
-`git_info` is reserved for broker Git reads in Phase 265, and `search_memory` is reserved for
-Phase 271. The text ReAct execution loop is also Phase 265 work, not a planning-tool path.
+`git_info` is reserved for broker Git reads, and `search_memory` is reserved for the Memory
+search tool. The text ReAct execution loop is a separate execution path, not a planning-tool path.
+Its core surface is in [Factory model](factory-model.md#core-step-execution).
 
 ### Provider capabilities for tool rounds
 

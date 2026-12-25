@@ -51,7 +51,7 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl attempt run --image <ref@sha256:...> [--role <name>] [--lang <go|ts>]` runs one isolated worker attempt through the running daemon. Worker runs need rootless Podman. [Attempt isolation](docs/attempt-isolation.md#running-an-attempt) lists the flags, the result categories, the worker channel, Blueprint and skill delivery, and recovery of a kept attempt directory.
 - `exactl attempt run --image <ref@sha256:...> --task complete --prompt-file <path>` gets one model completion through the daemon. The worker never holds the provider key. The [provider egress guide](docs/provider-egress.md) shows the setup, limits and refusal reasons. With `EXA_LLM_PROVIDER=mock`, the daemon answers from the built-in mock provider, with no key and no network. The [mock provider guide](docs/mock-provider.md) shows the strategies, recorded fixtures and call sites.
 - `exactl plan show <run-id> [--config <path>] [-o <format>]` prints the stored plan digest, the run state and the approval of one run through the running daemon. [Request planning](docs/request-planning.md#show-and-approve-a-plan) lists the fields and refusals.
-- `exactl plan approve <run-id> --plan-digest <digest> [--request-id <id>] [--config <path>] [-o <format>]` records the approval of that exact plan and publishes the approved view. It does not start execution. [Tooling](docs/tooling.md#plan-commands) lists the syntax and exit statuses.
+- `exactl plan approve <run-id> --plan-digest <digest> [--request-id <id>] [--config <path>] [-o <format>]` records the approval of that exact plan and publishes the approved view. After the approval commit, the daemon runs the approved-run handoff and starts a core step execution when the execution image and worker runtime are configured. [Request planning](docs/request-planning.md#show-and-approve-a-plan) lists the execution handoff and refusals. [Tooling](docs/tooling.md#plan-commands) lists the syntax and exit statuses.
 - `exaix agent probe` runs inside the attempt container.
 
 The [runtime architecture](docs/architecture.md) shows the processes, the channels between them and the trust boundary of each channel.
@@ -100,6 +100,26 @@ unstaged edits. Stage or revert them first.
 - `docs/` — [runtime architecture](docs/architecture.md), [layout](docs/layout.md), [tooling](docs/tooling.md), [daemon](docs/daemon.md), [configuration](docs/config.md),
   [attempt isolation](docs/attempt-isolation.md), [provider egress](docs/provider-egress.md), [mock provider](docs/mock-provider.md), [scenario runner](docs/scenario-runner.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
   [Factory model](docs/factory-model.md) and the [glossary](docs/glossary.md).
+
+## Core step execution
+
+An approved plan runs through one `execute-step` attempt per step in a serial scheduler. The
+current core slice offers five tools: `read_file`, `write_file`, `list_directory`,
+`create_directory` and `delete_file`. The worker runs a text-mode ReAct loop with fixed
+defaults and applies approved write calls inside a read-write `/work` mount. The daemon
+exports the bound base tree into `/work` through trusted Git plumbing, checks the step scope,
+checks ignored output, sensitive paths and HITL coverage, and creates one exact commit on
+`refs/heads/factory/<run-id>` through the portal broker. Durable effect intent, receipt,
+outcome and reconciliation bind the commit. After the last step commits, the run parks with
+reason `verification_unported`.
+
+The current core slice does not include the remaining tools (`search_files`, `search_text`,
+`move_file`, `copy_file` and `patch_file`), configurable `react.*` inputs, configurable
+`max_tool_calls`, prompt budgets, ACI guidance, native tools, conformance publication or replay,
+or live rootless Podman behavior. A plan that names a deferred execution tool is refused at handoff
+with `unsupported_execution_tool`. See [Factory model](docs/factory-model.md#core-step-execution),
+[Attempt isolation](docs/attempt-isolation.md#step-execution-task) and
+[Portal broker](docs/portal-broker.md#trusted-git-export-and-commit).
 
 ## Gates
 
@@ -157,8 +177,13 @@ explains how a held request differs from a parked run.
 ### Plan approval
 
 `exactl plan show` prints the digest of a stored plan, and `exactl plan approve` approves exactly
-that digest. An approval records the decision and publishes the approved view. It does not start
-execution: the run stays in `awaiting_plan_approval`. Only a run with a portal can be approved.
+that digest. An approval records the decision and publishes the approved view. After the
+approval commits, the daemon runs the approved-run handoff. When the execution image and worker
+runtime are configured, the handoff validates the stored plan against the five core execution
+tools and moves the run from `awaiting_plan_approval` to `executing` once. A plan that names a
+deferred execution tool is refused at handoff with `unsupported_execution_tool`, leaves the run
+in `awaiting_plan_approval` and starts no attempt. Without an execution image, the run stays in
+`awaiting_plan_approval`. Only a run with a portal can be approved.
 
 ```bash
 exactl plan show 11111111-1111-4111-8111-111111111111
@@ -168,8 +193,9 @@ exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-dig
 Without `--request-id`, the command generates a UUIDv4 and does not print it. A lost reply cannot
 reuse that generated ID; run `plan show` to read the recorded approval. A repeat with the same
 request ID, run and digest returns the stored first result and writes no new row, slot or view.
-The replay does not read the grant slot, and its `state` field is the stored
-`awaiting_plan_approval`; `plan show` reports the current folded state and checks the approval
+The replay does not read the grant slot. It runs the same idempotent handoff and returns the
+stored approval fields with the current folded run state, so a replay after the handoff
+answers `executing`; `plan show` reports the current folded state and checks the approval
 against the current configuration and validation settings.
 
 With the default paths, the approved view is `Workspace/Active/<request-id>_plan.md`, an earlier
@@ -177,7 +203,8 @@ Active view moves to `Workspace/Archive/<request-id>_plan_archived_<timestamp>.m
 leaves `Workspace/Plans/`. When `paths.plans` and `paths.active` name one directory, the approved
 view replaces the source under that name and the archive keeps a copy. Startup refuses unsafe
 overlaps among the Requests, Plans, Active and Archive roots. A view failure leaves the journal
-decision in place; a crash between archive and Active removal, or a FUSE or double-mount directory
-identity, can leave the view stale or duplicated. The view is never authority.
+decision in place and never suppresses the approval handoff; a crash between archive and Active
+removal, or a FUSE or double-mount directory identity, can leave the view stale or duplicated.
+The view is never authority.
 [Request planning](docs/request-planning.md#show-and-approve-a-plan) is the full guide, and
 [tooling](docs/tooling.md#plan-commands) lists the command syntax.
