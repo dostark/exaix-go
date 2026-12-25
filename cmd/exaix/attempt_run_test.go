@@ -36,6 +36,7 @@ const (
 // fakePodmanScript passes every qualification probe by matching the probe script text.
 // As the worker it records the run, plants a link in /staging when the tamper switch exists, and exits 1.
 // The hang switch makes the worker wait until the daemon cancels it.
+// The execute-step branch accepts the fifth /work mount and forwards to the agent wrapper.
 const fakePodmanScript = `#!/bin/sh
 PATH=/usr/bin:/bin
 export PATH
@@ -70,6 +71,38 @@ worker_args() {
 		{ printf 'worker_args_refused\n' >&2; exit 125; }
 	printf 'worker\n' >> "$dir/worker-runs"
 }
+execute_step_args() {
+	case " $* " in
+	*" --userns=keep-id"*|*" keep-id:"*)
+		printf 'keep_id_refused\n' >&2
+		exit 125 ;;
+	esac
+	network= seccomp= assets= staging= work= socket= agent= envfile= mounts=0
+	while [ "$#" -gt 3 ]; do
+		case "$1" in
+		--network=none) network=none ;;
+		--security-opt=seccomp=*) seccomp=${1#--security-opt=seccomp=} ;;
+		--env-file) shift; envfile=$1 ;;
+		--mount) mounts=$((mounts + 1)) ;;
+		type=bind,source=*,target=/assets,readonly)
+			assets=${1#type=bind,source=}; assets=${assets%,target=/assets,readonly} ;;
+		type=bind,source=*,target=/staging)
+			staging=${1#type=bind,source=}; staging=${staging%,target=/staging} ;;
+		type=bind,source=*,target=/work)
+			work=${1#type=bind,source=}; work=${work%,target=/work} ;;
+		type=bind,source=*,target=/run/exaix/worker.sock)
+			socket=${1#type=bind,source=}; socket=${socket%,target=/run/exaix/worker.sock} ;;
+		type=bind,source=*,target=/opt/exaix/bin/exaix,readonly)
+			agent=${1#type=bind,source=}; agent=${agent%,target=/opt/exaix/bin/exaix,readonly} ;;
+		esac
+		shift
+	done
+	[ "$network" = none ] && [ "$mounts" -eq 5 ] && [ "$agent" = "$dir/exaix" ] &&
+		[ -n "$seccomp" ] && [ -f "$seccomp" ] && [ "${seccomp##*/}" = seccomp.json ] &&
+		[ -d "$assets" ] && [ -d "$staging" ] && [ -d "$work" ] &&
+		[ -S "$socket" ] && [ -f "$envfile" ] ||
+		{ printf 'worker_args_refused\n' >&2; exit 125; }
+}
 case "$1" in
 info)
 	printf '%s\n' '{"version":{"Version":"5.0.0"},"host":{"os":"linux","arch":"amd64","kernel":"6.6",` +
@@ -79,6 +112,11 @@ inspect)
 	printf 'Error: no such container\n' >&2
 	exit 125 ;;
 rm)
+	printf 'rm %s\n' "$*" >> "$dir/rm-runs"
+	if [ -f "$dir/block-reclaim" ]; then
+		printf 'blocked\n' > "$dir/reclaim-signal"
+		read _ < "$dir/reclaim-release"
+	fi
 	exit 0 ;;
 unshare)
 	printf '%s\n' "$*" >> "$dir/unshare-runs"
@@ -88,6 +126,9 @@ run) ;;
 	exit 125 ;;
 esac
 case "$*" in
+*"/opt/exaix/bin/exaix agent execute-step"*)
+	execute_step_args "$@"
+	exec "$dir/run-execute-step-agent" "$@" ;;
 *"/opt/exaix/bin/exaix agent complete"*)
 	worker_args "$@"
 	exec "$dir/run-completion-agent" "$@" ;;
@@ -137,6 +178,8 @@ type attemptDaemon struct {
 	startup                 []daemonLogLine
 	logs                    *strings.Builder
 	stop                    func()
+	proc                    *exec.Cmd
+	drained                 <-chan struct{}
 }
 
 func startAttemptDaemon(t *testing.T, withPodman bool) attemptDaemon {
@@ -192,11 +235,27 @@ func startAttemptDaemonConfigSince(
 	}()
 	return attemptDaemon{
 		binary: binary, config: cfg, journal: journal, startup: startup, logs: logs,
+		proc: proc, drained: drained,
 		stop: func() {
 			_ = proc.Process.Signal(syscall.SIGTERM)
 			_ = proc.Wait()
 			<-drained
 		},
+	}
+}
+
+// kill terminates the daemon abruptly without a stop drain, as a host crash would.
+func (d attemptDaemon) kill(t *testing.T) {
+	t.Helper()
+	if d.proc == nil || d.proc.Process == nil {
+		t.Fatal("daemon process is unavailable")
+	}
+	if err := d.proc.Process.Kill(); err != nil {
+		t.Fatalf("kill daemon: %v", err)
+	}
+	_ = d.proc.Wait()
+	if d.drained != nil {
+		<-d.drained
 	}
 }
 

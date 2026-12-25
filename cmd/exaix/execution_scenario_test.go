@@ -3,14 +3,20 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -31,49 +37,11 @@ const (
 	execScenarioRunID     = leaf.RunID("22222222-3333-4444-8555-666666666666")
 	execScenarioRequestID = leaf.RequestID("request-22222222")
 	execScenarioAlias     = "app"
+	execScenarioPlanTitle = "Scenario two-step plan"
+	execScenarioStep1Name = "Write a.txt"
+	execScenarioStep2Name = "Write b.txt"
+	execScenarioTimeout   = 60 * time.Second
 )
-
-// fakeExecutePodmanScript supports the five execute-step mounts (/assets, /staging, /work, socket, agent),
-// runs the real built `exaix agent execute-step` binary, and optionally writes an out-of-scope file when
-// the test places `$dir/inject-outside`.
-const fakeExecutePodmanScript = `#!/bin/sh
-PATH=/usr/bin:/bin
-export PATH
-dir=$(dirname "$0")
-case "$1" in
-info)
-	printf '%s\n' '{"version":{"Version":"5.0.0"},"host":{"os":"linux","arch":"amd64","kernel":"6.6",` +
-	`"cgroupVersion":"v2","security":{"rootless":true,"seccompEnabled":true}}}'
-	exit 0 ;;
-inspect)
-	printf 'Error: no such container\n' >&2
-	exit 125 ;;
-rm)
-	printf 'rm %s\n' "$*" >> "$dir/rm-runs"
-	exit 0 ;;
-unshare)
-	printf '%s\n' "$*" >> "$dir/unshare-runs"
-	exit 0 ;;
-run) ;;
-*)
-	exit 125 ;;
-esac
-case "$*" in
-*"/opt/exaix/bin/exaix agent execute-step"*)
-	exec "$dir/run-execute-step-agent" "$@" ;;
-*exaix-ro-probe*) exit 1 ;;
-*/dev/tcp/*) exit 1 ;;
-*clean*) printf 'clean\n'; exit 0 ;;
-*/proc/self/status*)
-	printf 'CapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n'
-	exit 0 ;;
-*EXAIX_READY*)
-	printf 'EXAIX_READY\n'
-	exec sleep 60 ;;
-*exaix-probe*) printf 'ok\n'; exit 0 ;;
-esac
-exit 1
-`
 
 const fakeExecuteStepAgent = `#!/bin/sh
 set -eu
@@ -135,16 +103,19 @@ exit "$rc"
 `
 
 type execScenarioFixture struct {
-	binary  string
-	binDir  string
-	root    string
-	repo    string
-	head    string
-	config  string
-	body    string
-	journal string
-	startup l1.StartupConfig
-	digest  leaf.Digest
+	binary    string
+	binDir    string
+	root      string
+	repo      string
+	head      string
+	config    string
+	body      string
+	journal   string
+	startup   l1.StartupConfig
+	digest    leaf.Digest
+	requestID leaf.RequestID
+	format    l0.GitObjectFormat
+	server    *compatibleRoundServer
 }
 
 func newExecScenarioFixture(
@@ -168,10 +139,48 @@ func newExecScenarioFixture(
 	f := &execScenarioFixture{
 		binary: binary, binDir: binDir, root: root, repo: repo, head: head,
 		config: configPath, body: body, journal: filepath.Join(root, planTestRuntime, "journal.db"),
-		startup: startup,
+		startup: startup, requestID: execScenarioRequestID, format: l0.GitObjectFormatSHA1, server: server,
 	}
 	f.seedRun(t, plan)
 	return f
+}
+
+// execFullScenarioOptions selects the recorded provider exchanges and repository format of one full run.
+type execFullScenarioOptions struct {
+	format   l0.GitObjectFormat
+	planJSON string
+	turns    []string
+	before   func(index int, r *http.Request) bool
+}
+
+// newExecFullScenarioFixture creates a workspace and Git fixture for request-to-plan-to-execution scenarios.
+func newExecFullScenarioFixture(t *testing.T, opts execFullScenarioOptions) *execScenarioFixture {
+	t.Helper()
+	t.Setenv("EXA_COMPAT_TEST_API_KEY", fixtureCompletionKey)
+	unsetSelectionEnv(t)
+	responses := make([]string, 0, 1+len(opts.turns))
+	responses = append(responses, scenarioChatReply("<content>"+opts.planJSON+"</content>"))
+	for _, turn := range opts.turns {
+		responses = append(responses, scenarioChatReply(turn))
+	}
+	server := &compatibleRoundServer{responses: responses, before: opts.before}
+	httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server.handle(t, w, r)
+	}))
+	t.Cleanup(httpSrv.Close)
+
+	repo := initExecScenarioGitRepoFormat(t, opts.format)
+	head := testGitOutput(t, repo, "rev-parse", "HEAD")
+	binary, binDir := installFakeExecutePodman(t, "")
+	root := initExecFullScenarioWorkspace(t)
+	body := execScenarioConfig(httpSrv.URL, repo, execScenarioImage)
+	configPath := writeDaemonConfig(t, root, body)
+	startup := openExecScenarioStartup(t, root, configPath)
+	return &execScenarioFixture{
+		binary: binary, binDir: binDir, root: root, repo: repo, head: head,
+		config: configPath, body: body, journal: filepath.Join(root, planTestRuntime, "journal.db"),
+		startup: startup, requestID: execScenarioRequestID, format: opts.format, server: server,
+	}
 }
 
 func installFakeExecutePodman(t *testing.T, injectOutside string) (binary, binDir string) {
@@ -179,7 +188,7 @@ func installFakeExecutePodman(t *testing.T, injectOutside string) (binary, binDi
 	binary = buildFakeOCIBinary(t)
 	binDir = filepath.Dir(binary)
 	for name, content := range map[string]string{
-		fakePodmanName:           fakeExecutePodmanScript,
+		fakePodmanName:           fakePodmanScript,
 		"run-execute-step-agent": fakeExecuteStepAgent,
 	} {
 		if err := os.WriteFile(filepath.Join(binDir, name), []byte(content), fakeOCIDirMode); err != nil {
@@ -207,11 +216,7 @@ func initExecScenarioWorkspace(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(
-		filepath.Join(root, "Blueprints", "Agents", "coder.md"), []byte(execScenarioBlueprint), 0o600,
-	); err != nil {
-		t.Fatal(err)
-	}
+	writeExecScenarioBlueprint(t, root)
 	planViewSource := "---\nstatus: review\nrequest_id: " + string(execScenarioRequestID) + "\n---\nPlan.\n"
 	if err := os.WriteFile(
 		filepath.Join(root, "Workspace", "Plans", string(execScenarioRequestID)+"_plan.md"),
@@ -220,6 +225,34 @@ func initExecScenarioWorkspace(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return root
+}
+
+// initExecFullScenarioWorkspace prepares a workspace with an empty request pipeline for request create.
+func initExecFullScenarioWorkspace(t *testing.T) string {
+	t.Helper()
+	root := shortTempDir(t)
+	for _, parts := range [][]string{
+		{"Blueprints", "Agents"},
+		{"Blueprints", "Skills"},
+		{"Workspace", "Requests"},
+		{"Workspace", "Plans"},
+		{"Workspace", "Active"},
+	} {
+		if err := os.MkdirAll(filepath.Join(append([]string{root}, parts...)...), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeExecScenarioBlueprint(t, root)
+	return root
+}
+
+func writeExecScenarioBlueprint(t *testing.T, root string) {
+	t.Helper()
+	if err := os.WriteFile(
+		filepath.Join(root, "Blueprints", "Agents", "coder.md"), []byte(execScenarioBlueprint), 0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func openExecScenarioStartup(t *testing.T, root, configPath string) l1.StartupConfig {
@@ -240,8 +273,17 @@ func openExecScenarioStartup(t *testing.T, root, configPath string) l1.StartupCo
 
 func initExecScenarioGitRepo(t *testing.T) string {
 	t.Helper()
+	return initExecScenarioGitRepoFormat(t, l0.GitObjectFormatSHA1)
+}
+
+func initExecScenarioGitRepoFormat(t *testing.T, format l0.GitObjectFormat) string {
+	t.Helper()
 	repo := t.TempDir()
-	runTestGit(t, repo, "init", "-b", "main")
+	args := []string{"init", "-b", "main"}
+	if format == l0.GitObjectFormatSHA256 {
+		args = append(args, "--object-format=sha256")
+	}
+	runTestGit(t, repo, args...)
 	runTestGit(t, repo, "config", "user.name", "Test")
 	runTestGit(t, repo, "config", "user.email", "test@example.com")
 	if err := os.MkdirAll(filepath.Join(repo, "src"), 0o755); err != nil {
@@ -773,4 +815,1244 @@ func TestExecutionSingleStepCommitUsesVerifiedIntent(t *testing.T) {
 		testGitOutput(t, f.repo, "log", "-1", "--format=%cI", commit); authorDate != committerDate {
 		t.Fatalf("pinned dates differ: author=%s committer=%s", authorDate, committerDate)
 	}
+}
+
+type scenarioStepSpec struct {
+	Step        int                  `json:"step"`
+	Title       string               `json:"title"`
+	Description string               `json:"description"`
+	Actions     []scenarioPlanAction `json:"actions"`
+}
+
+type scenarioPlanAction struct {
+	Tool   string            `json:"tool"`
+	Params map[string]string `json:"params"`
+}
+
+type scenarioPlanSpec struct {
+	Title       string             `json:"title"`
+	Description string             `json:"description"`
+	Steps       []scenarioStepSpec `json:"steps"`
+}
+
+func scenarioPlanJSON(t *testing.T, plan scenarioPlanSpec) string {
+	t.Helper()
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func execScenarioTwoStepPlanJSON(t *testing.T) string {
+	t.Helper()
+	return scenarioPlanJSON(t, scenarioPlanSpec{
+		Title: execScenarioPlanTitle, Description: "Edit two scoped files.",
+		Steps: []scenarioStepSpec{
+			{
+				Step: 1, Title: execScenarioStep1Name, Description: "Update src/a.txt",
+				Actions: []scenarioPlanAction{{
+					Tool: "write_file", Params: map[string]string{"path": "src/a.txt", "content": "step one"},
+				}},
+			},
+			{
+				Step: 2, Title: execScenarioStep2Name, Description: "Add src/b.txt",
+				Actions: []scenarioPlanAction{{
+					Tool: "write_file", Params: map[string]string{"path": "src/b.txt", "content": "step two"},
+				}},
+			},
+		},
+	})
+}
+
+func scenarioWriteTurn(path, content string) string {
+	return "THOUGHT: write the approved file\n```toml\n[[actions]]\ntool = \"write_file\"\n" +
+		"[actions.params]\npath = \"" + path + "\"\ncontent = \"" + content + "\"\n```"
+}
+
+func scenarioCompleteTurn() string {
+	return "THOUGHT: done\nSTATUS: COMPLETE\nSUMMARY: done"
+}
+
+func (f *execScenarioFixture) createRequest(t *testing.T, text string) {
+	t.Helper()
+	input := filepath.Join(t.TempDir(), "scenario-request.md")
+	if err := os.WriteFile(input, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := runExactl(t, f.binary, "request", "create", "--config", f.config,
+		"--file", input, "--agent", "coder", "--portal", execScenarioAlias,
+		"--trace-id", string(execScenarioRunID), "-o", "json")
+	if got.code != exitOK {
+		t.Fatalf("request create = %+v", got)
+	}
+	var created requestCreateOutput
+	if err := json.Unmarshal([]byte(got.stdout), &created); err != nil {
+		t.Fatalf("request create JSON: %v (%+v)", err, got)
+	}
+	if created.TraceID != string(execScenarioRunID) || created.RequestID != string(execScenarioRequestID) {
+		t.Fatalf("request create identities = %+v", created)
+	}
+}
+
+func (f *execScenarioFixture) showPlan(t *testing.T) daemon.PlanResult {
+	t.Helper()
+	got := runExactl(t, f.binary, "plan", "show", string(execScenarioRunID),
+		"--config", f.config, "-o", "json")
+	if got.code != exitOK {
+		t.Fatalf("plan show = %+v", got)
+	}
+	return decodePlanOutput(t, got.stdout)
+}
+
+func (f *execScenarioFixture) approveWith(
+	t *testing.T, requestID string, digest leaf.Digest,
+) daemon.PlanResult {
+	t.Helper()
+	got := runExactl(t, f.binary, "plan", "approve", string(execScenarioRunID),
+		"--plan-digest", string(digest), "--request-id", requestID,
+		"--config", f.config, "-o", "json")
+	if got.code != exitOK {
+		t.Fatalf("plan approve = %+v", got)
+	}
+	return decodePlanOutput(t, got.stdout)
+}
+
+func (f *execScenarioFixture) waitEvent(t *testing.T, action string, sinceRowID int64) {
+	t.Helper()
+	got := runExactl(t, f.binary, "log", "wait", "--db", f.journal,
+		"--event", action, "--since-rowid", strconv.FormatInt(sinceRowID, 10),
+		"--timeout", strconv.Itoa(int(execScenarioTimeout/time.Second)))
+	if got.code != exitOK {
+		t.Fatalf("log wait %s: %+v; rows = %+v", action, got, readDaemonActivityRows(t, f.journal))
+	}
+}
+
+func (f *execScenarioFixture) runRows(t *testing.T) []daemonActivityRow {
+	t.Helper()
+	all := readDaemonActivityRows(t, f.journal)
+	rows := make([]daemonActivityRow, 0, len(all))
+	for _, row := range all {
+		if row.TraceID == string(execScenarioRunID) {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+func scenarioRowsOfAction(rows []daemonActivityRow, action string) []daemonActivityRow {
+	out := make([]daemonActivityRow, 0)
+	for _, row := range rows {
+		if row.ActionType == action {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func scenarioRowsAfter(rows []daemonActivityRow, rowID int64) []daemonActivityRow {
+	out := make([]daemonActivityRow, 0)
+	for _, row := range rows {
+		if row.RowID > rowID {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+type scenarioCommitRow struct {
+	RowID  int64
+	RunID  string
+	Step   int
+	Round  int
+	Commit string
+	Tree   string
+}
+
+func scenarioCommitRows(t *testing.T, rows []daemonActivityRow) []scenarioCommitRow {
+	t.Helper()
+	commitRows := scenarioRowsOfAction(rows, "git.commit.created")
+	out := make([]scenarioCommitRow, 0, len(commitRows))
+	for _, row := range commitRows {
+		var payload struct {
+			RunID  string `json:"run_id"`
+			Step   int    `json:"step"`
+			Round  int    `json:"round"`
+			Commit string `json:"commit"`
+			Tree   string `json:"tree"`
+		}
+		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.RunID != string(execScenarioRunID) || payload.Step < 1 || payload.Round < 1 ||
+			payload.Commit == "" || payload.Tree == "" {
+			t.Fatalf("commit row payload = %+v", payload)
+		}
+		out = append(out, scenarioCommitRow{
+			RowID: row.RowID, RunID: payload.RunID, Step: payload.Step, Round: payload.Round,
+			Commit: payload.Commit, Tree: payload.Tree,
+		})
+	}
+	return out
+}
+
+type scenarioStartedRow struct {
+	RowID      int64
+	Step       int
+	Round      int
+	AttemptID  string
+	BaseCommit string
+}
+
+func scenarioStartedRows(t *testing.T, rows []daemonActivityRow) []scenarioStartedRow {
+	t.Helper()
+	started := scenarioRowsOfAction(rows, daemon.EventExecutionStepStarted)
+	out := make([]scenarioStartedRow, 0, len(started))
+	for _, row := range started {
+		var payload struct {
+			RunID      string `json:"run_id"`
+			Step       int    `json:"step"`
+			Round      int    `json:"round"`
+			AttemptID  string `json:"attempt_id"`
+			BaseCommit string `json:"base_commit"`
+		}
+		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.RunID != string(execScenarioRunID) || payload.Step < 1 || payload.Round < 1 ||
+			payload.AttemptID == "" || payload.BaseCommit == "" {
+			t.Fatalf("step started payload = %+v", payload)
+		}
+		out = append(out, scenarioStartedRow{
+			RowID: row.RowID, Step: payload.Step, Round: payload.Round,
+			AttemptID: payload.AttemptID, BaseCommit: payload.BaseCommit,
+		})
+	}
+	return out
+}
+
+func scenarioRunStateRows(
+	t *testing.T, rows []daemonActivityRow,
+) (states []leaf.RunState, parkedRowID int64) {
+	t.Helper()
+	for _, row := range scenarioRowsOfAction(rows, string(schemas.FactoryEventRunStateChanged)) {
+		event, err := schemas.DecodeFactoryEvent([]byte(row.Payload), schemas.DefaultLimits())
+		if err != nil {
+			t.Fatalf("decode run state row: %v", err)
+		}
+		if !event.RunState.IsSet() {
+			t.Fatalf("run state row has no state: %+v", event)
+		}
+		states = append(states, event.RunState.Value)
+		if event.RunState.Value == leaf.RunStateParked {
+			parkedRowID = row.RowID
+		}
+	}
+	return states, parkedRowID
+}
+
+func scenarioParseTime(t *testing.T, label, raw string) time.Time {
+	t.Helper()
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		t.Fatalf("%s timestamp %q: %v", label, raw, err)
+	}
+	return parsed.UTC()
+}
+
+func scenarioOIDLength(format l0.GitObjectFormat) int {
+	if format == l0.GitObjectFormatSHA256 {
+		return 64
+	}
+	return 40
+}
+
+func assertScenarioOID(t *testing.T, format l0.GitObjectFormat, value, label string) {
+	t.Helper()
+	if len(value) != scenarioOIDLength(format) || strings.Trim(value, "0123456789abcdef") != "" {
+		t.Fatalf("%s OID %q is not a lowercase %d-hex %s OID", label, value, scenarioOIDLength(format), format)
+	}
+}
+
+func scenarioGitWithStdin(t *testing.T, repo, stdin string, args ...string) string {
+	t.Helper()
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("look up host git: %v", err)
+	}
+	cmd := exec.CommandContext(t.Context(), gitPath, args...)
+	cmd.Dir = repo
+	cmd.Stdin = strings.NewReader(stdin)
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("git %v: %v\nstderr=%s", args, err, stderr.String())
+	}
+	return strings.TrimSuffix(stdout.String(), "\n")
+}
+
+type scenarioTreeDirectory struct {
+	files map[string]string
+	dirs  map[string]*scenarioTreeDirectory
+}
+
+func scenarioInsertTreeFile(root *scenarioTreeDirectory, path, content string) {
+	parts := strings.Split(path, "/")
+	node := root
+	for _, part := range parts[:len(parts)-1] {
+		if node.dirs == nil {
+			node.dirs = map[string]*scenarioTreeDirectory{}
+		}
+		if node.dirs[part] == nil {
+			node.dirs[part] = &scenarioTreeDirectory{files: map[string]string{}}
+		}
+		node = node.dirs[part]
+	}
+	if node.files == nil {
+		node.files = map[string]string{}
+	}
+	node.files[parts[len(parts)-1]] = content
+}
+
+func scenarioTreeOID(t *testing.T, repo string, node *scenarioTreeDirectory) string {
+	t.Helper()
+	type treeLine struct {
+		name string
+		line string
+	}
+	lines := make([]treeLine, 0, len(node.files)+len(node.dirs))
+	for name, content := range node.files {
+		oid := scenarioGitWithStdin(t, repo, content, "hash-object", "-w", "--stdin")
+		lines = append(lines, treeLine{
+			name: name, line: "100644 blob " + oid + "\t" + name,
+		})
+	}
+	for name, directory := range node.dirs {
+		oid := scenarioTreeOID(t, repo, directory)
+		lines = append(lines, treeLine{
+			name: name, line: "040000 tree " + oid + "\t" + name,
+		})
+	}
+	slices.SortFunc(lines, func(a, b treeLine) int { return strings.Compare(a.name, b.name) })
+	text := make([]string, len(lines))
+	for index, line := range lines {
+		text[index] = line.line
+	}
+	return scenarioGitWithStdin(t, repo, strings.Join(text, "\n")+"\n", "mktree")
+}
+
+func scenarioExpectedTree(t *testing.T, repo string, files map[string]string) string {
+	t.Helper()
+	root := &scenarioTreeDirectory{}
+	for path, content := range files {
+		scenarioInsertTreeFile(root, path, content)
+	}
+	return scenarioTreeOID(t, repo, root)
+}
+
+func scenarioLogRecords(logs, message string) []map[string]any {
+	records := make([]map[string]any, 0)
+	for line := range strings.SplitSeq(logs, "\n") {
+		var record map[string]any
+		if json.Unmarshal([]byte(line), &record) == nil && record["msg"] == message {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+func scenarioActiveViewApproved(t *testing.T, f *execScenarioFixture) {
+	t.Helper()
+	path := filepath.Join(f.root, "Workspace", "Active", string(f.requestID)+"_plan.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read active plan view: %v", err)
+	}
+	text := string(raw)
+	if !strings.HasPrefix(text, "---\n") {
+		t.Fatalf("active view has no frontmatter:\n%s", text)
+	}
+	end := strings.Index(text[len("---\n"):], "\n---")
+	if end < 0 {
+		t.Fatalf("active view has no frontmatter close:\n%s", text)
+	}
+	front := text[len("---\n") : len("---\n")+end]
+	if !strings.Contains("\n"+front+"\n", "\nstatus: approved\n") {
+		t.Fatalf("active view frontmatter is not approved:\n%s", front)
+	}
+}
+
+func scenarioLogVerifyOK(t *testing.T, f *execScenarioFixture) {
+	t.Helper()
+	verify := runExactl(t, f.binary, "log", "verify", "--db", f.journal)
+	if verify.code != exitOK || verify.stderr != "" || !strings.HasPrefix(verify.stdout, "OK: true\n") {
+		t.Fatalf("log verify = %+v", verify)
+	}
+}
+
+func scenarioJournalChain(t *testing.T, journal string) (rows int, head string) {
+	t.Helper()
+	store, err := journalstore.OpenQuery(t.Context(), journal, journalstore.QueryOptions{})
+	if err != nil {
+		t.Fatalf("open journal query: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	chain, err := store.ChainRows(t.Context())
+	if err != nil {
+		t.Fatalf("journal chain rows: %v", err)
+	}
+	if len(chain) == 0 || chain[len(chain)-1].RowHash == nil {
+		t.Fatalf("journal chain has no head: %d rows", len(chain))
+	}
+	return len(chain), *chain[len(chain)-1].RowHash
+}
+
+func scenarioParseApprovalState(t *testing.T, rows []daemonActivityRow) l1.PlanApprovalState {
+	t.Helper()
+	approvalRows := scenarioRowsOfAction(rows, daemon.EventPlanApproved)
+	if len(approvalRows) != 1 {
+		t.Fatalf("plan.approved rows = %d, want 1", len(approvalRows))
+	}
+	state, err := l1.DecodePlanApprovalState([]byte(approvalRows[0].Payload), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("decode plan approval state: %v", err)
+	}
+	return state
+}
+
+func scenarioReadEffectSlot(t *testing.T, f *execScenarioFixture, effectID leaf.EffectID) []byte {
+	t.Helper()
+	var raw []byte
+	f.withStore(t, func(_ *journalstore.Store, runs daemon.RunDirectoryFactory) {
+		directory, err := runs(execScenarioRunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slot, err := l1.NewRunSlot(l1.RunSlotEffect, string(effectID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err = directory.ReadRunContent(t.Context(), slot)
+		if err != nil {
+			t.Fatalf("read effect slot %s: %v", effectID, err)
+		}
+	})
+	return raw
+}
+
+type scenarioCommitLog struct {
+	Step   int
+	Title  string
+	Commit string
+	Tree   string
+	Parent string
+	Files  map[string]string
+}
+
+func scenarioCommitLogs() []scenarioCommitLog {
+	return []scenarioCommitLog{
+		{
+			Step: 1, Title: execScenarioStep1Name,
+			Files: map[string]string{"src/a.txt": "step one"},
+		},
+		{
+			Step: 2, Title: execScenarioStep2Name,
+			Files: map[string]string{"src/a.txt": "step one", "src/b.txt": "step two"},
+		},
+	}
+}
+
+func assertScenarioCommit(
+	t *testing.T, f *execScenarioFixture, row scenarioCommitRow, spec scenarioCommitLog,
+	parent string, approvalTime time.Time,
+) {
+	t.Helper()
+	assertScenarioOID(t, f.format, row.Commit, "commit")
+	assertScenarioOID(t, f.format, row.Tree, "tree")
+	assertScenarioOID(t, f.format, parent, "parent")
+	if row.Step != spec.Step || row.Round != 1 {
+		t.Fatalf("commit row step/round = %d/%d, want %d/1", row.Step, row.Round, spec.Step)
+	}
+	if got := testGitOutput(t, f.repo, "rev-parse", row.Commit+"^"); got != parent {
+		t.Fatalf("step %d parent = %s, want %s", spec.Step, got, parent)
+	}
+	expectedTree := scenarioExpectedTree(t, f.repo, spec.Files)
+	if row.Tree != expectedTree {
+		t.Fatalf("step %d journal tree = %s, want %s", spec.Step, row.Tree, expectedTree)
+	}
+	if got := testGitOutput(t, f.repo, "rev-parse", row.Commit+"^{tree}"); got != expectedTree {
+		t.Fatalf("step %d commit tree = %s, want %s", spec.Step, got, expectedTree)
+	}
+	wantMessage := fmt.Sprintf("%s: step %d — %s\n"+
+		"Exaix-Run: %s/%d\nExaix-Request: %s\nExaix-Plan: %s\n"+
+		"Assisted-by: Exaix <exaix@localhost>",
+		execScenarioPlanTitle, spec.Step, spec.Title, execScenarioRunID, spec.Step,
+		f.requestID, f.digest)
+	message := strings.TrimSpace(testGitOutput(t, f.repo, "log", "-1", "--format=%B", row.Commit))
+	if message != wantMessage {
+		t.Fatalf("step %d message = %q, want %q", spec.Step, message, wantMessage)
+	}
+	if got := testGitOutput(t, f.repo, "log", "-1", "--format=%an|%ae|%cn|%ce", row.Commit); got !=
+		"Exaix|exaix@localhost|Exaix|exaix@localhost" {
+		t.Fatalf("step %d identity = %q", spec.Step, got)
+	}
+	author := scenarioParseTime(t, "author date",
+		testGitOutput(t, f.repo, "log", "-1", "--format=%aI", row.Commit))
+	committer := scenarioParseTime(t, "committer date",
+		testGitOutput(t, f.repo, "log", "-1", "--format=%cI", row.Commit))
+	wantDate := approvalTime.UTC().Truncate(time.Second)
+	if !author.Equal(wantDate) || !committer.Equal(wantDate) {
+		t.Fatalf("step %d pinned date = %s/%s, want %s", spec.Step, author, committer, wantDate)
+	}
+	for path, content := range spec.Files {
+		if got := testGitOutput(t, f.repo, "show", row.Commit+":"+path); got != content {
+			t.Fatalf("step %d file %s = %q, want %q", spec.Step, path, got, content)
+		}
+	}
+}
+
+//nolint:gocognit,gocyclo // The scenario checks the exact journal effect pairs and slot contents together.
+func assertScenarioEffectRows(
+	t *testing.T, f *execScenarioFixture, rows []daemonActivityRow,
+	commits []scenarioCommitRow, approvalTime time.Time,
+) {
+	t.Helper()
+	allEffectRows := make([]daemonActivityRow, 0)
+	for _, row := range rows {
+		if strings.HasPrefix(row.ActionType, "factory.effect.") {
+			allEffectRows = append(allEffectRows, row)
+		}
+	}
+	if len(allEffectRows) != 4 {
+		t.Fatalf("effect rows = %d, want 4", len(allEffectRows))
+	}
+	intended := scenarioRowsOfAction(rows, string(schemas.FactoryEventEffectIntended))
+	finished := scenarioRowsOfAction(rows, string(schemas.FactoryEventEffectFinished))
+	if len(intended) != 2 || len(finished) != 2 {
+		t.Fatalf("effect pairs intended=%d finished=%d, want 2 and 2", len(intended), len(finished))
+	}
+	commitsByStep := map[int]scenarioCommitRow{}
+	for _, commit := range commits {
+		commitsByStep[commit.Step] = commit
+	}
+	finishedByEffect := map[string]schemas.FactoryEvent{}
+	for _, row := range finished {
+		event, err := schemas.DecodeFactoryEvent([]byte(row.Payload), schemas.DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		finishedByEffect[event.RecordID] = event
+	}
+	zero := strings.Repeat("0", scenarioOIDLength(f.format))
+	for _, row := range intended {
+		event, err := schemas.DecodeFactoryEvent([]byte(row.Payload), schemas.DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if event.Type != schemas.FactoryEventEffectIntended {
+			t.Fatalf("intended event type = %s", event.Type)
+		}
+		runID, step, round, err := l1.ParseEffectID(leaf.EffectID(event.RecordID))
+		if err != nil || runID != execScenarioRunID || round != 1 || (step != 1 && step != 2) {
+			t.Fatalf("intended effect ID %q parsed as %s/%d/%d, %v", event.RecordID, runID, step, round, err)
+		}
+		commit, ok := commitsByStep[step]
+		if !ok {
+			t.Fatalf("no commit for effect step %d", step)
+		}
+		raw := scenarioReadEffectSlot(t, f, leaf.EffectID(event.RecordID))
+		if want := daemon.PlanReplyDigest(raw); event.ContentDigest != want {
+			t.Fatalf("step %d intended digest = %s, want slot digest %s", step, event.ContentDigest, want)
+		}
+		intent, err := schemas.DecodeEffectIntent(raw, schemas.DefaultLimits())
+		if err != nil {
+			t.Fatalf("decode effect intent step %d: %v", step, err)
+		}
+		wantOperation, err := l1.OperationID(execScenarioRunID, step, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if intent.RunID != execScenarioRunID || intent.EffectID != leaf.EffectID(event.RecordID) ||
+			intent.OperationID != wantOperation || intent.Kind != leaf.EffectKindRefUpdate ||
+			intent.IdempotencyKey == "" || !intent.PinnedCommitDate.IsSet() ||
+			intent.PinnedCommitDate.Value != approvalTime.UTC().Format(time.RFC3339) {
+			t.Fatalf("step %d effect intent = %+v", step, intent)
+		}
+		base, oldRef := f.head, zero
+		if step == 2 {
+			base, oldRef = commitsByStep[1].Commit, commitsByStep[1].Commit
+		}
+		wantPreconditions := []schemas.EffectPrecondition{
+			{Name: "base_commit", Value: base},
+			{Name: "candidate_tree_oid", Value: commit.Tree},
+			{Name: "expected_old_ref", Value: oldRef},
+			{Name: "plan_digest", Value: string(f.digest)},
+			{Name: "portal_generation", Value: "1"},
+			{Name: "repository_id", Value: "portal/" + execScenarioAlias},
+			{Name: "target_ref", Value: "refs/heads/factory/" + string(execScenarioRunID)},
+		}
+		if len(intent.Preconditions) != len(wantPreconditions) {
+			t.Fatalf("step %d preconditions = %+v", step, intent.Preconditions)
+		}
+		for index, want := range wantPreconditions {
+			if intent.Preconditions[index] != want {
+				t.Fatalf("step %d precondition %d = %+v, want %+v", step, index,
+					intent.Preconditions[index], want)
+			}
+		}
+		for _, name := range []string{base, commit.Tree, oldRef} {
+			assertScenarioOID(t, f.format, name, fmt.Sprintf("step %d precondition", step))
+		}
+		done, ok := finishedByEffect[event.RecordID]
+		if !ok {
+			t.Fatalf("no finished event for effect %s", event.RecordID)
+		}
+		if done.Type != schemas.FactoryEventEffectFinished || !done.EffectStatus.IsSet() ||
+			done.EffectStatus.Value != leaf.EffectStatusSucceeded || !done.ObservedResult.IsSet() ||
+			done.ObservedResult.Value != commit.Commit {
+			t.Fatalf("step %d finished event = %+v", step, done)
+		}
+	}
+}
+
+func scenarioAssertParked(t *testing.T, f *execScenarioFixture, rows []daemonActivityRow) {
+	t.Helper()
+	states, parkedRowID := scenarioRunStateRows(t, rows)
+	wantStates := []leaf.RunState{
+		leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval,
+		leaf.RunStateExecuting, leaf.RunStateParked,
+	}
+	if !slices.Equal(states, wantStates) {
+		t.Fatalf("run states = %v, want %v", states, wantStates)
+	}
+	if parkedRowID == 0 {
+		t.Fatal("no parked run state row")
+	}
+	stateRows := scenarioRowsOfAction(rows, string(schemas.FactoryEventRunStateChanged))
+	event, err := schemas.DecodeFactoryEvent([]byte(stateRows[len(stateRows)-1].Payload), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !event.EscalationID.IsSet() || !event.EscalationDigest.IsSet() {
+		t.Fatalf("parked event has no escalation evidence: %+v", event)
+	}
+	var raw []byte
+	f.withStore(t, func(_ *journalstore.Store, runs daemon.RunDirectoryFactory) {
+		directory, dirErr := runs(execScenarioRunID)
+		if dirErr != nil {
+			t.Fatal(dirErr)
+		}
+		slot, slotErr := l1.NewRunSlot(l1.RunSlotEscalation, string(event.EscalationID.Value))
+		if slotErr != nil {
+			t.Fatal(slotErr)
+		}
+		raw, err = directory.ReadRunContent(t.Context(), slot)
+		if err != nil {
+			t.Fatalf("read escalation slot: %v", err)
+		}
+	})
+	escalation, err := schemas.DecodeEscalation(raw, schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if escalation.Kind != leaf.EscalationKindBlocked || escalation.Context != "verification_unported" {
+		t.Fatalf("escalation = %+v, want blocked verification_unported", escalation)
+	}
+	if daemon.PlanReplyDigest(raw) != event.EscalationDigest.Value {
+		t.Fatalf("escalation digest = %s, want %s", event.EscalationDigest.Value, daemon.PlanReplyDigest(raw))
+	}
+}
+
+func scenarioAssertExecutionState(
+	t *testing.T, f *execScenarioFixture, rows []daemonActivityRow, approval daemon.PlanResult,
+) time.Time {
+	t.Helper()
+	approvalTime := scenarioParseTime(t, "approval", approval.ApprovedAt)
+	approvalState := scenarioParseApprovalState(t, rows)
+	if approvalState.RequestID != execScenarioRequestID || approvalState.PlanDigest != f.digest ||
+		approvalState.Outcome != "approved" || approvalState.ApprovedBy == "" ||
+		approvalState.PlanDigest == "" || approvalState.ApprovalGrantID == "" {
+		t.Fatalf("plan approval state = %+v", approvalState)
+	}
+	return approvalTime
+}
+
+func assertScenarioStepStarts(
+	t *testing.T, f *execScenarioFixture, rows []daemonActivityRow,
+) []scenarioStartedRow {
+	t.Helper()
+	started := scenarioStartedRows(t, rows)
+	if len(started) != 2 {
+		t.Fatalf("execution.step.started rows = %d, want 2", len(started))
+	}
+	if started[0].Step != 1 || started[1].Step != 2 || started[0].AttemptID == started[1].AttemptID ||
+		started[0].Round != 1 || started[1].Round != 1 {
+		t.Fatalf("step started rows = %+v", started)
+	}
+	assertScenarioOID(t, f.format, started[0].BaseCommit, "step 1 base_commit")
+	assertScenarioOID(t, f.format, started[1].BaseCommit, "step 2 base_commit")
+	if started[0].BaseCommit != f.head {
+		t.Fatalf("step 1 base_commit = %s, want %s", started[0].BaseCommit, f.head)
+	}
+	return started
+}
+
+func assertScenarioCommitChain(
+	t *testing.T, f *execScenarioFixture, rows []daemonActivityRow, started []scenarioStartedRow,
+	approvalTime time.Time,
+) []scenarioCommitRow {
+	t.Helper()
+	commits := scenarioCommitRows(t, rows)
+	if len(commits) != 2 {
+		t.Fatalf("git.commit.created rows = %d, want 2", len(commits))
+	}
+	if commits[0].Step != 1 || commits[1].Step != 2 {
+		t.Fatalf("commit steps = %d,%d, want 1,2", commits[0].Step, commits[1].Step)
+	}
+	if commits[0].RowID >= commits[1].RowID {
+		t.Fatalf("commit row ids = %d,%d, want order", commits[0].RowID, commits[1].RowID)
+	}
+	if started[1].BaseCommit != commits[0].Commit {
+		t.Fatalf("step 2 base_commit = %s, want step 1 commit %s", started[1].BaseCommit, commits[0].Commit)
+	}
+	specs := scenarioCommitLogs()
+	assertScenarioCommit(t, f, commits[0], specs[0], f.head, approvalTime)
+	assertScenarioCommit(t, f, commits[1], specs[1], commits[0].Commit, approvalTime)
+	factoryRef := "refs/heads/factory/" + string(execScenarioRunID)
+	if got := testGitOutput(t, f.repo, "rev-parse", factoryRef); got != commits[1].Commit {
+		t.Fatalf("factory ref = %s, want %s", got, commits[1].Commit)
+	}
+	if got := testGitOutput(t, f.repo, "rev-list", "--count", f.head+".."+factoryRef); got != "2" {
+		t.Fatalf("factory commits = %s, want 2", got)
+	}
+	if got := testGitOutput(t, f.repo, "rev-parse", "HEAD"); got != f.head {
+		t.Fatalf("repo HEAD = %s, want base %s", got, f.head)
+	}
+	refs := testGitOutput(t, f.repo, "for-each-ref", "--format=%(refname)", "refs/heads/factory/")
+	if refs != factoryRef {
+		t.Fatalf("factory refs = %q, want only %q", refs, factoryRef)
+	}
+	return commits
+}
+
+func assertScenarioTwoStepRows(
+	t *testing.T, f *execScenarioFixture, rows []daemonActivityRow, approval daemon.PlanResult,
+) {
+	t.Helper()
+	approvalTime := scenarioAssertExecutionState(t, f, rows, approval)
+	started := assertScenarioStepStarts(t, f, rows)
+	commits := assertScenarioCommitChain(t, f, rows, started, approvalTime)
+	assertScenarioEffectRows(t, f, rows, commits, approvalTime)
+	scenarioAssertParked(t, f, rows)
+	securityRows := scenarioRowsOfAction(rows, l1.JournalActionSecurityEvaluated)
+	if len(securityRows) != 0 {
+		t.Fatalf("clean run wrote %d security rows", len(securityRows))
+	}
+	scenarioActiveViewApproved(t, f)
+	scenarioLogVerifyOK(t, f)
+}
+
+type scenarioReceiptCommit struct {
+	Step   int    `json:"step"`
+	Commit string `json:"commit"`
+	Tree   string `json:"tree"`
+}
+
+type scenarioReceipt struct {
+	RunID          string                  `json:"run_id"`
+	RequestID      string                  `json:"request_id"`
+	PlanDigest     string                  `json:"plan_digest"`
+	ObjectFormat   string                  `json:"object_format"`
+	FinalState     string                  `json:"final_state"`
+	ParkReason     string                  `json:"park_reason"`
+	Commits        []scenarioReceiptCommit `json:"commits"`
+	JournalRows    int                     `json:"journal_rows"`
+	JournalChainID string                  `json:"journal_chain_head"`
+	LogVerifyOK    bool                    `json:"log_verify_ok"`
+}
+
+func emitScenarioReceipt(t *testing.T, f *execScenarioFixture, rows []daemonActivityRow) {
+	t.Helper()
+	commits := scenarioCommitRows(t, rows)
+	receiptCommits := make([]scenarioReceiptCommit, 0, len(commits))
+	for _, commit := range commits {
+		receiptCommits = append(receiptCommits, scenarioReceiptCommit{
+			Step: commit.Step, Commit: commit.Commit, Tree: commit.Tree,
+		})
+	}
+	journalRows, head := scenarioJournalChain(t, f.journal)
+	receipt := scenarioReceipt{
+		RunID: string(execScenarioRunID), RequestID: string(f.requestID),
+		PlanDigest: string(f.digest), ObjectFormat: string(f.format),
+		FinalState: string(leaf.RunStateParked), ParkReason: "verification_unported",
+		Commits: receiptCommits, JournalRows: journalRows, JournalChainID: head, LogVerifyOK: true,
+	}
+	raw, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("execution scenario receipt: %s", raw)
+}
+
+func runExecScenarioTwoStep(t *testing.T, format l0.GitObjectFormat) {
+	t.Helper()
+	planJSON := execScenarioTwoStepPlanJSON(t)
+	turns := []string{
+		scenarioWriteTurn("src/a.txt", "step one"), scenarioCompleteTurn(),
+		scenarioWriteTurn("src/b.txt", "step two"), scenarioCompleteTurn(),
+	}
+	f := newExecFullScenarioFixture(t, execFullScenarioOptions{
+		format: format, planJSON: planJSON, turns: turns,
+	})
+	assertScenarioOID(t, format, f.head, "base commit")
+	d := f.start(t)
+	stopped := false
+	defer func() {
+		if !stopped {
+			d.stop()
+		}
+	}()
+	f.activatePortal(t)
+	f.createRequest(t, "Update two scoped files.")
+	f.waitEvent(t, daemon.EventRequestPlanned, 0)
+	shown := f.showPlan(t)
+	if shown.State != leaf.RunStateAwaitingPlanApproval || shown.PlanDigest == "" {
+		t.Fatalf("plan show before approval = %+v", shown)
+	}
+	f.digest = shown.PlanDigest
+	approved := f.approveWith(t, "approve-two-step-1", f.digest)
+	if approved.Outcome != "approved" || approved.ApprovalGrantID == "" {
+		t.Fatalf("plan approve = %+v", approved)
+	}
+	f.waitEvent(t, daemon.EventPlanApproved, 0)
+	f.waitEvent(t, "git.commit.created", 0)
+	commits := scenarioCommitRows(t, f.runRows(t))
+	if len(commits) < 1 || commits[0].Step != 1 {
+		t.Fatalf("first commit rows = %+v", commits)
+	}
+	f.waitEvent(t, "git.commit.created", commits[0].RowID)
+	commits = scenarioCommitRows(t, f.runRows(t))
+	if len(commits) != 2 || commits[1].Step != 2 {
+		t.Fatalf("second commit rows = %+v", commits)
+	}
+	f.waitEvent(t, string(schemas.FactoryEventRunStateChanged), commits[1].RowID)
+	d.stop()
+	stopped = true
+	rows := f.runRows(t)
+	assertScenarioTwoStepRows(t, f, rows, approved)
+	if deliver := scenarioLogRecords(d.logs.String(), daemon.RecordExecutionRunStarted); len(deliver) != 1 ||
+		deliver[0]["run_id"] != string(execScenarioRunID) ||
+		deliver[0]["request_id"] != string(f.requestID) ||
+		deliver[0]["plan_digest"] != string(f.digest) || deliver[0]["step_count"] != float64(2) {
+		t.Fatalf("execution.run.started records = %v", deliver)
+	}
+	emitScenarioReceipt(t, f, rows)
+}
+
+func TestExecutionApproveCommitScenario(t *testing.T) {
+	runExecScenarioTwoStep(t, l0.GitObjectFormatSHA1)
+}
+
+func TestExecutionApproveCommitScenarioSHA256(t *testing.T) {
+	runExecScenarioTwoStep(t, l0.GitObjectFormatSHA256)
+}
+
+func scenarioWaitSignal(t *testing.T, ch <-chan struct{}, label string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	select {
+	case <-ch:
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for %s", label)
+	}
+}
+
+type restartScenarioSetup struct {
+	approved       daemon.PlanResult
+	firstCommit    scenarioCommitRow
+	staleAttemptID string
+	attemptOneID   string
+}
+
+func prepareRestartScenario(
+	t *testing.T, f *execScenarioFixture, entered <-chan struct{},
+) restartScenarioSetup {
+	t.Helper()
+	f.activatePortal(t)
+	f.createRequest(t, "Update two scoped files.")
+	f.waitEvent(t, daemon.EventRequestPlanned, 0)
+	shown := f.showPlan(t)
+	f.digest = shown.PlanDigest
+	approved := f.approveWith(t, "approve-restart-1", f.digest)
+	if approved.Outcome != "approved" || approved.ApprovalGrantID == "" {
+		t.Fatalf("plan approve = %+v", approved)
+	}
+	f.waitEvent(t, daemon.EventPlanApproved, 0)
+	f.waitEvent(t, "git.commit.created", 0)
+	firstCommits := scenarioCommitRows(t, f.runRows(t))
+	if len(firstCommits) != 1 || firstCommits[0].Step != 1 {
+		t.Fatalf("first commits = %+v", firstCommits)
+	}
+	firstCommit := firstCommits[0]
+	f.waitEvent(t, daemon.EventExecutionStepStarted, firstCommit.RowID)
+	startedBeforeKill := scenarioStartedRows(t, f.runRows(t))
+	if len(startedBeforeKill) != 2 || startedBeforeKill[1].Step != 2 {
+		t.Fatalf("started before kill = %+v", startedBeforeKill)
+	}
+	scenarioWaitSignal(t, entered, "provider block after execution.step.started")
+	if lines := readFakeOCILog(t, filepath.Join(f.binDir, "worker-runs")); len(lines) != 2 {
+		t.Fatalf("worker runs before kill = %v, want 2", lines)
+	}
+	return restartScenarioSetup{
+		approved: approved, firstCommit: firstCommit,
+		staleAttemptID: startedBeforeKill[1].AttemptID, attemptOneID: startedBeforeKill[0].AttemptID,
+	}
+}
+
+func restartWithPortalActivation(
+	t *testing.T, f *execScenarioFixture, prevRowID int64,
+) attemptDaemon {
+	t.Helper()
+	_ = os.Remove(filepath.Join(f.binDir, "worker-runs"))
+	_ = os.Remove(filepath.Join(f.binDir, "rm-runs"))
+	signalPath := filepath.Join(f.binDir, "reclaim-signal")
+	releasePath := filepath.Join(f.binDir, "reclaim-release")
+	if err := syscall.Mkfifo(signalPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(releasePath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	signalFile, err := os.OpenFile(signalPath, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = signalFile.Close() })
+	if err = os.WriteFile(filepath.Join(f.binDir, "block-reclaim"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restarted := f.startSince(t, prevRowID)
+	line, readErr := bufio.NewReader(signalFile).ReadString('\n')
+	if readErr != nil || line != "blocked\n" {
+		restarted.stop()
+		t.Fatalf("reclaim signal = %q, %v", line, readErr)
+	}
+	f.activatePortal(t)
+	if err = os.Remove(filepath.Join(f.binDir, "block-reclaim")); err != nil {
+		restarted.stop()
+		t.Fatal(err)
+	}
+	releaser, err := os.OpenFile(releasePath, os.O_WRONLY, 0)
+	if err != nil {
+		restarted.stop()
+		t.Fatal(err)
+	}
+	if _, err = releaser.WriteString("go\n"); err != nil {
+		_ = releaser.Close()
+		restarted.stop()
+		t.Fatal(err)
+	}
+	if err := releaser.Close(); err != nil {
+		restarted.stop()
+		t.Fatal(err)
+	}
+	return restarted
+}
+
+func assertRestartResumeRow(t *testing.T, f *execScenarioFixture, prevRowID int64) {
+	t.Helper()
+	f.waitEvent(t, daemon.EventExecutionSchedulerResume, prevRowID)
+	rowsAfterRestart := scenarioRowsAfter(f.runRows(t), prevRowID)
+	resumeRows := scenarioRowsOfAction(rowsAfterRestart, daemon.EventExecutionSchedulerResume)
+	if len(resumeRows) != 1 {
+		t.Fatalf("resume rows after restart = %+v", resumeRows)
+	}
+	var resumePayload struct {
+		RunID  string `json:"run_id"`
+		Step   int    `json:"step"`
+		Round  int    `json:"round"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(resumeRows[0].Payload), &resumePayload); err != nil {
+		t.Fatal(err)
+	}
+	if resumePayload.RunID != string(execScenarioRunID) || resumePayload.Step != 2 ||
+		resumePayload.Round != 1 || resumePayload.Reason != "stale_attempt_reclaimed" {
+		t.Fatalf("resume payload = %+v", resumePayload)
+	}
+}
+
+func waitRestartCompletion(t *testing.T, f *execScenarioFixture, firstCommit scenarioCommitRow) []scenarioCommitRow {
+	t.Helper()
+	f.waitEvent(t, "git.commit.created", firstCommit.RowID)
+	finalCommits := scenarioCommitRows(t, f.runRows(t))
+	if len(finalCommits) != 2 || finalCommits[1].Step != 2 {
+		t.Fatalf("commits after restart = %+v", finalCommits)
+	}
+	f.waitEvent(t, string(schemas.FactoryEventRunStateChanged), finalCommits[1].RowID)
+	return finalCommits
+}
+
+func assertRestartLifecycle(
+	t *testing.T, f *execScenarioFixture, rows []daemonActivityRow, prevRowID int64,
+) {
+	t.Helper()
+	assertRestartLifecycleRows(t, f, prevRowID)
+	states, parkedRowID := scenarioRunStateRows(t, rows)
+	if !slices.Equal(states, []leaf.RunState{
+		leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval,
+		leaf.RunStateExecuting, leaf.RunStateParked,
+	}) {
+		t.Fatalf("run states = %v", states)
+	}
+	stoppedRowID := int64(0)
+	for _, row := range scenarioRowsAfter(readDaemonActivityRows(t, f.journal), prevRowID) {
+		if row.ActionType == daemon.EventDaemonStopped {
+			stoppedRowID = row.RowID
+		}
+	}
+	if stoppedRowID == 0 || parkedRowID >= stoppedRowID {
+		t.Fatalf("park row %d did not precede restarted daemon.stopped %d", parkedRowID, stoppedRowID)
+	}
+}
+
+func assertRestartStartedAttempts(
+	t *testing.T, rows []daemonActivityRow, prevRowID int64,
+	staleAttemptID, attemptOneID string,
+) {
+	t.Helper()
+	started := scenarioStartedRows(t, rows)
+	if len(started) != 3 {
+		t.Fatalf("execution.step.started rows = %d, want 3: %+v", len(started), started)
+	}
+	retryAttemptID := started[2].AttemptID
+	if started[0].Step != 1 || started[1].Step != 2 || started[2].Step != 2 ||
+		retryAttemptID == staleAttemptID || retryAttemptID == attemptOneID ||
+		started[2].RowID <= prevRowID {
+		t.Fatalf("started rows after restart = %+v", started)
+	}
+	for _, row := range scenarioRowsAfter(rows, prevRowID) {
+		if row.ActionType == daemon.EventExecutionStepStarted &&
+			strings.Contains(row.Payload, `"step":1`) {
+			t.Fatal("restart re-executed completed step 1")
+		}
+	}
+}
+
+func assertRestartReclaimFiles(t *testing.T, f *execScenarioFixture, staleAttemptID string) {
+	t.Helper()
+	rmLog := readFakeOCILog(t, filepath.Join(f.binDir, "rm-runs"))
+	if !slices.ContainsFunc(rmLog, func(line string) bool {
+		return strings.Contains(line, "exaix-attempt-"+staleAttemptID)
+	}) {
+		t.Fatalf("stale attempt %s was not reclaimed: rm-runs=%v", staleAttemptID, rmLog)
+	}
+	workerRuns := readFakeOCILog(t, filepath.Join(f.binDir, "worker-runs"))
+	if len(workerRuns) != 1 || workerRuns[0] != "execute-step" {
+		t.Fatalf("worker runs after restart = %v, want one step 2 retry", workerRuns)
+	}
+}
+
+func assertRestartOutcome(
+	t *testing.T, f *execScenarioFixture, setup restartScenarioSetup,
+	finalCommits []scenarioCommitRow, prevRowID int64,
+) {
+	t.Helper()
+	rows := f.runRows(t)
+	assertRestartLifecycle(t, f, rows, prevRowID)
+	assertScenarioRestartCommits(t, f, rows, setup.approved, setup.firstCommit, finalCommits)
+	assertScenarioEffectRows(t, f, rows, finalCommits,
+		scenarioParseTime(t, "approval", setup.approved.ApprovedAt))
+	scenarioAssertParked(t, f, rows)
+	scenarioActiveViewApproved(t, f)
+	scenarioLogVerifyOK(t, f)
+	assertRestartStartedAttempts(t, rows, prevRowID, setup.staleAttemptID, setup.attemptOneID)
+	assertRestartReclaimFiles(t, f, setup.staleAttemptID)
+}
+
+func TestExecutionRestartResumesExecuting(t *testing.T) {
+	planJSON := execScenarioTwoStepPlanJSON(t)
+	secondWrite := scenarioWriteTurn("src/b.txt", "step two")
+	turns := []string{
+		scenarioWriteTurn("src/a.txt", "step one"), scenarioCompleteTurn(),
+		secondWrite, secondWrite, scenarioCompleteTurn(),
+	}
+	entered, providerRelease := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(providerRelease) }) }
+	t.Cleanup(unblock)
+	before := func(index int, r *http.Request) bool {
+		if index != 3 {
+			return false
+		}
+		close(entered)
+		select {
+		case <-r.Context().Done():
+		case <-providerRelease:
+		}
+		return true
+	}
+	f := newExecFullScenarioFixture(t, execFullScenarioOptions{
+		format: l0.GitObjectFormatSHA1, planJSON: planJSON, turns: turns, before: before,
+	})
+	d := f.start(t)
+	daemonDone := false
+	defer func() {
+		if !daemonDone {
+			d.stop()
+		}
+	}()
+	setup := prepareRestartScenario(t, f, entered)
+	d.kill(t)
+	daemonDone = true
+	unblock()
+	prevRowID := f.maxRowID(t)
+	restarted := restartWithPortalActivation(t, f, prevRowID)
+	restartedDone := false
+	defer func() {
+		if !restartedDone {
+			restarted.stop()
+		}
+	}()
+	assertRestartResumeRow(t, f, prevRowID)
+	finalCommits := waitRestartCompletion(t, f, setup.firstCommit)
+	restarted.stop()
+	restartedDone = true
+	assertRestartOutcome(t, f, setup, finalCommits, prevRowID)
+}
+
+func assertScenarioRestartCommits(
+	t *testing.T, f *execScenarioFixture, rows []daemonActivityRow, approval daemon.PlanResult,
+	firstCommit scenarioCommitRow, finalCommits []scenarioCommitRow,
+) {
+	t.Helper()
+	approvalTime := scenarioAssertExecutionState(t, f, rows, approval)
+	if len(finalCommits) != 2 || finalCommits[0].Step != 1 || finalCommits[1].Step != 2 {
+		t.Fatalf("final commits = %+v", finalCommits)
+	}
+	if finalCommits[0].Commit != firstCommit.Commit || finalCommits[0].Tree != firstCommit.Tree {
+		t.Fatalf("step 1 commit changed across restart: before=%+v after=%+v", firstCommit, finalCommits[0])
+	}
+	specs := scenarioCommitLogs()
+	assertScenarioCommit(t, f, finalCommits[0], specs[0], f.head, approvalTime)
+	assertScenarioCommit(t, f, finalCommits[1], specs[1], finalCommits[0].Commit, approvalTime)
+	factoryRef := "refs/heads/factory/" + string(execScenarioRunID)
+	if got := testGitOutput(t, f.repo, "rev-parse", factoryRef); got != finalCommits[1].Commit {
+		t.Fatalf("factory ref = %s, want %s", got, finalCommits[1].Commit)
+	}
+	if got := testGitOutput(t, f.repo, "rev-list", "--count", f.head+".."+factoryRef); got != "2" {
+		t.Fatalf("factory commits after restart = %s, want 2", got)
+	}
+	if got := testGitOutput(t, f.repo, "rev-parse", "HEAD"); got != f.head {
+		t.Fatalf("repo HEAD after restart = %s, want base %s", got, f.head)
+	}
+}
+
+func runDeferredApproval(t *testing.T, f *execScenarioFixture) {
+	t.Helper()
+	f.activatePortal(t)
+	f.createRequest(t, "Search files.")
+	f.waitEvent(t, daemon.EventRequestPlanned, 0)
+	shown := f.showPlan(t)
+	if shown.State != leaf.RunStateAwaitingPlanApproval || shown.PlanDigest == "" {
+		t.Fatalf("plan show = %+v", shown)
+	}
+	f.digest = shown.PlanDigest
+	approved := f.approveWith(t, "approve-deferred-1", f.digest)
+	if approved.Outcome != "approved" || approved.State != leaf.RunStateAwaitingPlanApproval ||
+		approved.ApprovalGrantID == "" {
+		t.Fatalf("approved = %+v", approved)
+	}
+	replayed := f.approveWith(t, "approve-deferred-1", f.digest)
+	if replayed.Outcome != "approved" || replayed.State != leaf.RunStateAwaitingPlanApproval ||
+		replayed.ApprovalGrantID != approved.ApprovalGrantID || replayed.ApprovedAt != approved.ApprovedAt {
+		t.Fatalf("replayed approval = %+v, want %+v", replayed, approved)
+	}
+	afterReplay := f.showPlan(t)
+	if afterReplay.State != leaf.RunStateAwaitingPlanApproval || afterReplay.PlanDigest != f.digest ||
+		afterReplay.Outcome != "approved" {
+		t.Fatalf("plan show after replay = %+v", afterReplay)
+	}
+}
+
+func assertDeferredNeverStarted(t *testing.T, f *execScenarioFixture, rows []daemonActivityRow) {
+	t.Helper()
+	states, _ := scenarioRunStateRows(t, rows)
+	if !slices.Equal(states, []leaf.RunState{
+		leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval,
+	}) {
+		t.Fatalf("deferred run states = %v", states)
+	}
+	for _, action := range []string{
+		daemon.EventExecutionStepStarted, daemon.EventExecutionBaseExported,
+		"git.commit.created", string(schemas.FactoryEventEffectIntended),
+		string(schemas.FactoryEventEffectFinished), daemon.EventExecutionSchedulerResume,
+	} {
+		if found := scenarioRowsOfAction(rows, action); len(found) != 0 {
+			t.Fatalf("deferred plan wrote %d %s rows", len(found), action)
+		}
+	}
+	for _, row := range scenarioRowsOfAction(rows, daemon.EventAttemptStarted) {
+		var payload struct {
+			Task string `json:"task"`
+		}
+		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Task == "execute-step" {
+			t.Fatalf("deferred plan started an execute-step attempt: %s", row.Payload)
+		}
+	}
+	approvalState := scenarioParseApprovalState(t, rows)
+	if approvalState.RequestID != execScenarioRequestID || approvalState.PlanDigest != f.digest ||
+		approvalState.Outcome != "approved" {
+		t.Fatalf("approval state = %+v", approvalState)
+	}
+}
+
+func assertDeferredRefusalLogs(t *testing.T, logs string) {
+	t.Helper()
+	records := scenarioLogRecords(logs, daemon.RecordExecutionHandoffFailed)
+	refusals := 0
+	for _, record := range records {
+		if record["run_id"] == string(execScenarioRunID) && record["reason"] == "unsupported_execution_tool" {
+			refusals++
+		}
+	}
+	if refusals != 2 {
+		t.Fatalf("handoff refusal records = %d, want one per approval and replay: %v", refusals, records)
+	}
+	if started := scenarioLogRecords(logs, daemon.RecordExecutionRunStarted); len(started) != 0 {
+		t.Fatalf("deferred plan logged execution.run.started: %v", started)
+	}
+}
+
+func TestExecutionDeferredToolNeverStarts(t *testing.T) {
+	planJSON := scenarioPlanJSON(t, scenarioPlanSpec{
+		Title: "Deferred tool plan", Description: "Use a deferred execution tool.",
+		Steps: []scenarioStepSpec{{
+			Step: 1, Title: "Search", Description: "Search with a deferred tool",
+			Actions: []scenarioPlanAction{{
+				Tool: "search_files", Params: map[string]string{"pattern": "a"},
+			}},
+		}},
+	})
+	f := newExecFullScenarioFixture(t, execFullScenarioOptions{
+		format: l0.GitObjectFormatSHA1, planJSON: planJSON,
+	})
+	d := f.start(t)
+	stopped := false
+	defer func() {
+		if !stopped {
+			d.stop()
+		}
+	}()
+	runDeferredApproval(t, f)
+	d.stop()
+	stopped = true
+	rows := f.runRows(t)
+	assertDeferredNeverStarted(t, f, rows)
+	assertDeferredRefusalLogs(t, d.logs.String())
+	scenarioLogVerifyOK(t, f)
 }
