@@ -13,8 +13,7 @@ const gitIgnoreFileName = ".gitignore"
 
 // IgnoreQuery names one new path to test against the tracked base .gitignore files.
 type IgnoreQuery struct {
-	Path  string
-	IsDir bool
+	Path string
 }
 
 // IgnoreCheck returns the queried paths that Git ignores under the tracked base .gitignore files.
@@ -40,7 +39,7 @@ func FilterIgnoredNew(
 		return nil, nil, fmt.Errorf("base ignore rules: %w", err)
 	}
 	var ignored map[string]struct{}
-	if queries := untrackedCreateQueries(base, after, changes); len(queries) > 0 && len(files) > 0 {
+	if queries := untrackedCreateQueries(base, changes); len(queries) > 0 && len(files) > 0 {
 		if ignored, err = check(ctx, files, queries); err != nil {
 			return nil, nil, fmt.Errorf("ignore check: %w", err)
 		}
@@ -74,22 +73,17 @@ func WithoutIgnored(after TreeManifest, dropped []string) TreeManifest {
 }
 
 // untrackedCreateQueries lists the created paths that the base tree does not track.
-func untrackedCreateQueries(base, after TreeManifest, changes []TreeChange) []IgnoreQuery {
+func untrackedCreateQueries(base TreeManifest, changes []TreeChange) []IgnoreQuery {
 	tracked := make(map[string]struct{}, len(base.Entries))
 	for _, entry := range base.Entries {
 		tracked[entry.Path] = struct{}{}
-	}
-	afterEntries := make(map[string]TreeEntry, len(after.Entries))
-	for _, entry := range after.Entries {
-		afterEntries[entry.Path] = entry
 	}
 	var queries []IgnoreQuery
 	for _, change := range changes {
 		if _, isTracked := tracked[change.Path]; change.Op != TreeChangeCreate || isTracked {
 			continue
 		}
-		entry, ok := afterEntries[change.Path]
-		queries = append(queries, IgnoreQuery{Path: change.Path, IsDir: ok && entry.Kind == TreeEntryKindDir})
+		queries = append(queries, IgnoreQuery{Path: change.Path})
 	}
 	return queries
 }

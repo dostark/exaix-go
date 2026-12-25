@@ -117,9 +117,6 @@ func writeWorkSymlink(
 }
 
 func validateWorkTreeWriteEntry(entry l0.TreeEntry) error {
-	if isWorkBareMarker(entry.Path) {
-		return ErrUnsupportedTreeEntry
-	}
 	if entry.Kind == l0.TreeEntryKindSymlink && filepath.Base(entry.Path) == workGitModulesName {
 		return ErrUnsupportedTreeEntry
 	}
@@ -293,16 +290,6 @@ func collectWorkStream(ctx context.Context, stream func(func([]byte) error) erro
 	return data, nil
 }
 
-func isWorkBareMarker(path string) bool {
-	first, _, _ := strings.Cut(path, "/")
-	switch first {
-	case "HEAD", "objects", "refs", "config":
-		return true
-	default:
-		return false
-	}
-}
-
 type walkWorkState struct {
 	format       l0.GitObjectFormat
 	entries      []l0.TreeEntry
@@ -407,9 +394,6 @@ func validateWorkEntryMode(info fs.FileInfo) (l0.TreeEntryKind, uint32, error) {
 }
 
 func walkWorkEntry(ctx context.Context, root *os.Root, rel string, state *walkWorkState) (l0.TreeEntry, error) {
-	if isWorkBareMarker(rel) {
-		return l0.TreeEntry{}, ErrUnsupportedTreeEntry
-	}
 	info, err := root.Lstat(rel)
 	if err != nil {
 		return l0.TreeEntry{}, ErrUnsupportedTreeEntry

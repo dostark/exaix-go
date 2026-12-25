@@ -856,10 +856,37 @@ func TestFixExecutionCommitLeavesOutIgnoredOutput(t *testing.T) {
 	}
 }
 
+// TestExecutionScenarioWithConfigDirectory commits a step on a repository that has a root config directory.
+func TestExecutionScenarioWithConfigDirectory(t *testing.T) {
+	replies := []string{
+		scenarioChatReply(scenarioWriteTurn("src/a.txt", "covered")),
+		scenarioChatReply(scenarioCompleteTurn()),
+	}
+	f := newExecScenarioFixture(t, execScenarioSingleWritePlan(), replies, "")
+	files := map[string]string{"config/app.yml": "name: app\n"}
+	f.commitBaseFiles(t, files)
+	d := f.start(t)
+	defer d.stop()
+	f.activatePortal(t)
+	f.approve(t)
+
+	rows := scenarioCommitRows(t, f.waitCommittedAndParked(t))
+	if len(rows) != 1 {
+		t.Fatalf("commit rows = %+v, want one", rows)
+	}
+	files["src/a.txt"] = "covered"
+	if want := scenarioExpectedTree(t, f.repo, files); rows[0].Tree != want {
+		t.Fatalf("committed tree = %s, want %s", rows[0].Tree, want)
+	}
+}
+
 // commitBaseFiles adds files to the portal repository in one more base commit.
 func (f *execScenarioFixture) commitBaseFiles(t *testing.T, files map[string]string) {
 	t.Helper()
 	for path, content := range files {
+		if err := os.MkdirAll(filepath.Join(f.repo, filepath.Dir(path)), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(f.repo, path), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}

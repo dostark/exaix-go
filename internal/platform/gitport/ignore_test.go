@@ -10,6 +10,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/platform/hostexec"
 )
 
 func ignoreFile(path, content string) l0.TreeEntry {
@@ -40,49 +41,76 @@ func TestIgnoreCheckerFollowsGitSemantics(t *testing.T) {
 		"docs/.gitignore": "/local.txt\n*.tmp\n!keep.log\n",
 	}
 	cases := []struct {
-		path  string
-		isDir bool
-		want  bool
+		path string
+		want bool
 	}{
-		{"app.log", false, true},
-		{"important.log", false, false},
-		{"sub/app.log", false, true},
-		{"root-only.txt", false, true},
-		{"sub/root-only.txt", false, false},
-		{"build", true, true},
-		{"build", false, false},
-		{"build/out.o", false, true},
-		{"temp/a/b.txt", false, true},
-		{"docs/a/b.tmp", false, true},
-		{"src/b.tmp", false, false},
-		{"literal*.txt", false, true},
-		{"literalX.txt", false, false},
-		{"file3.txt", false, true},
-		{"file5.txt", false, false},
-		{"keep.bak", false, false},
-		{"drop.bak", false, true},
-		{"docs/local.txt", false, true},
-		{"local.txt", false, false},
-		{"docs/note.tmp", false, true},
-		{"note.tmp", false, false},
-		{"docs/keep.log", false, false},
-		{"docs/other.log", false, true},
-		{"#notes.txt", false, true},
-		{"!bang.txt", false, true},
-		{"src/main.go", false, false},
+		{"app.log", true},
+		{"important.log", false},
+		{"sub/app.log", true},
+		{"root-only.txt", true},
+		{"sub/root-only.txt", false},
+		{"build", false},
+		{"build/out.o", true},
+		{"temp/a/b.txt", true},
+		{"docs/a/b.tmp", true},
+		{"src/b.tmp", false},
+		{"literal*.txt", true},
+		{"literalX.txt", false},
+		{"file3.txt", true},
+		{"file5.txt", false},
+		{"keep.bak", false},
+		{"drop.bak", true},
+		{"docs/local.txt", true},
+		{"local.txt", false},
+		{"docs/note.tmp", true},
+		{"note.tmp", false},
+		{"docs/keep.log", false},
+		{"docs/other.log", true},
+		{"#notes.txt", true},
+		{"!bang.txt", true},
+		{"src/main.go", false},
 	}
-	// build is queried once as a directory and once as a file, so run each case on its own.
+	t.Run("case-sensitive match", func(t *testing.T) {
+		t.Parallel()
+		checkIgnoreMatchesCase(t)
+	})
 	for _, tc := range cases {
 		t.Run(tc.path, func(t *testing.T) {
 			t.Parallel()
-			ignored, err := checkIgnored(t, files, l0.IgnoreQuery{Path: tc.path, IsDir: tc.isDir})
+			ignored, err := checkIgnored(t, files, l0.IgnoreQuery{Path: tc.path})
 			if err != nil {
 				t.Fatalf("Check: %v", err)
 			}
 			if _, got := ignored[tc.path]; got != tc.want {
-				t.Errorf("ignored(%q, dir=%t) = %t, want %t", tc.path, tc.isDir, got, tc.want)
+				t.Errorf("ignored(%q) = %t, want %t", tc.path, got, tc.want)
 			}
 		})
+	}
+}
+
+// ignoreCaseRunner sets core.ignorecase in the scratch repository after each git init.
+type ignoreCaseRunner struct{ *hostexec.Runner }
+
+func (r ignoreCaseRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+	raw, err := r.Runner.Run(ctx, req)
+	if err != nil || raw.ExitCode != 0 || !slices.Contains(req.Args, "init") {
+		return raw, err
+	}
+	setCase := req
+	setCase.Args = []string{"-C", req.Cwd, "config", "core.ignorecase", "true"}
+	return r.Runner.Run(ctx, setCase)
+}
+
+func checkIgnoreMatchesCase(t *testing.T) {
+	t.Helper()
+	checker := &IgnoreChecker{runner: ignoreCaseRunner{hostGitRunner(t)}}
+	ignored, err := checker.Check(t.Context(), []l0.TreeEntry{ignoreFile(".gitignore", "*.log\n")},
+		[]l0.IgnoreQuery{{Path: "a.log"}, {Path: "A.LOG"}})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if want := map[string]struct{}{"a.log": {}}; !maps.Equal(ignored, want) {
+		t.Errorf("ignored = %v, want %v", ignored, want)
 	}
 }
 
@@ -92,49 +120,43 @@ func TestIgnoreCheckerIgnoredAncestors(t *testing.T) {
 		name  string
 		files map[string]string
 		path  string
-		isDir bool
 		want  bool
 	}{
 		{
 			"file negation under ignored parent",
 			map[string]string{".gitignore": "build/\n!build/keep.txt\n"},
-			"build/keep.txt", false, true,
-		},
-		{
-			"parent directory stays ignored",
-			map[string]string{".gitignore": "build/\n!build/keep.txt\n"},
-			"build", true, true,
+			"build/keep.txt", true,
 		},
 		{
 			"nested gitignore negation under ignored parent",
 			map[string]string{".gitignore": "build/\n", "build/.gitignore": "!keep.txt\n"},
-			"build/keep.txt", false, true,
+			"build/keep.txt", true,
 		},
 		{
 			"reinclude after unignoring parent",
 			map[string]string{".gitignore": "build/\n!build/\n!build/keep.txt\n"},
-			"build/keep.txt", false, false,
+			"build/keep.txt", false,
 		},
 		{
 			"trailing double star directory pattern",
 			map[string]string{".gitignore": "a/**/\n"},
-			"a/dir/file", false, true,
+			"a/dir/file", true,
 		},
 		{
 			"trailing double star ignores only directories",
 			map[string]string{".gitignore": "a/**/\n"},
-			"a/file", false, false,
+			"a/file", false,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ignored, err := checkIgnored(t, tc.files, l0.IgnoreQuery{Path: tc.path, IsDir: tc.isDir})
+			ignored, err := checkIgnored(t, tc.files, l0.IgnoreQuery{Path: tc.path})
 			if err != nil {
 				t.Fatalf("Check: %v", err)
 			}
 			if _, got := ignored[tc.path]; got != tc.want {
-				t.Errorf("ignored(%q, dir=%t) = %t, want %t", tc.path, tc.isDir, got, tc.want)
+				t.Errorf("ignored(%q) = %t, want %t", tc.path, got, tc.want)
 			}
 		})
 	}
@@ -225,12 +247,12 @@ func TestFixIgnoreCheckerMatchesLiteralColonPatterns(t *testing.T) {
 	t.Parallel()
 	files := map[string]string{".gitignore": ":name\n/:(top)x\n:dir/\n"}
 	ignored, err := checkIgnored(t, files, l0.IgnoreQuery{Path: ":name"}, l0.IgnoreQuery{Path: "sub/:name"},
-		l0.IgnoreQuery{Path: ":(top)x"}, l0.IgnoreQuery{Path: ":dir", IsDir: true},
+		l0.IgnoreQuery{Path: ":(top)x"}, l0.IgnoreQuery{Path: ":dir/x"},
 		l0.IgnoreQuery{Path: "name"}, l0.IgnoreQuery{Path: "x"})
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
-	want := map[string]struct{}{":name": {}, "sub/:name": {}, ":(top)x": {}, ":dir": {}}
+	want := map[string]struct{}{":name": {}, "sub/:name": {}, ":(top)x": {}, ":dir/x": {}}
 	if !maps.Equal(ignored, want) {
 		t.Errorf("ignored = %v, want %v", ignored, want)
 	}

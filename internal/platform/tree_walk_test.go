@@ -573,6 +573,24 @@ func assertWorkMode(t *testing.T, path string, want fs.FileMode) {
 	}
 }
 
+func TestWorkTreeKeepsMarkerNames(t *testing.T) {
+	const format = l0.GitObjectFormatSHA1
+	root := walkOpenRoot(t, walkResolvedTempDir(t))
+	want := []string{"HEAD", "config", "config/app.yml", "objects", "objects/x"}
+	for _, path := range []string{"HEAD", "config/app.yml", "objects/x"} {
+		treeNoError(t, walkWriteEntry(t, root, walkFileEntry(t, path, "x", 0o100644, format), []byte("x")))
+	}
+	manifest, err := WalkWorkTree(t.Context(), root, format)
+	treeNoError(t, err)
+	got := make([]string, 0, len(manifest.Entries))
+	for _, entry := range manifest.Entries {
+		got = append(got, entry.Path)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("walked paths = %v, want %v", got, want)
+	}
+}
+
 func TestUnpackRefusesHostileEntries(t *testing.T) {
 	const format = l0.GitObjectFormatSHA1
 	hostile := map[string]l0.TreeEntry{
@@ -581,9 +599,7 @@ func TestUnpackRefusesHostileEntries(t *testing.T) {
 		"dot segment":     walkFileEntry(t, "a/../b", "x", 0o100644, format),
 		"git component":   walkFileEntry(t, ".git/config", "x", 0o100644, format),
 		"upper git":       walkFileEntry(t, ".GIT/config", "x", 0o100644, format),
-		"git tilde":       walkFileEntry(t, "git~1/config", "x", 0o100644, format),
-		"bare marker":     walkFileEntry(t, "HEAD", "ref: refs/heads/main\n", 0o100644, format),
-		"bare config":     walkFileEntry(t, "config", "x", 0o100644, l0.GitObjectFormatSHA256),
+		"git tilde":       walkFileEntry(t, "git~1/config", "x", 0o100644, l0.GitObjectFormatSHA256),
 		"gitmodules":      walkSymlinkEntry(t, ".gitmodules", "x", l0.GitObjectFormatSHA256),
 		"escape target":   walkSymlinkEntry(t, "dir/link", "../../outside.txt", format),
 		"absolute target": walkSymlinkEntry(t, "link", "/etc/passwd", format),

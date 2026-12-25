@@ -26,7 +26,6 @@ type exportTestPortalGit struct {
 	configErr     error
 	formatErr     error
 	listErr       error
-	blobErr       error
 	treeOIDErr    error
 	verifyBlobs   bool
 	entries       []l0.GitTreeEntry
@@ -34,7 +33,7 @@ type exportTestPortalGit struct {
 	lists         map[l0.GitOID][]l0.GitTreeEntry
 	treeOIDs      map[l0.GitOID]l0.GitOID
 	blobs         map[l0.GitOID][]byte
-	readCalls     int
+	claimedSizes  map[l0.GitOID]int64
 	checkConfigIn int
 	treeOIDCalls  int
 }
@@ -145,35 +144,38 @@ func (g *exportTestPortalGit) computeTreeOID(commit l0.GitOID) (l0.GitOID, error
 	return l0.TreeObjectOID(l0.TreeManifest{ObjectFormat: format, Entries: entries})
 }
 
-func (g *exportTestPortalGit) ReadBlob(
-	_ context.Context, _ PortalRef, oid l0.GitOID, size int64, write func([]byte) error,
+func (g *exportTestPortalGit) ReadBlobs(
+	_ context.Context, _ PortalRef, oids []l0.GitOID, visit BlobVisitor,
 ) error {
-	g.readCalls++
-	if g.blobErr != nil {
-		return g.blobErr
-	}
-	data, ok := g.blobs[oid]
-	if !ok {
-		return ErrExportFailed
-	}
-	if size > 0 && int64(len(data)) > size {
-		return ErrExportFailed
-	}
-	if g.verifyBlobs {
-		format := g.format
-		if format == "" {
-			format = l0.GitObjectFormatSHA1
-		}
-		computed, err := l0.BlobOID(format, data)
-		if err != nil || computed != oid {
+	for index, oid := range oids {
+		data, ok := g.blobs[oid]
+		if !ok {
 			return ErrExportFailed
 		}
-	}
-	for i := 0; i < len(data); i += 3 {
-		end := min(i+3, len(data))
-		if err := write(data[i:end]); err != nil {
+		size, claimed := g.claimedSizes[oid]
+		if !claimed {
+			size = int64(len(data))
+		}
+		if err := visit(index, size, func(write func([]byte) error) error {
+			return g.readContent(oid, data, write)
+		}); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (g *exportTestPortalGit) readContent(oid l0.GitOID, data []byte, write func([]byte) error) error {
+	for chunk := range slices.Chunk(data, 3) {
+		if err := write(chunk); err != nil {
+			return err
+		}
+	}
+	if !g.verifyBlobs {
+		return nil
+	}
+	if computed, err := l0.BlobOID(g.format, data); err != nil || computed != oid {
+		return ErrExportFailed
 	}
 	return nil
 }
@@ -538,6 +540,16 @@ func TestExportRefusesHostileTreeEntries(t *testing.T) {
 			want: ErrUnsupportedTreeEntry,
 		},
 		{
+			name: "overlong symlink blob is not read",
+			setup: func(t *testing.T, git *exportTestPortalGit) {
+				t.Helper()
+				link := exportTestSymlink(t, git, "link", "target")
+				git.claimedSizes = map[l0.GitOID]int64{link.GitOID: 4097}
+				git.entries = []l0.GitTreeEntry{link}
+			},
+			want: ErrUnsupportedTreeEntry,
+		},
+		{
 			name: "invalid utf8 symlink target",
 			setup: func(t *testing.T, git *exportTestPortalGit) {
 				t.Helper()
@@ -558,34 +570,13 @@ func TestExportRefusesHostileTreeEntries(t *testing.T) {
 			want: ErrUnsupportedTreeEntry,
 		},
 		{
-			name: "bare marker HEAD",
+			name: "bare repository base",
 			setup: func(t *testing.T, git *exportTestPortalGit) {
 				t.Helper()
-				git.entries = []l0.GitTreeEntry{fileEntry(t, git, "HEAD", "ref: refs/heads/main\n")}
-			},
-			want: ErrUnsupportedTreeEntry,
-		},
-		{
-			name: "bare marker objects",
-			setup: func(t *testing.T, git *exportTestPortalGit) {
-				t.Helper()
-				git.entries = []l0.GitTreeEntry{fileEntry(t, git, "objects/x", "x")}
-			},
-			want: ErrUnsupportedTreeEntry,
-		},
-		{
-			name: "bare marker refs",
-			setup: func(t *testing.T, git *exportTestPortalGit) {
-				t.Helper()
-				git.entries = []l0.GitTreeEntry{fileEntry(t, git, "refs/heads/main", "x")}
-			},
-			want: ErrUnsupportedTreeEntry,
-		},
-		{
-			name: "bare marker config",
-			setup: func(t *testing.T, git *exportTestPortalGit) {
-				t.Helper()
-				git.entries = []l0.GitTreeEntry{fileEntry(t, git, "config", "x")}
+				git.entries = []l0.GitTreeEntry{
+					fileEntry(t, git, "HEAD", "ref: refs/heads/main\n"),
+					fileEntry(t, git, "objects/x", "x"), fileEntry(t, git, "refs/heads/main", "x"),
+				}
 			},
 			want: ErrUnsupportedTreeEntry,
 		},
@@ -655,8 +646,9 @@ func TestExportRefusesHostileTreeEntries(t *testing.T) {
 			name: "byte cap",
 			setup: func(t *testing.T, git *exportTestPortalGit) {
 				t.Helper()
-				git.blobErr = ErrTreeBytesExceeded
-				git.entries = []l0.GitTreeEntry{fileEntry(t, git, "big", "x")}
+				first, second := fileEntry(t, git, "a", "x"), fileEntry(t, git, "b", "y")
+				git.claimedSizes = map[l0.GitOID]int64{first.GitOID: 1, second.GitOID: l0.TreeBytesCap}
+				git.entries = []l0.GitTreeEntry{first, second}
 			},
 			want: ErrTreeBytesExceeded,
 		},
@@ -683,6 +675,28 @@ func TestExportRefusesHostileTreeEntries(t *testing.T) {
 			if exported.Commit != "" || exported.TreeOID != "" || exported.ObjectFormat != "" ||
 				exported.Manifest.Entries != nil || exported.Bytes != 0 || exported.Entries != 0 {
 				t.Fatalf("failed export returned partial result: %+v", exported)
+			}
+		})
+	}
+}
+
+func TestExportAcceptsBaseMarkers(t *testing.T) {
+	t.Parallel()
+	for _, paths := range [][]string{
+		{"config/app.yml"}, {"config"}, {"HEAD", "objects/x"}, {"HEAD", "refs/x"}, {"objects/x", "refs/x"},
+	} {
+		t.Run(strings.Join(paths, " "), func(t *testing.T) {
+			t.Parallel()
+			git := &exportTestPortalGit{format: l0.GitObjectFormatSHA1}
+			for _, path := range paths {
+				git.entries = append(git.entries, exportTestFile(t, git, path, 0o100644, []byte("x")))
+			}
+			sink := &exportTestSink{}
+			exported, err := newExportBroker(t, git, nil).ExportBase(
+				t.Context(), exportTestRef(), exportTestBase(git.format), sink)
+			if err != nil || exported.Entries != len(paths) || len(sink.entries) != len(paths) {
+				t.Fatalf("ExportBase = %d entries, %d written, %v, want %d entries",
+					exported.Entries, len(sink.entries), err, len(paths))
 			}
 		})
 	}

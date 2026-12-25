@@ -32,7 +32,8 @@ type PortalGit interface {
 	CheckConfig(ctx context.Context, ref PortalRef) error
 	ResolveBase(ctx context.Context, ref PortalRef, baseRef string) (l0.GitObjectFormat, l0.GitOID, error)
 	ListTree(ctx context.Context, ref PortalRef, commit l0.GitOID) ([]l0.GitTreeEntry, error)
-	ReadBlob(ctx context.Context, ref PortalRef, oid l0.GitOID, size int64, write func([]byte) error) error
+	// ReadBlobs visits the blobs of oids in request order through one Git process.
+	ReadBlobs(ctx context.Context, ref PortalRef, oids []l0.GitOID, visit BlobVisitor) error
 	ReadRef(ctx context.Context, ref PortalRef, name string) (l0.GitOID, bool, error)
 	TreeOIDOfCommit(ctx context.Context, ref PortalRef, commit l0.GitOID) (l0.GitOID, error)
 	HashBlob(ctx context.Context, ref PortalRef, size int64, r io.Reader) (l0.GitOID, error)
@@ -51,10 +52,9 @@ type BaseTreeSink interface {
 	WriteEntry(ctx context.Context, entry l0.TreeEntry, content func(func([]byte) error) error) error
 }
 
-// BlobStream reads one blob from a portal repository.
-type BlobStream interface {
-	ReadBlob(ctx context.Context, ref PortalRef, oid l0.GitOID, size int64, write func([]byte) error) error
-}
+// BlobVisitor receives the size of the blob at index of the request and must read its content once.
+// The content function verifies the blob object ID after the last chunk and returns an error on a mismatch.
+type BlobVisitor func(index int, size int64, content func(func([]byte) error) error) error
 
 // Export refusal reasons.
 var (

@@ -160,7 +160,9 @@ refuse `portal_git_config_unsafe`. The configuration is refused for these keys:
 
 Every invocation uses the resolved binary, an explicit argument slice, no shell, `--git-dir=<repo>/.git`
 and no working directory inside `/work`. The fixed environment is `GIT_CONFIG_GLOBAL=/dev/null`,
-`GIT_CONFIG_NOSYSTEM=1`, `GIT_ATTR_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0` and an empty `HOME`. The
+`GIT_CONFIG_NOSYSTEM=1`, `GIT_ATTR_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0` and `HOME=/dev/null`.
+Git before `2.32.0` ignores `GIT_CONFIG_GLOBAL`; the `HOME` value stops it from reading a user
+configuration file. All other arguments, configuration keys and variables exist in Git `2.30.0`. The
 global flags are `--no-replace-objects`, `--no-optional-locks`, `-c core.hooksPath=/dev/null`,
 `-c core.fsmonitor=false` and `-c protocol.allow=never`. There is no `--no-lazy-fetch` flag. A base
 ref is at most 1024 bytes and refuses an empty value, leading `-`, `..`, `\`, invalid UTF-8, control
@@ -169,9 +171,14 @@ with `base_ref_invalid` before any argv. Both SHA-1 and SHA-256 repositories are
 
 Base export reads `git ls-tree -r -t -z --full-tree <base>` through a fail-closed streaming parser
 bounded by `TreeEntryCap` (50,000 entries with one record of headroom), a maximum record length and
-a total output bound. `git cat-file --batch -Z` streams each blob and verifies its Go-computed blob
-OID. No export attribute, `export-ignore` or `export-subst` runs, and the export never includes a
-`.git` directory or untracked file. The export refuses, with no partial manifest or sink output:
+a total output bound. It reads the blobs with `git cat-file --batch`: one process for the
+`.gitignore` files and symlinks, and one process for the other files. The number of Git processes
+does not grow with the number of files. The daemon matches each blob header to the requested object
+ID in order, limits the size and verifies the Go-computed blob OID. A missing object, a different
+order, a short blob or extra output refuses the export. One batch has a time limit of 10 minutes,
+which includes the writes to the work tree.
+No export attribute, `export-ignore` or `export-subst` runs, and the export never includes a
+`.git` directory or untracked file. The export refuses, and returns no manifest, for:
 
 - `.git` in any spelling, `.` or `..` segments, gitlinks, a symlinked `.gitmodules`, duplicate or
   unsorted paths, path components or total paths over 4096 bytes, depth over 64, and symlink
@@ -180,13 +187,23 @@ OID. No export attribute, `export-ignore` or `export-subst` runs, and the export
   more than 1,000,000 aggregate symlink resolution component steps;
 - invalid UTF-8 and forbidden Unicode `\p{Cc}`, `\p{Cf}`, U+2028 or U+2029 in paths or symlink
   targets;
-- bare-repository markers `HEAD`, `objects`, `refs` or `config`, entries over 50,000, and total
-  bytes over 2 GiB;
+- a base commit that has `HEAD`, `objects` and `refs` together at its top level, because Git can open
+  such a tree as a bare repository;
+- entries over 50,000, and total bytes over 2 GiB;
 - tracked `.gitignore` content over 256 KiB per file or 1 MiB in total, or invalid UTF-8.
 
 `Broker.ExportBase` computes the manifest tree OID and compares it with `TreeOIDOfCommit(base)`
-before writing any sink entry. A mismatch or read failure refuses `export_failed`. Refused exports
-write `portal.git.export_refused` at warning level with the normalized `reason` and no path.
+before writing any sink entry. A mismatch or read failure refuses `export_failed`. The other files
+are then streamed, so a file blob can fail after earlier files are in the private work tree. A file
+gets its name there only after its blob passes the OID check, and a refused export never starts the
+step.
+
+The top-level names `HEAD`, `objects`, `refs` and `config` are bare-repository markers. A base commit
+can have any of them except the full set above, so a project with a root `config` directory exports.
+A step can change a marker that the base has, but it cannot add a new one. See
+[attempt isolation](attempt-isolation.md#step-execution-task). The names are case-sensitive.
+
+Refused exports write `portal.git.export_refused` at warning level with the normalized `reason` and no path.
 
 An exact commit verifies a single-row effect-intent receipt through the mandatory
 `IntentVerifier` before any Git call. It then validates the seven preconditions (`base_commit`,

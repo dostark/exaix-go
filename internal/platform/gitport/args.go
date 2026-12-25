@@ -18,22 +18,24 @@ const (
 
 	gitExecutableName   = "git"
 	gitHomeEnvKey       = "HOME"
+	gitNullDevice       = "/dev/null"
 	gitConfigCommand    = "config"
 	gitCommandTimeout   = 30 * time.Second
-	maxStreamOutputSize = 1<<31 + 1<<20
 	gitBlobKind         = "blob"
 	gitTreeKind         = "tree"
 	gitRevParseCommand  = "rev-parse"
 	gitVerifyFlag       = "--verify"
 	gitQuietFlag        = "--quiet"
 	gitVersionFlag      = "--version"
-	catFileTrailerBytes = 2
-	gitBlobHeaderFields = 3
 	gitTreeRecordFields = 3
 	gitModeDir          = 0o040000
 	gitModeFile         = 0o100644
 	gitModeExecutable   = 0o100755
 	gitModeSymlink      = 0o120000
+
+	// One batch also waits for the sink, which syncs up to l0.TreeEntryCap files.
+	gitBlobBatchTimeout  = l1.MaxProcessTimeout
+	blobBatchBufferBytes = 32 << 10
 
 	gitTreeMaxModeDigits  = 6
 	gitTreeMaxKindBytes   = 4
@@ -48,13 +50,14 @@ const (
 )
 
 // HardenedGitEnvironment returns the fixed environment for every Git subprocess.
+// Git before 2.32 ignores GIT_CONFIG_GLOBAL and reads the files under HOME, so HOME names no directory.
 func HardenedGitEnvironment() []l1.ProcessEnvironment {
 	return []l1.ProcessEnvironment{
-		{Key: "GIT_CONFIG_GLOBAL", Value: "/dev/null"},
+		{Key: "GIT_CONFIG_GLOBAL", Value: gitNullDevice},
 		{Key: "GIT_CONFIG_NOSYSTEM", Value: "1"},
 		{Key: "GIT_ATTR_NOSYSTEM", Value: "1"},
 		{Key: "GIT_TERMINAL_PROMPT", Value: "0"},
-		{Key: gitHomeEnvKey, Value: ""},
+		{Key: gitHomeEnvKey, Value: gitNullDevice},
 	}
 }
 
@@ -89,7 +92,7 @@ func configListArgs(gitDir string) []string {
 }
 
 func catFileBatchArgs(gitDir string) []string {
-	return []string{"--git-dir=" + gitDir, "cat-file", "--batch", "-Z"}
+	return []string{"--git-dir=" + gitDir, "cat-file", "--batch"}
 }
 
 func resolveTreeArgs(gitDir string, commit l0.GitOID) []string {

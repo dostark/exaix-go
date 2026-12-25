@@ -423,9 +423,11 @@ entries with `worker_uid_mapped`, reclaims `/work` with trusted `podman unshare 
 `staging_reclaim_failed`. It walks `/work` with `Lstat` and `O_NOFOLLOW`/`O_NONBLOCK` opens,
 normalizes modes to `100644`, `100755`, `120000` and `040000`, computes SHA-256 and Git object IDs,
 and refuses special files (`special_file_refused`), hard links (`hardlink_refused`), setuid,
-setgid or sticky bits, `.git`-like components, `.gitmodules` symlinks, bare-repository markers
-(`HEAD`, `objects`, `refs`, `config`), invalid UTF-8 or forbidden Unicode, and the tree entry,
-depth, path, target and byte bounds. It records `step_result.json` as the only accepted staged
+setgid or sticky bits, `.git`-like components, `.gitmodules` symlinks, invalid UTF-8 or forbidden
+Unicode, and the tree entry, depth, path, target and byte bounds. It then refuses a new top-level
+`HEAD`, `objects`, `refs` or `config` with `unsupported_tree_entry`, also when `.gitignore` ignores
+the name. A step can change such an entry, or add files inside it, when the base commit has it. The
+daemon records `step_result.json` as the only accepted staged
 artifact at most 256 KiB and verifies its digest against the worker report. A missing, changed or
 unexpected result quarantines the attempt with `step_result_mismatch`; an asset mismatch uses
 `asset_mismatch`. The worker token is removed before the attempt finishes.

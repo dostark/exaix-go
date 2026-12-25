@@ -162,16 +162,11 @@ func TestFilterIgnoredNewSkipsTheCheckWhenNothingCanBeIgnored(t *testing.T) {
 	}
 }
 
-func TestFilterIgnoredNewMarksDirectoriesAndFailsClosed(t *testing.T) {
+func TestFilterIgnoredNewFailsClosed(t *testing.T) {
 	t.Parallel()
 	base := testManifest(GitObjectFormatSHA1, testIgnoreEntry(t, ".gitignore", "build/\n"))
-	after := testManifest(GitObjectFormatSHA1, testDirEntry("build"))
-	changes := []TreeChange{{Path: "build", Op: TreeChangeCreate, Mode: 0o040000}}
-	fake := &fakeIgnoreCheck{}
-	if _, _, err := FilterIgnoredNew(t.Context(), base, after, changes, fake.check); err != nil ||
-		!slices.Equal(fake.queries, []IgnoreQuery{{Path: "build", IsDir: true}}) {
-		t.Errorf("queries = %+v, err = %v, want one directory query", fake.queries, err)
-	}
+	after := testManifest(GitObjectFormatSHA1, testFileEntry(t, GitObjectFormatSHA1, "build/x", 0o100644, "x"))
+	changes := []TreeChange{{Path: "build/x", Op: TreeChangeCreate, Mode: 0o100644}}
 	failing := &fakeIgnoreCheck{err: errors.New("git failed")}
 	kept, dropped, err := FilterIgnoredNew(t.Context(), base, after, changes, failing.check)
 	if err == nil || kept != nil || dropped != nil {

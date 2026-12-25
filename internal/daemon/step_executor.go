@@ -766,9 +766,9 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 	if err != nil || result.Outcome != stepResultOutcomeCompleted {
 		return s.failAccepted(ctx, state, AttemptReasonStepResultMismatch)
 	}
-	candidate, err := execWS.WalkWorkTree(ctx, state.format)
-	if err != nil {
-		return s.failAccepted(ctx, state, treeWalkReason(err))
+	candidate, reason := walkCandidate(ctx, execWS, state)
+	if reason != "" {
+		return s.failAccepted(ctx, state, reason)
 	}
 	changes, err := l0.DiffTrees(state.base.Manifest, candidate)
 	if err != nil {
@@ -810,6 +810,21 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 		return StepOutcome{}, err
 	}
 	return outcome, nil
+}
+
+// walkCandidate returns the full work tree of a finished attempt, or the reason to refuse it.
+func walkCandidate(
+	ctx context.Context, workspace ExecutionWorkspace, state stepAttemptState,
+) (candidate l0.TreeManifest, reason string) {
+	candidate, err := workspace.WalkWorkTree(ctx, state.format)
+	if err != nil {
+		return l0.TreeManifest{}, treeWalkReason(err)
+	}
+	// The marker rule needs the ignored paths too, so it runs before they are dropped.
+	if l0.CheckCandidateMarkers(state.base.Manifest, candidate) != nil {
+		return l0.TreeManifest{}, parkReasonUnsupportedTreeEntry
+	}
+	return candidate, ""
 }
 
 func (s *stepExecutor) failPrepared(

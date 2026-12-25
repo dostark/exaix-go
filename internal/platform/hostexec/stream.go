@@ -15,7 +15,7 @@ import (
 const (
 	streamChunkBytes     = 32 << 10
 	maxStreamStdinBytes  = 1 << 31
-	maxStreamOutputBytes = 1<<31 + 1<<20
+	maxStreamOutputBytes = 1<<31 + 64<<20
 )
 
 var (

@@ -1,45 +1,75 @@
 package gitport
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha1" //nolint:gosec // Git object IDs use SHA-1 for sha1 repositories.
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"hash"
+	"io"
 	"strconv"
-	"strings"
 
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform/hostexec"
 )
 
-// ReadBlob streams one blob through the callback and verifies its Go-computed Git object ID.
-// The size parameter is the largest accepted blob size; zero or negative values use TreeBytesCap.
-func (p *Port) ReadBlob(ctx context.Context, oid l0.GitOID, size int64, write func([]byte) error) error {
-	if write == nil || p == nil || p.runner == nil {
+// ReadBlobs streams the blobs of oids to visit through one Git process, in request order.
+// It checks each header against the requested object ID and verifies the Go-computed object ID of each blob.
+// A blob ID error reaches visit through its content function. After an error the caller must discard
+// everything that visit received.
+func (p *Port) ReadBlobs(ctx context.Context, oids []l0.GitOID, visit broker.BlobVisitor) error {
+	if visit == nil || p == nil || p.runner == nil || len(oids) > l0.TreeEntryCap {
 		return errGitOperation
 	}
 	format, err := p.ObjectFormat(ctx)
 	if err != nil {
 		return err
 	}
-	parsed, err := parseBlobOID(format, oid)
-	if err != nil {
-		return err
+	var stdin bytes.Buffer
+	for _, oid := range oids {
+		if _, err = parseBlobOID(format, oid); err != nil {
+			return err
+		}
+		stdin.WriteString(string(oid))
+		stdin.WriteByte('\n')
 	}
-	reader := &blobStreamReader{
-		format: format, oid: parsed, maxSize: effectiveBlobSizeLimit(size), write: write,
+	if len(oids) == 0 {
+		return nil
 	}
-	streamReq := hostexec.StreamRequest{
-		ProcessRequest: p.runArgs(catFileBatchArgs(p.gitDir), blobStreamOutputLimit()),
-		Stdin:          strings.NewReader(string(oid) + "\x00"),
-		MaxStdinBytes:  int64(len(oid) + 1),
-		OnStdout:       reader.consume,
+	request := p.runArgs(catFileBatchArgs(p.gitDir), blobBatchOutputLimit(len(oids)))
+	request.Timeout = gitBlobBatchTimeout
+	streamCtx, cancel := context.WithCancel(ctx)
+	stdout, sink := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		raw, runErr := p.runner.RunStream(streamCtx, hostexec.StreamRequest{
+			ProcessRequest: request,
+			Stdin:          bytes.NewReader(stdin.Bytes()),
+			MaxStdinBytes:  int64(stdin.Len()),
+			OnStdout: func(chunk []byte) error {
+				_, writeErr := sink.Write(chunk)
+				return writeErr
+			},
+		})
+		_ = sink.CloseWithError(blobBatchResult(raw, runErr))
+	}()
+	// The process stops before this call returns, also when visit fails.
+	defer func() {
+		cancel()
+		_ = stdout.Close()
+		<-done
+	}()
+	reader := &blobBatchReader{
+		format: format, source: bufio.NewReaderSize(stdout, blobBatchBufferBytes),
+		chunk: make([]byte, blobBatchBufferBytes),
 	}
-	raw, runErr := p.runner.RunStream(ctx, streamReq)
-	return finishBlobStream(reader, raw, runErr)
+	return reader.readAll(oids, visit)
 }
 
 func parseBlobOID(format l0.GitObjectFormat, oid l0.GitOID) (l0.GitOID, error) {
@@ -50,149 +80,118 @@ func parseBlobOID(format l0.GitObjectFormat, oid l0.GitOID) (l0.GitOID, error) {
 	return parsed, nil
 }
 
-func effectiveBlobSizeLimit(size int64) int64 {
-	if size <= 0 || size > l0.TreeBytesCap {
-		return l0.TreeBytesCap
-	}
-	return size
+// blobBatchOutputLimit bounds the contents by the tree byte cap and adds one header and one newline for each blob.
+func blobBatchOutputLimit(blobs int) int {
+	return int(l0.TreeBytesCap) + blobs*(MaxCatFileHeaderBytes+1)
 }
 
-func blobStreamOutputLimit() int {
-	limit := l0.TreeBytesCap + MaxCatFileHeaderBytes + catFileTrailerBytes
-	if limit > maxStreamOutputSize {
-		return maxStreamOutputSize
-	}
-	return int(limit)
-}
-
-func finishBlobStream(
-	reader *blobStreamReader, raw l1.RawProcessOutput, runErr error,
-) error {
-	if reader.writeErr != nil {
-		return reader.writeErr
-	}
-	if reader.failure != nil {
-		return reader.failure
-	}
-	if runErr != nil {
-		if errorsIsContext(runErr) {
-			return runErr
-		}
+// blobBatchResult maps the end of the Git process to the error that follows its last output byte.
+func blobBatchResult(raw l1.RawProcessOutput, runErr error) error {
+	switch {
+	case runErr != nil:
+		return blobStreamError(runErr)
+	case raw.ExitCode != 0:
 		return errGitOperation
+	default:
+		return nil
 	}
-	if raw.ExitCode != 0 || !reader.done {
-		return errGitOperation
-	}
-	return nil
 }
 
-type blobStreamReader struct {
-	format     l0.GitObjectFormat
-	oid        l0.GitOID
-	maxSize    int64
-	write      func([]byte) error
-	header     []byte
-	headerDone bool
-	remaining  int64
-	hasher     hash.Hash
-	trailing   bool
-	done       bool
-	writeErr   error
-	failure    error
+func blobStreamError(err error) error {
+	if errorsIsContext(err) {
+		return err
+	}
+	return errGitOperation
 }
 
-func (r *blobStreamReader) consume(chunk []byte) error {
-	for len(chunk) > 0 {
-		var err error
-		switch {
-		case !r.headerDone:
-			chunk, err = r.consumeHeader(chunk)
-		case r.remaining > 0:
-			chunk, err = r.consumeContent(chunk)
-		case !r.trailing:
-			chunk, err = r.consumeTrailer(chunk)
-		default:
-			return r.fail(errGitOperation)
-		}
+// blobBatchReader parses the output of one cat-file --batch process.
+type blobBatchReader struct {
+	format l0.GitObjectFormat
+	source *bufio.Reader
+	chunk  []byte
+	// failure keeps the first stream error, so a visitor cannot hide it.
+	failure error
+}
+
+func (r *blobBatchReader) readAll(oids []l0.GitOID, visit broker.BlobVisitor) error {
+	for index, oid := range oids {
+		size, err := r.readHeader(oid)
 		if err != nil {
 			return err
 		}
+		visitErr := visit(index, size, func(write func([]byte) error) error {
+			return r.readContent(oid, size, write)
+		})
+		if r.failure != nil {
+			return r.failure
+		}
+		if visitErr != nil {
+			return visitErr
+		}
 	}
-	return nil
+	// The process must end with success and without extra output. Content that a visitor did not read,
+	// or read twice, also fails here or at the next header.
+	switch _, err := r.source.ReadByte(); {
+	case err == nil:
+		return errGitOperation
+	case errors.Is(err, io.EOF):
+		return nil
+	default:
+		return blobStreamError(err)
+	}
 }
 
-func (r *blobStreamReader) consumeHeader(chunk []byte) ([]byte, error) {
-	before, after, found := bytes.Cut(chunk, []byte{0})
-	part := chunk
-	if found {
-		part = before
+// readHeader reads "<oid> blob <size>" and accepts only the canonical form for the requested object ID.
+func (r *blobBatchReader) readHeader(oid l0.GitOID) (int64, error) {
+	line, err := r.source.ReadSlice('\n')
+	if err != nil {
+		return 0, blobStreamError(err)
 	}
-	if len(r.header)+len(part) > MaxCatFileHeaderBytes {
-		return nil, r.fail(errGitOperation)
+	if len(line) > MaxCatFileHeaderBytes {
+		return 0, errGitOperation
 	}
-	r.header = append(r.header, part...)
+	rawSize, found := bytes.CutPrefix(line[:len(line)-1], []byte(string(oid)+" "+gitBlobKind+" "))
 	if !found {
-		return nil, nil
+		return 0, errGitOperation
 	}
-	if err := r.startBlob(); err != nil {
-		return nil, err
+	size, err := strconv.ParseInt(string(rawSize), 10, 64)
+	if err != nil || size < 0 || size > l0.TreeBytesCap || strconv.FormatInt(size, 10) != string(rawSize) {
+		return 0, errGitOperation
 	}
-	r.headerDone = true
-	return after, nil
+	return size, nil
 }
 
-func (r *blobStreamReader) consumeContent(chunk []byte) ([]byte, error) {
-	take := len(chunk)
-	if int64(take) > r.remaining {
-		take = int(r.remaining)
-	}
-	part := chunk[:take]
-	if err := r.write(part); err != nil {
-		r.writeErr = err
-		return nil, err
-	}
-	_, _ = r.hasher.Write(part)
-	r.remaining -= int64(take)
-	return chunk[take:], nil
-}
-
-func (r *blobStreamReader) consumeTrailer(chunk []byte) ([]byte, error) {
-	if chunk[0] != 0 {
-		return nil, r.fail(errGitOperation)
-	}
-	r.trailing = true
-	if hex.EncodeToString(r.hasher.Sum(nil)) != string(r.oid) {
-		return nil, r.fail(errGitOperation)
-	}
-	r.done = true
-	if len(chunk) > 1 {
-		return nil, r.fail(errGitOperation)
-	}
-	return chunk[1:], nil
-}
-
-func (r *blobStreamReader) fail(err error) error {
-	r.failure = err
-	return err
-}
-
-func (r *blobStreamReader) startBlob() error {
-	fields := strings.Fields(string(r.header))
-	if len(fields) != gitBlobHeaderFields || fields[0] != string(r.oid) ||
-		fields[1] != gitBlobKind {
-		return r.fail(errGitOperation)
-	}
-	size, err := strconv.ParseInt(fields[2], 10, 64)
-	if err != nil || size < 0 || size > r.maxSize {
-		return r.fail(errGitOperation)
-	}
+func (r *blobBatchReader) readContent(oid l0.GitOID, size int64, write func([]byte) error) error {
 	hasher, err := newBlobHasher(r.format, size)
 	if err != nil {
 		return r.fail(err)
 	}
-	r.hasher = hasher
-	r.remaining = size
+	for remaining := size; remaining > 0; {
+		n, readErr := r.source.Read(r.chunk[:min(remaining, int64(len(r.chunk)))])
+		if n > 0 {
+			_, _ = hasher.Write(r.chunk[:n])
+			if writeErr := write(r.chunk[:n]); writeErr != nil {
+				return writeErr
+			}
+			remaining -= int64(n)
+		}
+		if readErr != nil {
+			return r.fail(blobStreamError(readErr))
+		}
+	}
+	end, err := r.source.ReadByte()
+	if err != nil {
+		return r.fail(blobStreamError(err))
+	}
+	if end != '\n' || hex.EncodeToString(hasher.Sum(nil)) != string(oid) {
+		return r.fail(errGitOperation)
+	}
 	return nil
+}
+
+func (r *blobBatchReader) fail(err error) error {
+	r.failure = err
+	return err
 }
 
 func newBlobHasher(format l0.GitObjectFormat, size int64) (hash.Hash, error) {

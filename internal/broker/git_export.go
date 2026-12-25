@@ -24,7 +24,6 @@ const (
 	exportContentChunkBytes        = 32 << 10
 	exportGitIgnoreName            = ".gitignore"
 	exportGitModulesName           = ".gitmodules"
-	exportBareConfigName           = "config"
 )
 
 // ExportBase streams the base commit tree into sink and returns its verified manifest.
@@ -52,24 +51,16 @@ func (b *Broker) ExportBase(
 	if err != nil {
 		return l0.BaseExport{}, b.failExport(err)
 	}
-	prepared, totalBytes, err := b.prepareExportEntries(ctx, git, ref, format, rawEntries)
+	manifest, totalBytes, err := prepareExportManifest(ctx, git, ref, format, rawEntries)
 	if err != nil {
 		return l0.BaseExport{}, b.failExport(err)
-	}
-	manifest := l0.TreeManifest{ObjectFormat: format, Entries: make([]l0.TreeEntry, len(prepared))}
-	for index := range prepared {
-		manifest.Entries[index] = prepared[index].entry
 	}
 	treeOID, err := b.verifyExportTreeOID(ctx, git, ref, base, manifest)
 	if err != nil {
 		return l0.BaseExport{}, err
 	}
-	for index := range prepared {
-		entry := &prepared[index]
-		if err = b.writeExportEntry(ctx, git, ref, entry, sink, &totalBytes); err != nil {
-			return l0.BaseExport{}, b.failExport(err)
-		}
-		manifest.Entries[index] = entry.entry
+	if err = writeExportEntries(ctx, git, ref, manifest.Entries, sink, &totalBytes); err != nil {
+		return l0.BaseExport{}, b.failExport(err)
 	}
 	finalTreeOID, err := l0.TreeObjectOID(manifest)
 	if err != nil || finalTreeOID != treeOID {
@@ -98,106 +89,121 @@ func (b *Broker) verifyExportTreeOID(
 	return treeOID, nil
 }
 
-type preparedExportEntry struct {
-	entry       l0.TreeEntry
-	isGitIgnore bool
-	content     []byte
-}
-
-type exportPrepareState struct {
-	format              l0.GitObjectFormat
-	emptyDigest         leaf.Digest
-	totalBytes          int64
-	totalGitIgnoreBytes int64
-}
-
-func (b *Broker) prepareExportEntries(
+// prepareExportManifest converts the raw entries and reads the .gitignore and symlink blobs.
+// It returns the manifest and the bytes that it read. A plain file has no size or digest yet.
+func prepareExportManifest(
 	ctx context.Context, git PortalGit, ref PortalRef, format l0.GitObjectFormat,
 	rawEntries []l0.GitTreeEntry,
-) ([]preparedExportEntry, int64, error) {
+) (l0.TreeManifest, int64, error) {
 	if len(rawEntries) > l0.TreeEntryCap {
-		return nil, 0, ErrTreeEntryLimit
+		return l0.TreeManifest{}, 0, ErrTreeEntryLimit
 	}
 	if err := validateRawTreeOrder(rawEntries); err != nil {
-		return nil, 0, err
+		return l0.TreeManifest{}, 0, err
 	}
-	state := exportPrepareState{format: format, emptyDigest: digestBytes(nil)}
-	prepared := make([]preparedExportEntry, 0, len(rawEntries))
+	emptyDigest := digestBytes(nil)
+	manifest := l0.TreeManifest{ObjectFormat: format, Entries: make([]l0.TreeEntry, 0, len(rawEntries))}
 	for _, raw := range rawEntries {
-		item, err := b.prepareRawEntry(ctx, git, ref, raw, &state)
-		if err != nil {
-			return nil, 0, err
+		entry, err := convertRawEntry(raw, format, emptyDigest)
+		if err != nil || entry.Kind == l0.TreeEntryKindSymlink && path.Base(entry.Path) == exportGitModulesName {
+			return l0.TreeManifest{}, 0, ErrUnsupportedTreeEntry
 		}
-		prepared = append(prepared, item)
+		manifest.Entries = append(manifest.Entries, entry)
 	}
-	slices.SortFunc(prepared, func(left, right preparedExportEntry) int {
-		return strings.Compare(left.entry.Path, right.entry.Path)
+	if l0.CheckBaseMarkers(manifest) != nil {
+		return l0.TreeManifest{}, 0, ErrUnsupportedTreeEntry
+	}
+	slices.SortFunc(manifest.Entries, func(left, right l0.TreeEntry) int {
+		return strings.Compare(left.Path, right.Path)
 	})
-	return prepared, state.totalBytes, nil
+	totalBytes, err := readSmallExportBlobs(ctx, git, ref, manifest)
+	if err != nil {
+		return l0.TreeManifest{}, 0, err
+	}
+	return manifest, totalBytes, nil
 }
 
-func (b *Broker) prepareRawEntry(
-	ctx context.Context, git PortalGit, ref PortalRef, raw l0.GitTreeEntry, state *exportPrepareState,
-) (preparedExportEntry, error) {
-	entry, isGitIgnore, err := convertRawEntry(raw, state.format, state.emptyDigest)
-	if err != nil || isIgnoredPath(entry.Path) {
-		return preparedExportEntry{}, ErrUnsupportedTreeEntry
-	}
-	if entry.Kind == l0.TreeEntryKindSymlink && path.Base(entry.Path) == exportGitModulesName {
-		return preparedExportEntry{}, ErrUnsupportedTreeEntry
-	}
-	switch entry.Kind {
-	case l0.TreeEntryKindDir:
-		return preparedExportEntry{entry: entry}, nil
-	case l0.TreeEntryKindSymlink:
-		return b.prepareSymlinkEntry(ctx, git, ref, entry, state)
-	case l0.TreeEntryKindFile:
-		if isGitIgnore {
-			return b.prepareGitIgnoreEntry(ctx, git, ref, entry, state)
+func isExportGitIgnore(entry l0.TreeEntry) bool {
+	return entry.Kind == l0.TreeEntryKindFile && path.Base(entry.Path) == exportGitIgnoreName
+}
+
+func isExportPlainFile(entry l0.TreeEntry) bool {
+	return entry.Kind == l0.TreeEntryKindFile && !isExportGitIgnore(entry)
+}
+
+// selectExportBlobs returns the indexes and object IDs of the entries that match.
+func selectExportBlobs(entries []l0.TreeEntry, match func(l0.TreeEntry) bool) (indexes []int, oids []l0.GitOID) {
+	for index, entry := range entries {
+		if match(entry) {
+			indexes = append(indexes, index)
+			oids = append(oids, entry.GitOID)
 		}
-		return preparedExportEntry{entry: entry}, nil
-	default:
-		return preparedExportEntry{}, ErrUnsupportedTreeEntry
 	}
+	return indexes, oids
 }
 
-func (b *Broker) prepareSymlinkEntry(
-	ctx context.Context, git PortalGit, ref PortalRef, entry l0.TreeEntry, state *exportPrepareState,
-) (preparedExportEntry, error) {
-	content, err := b.readSmallExportBlob(ctx, git, ref, entry.GitOID, exportMaxSymlinkTarget)
-	if err != nil {
-		return preparedExportEntry{}, err
+// readSmallExportBlobs fills the .gitignore and symlink entries of manifest and returns their total size.
+func readSmallExportBlobs(
+	ctx context.Context, git PortalGit, ref PortalRef, manifest l0.TreeManifest,
+) (int64, error) {
+	indexes, oids := selectExportBlobs(manifest.Entries, func(entry l0.TreeEntry) bool {
+		return entry.Kind == l0.TreeEntryKindSymlink || isExportGitIgnore(entry)
+	})
+	if len(oids) == 0 {
+		return 0, nil
 	}
-	computed, err := l0.BlobOID(state.format, content)
-	if err != nil || computed != entry.GitOID {
-		return preparedExportEntry{}, ErrExportFailed
-	}
-	entry.Target = string(content)
-	entry.Size = int64(len(content))
-	entry.SHA256 = digestBytes(content)
-	state.totalBytes += entry.Size
-	if state.totalBytes > l0.TreeBytesCap {
-		return preparedExportEntry{}, ErrTreeBytesExceeded
-	}
-	return preparedExportEntry{entry: entry, content: content}, nil
+	var totalBytes, gitIgnoreBytes int64
+	err := git.ReadBlobs(ctx, ref, oids, func(
+		index int, size int64, content func(func([]byte) error) error,
+	) error {
+		entry := &manifest.Entries[indexes[index]]
+		if err := checkSmallExportSize(*entry, size, &gitIgnoreBytes); err != nil {
+			return err
+		}
+		data := make([]byte, 0, size)
+		if err := content(func(chunk []byte) error {
+			data = append(data, chunk...)
+			return nil
+		}); err != nil {
+			return err
+		}
+		totalBytes += size
+		return fillSmallExportEntry(manifest.ObjectFormat, entry, data)
+	})
+	return totalBytes, normalizeBrokerExportError(err)
 }
 
-func (b *Broker) prepareGitIgnoreEntry(
-	ctx context.Context, git PortalGit, ref PortalRef, entry l0.TreeEntry, state *exportPrepareState,
-) (preparedExportEntry, error) {
-	content, err := b.readExportGitIgnore(
-		ctx, git, ref, state.format, entry.GitOID, &state.totalGitIgnoreBytes)
-	if err != nil {
-		return preparedExportEntry{}, err
+func checkSmallExportSize(entry l0.TreeEntry, size int64, gitIgnoreBytes *int64) error {
+	if entry.Kind == l0.TreeEntryKindSymlink {
+		if size > exportMaxSymlinkTarget {
+			return ErrUnsupportedTreeEntry
+		}
+		return nil
 	}
-	entry.Size = int64(len(content))
-	entry.SHA256 = digestBytes(content)
-	entry.Content = cloneBytes(content)
-	state.totalBytes += entry.Size
-	if state.totalBytes > l0.TreeBytesCap {
-		return preparedExportEntry{}, ErrTreeBytesExceeded
+	if size > l0.GitIgnoreBytesCap || size > l0.GitIgnoreTotalBytesCap-*gitIgnoreBytes {
+		return ErrTreeEntryLimit
 	}
-	return preparedExportEntry{entry: entry, isGitIgnore: true, content: content}, nil
+	*gitIgnoreBytes += size
+	return nil
+}
+
+func fillSmallExportEntry(format l0.GitObjectFormat, entry *l0.TreeEntry, data []byte) error {
+	computed, err := l0.BlobOID(format, data)
+	matches := err == nil && computed == entry.GitOID
+	entry.Size = int64(len(data))
+	entry.SHA256 = digestBytes(data)
+	if entry.Kind == l0.TreeEntryKindSymlink {
+		if !matches {
+			return ErrExportFailed
+		}
+		entry.Target = string(data)
+		return nil
+	}
+	if !matches || !utf8.Valid(data) {
+		return ErrUnsupportedTreeEntry
+	}
+	entry.Content = data
+	return nil
 }
 
 func validateRawTreeOrder(entries []l0.GitTreeEntry) error {
@@ -222,41 +228,40 @@ func validateRawTreeOrder(entries []l0.GitTreeEntry) error {
 
 func convertRawEntry(
 	raw l0.GitTreeEntry, format l0.GitObjectFormat, emptyDigest leaf.Digest,
-) (l0.TreeEntry, bool, error) {
+) (l0.TreeEntry, error) {
 	switch raw.Mode {
 	case exportModeFile, exportModeExecutable:
 		return convertFileEntry(raw, format, emptyDigest)
 	case exportModeSymlink:
 		oid, err := parseEntryOID(raw.GitOID, format)
 		if err != nil || raw.Kind != l0.TreeEntryKindSymlink {
-			return l0.TreeEntry{}, false, ErrUnsupportedTreeEntry
+			return l0.TreeEntry{}, ErrUnsupportedTreeEntry
 		}
-		return l0.TreeEntry{Path: raw.Path, Kind: l0.TreeEntryKindSymlink, Mode: raw.Mode, GitOID: oid},
-			false, nil
+		return l0.TreeEntry{Path: raw.Path, Kind: l0.TreeEntryKindSymlink, Mode: raw.Mode, GitOID: oid}, nil
 	case exportModeDir:
 		if raw.Kind != l0.TreeEntryKindDir {
-			return l0.TreeEntry{}, false, ErrUnsupportedTreeEntry
+			return l0.TreeEntry{}, ErrUnsupportedTreeEntry
 		}
-		return l0.TreeEntry{Path: raw.Path, Kind: l0.TreeEntryKindDir, Mode: raw.Mode}, false, nil
+		return l0.TreeEntry{Path: raw.Path, Kind: l0.TreeEntryKindDir, Mode: raw.Mode}, nil
 	default:
-		return l0.TreeEntry{}, false, ErrUnsupportedTreeEntry
+		return l0.TreeEntry{}, ErrUnsupportedTreeEntry
 	}
 }
 
 func convertFileEntry(
 	raw l0.GitTreeEntry, format l0.GitObjectFormat, emptyDigest leaf.Digest,
-) (l0.TreeEntry, bool, error) {
+) (l0.TreeEntry, error) {
 	if raw.Kind != l0.TreeEntryKindFile {
-		return l0.TreeEntry{}, false, ErrUnsupportedTreeEntry
+		return l0.TreeEntry{}, ErrUnsupportedTreeEntry
 	}
 	oid, err := parseEntryOID(raw.GitOID, format)
 	if err != nil {
-		return l0.TreeEntry{}, false, ErrUnsupportedTreeEntry
+		return l0.TreeEntry{}, ErrUnsupportedTreeEntry
 	}
 	return l0.TreeEntry{
 		Path: raw.Path, Kind: l0.TreeEntryKindFile, Mode: raw.Mode,
 		GitOID: oid, SHA256: emptyDigest, Size: 0,
-	}, path.Base(raw.Path) == exportGitIgnoreName, nil
+	}, nil
 }
 
 func parseEntryOID(raw l0.GitOID, format l0.GitObjectFormat) (l0.GitOID, error) {
@@ -267,73 +272,40 @@ func parseEntryOID(raw l0.GitOID, format l0.GitObjectFormat) (l0.GitOID, error) 
 	return oid, nil
 }
 
-func isIgnoredPath(entryPath string) bool {
-	first, _, _ := strings.Cut(entryPath, "/")
-	switch first {
-	case "HEAD", "objects", "refs", exportBareConfigName:
-		return true
-	default:
-		return false
-	}
-}
-
-func (b *Broker) readSmallExportBlob(
-	ctx context.Context, git PortalGit, ref PortalRef, oid l0.GitOID, limit int,
-) ([]byte, error) {
-	buf := make([]byte, 0)
-	err := git.ReadBlob(ctx, ref, oid, l0.TreeBytesCap, func(chunk []byte) error {
-		if len(buf)+len(chunk) > limit {
-			return ErrUnsupportedTreeEntry
-		}
-		buf = append(buf, chunk...)
-		return nil
-	})
-	if err != nil {
-		return nil, normalizeBrokerExportError(err)
-	}
-	return buf, nil
-}
-
-func (b *Broker) readExportGitIgnore(
-	ctx context.Context, git PortalGit, ref PortalRef, format l0.GitObjectFormat,
-	oid l0.GitOID, total *int64,
-) ([]byte, error) {
-	buf := make([]byte, 0)
-	err := git.ReadBlob(ctx, ref, oid, l0.TreeBytesCap, func(chunk []byte) error {
-		if len(buf)+len(chunk) > l0.GitIgnoreBytesCap ||
-			*total+int64(len(buf)+len(chunk)) > l0.GitIgnoreTotalBytesCap {
-			return ErrTreeEntryLimit
-		}
-		buf = append(buf, chunk...)
-		return nil
-	})
-	if err != nil {
-		return nil, normalizeBrokerExportError(err)
-	}
-	if !utf8.Valid(buf) {
-		return nil, ErrUnsupportedTreeEntry
-	}
-	computed, blobErr := l0.BlobOID(format, buf)
-	if blobErr != nil || computed != oid {
-		return nil, ErrUnsupportedTreeEntry
-	}
-	*total += int64(len(buf))
-	return buf, nil
-}
-
-func (b *Broker) writeExportEntry(
-	ctx context.Context, git PortalGit, ref PortalRef, prepared *preparedExportEntry,
+// writeExportEntries writes the entries that need no blob, then streams each plain file through one batch.
+// It sets the size and digest of each plain file.
+func writeExportEntries(
+	ctx context.Context, git PortalGit, ref PortalRef, entries []l0.TreeEntry,
 	sink BaseTreeSink, totalBytes *int64,
 ) error {
-	entry := prepared.entry
-	switch {
-	case entry.Kind == l0.TreeEntryKindDir:
-		return writeExportDir(ctx, sink, entry)
-	case entry.Kind == l0.TreeEntryKindSymlink || prepared.isGitIgnore:
-		return writeExportBuffered(ctx, sink, entry, prepared.content)
-	default:
-		return b.writeExportFile(ctx, git, ref, prepared, sink, totalBytes)
+	for _, entry := range entries {
+		var err error
+		switch {
+		case entry.Kind == l0.TreeEntryKindDir:
+			err = writeExportDir(ctx, sink, entry)
+		case entry.Kind == l0.TreeEntryKindSymlink:
+			err = writeExportBuffered(ctx, sink, entry, []byte(entry.Target))
+		case isExportGitIgnore(entry):
+			err = writeExportBuffered(ctx, sink, entry, cloneBytes(entry.Content))
+		}
+		if err != nil {
+			return err
+		}
 	}
+	indexes, oids := selectExportBlobs(entries, isExportPlainFile)
+	if len(oids) == 0 {
+		return nil
+	}
+	err := git.ReadBlobs(ctx, ref, oids, func(
+		index int, size int64, content func(func([]byte) error) error,
+	) error {
+		if size > l0.TreeBytesCap-*totalBytes {
+			return ErrTreeBytesExceeded
+		}
+		*totalBytes += size
+		return writeExportFile(ctx, sink, &entries[indexes[index]], size, content)
+	})
+	return normalizeBrokerExportError(err)
 }
 
 func writeExportDir(ctx context.Context, sink BaseTreeSink, entry l0.TreeEntry) error {
@@ -342,9 +314,8 @@ func writeExportDir(ctx context.Context, sink BaseTreeSink, entry l0.TreeEntry) 
 }
 
 func writeExportBuffered(
-	ctx context.Context, sink BaseTreeSink, entry l0.TreeEntry, content []byte,
+	ctx context.Context, sink BaseTreeSink, entry l0.TreeEntry, remaining []byte,
 ) error {
-	remaining := cloneBytes(content)
 	err := sink.WriteEntry(ctx, entry, func(write func([]byte) error) error {
 		for len(remaining) > 0 {
 			size := min(len(remaining), exportContentChunkBytes)
@@ -358,42 +329,22 @@ func writeExportBuffered(
 	return normalizeBrokerExportError(err)
 }
 
-func (b *Broker) writeExportFile(
-	ctx context.Context, git PortalGit, ref PortalRef, prepared *preparedExportEntry,
-	sink BaseTreeSink, totalBytes *int64,
+func writeExportFile(
+	ctx context.Context, sink BaseTreeSink, entry *l0.TreeEntry, size int64,
+	content func(func([]byte) error) error,
 ) error {
-	entry := prepared.entry
 	hash := sha256.New()
-	var size int64
-	streamed := false
-	err := sink.WriteEntry(ctx, entry, func(write func([]byte) error) error {
-		streamed = true
-		readErr := git.ReadBlob(ctx, ref, entry.GitOID, l0.TreeBytesCap, func(chunk []byte) error {
-			if int64(len(chunk)) > l0.TreeBytesCap-*totalBytes {
-				return ErrTreeBytesExceeded
-			}
-			if err := write(chunk); err != nil {
-				return err
-			}
+	err := sink.WriteEntry(ctx, *entry, func(write func([]byte) error) error {
+		return content(func(chunk []byte) error {
 			_, _ = hash.Write(chunk)
-			size += int64(len(chunk))
-			*totalBytes += int64(len(chunk))
-			return nil
+			return write(chunk)
 		})
-		if readErr != nil {
-			return readErr
-		}
-		prepared.entry.Size = size
-		prepared.entry.SHA256 = leaf.Digest(hex.EncodeToString(hash.Sum(nil)))
-		prepared.entry.GitOID = entry.GitOID
-		return nil
 	})
 	if err != nil {
 		return normalizeBrokerExportError(err)
 	}
-	if !streamed {
-		return ErrExportFailed
-	}
+	entry.Size = size
+	entry.SHA256 = leaf.Digest(hex.EncodeToString(hash.Sum(nil)))
 	return nil
 }
 

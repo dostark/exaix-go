@@ -110,8 +110,8 @@ func (g *wiringPortalGit) ListTree(context.Context, broker.PortalRef, l0.GitOID)
 	return nil, nil
 }
 
-func (g *wiringPortalGit) ReadBlob(
-	context.Context, broker.PortalRef, l0.GitOID, int64, func([]byte) error,
+func (g *wiringPortalGit) ReadBlobs(
+	context.Context, broker.PortalRef, []l0.GitOID, broker.BlobVisitor,
 ) error {
 	return nil
 }

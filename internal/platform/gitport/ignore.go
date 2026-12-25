@@ -80,7 +80,7 @@ func (c *IgnoreChecker) Check(
 	return ignored, nil
 }
 
-// ignoreStdin encodes the queries as NUL-ended paths with a "./" prefix, marking directories with a trailing slash.
+// ignoreStdin encodes the queries as NUL-ended paths with a "./" prefix.
 // Git reports each ignored path in the same form, so sent maps that form to the query path.
 func ignoreStdin(queries []l0.IgnoreQuery) (stdin []byte, sent map[string]string, err error) {
 	var buffer bytes.Buffer
@@ -90,9 +90,6 @@ func ignoreStdin(queries []l0.IgnoreQuery) (stdin []byte, sent map[string]string
 			return nil, nil, errGitOperation
 		}
 		wire := ignorePathPrefix + query.Path
-		if query.IsDir {
-			wire += "/"
-		}
 		sent[wire] = query.Path
 		buffer.WriteString(wire)
 		buffer.WriteByte(0)
@@ -153,6 +150,8 @@ func (c *IgnoreChecker) checkIgnore(ctx context.Context, dir string, stdin []byt
 	args := hardenArgs([]string{
 		"--git-dir=" + path.Join(dir, gitDirName), "--work-tree=" + dir,
 		"-c", "core.excludesFile=/dev/null",
+		// Git init sets core.ignorecase from the file system of the scratch directory.
+		"-c", "core.ignorecase=false",
 		"check-ignore", "--no-index", "-z", "--stdin",
 	})
 	// Git reports a subset of the input paths, so the input length bounds the output.

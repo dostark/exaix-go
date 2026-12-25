@@ -107,8 +107,8 @@ func (g *commitTestPortalGit) ListTree(context.Context, PortalRef, l0.GitOID) (
 	return nil, errors.New("unused")
 }
 
-func (g *commitTestPortalGit) ReadBlob(
-	context.Context, PortalRef, l0.GitOID, int64, func([]byte) error,
+func (g *commitTestPortalGit) ReadBlobs(
+	context.Context, PortalRef, []l0.GitOID, BlobVisitor,
 ) error {
 	return errors.New("unused")
 }

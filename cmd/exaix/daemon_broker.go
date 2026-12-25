@@ -450,11 +450,11 @@ func (p portalGitPort) ListTree(
 	return entries, nil
 }
 
-func (p portalGitPort) ReadBlob(
-	ctx context.Context, ref broker.PortalRef, oid l0.GitOID, size int64, write func([]byte) error,
+func (p portalGitPort) ReadBlobs(
+	ctx context.Context, ref broker.PortalRef, oids []l0.GitOID, visit broker.BlobVisitor,
 ) error {
 	return p.runCall(ctx, ref, func(ctx context.Context, port *gitport.Port) error {
-		return port.ReadBlob(ctx, oid, size, write)
+		return port.ReadBlobs(ctx, oids, visit)
 	})
 }
 

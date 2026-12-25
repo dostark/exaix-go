@@ -57,8 +57,8 @@ func (g *executorPortalGit) ListTree(context.Context, broker.PortalRef, l0.GitOI
 	return nil, nil
 }
 
-func (g *executorPortalGit) ReadBlob(
-	context.Context, broker.PortalRef, l0.GitOID, int64, func([]byte) error,
+func (g *executorPortalGit) ReadBlobs(
+	context.Context, broker.PortalRef, []l0.GitOID, broker.BlobVisitor,
 ) error {
 	return nil
 }
@@ -1290,6 +1290,52 @@ func TestIgnoredBuildOutputDropped(t *testing.T) {
 	if !outTracked.Quarantined || len(outTracked.ScopeDecision.Outside) != 1 ||
 		outTracked.ScopeDecision.Outside[0].Path != "tracked.log" {
 		t.Fatalf("tracked ignored file was dropped instead of quarantined: %+v", outTracked)
+	}
+}
+
+func TestStepExecutorRefusesNewBareMarker(t *testing.T) {
+	const format = l0.GitObjectFormatSHA1
+	head := scopeTreeFileEntry(t, format, "HEAD", 0o100644, "x")
+	ignoreHead := scopeTreeFileEntry(t, format, ".gitignore", 0o100644, "HEAD\n")
+	emptyRefs := l0.TreeEntry{Path: "refs", Kind: l0.TreeEntryKindDir, Mode: 0o040000}
+	for name, trees := range map[string]struct{ base, candidate l0.TreeManifest }{
+		"new HEAD":                       {scopeManifest(t), scopeManifest(t, head)},
+		"new HEAD that the base ignores": {scopeManifest(t, ignoreHead), scopeManifest(t, ignoreHead, head)},
+		"new empty refs directory":       {scopeManifest(t), scopeManifest(t, emptyRefs)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newExecutorFixture(t)
+			configureScopeAttempt(t, f, trees.base, trees.candidate, nil, nil)
+			assertMarkerRefused(t, f)
+		})
+	}
+	t.Run("markers of the base are accepted", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		config := scopeTreeFileEntry(t, format, "config/app.yml", 0o100644, "x")
+		configureScopeAttempt(t, f, scopeManifest(t, config, head),
+			scopeManifest(t, config, head, scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "new")), nil, nil)
+		outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+		if err != nil || outcome.Quarantined || len(outcome.Changes) != 1 {
+			t.Fatalf("ExecuteStep = %+v, %v, want one accepted change", outcome, err)
+		}
+	})
+}
+
+func assertMarkerRefused(t *testing.T, f *executorFixture) {
+	t.Helper()
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	rows := f.f.journal.rowsOf(daemon.EventExecutionStepFailed)
+	if len(rows) != 1 || decodeRowPayload(t, rows[0])["reason"] != "unsupported_tree_entry" {
+		t.Fatalf("step failed rows = %+v, want unsupported_tree_entry", rows)
+	}
+	if state := lastParkRunState(f.f); state != leaf.RunStateParked || outcome.Workspace != nil {
+		t.Fatalf("state = %q, outcome = %+v, want a parked run and no workspace", state, outcome)
+	}
+	if len(f.f.journal.rowsOf("factory.effect.intended")) != 0 {
+		t.Fatal("a refused marker issued an effect intent")
 	}
 }
 
