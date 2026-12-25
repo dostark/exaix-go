@@ -195,6 +195,46 @@ func TestCommitTreeAndUpdateRef(t *testing.T) {
 	}
 }
 
+//nolint:tparallel // Subtests share the real Git repository fixture.
+func TestCommitTreeRejectsMalformedMessageLineCount(t *testing.T) {
+	t.Parallel()
+	repo := newRealRepo(t, l0.GitObjectFormatSHA1)
+	writeRepoFile(t, repo, "base.txt", "base\n", 0o644)
+	base := commitRepo(t, repo, "base")
+	port := realPort(t, repo)
+	tree, err := port.WriteTree(t.Context(), []l0.GitTreeEntry{
+		treeEntryForTest(t, "base.txt", l0.TreeEntryKindFile, 0o100644,
+			mustBlob(t, repo, "base\n")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := broker.CommitMessage("Plan", 1, "Step title", "run-1", "request-1",
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	validLines := strings.Split(strings.TrimSuffix(valid, "\n"), "\n")
+	if len(validLines) != 5 {
+		t.Fatalf("valid message lines = %d, want 5", len(validLines))
+	}
+	cases := map[string]string{
+		"two lines":   strings.Join(validLines[:2], "\n") + "\n",
+		"three lines": strings.Join(validLines[:3], "\n") + "\n",
+		"four lines":  strings.Join(validLines[:4], "\n") + "\n",
+		"six lines":   "extra\n" + valid,
+	}
+	for name, message := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := port.CommitTree(t.Context(), broker.GitCommitInput{
+				TreeOID: tree, Parent: l0.GitOID(base), Message: message,
+				AuthorName: "Exaix", AuthorEmail: "exaix@localhost",
+				CommitterName: "Exaix", CommitterEmail: "exaix@localhost",
+				AuthorDate: "2026-03-04T05:06:07Z", CommitterDate: "2026-03-04T05:06:07Z",
+			}); !errors.Is(err, ErrCommitMessageInvalid) {
+				t.Fatalf("CommitTree error = %v, want ErrCommitMessageInvalid", err)
+			}
+		})
+	}
+}
+
 func mustBlob(t *testing.T, repo, content string) l0.GitOID {
 	t.Helper()
 	return l0.GitOID(gitIn(t, repo, []byte(content), "hash-object", "-w", "--stdin"))

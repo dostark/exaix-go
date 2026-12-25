@@ -19,7 +19,10 @@ const (
 	RecordExecutionSchedulerResume = "execution.scheduler.resume"
 	// RecordExecutionSchedulerDrainTimeout is the error log record of a scheduler drain timeout.
 	RecordExecutionSchedulerDrainTimeout = "execution.scheduler.drain_timeout"
+	// RecordExecutionStepCommitFailed is the warn log record of a refused accepted-step commit.
+	RecordExecutionStepCommitFailed = "execution.step.commit_failed"
 
+	parkReasonVerificationUnported    = "verification_unported"
 	resumeReasonStaleAttemptReclaimed = "stale_attempt_reclaimed"
 	resumeReasonExecutingRun          = "executing_run"
 	resumeReasonReclaimFailed         = "reclaim_failed"
@@ -244,7 +247,7 @@ func (s *StepScheduler) reconcileRun(ctx context.Context, runID leaf.RunID) erro
 	}
 	progress, state, err := s.progressAndState(ctx, runID)
 	if err != nil {
-		return err
+		return s.reconcileError(ctx, runID, grant, err)
 	}
 	handled, err := s.handleHeldOrQuarantined(ctx, runID, grant, progress, state)
 	if err != nil || handled {
@@ -261,13 +264,21 @@ func (s *StepScheduler) reconcileRun(ctx context.Context, runID leaf.RunID) erro
 	if progress.EffectIntent != nil {
 		outcome, reconcileErr := s.cfg.Executor.ReconcilePendingEffect(ctx, runID)
 		if reconcileErr != nil {
-			return reconcileErr
+			return s.reconcileError(ctx, runID, grant, reconcileErr)
 		}
 		if outcome.Parked {
 			s.removePending(runID)
 			return nil
 		}
 		progress = outcome.Progress
+	}
+	done, completeErr := s.parkIfPlanDone(ctx, runID, grant, progress)
+	if completeErr != nil {
+		return completeErr
+	}
+	if done {
+		s.removePending(runID)
+		return nil
 	}
 	if err := s.recordResume(
 		ctx, runID, progress.PendingStep, progress.PendingRound, reason,
@@ -486,9 +497,8 @@ func (s *StepScheduler) runStep(ctx context.Context, runID leaf.RunID) {
 		s.removePending(runID)
 		return
 	}
-	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
-	if err != nil {
-		s.removePending(runID)
+	progress, ok := s.stepProgress(ctx, runID, grant)
+	if !ok {
 		return
 	}
 	state, err := s.foldRunState(ctx, runID)
@@ -507,6 +517,11 @@ func (s *StepScheduler) runStep(ctx context.Context, runID leaf.RunID) {
 	}
 	progress, proceed := s.reconcileBeforeStep(ctx, runID, progress)
 	if !proceed {
+		s.removePending(runID)
+		return
+	}
+	done, completeErr := s.parkIfPlanDone(ctx, runID, grant, progress)
+	if completeErr != nil || done {
 		s.removePending(runID)
 		return
 	}
@@ -556,6 +571,10 @@ func (s *StepScheduler) selectStepExecution(
 	if progress.PendingStep < 1 || progress.PendingRound < 1 {
 		return stepSelection{}, false
 	}
+	next, err := l1.NextRound(progress, progress.PendingStep)
+	if err != nil || next != progress.PendingRound {
+		return stepSelection{}, false
+	}
 	return stepSelection{step: progress.PendingStep, round: progress.PendingRound}, true
 }
 
@@ -574,6 +593,9 @@ func (s *StepScheduler) finishSelectedStep(
 		ctx, runID, selection.step, grant, outcome,
 	)
 	if err != nil {
+		s.cfg.Logger.Warn(RecordExecutionStepCommitFailed,
+			fieldRunID, string(runID), fieldStep, selection.step,
+			fieldReason, commitFailureReason(err))
 		s.removePending(runID)
 		return
 	}
@@ -602,7 +624,7 @@ func (s *StepScheduler) finishSelectedStep(
 	}
 	if done {
 		if parkErr := s.cfg.Parks.ParkStepRun(
-			ctx, runID, "verification_unported", grant, nil,
+			ctx, runID, parkReasonVerificationUnported, grant, nil,
 		); parkErr != nil {
 			s.removePending(runID)
 			return
@@ -623,6 +645,68 @@ func (s *StepScheduler) startedAttemptChanged(
 	return after.AttemptID != before.AttemptID ||
 		after.TerminalAttemptID != before.TerminalAttemptID ||
 		after.HeldAttemptID != before.HeldAttemptID
+}
+
+func (s *StepScheduler) reconcileError(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, err error,
+) error {
+	if !errors.Is(err, l0.ErrEffectSlotInvalid) {
+		return err
+	}
+	s.removePending(runID)
+	return s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonEffectReconciliation, grant, nil)
+}
+
+func (s *StepScheduler) stepProgress(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+) (l1.StepProgress, bool) {
+	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
+	if err != nil {
+		if errors.Is(err, l0.ErrEffectSlotInvalid) {
+			_ = s.cfg.Parks.ParkStepRun(
+				ctx, runID, parkReasonEffectReconciliation, grant, nil,
+			)
+		}
+		s.removePending(runID)
+		return l1.StepProgress{}, false
+	}
+	return progress, true
+}
+
+func (s *StepScheduler) parkIfPlanDone(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, progress l1.StepProgress,
+) (bool, error) {
+	done, err := s.planDone(ctx, runID, progress)
+	if err != nil || !done {
+		return false, err
+	}
+	return true, s.cfg.Parks.ParkStepRun(
+		ctx, runID, parkReasonVerificationUnported, grant, nil,
+	)
+}
+
+func (s *StepScheduler) planDone(
+	ctx context.Context, runID leaf.RunID, progress l1.StepProgress,
+) (bool, error) {
+	if s.pendingRepairWork(runID, progress) {
+		return false, nil
+	}
+	return s.planComplete(ctx, runID, progress)
+}
+
+func (s *StepScheduler) pendingRepairWork(
+	runID leaf.RunID, progress l1.StepProgress,
+) bool {
+	if s.hasRepairMark(runID) {
+		return true
+	}
+	if progress.Committed <= 0 {
+		return false
+	}
+	if progress.AttemptID != "" && progress.AttemptStep == progress.Committed {
+		return true
+	}
+	return progress.PendingStep == progress.Committed
 }
 
 func (s *StepScheduler) planComplete(

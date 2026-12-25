@@ -1620,3 +1620,93 @@ func TestSucceededEffectWithoutCommitRowReconciles(t *testing.T) {
 		}
 	})
 }
+
+//nolint:gocognit // The test checks both timeout carrier kinds and exact rows together.
+func TestCommitAcceptedStepTimeoutRecordsUnknownOutcome(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err         error
+		wantObserve string
+	}{
+		"deadline exceeded": {context.DeadlineExceeded, "deadline_exceeded"},
+		"wrapped commit deadline": {
+			errors.Join(broker.ErrCommitFailed, context.DeadlineExceeded), "deadline_exceeded",
+		},
+		"unknown broker": {broker.ErrCommitOutcomeUnknown, "commit_outcome_unknown"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newExecutorFixture(t)
+			format := f.opts.format
+			candidate := candidateForAction(t, format, "hello")
+			ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+			outcome := outcomeForEffectTest(t, f, emptyBase(format), candidate, ws, 1, f.opts.resolved)
+			f.broker.commitFn = func(context.Context, broker.CommitRequest) (broker.CommitResult, error) {
+				return broker.CommitResult{}, tc.err
+			}
+			result, err := f.exec.CommitAcceptedStep(t.Context(), planRunIDValue, 1, f.grant, outcome)
+			if err != nil {
+				t.Fatalf("CommitAcceptedStep: %v", err)
+			}
+			if !result.Parked || result.Reason != "effect_reconciliation_required" ||
+				result.EffectStatus != leaf.EffectStatusOutcomeUnknown ||
+				result.ObservedResult != tc.wantObserve {
+				t.Fatalf("result = %+v", result)
+			}
+			if len(f.f.journal.eventsOf(schemas.FactoryEventEffectOutcomeUnknown)) != 1 ||
+				len(f.f.journal.eventsOf(schemas.FactoryEventEffectFinished)) != 0 ||
+				len(f.f.journal.rowsOf(daemon.EventGitCommitCreated)) != 0 {
+				t.Fatal("timeout did not record the unknown outcome without a terminal failure")
+			}
+			securityRows := f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)
+			if len(securityRows) != 2 {
+				t.Fatalf("security rows = %d, want 2", len(securityRows))
+			}
+			assertSecurityRow(t, securityRows[0], schemas.SecurityOutcomeUnknown,
+				"effect outcome is unknown", string(mustEffectIDForTest(t, planRunIDValue, 1, 1)))
+			assertSecurityRow(t, securityRows[1], schemas.SecurityOutcomeUnknown,
+				"run parked for an unknown effect outcome", "")
+			if lastParkRunState(f.f) != leaf.RunStateParked {
+				t.Fatalf("run state = %q, want parked", lastParkRunState(f.f))
+			}
+			if !reflect.DeepEqual(ws.released, []bool{false}) {
+				t.Fatalf("workspace releases = %v, want [false]", ws.released)
+			}
+		})
+	}
+}
+
+func TestReconcileRejectsTamperedEffectSlotDigest(t *testing.T) {
+	state := newReconcileTestState(t, leaf.EffectStatusIntended, 1)
+	format := l0.GitObjectFormatSHA1
+	tampered := makeEffectIntent(
+		t, planRunIDValue, 1, 1, state.fixture.grant, format, state.baseCommit,
+		testHexOID(format, 'b'), state.expectedOld, "2026-03-04T05:06:07Z",
+	)
+	state.fixture.f.replaceSlot(l1.RunSlotEffect, string(tampered.effectID), tampered.raw)
+	progress := state.fixture.prog.progress
+	progress.EffectIntent = &tampered.intent
+	state.fixture.prog.progress = progress
+	setReconcileRef(
+		state.fixture, testHexOID(format, 'c'), true, testHexOID(format, 'b'), nil,
+	)
+	outcome, err := state.fixture.exec.ReconcilePendingEffect(t.Context(), planRunIDValue)
+	if err != nil {
+		t.Fatalf("ReconcilePendingEffect: %v", err)
+	}
+	if !outcome.Parked || outcome.Reason != "effect_reconciliation_required" {
+		t.Fatalf("outcome = %+v, want effect reconciliation park", outcome)
+	}
+	if len(state.fixture.f.journal.rowsOf(daemon.EventGitCommitCreated)) != 0 ||
+		len(state.fixture.f.journal.eventsOf(schemas.FactoryEventEffectFinished)) != 0 ||
+		len(state.fixture.f.journal.eventsOf(schemas.FactoryEventEffectReconciled)) != 0 {
+		t.Fatal("tampered slot forged an effect outcome or commit row")
+	}
+	securityRows := state.fixture.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)
+	if len(securityRows) != 1 {
+		t.Fatalf("security rows = %d, want 1", len(securityRows))
+	}
+	assertSecurityRow(t, securityRows[0], schemas.SecurityOutcomeUnknown,
+		"run parked for an unknown effect outcome", "")
+	if lastParkRunState(state.fixture.f) != leaf.RunStateParked {
+		t.Fatalf("run state = %q, want parked", lastParkRunState(state.fixture.f))
+	}
+}

@@ -1181,7 +1181,7 @@ func (s *stepExecutor) reconcileUnknownFailure(
 	}, nil
 }
 
-//nolint:revive // Validation returns parsed state, grant, park reason and error.
+//nolint:revive,gocyclo // Validation returns parsed state, grant, park reason and error.
 func (s *stepExecutor) validateReconcileEffect(
 	ctx context.Context, directory *l1.RunDirectory, runID leaf.RunID,
 	intent schemas.EffectIntent, progress l1.StepProgress,
@@ -1209,6 +1209,13 @@ func (s *stepExecutor) validateReconcileEffect(
 	if reason != "" {
 		return effectValidation{}, binding.grant, reason, nil
 	}
+	events, eventsErr := s.readRunEvents(ctx, runID)
+	if eventsErr != nil {
+		return effectValidation{}, binding.grant, "", eventsErr
+	}
+	if !reconcileIntentMatchesJournal(intent.EffectID, raw, events) {
+		return effectValidation{}, binding.grant, parkReasonEffectReconciliation, nil
+	}
 	git, gitErr := s.cfg.Git.Git(binding.portalRef)
 	if gitErr != nil {
 		//nolint:nilerr // Unavailable Git returns a park reason instead of an error.
@@ -1232,6 +1239,24 @@ func (s *stepExecutor) validateReconcileEffect(
 	parsed.decisionRef = binding.decisionRef
 	parsed.policyRevision = binding.policyRevision
 	return parsed, binding.grant, "", nil
+}
+
+func reconcileIntentMatchesJournal(
+	effectID leaf.EffectID, raw []byte, events []schemas.FactoryEvent,
+) bool {
+	digest := PlanReplyDigest(raw)
+	intended := false
+	for _, event := range events {
+		if event.Type != schemas.FactoryEventEffectIntended ||
+			event.RecordID != string(effectID) {
+			continue
+		}
+		intended = true
+		if event.ContentDigest != digest {
+			return false
+		}
+	}
+	return intended
 }
 
 func validateReconcilePreconditions(

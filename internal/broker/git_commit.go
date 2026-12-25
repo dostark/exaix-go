@@ -38,6 +38,8 @@ var (
 	ErrReceiptVerifierMissing = errors.New("receipt_verifier_missing")
 	// ErrCommitFailed reports a Git commit plumbing failure before the ref update.
 	ErrCommitFailed = errors.New("commit_failed")
+	// ErrCommitOutcomeUnknown reports a failed ref update whose ref state could not be verified.
+	ErrCommitOutcomeUnknown = errors.New("commit_outcome_unknown")
 )
 
 // IntentVerifier verifies one committed effect-intent receipt before Git work.
@@ -177,7 +179,7 @@ func (b *Broker) CommitStep(ctx context.Context, req CommitRequest) (CommitResul
 	}
 	treeOID, err := git.WriteTree(ctx, req.Portal, treeEntries)
 	if err != nil {
-		return CommitResult{}, ErrCommitFailed
+		return CommitResult{}, commitFailure(err, ErrCommitFailed)
 	}
 	if treeOID != candidateTree {
 		return CommitResult{}, ErrEffectPreconditionsMismatch
@@ -194,15 +196,49 @@ func (b *Broker) CommitStep(ctx context.Context, req CommitRequest) (CommitResul
 		AuthorDate: req.PinnedCommitDate, CommitterDate: req.PinnedCommitDate,
 	})
 	if err != nil {
-		return CommitResult{}, ErrCommitFailed
+		return CommitResult{}, commitFailure(err, ErrCommitFailed)
 	}
-	if err := git.UpdateRef(ctx, req.Portal, req.TargetRef, commit, req.ExpectedOldCommit); err != nil {
-		if errors.Is(err, l0.ErrPortalGitConfigUnsafe) || errors.Is(err, ErrPortalGitNotActive) {
-			return CommitResult{}, err
+	if refErr := git.UpdateRef(ctx, req.Portal, req.TargetRef, commit, req.ExpectedOldCommit); refErr != nil {
+		if classErr := classifyCommitRefError(ctx, git, req, commit, refErr); classErr != nil {
+			return CommitResult{}, classErr
 		}
-		return CommitResult{}, ErrEffectPreconditionsMismatch
 	}
 	return CommitResult{Commit: commit, TreeOID: treeOID}, nil
+}
+
+func commitFailure(err, fallback error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %w", fallback, err)
+	}
+	return fallback
+}
+
+func classifyCommitRefError(
+	ctx context.Context, git PortalGit, req CommitRequest, commit l0.GitOID, updateErr error,
+) error {
+	if errors.Is(updateErr, l0.ErrPortalGitConfigUnsafe) || errors.Is(updateErr, ErrPortalGitNotActive) {
+		return updateErr
+	}
+	if errors.Is(updateErr, context.Canceled) || errors.Is(updateErr, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %w", ErrCommitOutcomeUnknown, updateErr)
+	}
+	current, found, readErr := git.ReadRef(ctx, req.Portal, req.TargetRef)
+	if readErr != nil {
+		if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", ErrCommitOutcomeUnknown, readErr)
+		}
+		return fmt.Errorf("%w: %w", ErrCommitOutcomeUnknown, updateErr)
+	}
+	if found && current == commit {
+		return nil
+	}
+	format := req.Base.ObjectFormat
+	expectedMatch := (req.ExpectedOldCommit == l0.ZeroGitOID(format) && !found) ||
+		(found && current == req.ExpectedOldCommit)
+	if expectedMatch {
+		return fmt.Errorf("%w: %w", ErrCommitFailed, updateErr)
+	}
+	return ErrEffectPreconditionsMismatch
 }
 
 func validateCommitRequestFields(req CommitRequest) error {
@@ -373,12 +409,15 @@ func hashCandidateEntry(
 ) (l0.GitOID, error) {
 	reader, err := req.Content.Open(ctx, entry)
 	if err != nil {
-		return "", ErrCommitFailed
+		return "", commitFailure(err, ErrCommitFailed)
 	}
 	hashed, hashErr := git.HashBlob(ctx, req.Portal, entry.Size, reader)
 	closeErr := reader.Close()
-	if hashErr != nil || closeErr != nil {
-		return "", ErrCommitFailed
+	if hashErr != nil {
+		return "", commitFailure(hashErr, ErrCommitFailed)
+	}
+	if closeErr != nil {
+		return "", commitFailure(closeErr, ErrCommitFailed)
 	}
 	return hashed, nil
 }

@@ -18,6 +18,8 @@ var (
 	ErrEffectNotIntended       = errors.New("effect is not in the intended state")
 	ErrEffectNotUnknown        = errors.New("effect is not in the outcome unknown state")
 	ErrIllegalEffectTransition = errors.New("illegal effect transition")
+	// ErrEffectSlotInvalid reports a missing or tampered round effect slot.
+	ErrEffectSlotInvalid = errors.New("effect_slot_invalid")
 )
 
 // idempotencyDomain separates effect keys from every other digest of the system.

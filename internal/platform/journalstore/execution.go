@@ -234,7 +234,7 @@ func (s *Store) RunStepProgress(ctx context.Context, runID leaf.RunID) (l1.StepP
 	}
 	extendCommittedRound(&progress, runID, groups)
 	selectPendingStep(&progress, runID, groups, states, startedRounds, commitRounds)
-	if err := s.readSelectedEffect(ctx, runID, &progress, states); err != nil {
+	if err := s.readSelectedEffect(ctx, runID, &progress, groups, states); err != nil {
 		return l1.StepProgress{}, err
 	}
 	return progress, nil
@@ -399,6 +399,7 @@ func startedRepairRound(
 
 func (s *Store) readSelectedEffect(
 	ctx context.Context, runID leaf.RunID, progress *l1.StepProgress,
+	groups map[leaf.EffectID][]schemas.FactoryEvent,
 	states map[leaf.EffectID]l0.EffectState,
 ) error {
 	if s.runSlots == nil {
@@ -412,6 +413,7 @@ func (s *Store) readSelectedEffect(
 	if slotErr != nil {
 		return slotErr
 	}
+	events := groups[effectID]
 	if present {
 		intent, decodeErr := schemas.DecodeEffectIntent(raw, schemas.DefaultLimits())
 		if decodeErr != nil {
@@ -420,13 +422,33 @@ func (s *Store) readSelectedEffect(
 		if intent.RunID != runID || intent.EffectID != effectID {
 			return fmt.Errorf("%w: effect slot identity", l0.ErrIllegalEffectTransition)
 		}
+		if len(events) > 0 && !effectSlotMatchesIntended(events, raw) {
+			return fmt.Errorf("%w: effect slot digest", l0.ErrEffectSlotInvalid)
+		}
 		progress.EffectIntent = &intent
+	} else if len(events) > 0 {
+		return fmt.Errorf("%w: effect slot absent", l0.ErrEffectSlotInvalid)
 	}
 	progress.EffectStatus = ""
 	if state, ok := states[effectID]; ok {
 		progress.EffectStatus = state.Status
 	}
 	return nil
+}
+
+func effectSlotMatchesIntended(events []schemas.FactoryEvent, raw []byte) bool {
+	digest := daemon.PlanReplyDigest(raw)
+	intended := false
+	for _, event := range events {
+		if event.Type != schemas.FactoryEventEffectIntended {
+			continue
+		}
+		intended = true
+		if event.ContentDigest != digest {
+			return false
+		}
+	}
+	return intended
 }
 
 func validateCommitPayload(payload commitCreatedPayload, runID leaf.RunID) error {

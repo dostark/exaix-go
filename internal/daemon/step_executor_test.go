@@ -2036,9 +2036,102 @@ func TestCommitAcceptedStepRechecksScopeBeforeEffect(t *testing.T) {
 					len(f.broker.commitReqs) != 0 {
 					t.Fatal("invalid filter input issued an effect or broker call")
 				}
+				if !reflect.DeepEqual(ws.released, []bool{false}) {
+					t.Fatalf("workspace releases = %v, want [false]", ws.released)
+				}
 			})
 		}
 	})
+}
+
+//nolint:gocognit // The test checks every non-held and held release path together.
+func TestCommitAcceptedStepReleasesWorkspaceExactlyOnce(t *testing.T) {
+	t.Run("park binding failure releases workspace", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		format := l0.GitObjectFormatSHA1
+		ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+		outcome := outcomeForEffectTest(t, f, emptyBase(format),
+			candidateForAction(t, format, "hello"), ws, 1, f.opts.resolved)
+		f.f.dropSlot(l1.RunSlotPlan, daemon.PlanSlotItem)
+		f.f.journal.failCommit = errors.New("park tx failed")
+		if _, err := f.exec.CommitAcceptedStep(
+			t.Context(), planRunIDValue, 1, f.grant, outcome,
+		); err == nil {
+			t.Fatal("CommitAcceptedStep succeeded despite park failure")
+		}
+		if !reflect.DeepEqual(ws.released, []bool{false}) {
+			t.Fatalf("workspace releases = %v, want [false]", ws.released)
+		}
+	})
+
+	t.Run("quarantine marker failure releases workspace", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		format := l0.GitObjectFormatSHA1
+		candidate := effectTestManifest(format,
+			scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "hello"),
+			scopeTreeFileEntry(t, format, "outside/extra.txt", 0o100644, "evil"),
+		)
+		ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+		outcome := outcomeForEffectTest(t, f, emptyBase(format), candidate, ws, 1, f.opts.resolved)
+		f.f.journal.failAppend = daemon.EventExecutionStepQuarantined
+		if _, err := f.exec.CommitAcceptedStep(
+			t.Context(), planRunIDValue, 1, f.grant, outcome,
+		); err == nil {
+			t.Fatal("CommitAcceptedStep succeeded despite marker failure")
+		}
+		if !reflect.DeepEqual(ws.released, []bool{false}) {
+			t.Fatalf("workspace releases = %v, want [false]", ws.released)
+		}
+		if len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)) != 0 ||
+			len(f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 ||
+			lastParkRunState(f.f) != leaf.RunStateExecuting {
+			t.Fatal("marker failure left a held marker, security row or park")
+		}
+		slots, err := f.f.directory().ListRunContent(t.Context(), l1.RunSlotHeldChange)
+		if err != nil || len(slots) != 0 {
+			t.Fatalf("held-change slots = %+v, %v; want none", slots, err)
+		}
+	})
+
+	t.Run("held park failure keeps workspace once", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		format := l0.GitObjectFormatSHA1
+		candidate := effectTestManifest(format,
+			scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "hello"),
+			scopeTreeFileEntry(t, format, "outside/extra.txt", 0o100644, "evil"),
+		)
+		ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+		outcome := outcomeForEffectTest(t, f, emptyBase(format), candidate, ws, 1, f.opts.resolved)
+		f.f.journal.failCommit = errors.New("park tx failed")
+		if _, err := f.exec.CommitAcceptedStep(
+			t.Context(), planRunIDValue, 1, f.grant, outcome,
+		); err == nil {
+			t.Fatal("CommitAcceptedStep succeeded despite held park failure")
+		}
+		if !reflect.DeepEqual(ws.released, []bool{true}) {
+			t.Fatalf("workspace releases = %v, want [true] once", ws.released)
+		}
+		if len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)) != 1 {
+			t.Fatal("held park failure lost the durable quarantine marker")
+		}
+	})
+}
+
+func TestCommitAcceptedStepReleasesWorkspaceOnMissingRunDirectory(t *testing.T) {
+	f := newExecutorFixture(t)
+	format := l0.GitObjectFormatSHA1
+	ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+	outcome := outcomeForEffectTest(t, f, emptyBase(format),
+		candidateForAction(t, format, "hello"), ws, 1, f.opts.resolved)
+	f.f.runsErr = errors.New("run directory failed")
+	if _, err := f.exec.CommitAcceptedStep(
+		t.Context(), planRunIDValue, 1, f.grant, outcome,
+	); err == nil {
+		t.Fatal("CommitAcceptedStep succeeded despite runs error")
+	}
+	if !reflect.DeepEqual(ws.released, []bool{false}) {
+		t.Fatalf("workspace releases = %v, want [false]", ws.released)
+	}
 }
 
 func TestPlanCoverageDoesNotReplaceFinalScopeCheck(t *testing.T) {

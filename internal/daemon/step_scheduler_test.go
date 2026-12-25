@@ -123,6 +123,83 @@ type schedulerCommitCall struct {
 	outcome daemon.StepOutcome
 }
 
+type commitDelegateExecutor struct {
+	delegate       daemon.StepExecutor
+	executeOutcome func() (daemon.StepOutcome, error)
+	mu             sync.Mutex
+	executeCalls   int
+	commitResults  []daemon.CommitStepOutcome
+}
+
+func (e *commitDelegateExecutor) ExecuteStep(
+	context.Context, leaf.RunID, int, schemas.ApprovalGrant,
+) (daemon.StepOutcome, error) {
+	e.mu.Lock()
+	e.executeCalls++
+	e.mu.Unlock()
+	return e.executeOutcome()
+}
+
+func (e *commitDelegateExecutor) CommitAcceptedStep(
+	ctx context.Context, runID leaf.RunID, step int, grant schemas.ApprovalGrant,
+	outcome daemon.StepOutcome,
+) (daemon.CommitStepOutcome, error) {
+	result, err := e.delegate.CommitAcceptedStep(ctx, runID, step, grant, outcome)
+	e.mu.Lock()
+	e.commitResults = append(e.commitResults, result)
+	e.mu.Unlock()
+	return result, err
+}
+
+func (e *commitDelegateExecutor) IssueEffectIntent(
+	ctx context.Context, runID leaf.RunID, step int, grant schemas.ApprovalGrant,
+	outcome daemon.StepOutcome,
+) (daemon.EffectIntentState, error) {
+	return e.delegate.IssueEffectIntent(ctx, runID, step, grant, outcome)
+}
+
+func (e *commitDelegateExecutor) ReconcilePendingEffect(
+	ctx context.Context, runID leaf.RunID,
+) (daemon.ReconcileOutcome, error) {
+	return e.delegate.ReconcilePendingEffect(ctx, runID)
+}
+
+func (e *commitDelegateExecutor) calls() (int, []daemon.CommitStepOutcome) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.executeCalls, append([]daemon.CommitStepOutcome(nil), e.commitResults...)
+}
+
+func newCommitDelegateScheduler(
+	t *testing.T, rf *executorFixture, executor daemon.StepExecutor,
+) *daemon.StepScheduler {
+	t.Helper()
+	events := append([]schemas.FactoryEvent(nil), rf.f.journal.events...)
+	state := &schedulerState{
+		runs: []leaf.RunID{planRunIDValue},
+		events: map[leaf.RunID][]schemas.FactoryEvent{
+			planRunIDValue: events,
+		},
+	}
+	handoff, err := daemon.NewExecutionHandoff(daemon.ExecutionHandoffConfig{
+		ExecutionRuntime: testExecutionRuntime(rf.f, nil),
+		Approvals:        rf.f.journal,
+		Scanner:          &handoffScanner{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
+		ExecutionRuntime: testExecutionRuntime(rf.f, nil),
+		Parks:            rf.parks, State: state, Progress: rf.prog,
+		Handoff: handoff, Executor: executor, Runtime: rf.h.runtime,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return scheduler
+}
+
 func (e *schedulerExecutor) CommitAcceptedStep(
 	ctx context.Context, runID leaf.RunID, step int, grant schemas.ApprovalGrant, outcome daemon.StepOutcome,
 ) (daemon.CommitStepOutcome, error) {
@@ -1154,6 +1231,7 @@ func TestStartedRepairRoundResumesAfterRestart(t *testing.T) {
 	})
 }
 
+//nolint:gocognit,gocyclo // The test checks every accepted, returned, parked and failing branch together.
 func TestStepExecutorCommitAcceptedStepOnlyForAccepted(t *testing.T) {
 	t.Run("non-quarantined accepted outcome commits once", func(t *testing.T) {
 		f := newSchedulerFixture(t, nil)
@@ -1226,6 +1304,176 @@ func TestStepExecutorCommitAcceptedStepOnlyForAccepted(t *testing.T) {
 		}
 		cancel()
 		_ = f.scheduler.Wait(t.Context())
+	})
+
+	t.Run("return_recorded skips broker and does not append finished or notify", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			rf := newExecutorFixture(t)
+			format := rf.opts.format
+			candidate := candidateForAction(t, format, "hello")
+			candidateTree, _ := l0.TreeObjectOID(candidate)
+			intent := makeEffectIntent(
+				t, planRunIDValue, 1, 1, rf.grant, format, rf.opts.resolved,
+				candidateTree, l0.ZeroGitOID(format), "2026-03-04T05:06:07Z",
+			)
+			publishEffectSlotForTest(t, rf.f, intent.effectID, intent.raw)
+			appendEffectIntentAndStatusForTest(t, rf.f, intent, leaf.EffectStatusSucceeded)
+			head := l0.GitOID(strings.Repeat("e", hexLengthForFormat(format)))
+			rf.prog.set(l1.StepProgress{
+				Head: string(head), PendingStep: 1, PendingRound: 1,
+			})
+			ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+			outcome := outcomeForEffectTest(
+				t, rf, emptyBase(format), candidate, ws, 1, rf.opts.resolved,
+			)
+			rf.broker.commitFn = func(context.Context, broker.CommitRequest) (broker.CommitResult, error) {
+				t.Error("broker called for return_recorded")
+				return broker.CommitResult{}, errors.New("unexpected broker call")
+			}
+			calls := 0
+			executor := &commitDelegateExecutor{
+				delegate: rf.exec,
+				executeOutcome: func() (daemon.StepOutcome, error) {
+					calls++
+					if calls == 1 {
+						return outcome, nil
+					}
+					return daemon.StepOutcome{}, errors.New("duplicate execution")
+				},
+			}
+			scheduler := newCommitDelegateScheduler(t, rf, executor)
+			scheduler.Start(t.Context())
+			if err := scheduler.Reconcile(t.Context()); err != nil {
+				t.Fatalf("Reconcile: %v", err)
+			}
+			synctest.Wait()
+			executeCalls, commits := executor.calls()
+			if executeCalls != 1 {
+				t.Fatalf("ExecuteStep calls = %d, want 1 (no Notify re-dispatch)", executeCalls)
+			}
+			if len(commits) != 1 || commits[0].Action != l0.EffectActionReturnRecorded ||
+				commits[0].Commit != "" || commits[0].Tree != "" ||
+				commits[0].ObservedResult != "commit-recorded" {
+				t.Fatalf("return_recorded outcome = %+v", commits)
+			}
+			if len(rf.broker.commitReqs) != 0 {
+				t.Fatalf("broker commits = %d, want 0", len(rf.broker.commitReqs))
+			}
+			if len(rf.f.journal.rowsOf(daemon.EventExecutionStepFinished)) != 0 ||
+				len(rf.f.journal.rowsOf(daemon.EventGitCommitCreated)) != 0 ||
+				len(rf.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 {
+				t.Fatal("return_recorded fabricated commit, finished or security rows")
+			}
+			if len(rf.f.journal.eventsOf(schemas.FactoryEventEffectIntended)) != 1 ||
+				len(rf.f.journal.eventsOf(schemas.FactoryEventEffectFinished)) != 1 {
+				t.Fatal("return_recorded appended duplicate effect events")
+			}
+			if !reflect.DeepEqual(ws.released, []bool{false}) {
+				t.Fatalf("workspace releases = %v, want [false]", ws.released)
+			}
+			_ = scheduler.Wait(t.Context())
+		})
+	})
+
+	t.Run("park_reconciliation skips broker and parks once with one caller row", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			rf := newExecutorFixture(t)
+			format := rf.opts.format
+			candidate := candidateForAction(t, format, "hello")
+			candidateTree, _ := l0.TreeObjectOID(candidate)
+			intent := makeEffectIntent(
+				t, planRunIDValue, 1, 1, rf.grant, format, rf.opts.resolved,
+				candidateTree, l0.ZeroGitOID(format), "2026-03-04T05:06:07Z",
+			)
+			publishEffectSlotForTest(t, rf.f, intent.effectID, intent.raw)
+			appendEffectIntentAndStatusForTest(t, rf.f, intent, leaf.EffectStatusIntended)
+			rf.prog.set(l1.StepProgress{PendingStep: 1, PendingRound: 1})
+			ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+			outcome := outcomeForEffectTest(
+				t, rf, emptyBase(format), candidate, ws, 1, rf.opts.resolved,
+			)
+			rf.broker.commitFn = func(context.Context, broker.CommitRequest) (broker.CommitResult, error) {
+				t.Error("broker called for park_reconciliation")
+				return broker.CommitResult{}, errors.New("unexpected broker call")
+			}
+			executor := &commitDelegateExecutor{
+				delegate: rf.exec,
+				executeOutcome: func() (daemon.StepOutcome, error) {
+					return outcome, nil
+				},
+			}
+			scheduler := newCommitDelegateScheduler(t, rf, executor)
+			stateBefore := len(rf.f.journal.eventsOf(schemas.FactoryEventRunStateChanged))
+			scheduler.Start(t.Context())
+			if err := scheduler.Reconcile(t.Context()); err != nil {
+				t.Fatalf("Reconcile: %v", err)
+			}
+			synctest.Wait()
+			executeCalls, commits := executor.calls()
+			if executeCalls != 1 {
+				t.Fatalf("ExecuteStep calls = %d, want 1", executeCalls)
+			}
+			if len(commits) != 1 || commits[0].Action != l0.EffectActionParkReconciliation ||
+				!commits[0].Parked || commits[0].Reason != "effect_reconciliation_required" {
+				t.Fatalf("park outcome = %+v", commits)
+			}
+			if len(rf.broker.commitReqs) != 0 {
+				t.Fatalf("broker commits = %d, want 0", len(rf.broker.commitReqs))
+			}
+			stateEvents := rf.f.journal.eventsOf(schemas.FactoryEventRunStateChanged)
+			if len(stateEvents) != stateBefore+1 ||
+				stateEvents[len(stateEvents)-1].RunState.Value != leaf.RunStateParked {
+				t.Fatalf("state events = %d -> %d, want one Parked transition",
+					stateBefore, len(stateEvents))
+			}
+			securityRows := rf.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)
+			if len(securityRows) != 1 {
+				t.Fatalf("security rows = %d, want 1 caller row", len(securityRows))
+			}
+			assertSecurityRow(t, securityRows[0], schemas.SecurityOutcomeUnknown,
+				"effect outcome is unknown and needs reconciliation", string(intent.effectID))
+			if len(rf.f.journal.rowsOf(daemon.EventExecutionStepFinished)) != 0 ||
+				len(rf.f.journal.rowsOf(daemon.EventGitCommitCreated)) != 0 {
+				t.Fatal("park_reconciliation fabricated finished or commit rows")
+			}
+			if len(rf.f.journal.eventsOf(schemas.FactoryEventEffectIntended)) != 1 ||
+				len(rf.f.journal.eventsOf(schemas.FactoryEventEffectFinished)) != 0 {
+				t.Fatal("park_reconciliation appended effect rows")
+			}
+			if !reflect.DeepEqual(ws.released, []bool{false}) {
+				t.Fatalf("workspace releases = %v, want [false]", ws.released)
+			}
+			_ = scheduler.Wait(t.Context())
+		})
+	})
+
+	t.Run("commit error logs failure and clears pending", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := newSchedulerFixture(t, nil)
+			ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+			f.executor.onCall = func(context.Context, schedulerCall) (daemon.StepOutcome, error) {
+				return daemon.StepOutcome{
+					Round: 1, AttemptID: ws.identity.AttemptID, Workspace: ws,
+				}, nil
+			}
+			f.executor.onCommit = func(context.Context, schedulerCommitCall) (daemon.CommitStepOutcome, error) {
+				return daemon.CommitStepOutcome{}, errors.New("commit failed")
+			}
+			f.scheduler.Start(t.Context())
+			if err := f.scheduler.Reconcile(t.Context()); err != nil {
+				t.Fatalf("Reconcile: %v", err)
+			}
+			synctest.Wait()
+			records := f.f.records(daemon.RecordExecutionStepCommitFailed)
+			if len(records) != 1 || records[0]["run_id"] != planRunIDValue ||
+				records[0]["step"] != float64(1) || records[0]["reason"] != "commit_failed" {
+				t.Fatalf("commit failure records = %+v", records)
+			}
+			if calls, _ := f.executor.snapshot(); len(calls) != 1 {
+				t.Fatalf("ExecuteStep calls = %d, want 1", len(calls))
+			}
+			_ = f.scheduler.Wait(t.Context())
+		})
 	})
 }
 
@@ -1472,6 +1720,126 @@ func TestSchedulerStopsAfterFinalPark(t *testing.T) {
 		}
 		if err := state.scheduler.Wait(t.Context()); err != nil {
 			t.Fatalf("Wait: %v", err)
+		}
+	})
+}
+
+func TestStepSchedulerRejectsInconsistentPendingRound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newSchedulerFixture(t, nil)
+		setPlanStepsForScheduler(t, f, 2)
+		f.progress.mu.Lock()
+		f.progress.progress[planRunIDValue] = l1.StepProgress{
+			Committed: 1, Round: 2, Head: strings.Repeat("a", 40),
+			Tree: strings.Repeat("b", 40), PendingStep: 1, PendingRound: 2,
+		}
+		f.progress.mu.Unlock()
+		f.scheduler.Start(t.Context())
+		if err := f.scheduler.Reconcile(t.Context()); err != nil {
+			t.Fatalf("Reconcile: %v", err)
+		}
+		synctest.Wait()
+		if calls, _ := f.executor.snapshot(); len(calls) != 0 {
+			t.Fatalf("inconsistent pending round executed: %+v", calls)
+		}
+		if err := f.scheduler.Wait(t.Context()); err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+	})
+}
+
+func TestStepSchedulerMissingEffectSlotParks(t *testing.T) {
+	f := newSchedulerFixture(t, nil)
+	f.progress.err = l0.ErrEffectSlotInvalid
+	if err := f.scheduler.Reconcile(t.Context()); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if calls, _ := f.executor.snapshot(); len(calls) != 0 {
+		t.Fatalf("missing effect slot executed step: %+v", calls)
+	}
+	assertParkedWithEscalation(t, f, "effect_reconciliation_required",
+		leaf.EscalationKindOutcomeUnknown)
+	securityRows := f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)
+	if len(securityRows) != 1 {
+		t.Fatalf("security rows = %d, want 1", len(securityRows))
+	}
+	assertSecurityRow(t, securityRows[0], schemas.SecurityOutcomeUnknown,
+		"run parked for an unknown effect outcome", "")
+}
+
+//nolint:gocognit,gocyclo // The test checks restart and reconciled-final-effect park paths together.
+func TestFinalVerificationParkRecoversAfterRestart(t *testing.T) {
+	commit := l0.GitOID(strings.Repeat("a", 40))
+	tree := l0.GitOID(strings.Repeat("b", 40))
+	t.Run("restart after final commit before park", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		restarted := newRestartSchedulerFixture(t, f.f, l1.StepProgress{
+			Committed: 1, Round: 1, Head: string(commit), Tree: string(tree),
+			PendingStep: 2, PendingRound: 1,
+		})
+		if err := restarted.scheduler.Reconcile(t.Context()); err != nil {
+			t.Fatalf("Reconcile: %v", err)
+		}
+		if calls, _ := restarted.executor.snapshot(); len(calls) != 0 {
+			t.Fatalf("restart after final commit executed next step: %+v", calls)
+		}
+		if lastParkRunState(f.f) != leaf.RunStateParked {
+			t.Fatalf("run state = %q, want parked", lastParkRunState(f.f))
+		}
+		escalation, err := schemas.DecodeEscalation(
+			mustEscalation(t, f.f, "verification_unported"), schemas.DefaultLimits(),
+		)
+		if err != nil || escalation.Kind != leaf.EscalationKindBlocked ||
+			escalation.Context != "verification_unported" {
+			t.Fatalf("escalation = %+v, %v", escalation, err)
+		}
+		if len(f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 {
+			t.Fatal("verification_unported recovery park wrote a security row")
+		}
+	})
+
+	t.Run("final effect reconcile parks verification unported", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		intent := &schemas.EffectIntent{
+			EffectID: mustEffectIDForTest(t, planRunIDValue, 1, 1),
+			RunID:    planRunIDValue,
+		}
+		restarted := newRestartSchedulerFixture(t, f.f, l1.StepProgress{
+			PendingStep: 1, PendingRound: 1, EffectIntent: intent,
+			EffectStatus: leaf.EffectStatusIntended,
+		})
+		restarted.executor.onReconcile = func(
+			context.Context, leaf.RunID,
+		) (daemon.ReconcileOutcome, error) {
+			progress := l1.StepProgress{
+				Committed: 1, Round: 1, Head: string(commit), Tree: string(tree),
+				PendingStep: 2, PendingRound: 1,
+			}
+			return daemon.ReconcileOutcome{
+				Status: leaf.EffectStatusSucceeded, Progress: progress,
+			}, nil
+		}
+		if err := restarted.scheduler.Reconcile(t.Context()); err != nil {
+			t.Fatalf("Reconcile: %v", err)
+		}
+		if len(restarted.executor.reconcileCalls) != 1 {
+			t.Fatalf("reconcile calls = %d, want 1", len(restarted.executor.reconcileCalls))
+		}
+		if calls, _ := restarted.executor.snapshot(); len(calls) != 0 {
+			t.Fatalf("final reconcile executed next step: %+v", calls)
+		}
+		if lastParkRunState(f.f) != leaf.RunStateParked {
+			t.Fatalf("run state = %q, want parked", lastParkRunState(f.f))
+		}
+		escalation, err := schemas.DecodeEscalation(
+			mustEscalation(t, f.f, "verification_unported"), schemas.DefaultLimits(),
+		)
+		if err != nil || escalation.Kind != leaf.EscalationKindBlocked ||
+			escalation.Context != "verification_unported" {
+			t.Fatalf("escalation = %+v, %v", escalation, err)
+		}
+		if len(f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 {
+			t.Fatal("verification_unported reconcile park wrote a security row")
 		}
 	})
 }

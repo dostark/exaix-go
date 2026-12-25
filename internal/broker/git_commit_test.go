@@ -67,6 +67,7 @@ type commitTestPortalGit struct {
 	objectFormatCalls int
 	commitErr         error
 	updateRefErr      error
+	readRefErr        error
 }
 
 type commitHashCall struct {
@@ -115,6 +116,9 @@ func (g *commitTestPortalGit) ReadBlob(
 func (g *commitTestPortalGit) ReadRef(_ context.Context, _ PortalRef, name string) (
 	l0.GitOID, bool, error,
 ) {
+	if g.readRefErr != nil {
+		return "", false, g.readRefErr
+	}
 	oid, ok := g.refs[name]
 	return oid, ok, nil
 }
@@ -877,6 +881,8 @@ func TestCommitTreeAndPreconditionMismatch(t *testing.T) {
 	}
 	t.Run("moved ref keeps competing head", func(t *testing.T) {
 		f := newCommitFixture(t, nil)
+		competing := l0.GitOID(strings.Repeat("7", hexLen))
+		f.git.refs[f.req.TargetRef] = competing
 		f.git.updateRefErr = errors.New("ref moved")
 		if _, err := f.broker.CommitStep(t.Context(), f.req); !errors.Is(err, ErrEffectPreconditionsMismatch) {
 			t.Fatalf("moved ref error = %v, want ErrEffectPreconditionsMismatch", err)
@@ -884,8 +890,65 @@ func TestCommitTreeAndPreconditionMismatch(t *testing.T) {
 		if len(f.git.updateRefCalls) != 1 || f.git.updateRefCalls[0].failure == nil {
 			t.Fatalf("update ref calls = %+v", f.git.updateRefCalls)
 		}
-		if _, exists := f.git.refs[f.req.TargetRef]; exists {
-			t.Fatal("moved ref overwrote the competing head")
+		if got := f.git.refs[f.req.TargetRef]; got != competing {
+			t.Fatalf("competing head = %q, want unchanged %q", got, competing)
+		}
+	})
+}
+
+//nolint:tparallel,gocognit // Subtests share the fixture builder and check each failure kind.
+func TestCommitStepPreservesContextAndUnknownRefOutcome(t *testing.T) {
+	t.Parallel()
+	t.Run("canceled during update ref stays unknown", func(t *testing.T) {
+		f := newCommitFixture(t, nil)
+		f.git.updateRefErr = context.Canceled
+		_, err := f.broker.CommitStep(t.Context(), f.req)
+		if !errors.Is(err, context.Canceled) || errors.Is(err, ErrEffectPreconditionsMismatch) {
+			t.Fatalf("CommitStep error = %v, want preserved context.Canceled", err)
+		}
+		if len(f.git.updateRefCalls) != 1 {
+			t.Fatalf("update ref calls = %d, want 1", len(f.git.updateRefCalls))
+		}
+	})
+
+	t.Run("deadline during update ref stays unknown", func(t *testing.T) {
+		f := newCommitFixture(t, nil)
+		f.git.updateRefErr = context.DeadlineExceeded
+		_, err := f.broker.CommitStep(t.Context(), f.req)
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrEffectPreconditionsMismatch) {
+			t.Fatalf("CommitStep error = %v, want preserved context.DeadlineExceeded", err)
+		}
+	})
+
+	t.Run("deadline during commit-tree stays unknown", func(t *testing.T) {
+		f := newCommitFixture(t, nil)
+		f.git.commitErr = context.DeadlineExceeded
+		_, err := f.broker.CommitStep(t.Context(), f.req)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("CommitStep error = %v, want preserved context.DeadlineExceeded", err)
+		}
+		if len(f.git.updateRefCalls) != 0 {
+			t.Fatal("commit-tree deadline updated the ref")
+		}
+	})
+
+	t.Run("unverified ref read is an unknown outcome", func(t *testing.T) {
+		f := newCommitFixture(t, nil)
+		f.git.updateRefErr = errors.New("io failure")
+		f.git.readRefErr = errors.New("read failed")
+		_, err := f.broker.CommitStep(t.Context(), f.req)
+		if !errors.Is(err, ErrCommitOutcomeUnknown) || errors.Is(err, ErrEffectPreconditionsMismatch) {
+			t.Fatalf("CommitStep error = %v, want ErrCommitOutcomeUnknown", err)
+		}
+	})
+
+	t.Run("verified unchanged ref is a terminal commit failure", func(t *testing.T) {
+		f := newCommitFixture(t, nil)
+		f.git.updateRefErr = errors.New("io failure")
+		_, err := f.broker.CommitStep(t.Context(), f.req)
+		if !errors.Is(err, ErrCommitFailed) || errors.Is(err, ErrCommitOutcomeUnknown) ||
+			errors.Is(err, ErrEffectPreconditionsMismatch) {
+			t.Fatalf("CommitStep error = %v, want ErrCommitFailed", err)
 		}
 	})
 }

@@ -66,7 +66,7 @@ func (e *heldChangeError) Error() string { return e.reason }
 func (s *stepExecutor) quarantineHeld(
 	ctx context.Context, runID leaf.RunID, step, round int,
 	grant schemas.ApprovalGrant, outcome StepOutcome,
-) (StepOutcome, error) {
+) (StepOutcome, bool, error) {
 	outcome.Quarantined = true
 	outcome.RefusalReason = parkReasonOutOfScopeChange
 	outcome.Held = true
@@ -75,33 +75,34 @@ func (s *stepExecutor) quarantineHeld(
 		RunID: runID, Step: step, Round: round, AttemptID: outcome.AttemptID,
 		Reason: parkReasonOutOfScopeChange, Paths: outsidePaths,
 	}); err != nil {
-		return StepOutcome{}, err
+		return StepOutcome{}, false, err
 	}
-	s.releaseAndPublishHeld(ctx, runID, step, outcome)
+	released := s.releaseAndPublishHeld(ctx, runID, step, outcome)
 	s.cfg.Logger.Warn(RecordExecutionScopeRefused,
 		fieldRunID, string(runID), fieldStep, step,
 		fieldReason, parkReasonOutOfScopeChange, fieldPathCount, len(outcome.ScopeDecision.Outside))
 	if err := s.park(ctx, runID, parkReasonOutOfScopeChange, grant); err != nil {
-		return StepOutcome{}, err
+		return StepOutcome{}, released, err
 	}
-	return outcome, nil
+	return outcome, released, nil
 }
 
 func (s *stepExecutor) releaseAndPublishHeld(
 	ctx context.Context, runID leaf.RunID, step int, outcome StepOutcome,
-) {
+) bool {
 	if outcome.Workspace == nil {
 		s.logHeldChangeFailure(runID, step, outcome.AttemptID, heldChangeReasonReleaseFailed)
-		return
+		return false
 	}
 	keptDir, releaseErr := outcome.Workspace.Release(true)
 	if releaseErr != nil {
 		s.logHeldChangeFailure(runID, step, outcome.AttemptID, heldChangeReasonReleaseFailed)
-		return
+		return true
 	}
 	if err := s.publishHeldChange(ctx, runID, outcome, keptDir); err != nil {
 		s.logHeldChangeFailure(runID, step, outcome.AttemptID, heldChangeFailureReason(err))
 	}
+	return true
 }
 
 func (s *stepExecutor) publishHeldChange(

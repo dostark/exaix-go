@@ -2,6 +2,8 @@ package journalstore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"reflect"
@@ -230,6 +232,15 @@ func effectUnknownEvent(effectID leaf.EffectID, digest leaf.Digest) schemas.Fact
 	}
 }
 
+func testEffectIntentDigest(
+	t *testing.T, runID leaf.RunID, step, round int, effectID leaf.EffectID,
+) leaf.Digest {
+	t.Helper()
+	raw := testEffectIntentBytes(t, runID, step, round, effectID)
+	sum := sha256.Sum256(raw)
+	return leaf.Digest(hex.EncodeToString(sum[:]))
+}
+
 //nolint:unparam // Test helper keeps explicit identity inputs.
 func appendEffectIntentForTest(
 	t *testing.T, store *Store, runID leaf.RunID, step, round int,
@@ -239,7 +250,7 @@ func appendEffectIntentForTest(
 	if err != nil {
 		t.Fatal(err)
 	}
-	digest := effectTestDigest()
+	digest := testEffectIntentDigest(t, runID, step, round, effectID)
 	appendEffectEvent(t, store, fmt.Sprintf("intent-%d-%d", step, round), runID, intentEvent(effectID, digest))
 	return effectID, digest
 }
@@ -327,6 +338,43 @@ func TestRunStepProgressIncludesEffectIntentAndStatus(t *testing.T) {
 			string(schemas.FactoryEventEffectIntended), "{")
 		if _, err := malformed.RunStepProgress(t.Context(), runID); !errors.Is(err, l0.ErrIllegalEffectTransition) {
 			t.Fatalf("malformed error = %v, want ErrIllegalEffectTransition", err)
+		}
+	})
+}
+
+func TestRunStepProgressRejectsInvalidEffectSlot(t *testing.T) {
+	const runID = leaf.RunID("11111111-2222-4333-8444-555555555555")
+	t.Run("missing slot with matching intent event fails closed", func(t *testing.T) {
+		store := createdJournal(t)
+		appendEffectIntentForTest(t, store, runID, 1, 1)
+		store.SetRunSlotReader(&testEffectSlotReader{})
+		if _, err := store.RunStepProgress(t.Context(), runID); !errors.Is(err, l0.ErrEffectSlotInvalid) {
+			t.Fatalf("RunStepProgress error = %v, want ErrEffectSlotInvalid", err)
+		}
+	})
+
+	t.Run("tampered slot digest fails closed", func(t *testing.T) {
+		store := createdJournal(t)
+		effectID, _ := appendEffectIntentForTest(t, store, runID, 1, 1)
+		operationID, err := l1.OperationID(runID, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tampered, err := schemas.EncodeEffectIntent(schemas.EffectIntent{
+			EffectID: effectID, RunID: runID, OperationID: operationID,
+			IdempotencyKey: "tampered", Kind: leaf.EffectKindRefUpdate,
+			Preconditions: []schemas.EffectPrecondition{{
+				Name: "base_commit", Value: string(leaf.RunID("base")),
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.SetRunSlotReader(&testEffectSlotReader{slots: map[string][]byte{
+			slotKey(runID, 1, 1): tampered,
+		}})
+		if _, err := store.RunStepProgress(t.Context(), runID); !errors.Is(err, l0.ErrEffectSlotInvalid) {
+			t.Fatalf("RunStepProgress error = %v, want ErrEffectSlotInvalid", err)
 		}
 	})
 }

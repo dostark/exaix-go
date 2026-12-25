@@ -26,7 +26,7 @@ const (
 	commitIdentityEmail   = "exaix@localhost"
 	commitDateLayout      = time.RFC3339
 	commitMessageMaxSize  = 1 << 20
-	commitMessageMinLines = 2
+	commitMessageLines    = 5
 	commitTrailerRun      = "Exaix-Run: "
 	commitTrailerRequest  = "Exaix-Request: "
 	commitTrailerPlan     = "Exaix-Plan: "
@@ -441,7 +441,7 @@ func validateCommitMessage(message string) error {
 		}
 	}
 	lines := strings.Split(strings.TrimSuffix(message, "\n"), "\n")
-	if len(lines) < commitMessageMinLines {
+	if len(lines) != commitMessageLines {
 		return ErrCommitMessageInvalid
 	}
 	trailers := lines[len(lines)-4:]

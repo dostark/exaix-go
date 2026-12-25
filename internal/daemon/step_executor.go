@@ -781,7 +781,10 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 		Workspace:    state.prepared.Workspace(), Proof: state.prepared.Proof(),
 	}
 	if len(decision.Outside) > 0 {
-		return s.quarantineHeld(ctx, state.runID, state.step, state.round, state.grant, outcome)
+		held, _, err := s.quarantineHeld(
+			ctx, state.runID, state.step, state.round, state.grant, outcome,
+		)
+		return held, err
 	}
 	if err := s.recordScopeFlags(ctx, state.runID, state.step, decision); err != nil {
 		_ = state.prepared.releaseWorkspace()
@@ -874,6 +877,13 @@ func (s *stepExecutor) CommitAcceptedStep(
 	if s == nil {
 		return CommitStepOutcome{}, ErrInvalidStartup
 	}
+	released := false
+	defer func() {
+		if !released {
+			released = true
+			_ = releaseCommitWorkspace(outcome.Workspace)
+		}
+	}()
 	directory, err := s.cfg.Runs(runID)
 	if err != nil {
 		return CommitStepOutcome{}, err
@@ -899,9 +909,12 @@ func (s *stepExecutor) CommitAcceptedStep(
 	outcome.ScopeDecision = decision
 	outcome.Changes = kept
 	if len(decision.Outside) > 0 {
-		quarantined, quarantineErr := s.quarantineHeld(
+		quarantined, heldReleased, quarantineErr := s.quarantineHeld(
 			ctx, runID, step, outcome.Round, grant, outcome,
 		)
+		if heldReleased {
+			released = true
+		}
 		if quarantineErr != nil {
 			return CommitStepOutcome{}, quarantineErr
 		}
@@ -913,7 +926,6 @@ func (s *stepExecutor) CommitAcceptedStep(
 	}
 	state, err := s.IssueEffectIntent(ctx, runID, step, grant, outcome)
 	if err != nil {
-		_ = releaseCommitWorkspace(outcome.Workspace)
 		return CommitStepOutcome{}, err
 	}
 	if state.Parked {
@@ -921,11 +933,9 @@ func (s *stepExecutor) CommitAcceptedStep(
 			if parkErr := s.cfg.Parks.ParkStepRun(
 				ctx, runID, parkReasonEffectReconciliation, grant, state.Security,
 			); parkErr != nil {
-				_ = releaseCommitWorkspace(outcome.Workspace)
 				return CommitStepOutcome{}, parkErr
 			}
 		}
-		_ = releaseCommitWorkspace(outcome.Workspace)
 		return CommitStepOutcome{
 			Action: state.Action, Round: outcome.Round, EffectStatus: state.Status,
 			Parked: true, Reason: state.Reason, ScopeDecision: decision, Changes: kept,
@@ -934,23 +944,19 @@ func (s *stepExecutor) CommitAcceptedStep(
 	}
 	switch state.Action {
 	case l0.EffectActionReturnRecorded:
-		_ = releaseCommitWorkspace(outcome.Workspace)
 		return CommitStepOutcome{
-			Action: state.Action, Commit: l0.GitOID(state.Progress.Head),
-			Tree: l0.GitOID(state.Progress.Tree), Round: outcome.Round,
+			Action: state.Action, Round: outcome.Round,
 			EffectStatus: state.Status, ObservedResult: state.ObservedResult,
 			ScopeDecision: decision, Changes: kept, Progress: state.Progress,
 		}, nil
 	case l0.EffectActionExecute:
 		if state.Receipt == nil {
-			_ = releaseCommitWorkspace(outcome.Workspace)
 			return CommitStepOutcome{}, errEffectPreconditionsMismatch
 		}
 		return s.executeAcceptedCommit(
 			ctx, runID, step, grant, outcome, state, run, plan, planStep, decision, kept,
 		)
 	default:
-		_ = releaseCommitWorkspace(outcome.Workspace)
 		return CommitStepOutcome{}, l0.ErrIllegalEffectTransition
 	}
 }
@@ -961,7 +967,6 @@ func (s *stepExecutor) parkCommitBinding(
 	if err := s.park(ctx, runID, PlanReasonApprovalBindingMissing, grant); err != nil {
 		return CommitStepOutcome{}, err
 	}
-	_ = releaseCommitWorkspace(outcome.Workspace)
 	return CommitStepOutcome{
 		Round: outcome.Round, Parked: true, Reason: PlanReasonApprovalBindingMissing,
 	}, nil
@@ -995,7 +1000,6 @@ func (s *stepExecutor) executeAcceptedCommit(
 ) (CommitStepOutcome, error) {
 	expectedOld, parseErr := expectedOldFromIntent(state.Intent, outcome.Base.ObjectFormat)
 	if parseErr != nil {
-		_ = releaseCommitWorkspace(outcome.Workspace)
 		return CommitStepOutcome{}, parseErr
 	}
 	subject := "Exaix plan"
@@ -1035,10 +1039,8 @@ func (s *stepExecutor) executeAcceptedCommit(
 	if err := s.recordCommitSuccess(
 		ctx, runID, step, outcome.Round, state, result, grant,
 	); err != nil {
-		_ = releaseCommitWorkspace(outcome.Workspace)
 		return CommitStepOutcome{}, err
 	}
-	_ = releaseCommitWorkspace(outcome.Workspace)
 	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
 	if err != nil {
 		return CommitStepOutcome{}, err
@@ -1112,7 +1114,6 @@ func (s *stepExecutor) finishCommitFailure(
 	}
 	prior, err := s.readRunEvents(ctx, runID)
 	if err != nil {
-		_ = releaseCommitWorkspace(outcome.Workspace)
 		return CommitStepOutcome{}, err
 	}
 	failedEvent, _, outcomeErr := l0.RecordEffectOutcome(
@@ -1121,16 +1122,13 @@ func (s *stepExecutor) finishCommitFailure(
 		leaf.DecisionID(effectDecisionPrefix+string(grant.GrantID)), grant.PolicyRevision,
 	)
 	if outcomeErr != nil {
-		_ = releaseCommitWorkspace(outcome.Workspace)
 		return CommitStepOutcome{}, outcomeErr
 	}
 	if parkErr := s.cfg.Parks.ParkStepRun(
 		ctx, runID, parkReasonEffectFailed, grant, nil, failedEvent,
 	); parkErr != nil {
-		_ = releaseCommitWorkspace(outcome.Workspace)
 		return CommitStepOutcome{}, parkErr
 	}
-	_ = releaseCommitWorkspace(outcome.Workspace)
 	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
 	if err != nil {
 		return CommitStepOutcome{}, err
@@ -1170,16 +1168,13 @@ func (s *stepExecutor) finishCommitUnknown(
 		return s.appendSecurityTx(tx, runID, *security)
 	})
 	if err != nil {
-		_ = releaseCommitWorkspace(outcome.Workspace)
 		return CommitStepOutcome{}, err
 	}
 	if parkErr := s.cfg.Parks.ParkStepRun(
 		ctx, runID, parkReasonEffectReconciliation, grant, nil,
 	); parkErr != nil {
-		_ = releaseCommitWorkspace(outcome.Workspace)
 		return CommitStepOutcome{}, parkErr
 	}
-	_ = releaseCommitWorkspace(outcome.Workspace)
 	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
 	if err != nil {
 		return CommitStepOutcome{}, err
@@ -1202,13 +1197,16 @@ func commitFailureReason(err error) string {
 		return "canceled"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "deadline_exceeded"
+	case errors.Is(err, broker.ErrCommitOutcomeUnknown):
+		return "commit_outcome_unknown"
 	default:
 		return "commit_failed"
 	}
 }
 
 func isUnknownCommitOutcome(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, broker.ErrCommitOutcomeUnknown)
 }
 
 func releaseCommitWorkspace(ws AttemptWorkspace) error {
