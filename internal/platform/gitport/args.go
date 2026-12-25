@@ -58,14 +58,6 @@ func HardenedGitEnvironment() []l1.ProcessEnvironment {
 	}
 }
 
-// HardenedGitFlags returns the fixed Git global options for one repository.
-func HardenedGitFlags(gitDir string) []string {
-	flags := hardenedGlobalFlags()
-	args := make([]string, 0, 1+len(flags))
-	args = append(args, "--git-dir="+gitDir)
-	return append(args, flags...)
-}
-
 func hardenedGlobalFlags() []string {
 	return []string{
 		"--no-replace-objects",

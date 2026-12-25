@@ -1131,3 +1131,8 @@ func TestExportPopulatesGitIgnoreContent(t *testing.T) {
 		t.Fatal("exported .gitignore content does not drive the matcher")
 	}
 }
+
+// HardenedGitFlags returns the fixed Git global options for one repository.
+func HardenedGitFlags(gitDir string) []string {
+	return append([]string{"--git-dir=" + gitDir}, hardenedGlobalFlags()...)
+}
