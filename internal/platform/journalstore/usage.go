@@ -143,13 +143,20 @@ func parseStrictJSONString(raw json.RawMessage) (string, bool) {
 	return value, true
 }
 
-func validOptionalJSONInt64(raw json.RawMessage, minValue int64) bool {
+func validPresentJSONInt64(raw json.RawMessage, minValue int64) bool {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return true
+		return false
 	}
 	value, ok := parseStrictJSONInt64(trimmed)
 	return ok && value >= minValue && value < math.MaxInt64
+}
+
+func validOptionalJSONInt64(raw json.RawMessage, minValue int64) bool {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return true
+	}
+	return validPresentJSONInt64(raw, minValue)
 }
 
 func validOptionalSettlementCostTag(raw json.RawMessage) bool {
@@ -191,7 +198,7 @@ func parseSettlementPayload(raw string) (outcome string, cost int64, valid bool)
 		}
 		return outcome, 0, true
 	case l0.SettlementCharged:
-		if !hasCost || value < 0 || value == math.MaxInt64 || !validOptionalJSONInt64(fields["reserved_nusd"], 1) {
+		if !hasCost || value < 0 || value == math.MaxInt64 || !validPresentJSONInt64(fields["reserved_nusd"], 1) {
 			return "", 0, false
 		}
 		return outcome, value, true

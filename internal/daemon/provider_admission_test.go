@@ -501,7 +501,7 @@ func TestDestinationCapRefusesBeforePermit(t *testing.T) {
 				ID: "historical-settle", TraceID: "historical-trace", Actor: "test",
 				ActionType: daemon.EventProviderCallSettled,
 				Payload: []byte(`{"call_id":"historical-call","budget_day":"2026-12-08",` +
-					`"outcome":"charged","cost_nusd":50000000}`),
+					`"outcome":"charged","cost_nusd":50000000,"reserved_nusd":50000000}`),
 				Timestamp: at.Add(time.Minute),
 			},
 		}

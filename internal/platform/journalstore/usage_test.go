@@ -82,6 +82,9 @@ func (r *usageRows) settle(id, day, outcome string, cost any, at time.Time) {
 	payload := map[string]any{"call_id": id, "budget_day": day, "outcome": outcome}
 	if cost != nil {
 		payload["cost_nusd"] = cost
+		if outcome == l0.SettlementCharged {
+			payload["reserved_nusd"] = cost
+		}
 	}
 	r.add(daemon.EventProviderCallSettled, at, payload)
 }
@@ -833,6 +836,7 @@ func TestDailyUsageFoldsReleasedChargedUnknownPartialAndDestinationRows(t *testi
 		{"max int64 cost", prefix + `"outcome":"charged","cost_nusd":9223372036854775807,"reserved_nusd":100}`, false},
 		{"string cost", prefix + `"outcome":"charged","cost_nusd":"100","reserved_nusd":100}`, false},
 		{"float cost", prefix + `"outcome":"charged","cost_nusd":10.5,"reserved_nusd":100}`, false},
+		{"missing reserved_nusd on charged", prefix + `"outcome":"charged","cost_nusd":0}`, false},
 		{"zero reserved", prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":0}`, false},
 		{"negative reserved", prefix + `"outcome":"charged","cost_nusd":100,"reserved_nusd":-1}`, false},
 		{"released non-zero cost", prefix + `"outcome":"released","cost_nusd":25}`, false},
