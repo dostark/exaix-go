@@ -12,9 +12,8 @@ func TestJournalAckLastRowID(t *testing.T) {
 	store, path := openCheckpointTestStore(t)
 	ack := assertAppendInputsRowID(t, store)
 	assertZeroRowAcks(t, store)
-	assertWriteTxRowID(t, store, ack)
-	receipt := assertAuditAppendReceipt(t, store)
-	rows := assertChainRowSequences(t, store, ack, receipt)
+	txAck := assertWriteTxRowID(t, store, ack)
+	rows := assertChainRowSequences(t, store, ack, txAck)
 	assertQueryChainRowSequences(t, path, rows)
 }
 
@@ -63,7 +62,7 @@ func assertZeroRowAcks(t *testing.T, store *Store) {
 	}
 }
 
-func assertWriteTxRowID(t *testing.T, store *Store, batch l1.JournalAck) {
+func assertWriteTxRowID(t *testing.T, store *Store, batch l1.JournalAck) l1.JournalAck {
 	t.Helper()
 	tx, err := store.WithWriteTx(context.Background(), func(tx l1.JournalTx) error {
 		return tx.AppendInputs([]l1.JournalInput{
@@ -76,33 +75,18 @@ func assertWriteTxRowID(t *testing.T, store *Store, batch l1.JournalAck) {
 	if tx.Rows != 2 || tx.LastRowID != "uuid-row-d" || tx.LastSequence != batch.LastSequence+2 {
 		t.Fatalf("WithWriteTx ack = %+v", tx)
 	}
-}
-
-func assertAuditAppendReceipt(t *testing.T, store *Store) l1.AuditReceipt {
-	t.Helper()
-	record, err := l1.EncodeJournalRecord(appendInput("uuid-row-e", "trace-e"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	receipt, err := store.Append(context.Background(), record, "op-audit")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if receipt.RecordID != "uuid-row-e" || receipt.Sequence == 0 {
-		t.Fatalf("Append receipt = %+v", receipt)
-	}
-	return receipt
+	return tx
 }
 
 func assertChainRowSequences(
-	t *testing.T, store *Store, batch l1.JournalAck, receipt l1.AuditReceipt,
+	t *testing.T, store *Store, batch, txAck l1.JournalAck,
 ) []l1.JournalChainRow {
 	t.Helper()
 	rows, err := store.ChainRows(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 5 || rows[4].ID != "uuid-row-e" || rows[4].Sequence != receipt.Sequence ||
+	if len(rows) != 4 || rows[3].ID != "uuid-row-d" || rows[3].Sequence != txAck.LastSequence ||
 		rows[0].Sequence != batch.FirstSequence || rows[1].Sequence != batch.LastSequence {
 		t.Fatalf("Store.ChainRows = %+v", rows)
 	}

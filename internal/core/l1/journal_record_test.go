@@ -28,6 +28,10 @@ const (
 	costModeValue = "value"
 )
 
+func releaseTime() time.Time {
+	return time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+}
+
 // pinnedEntry is what the journal caller supplied for one row. The recorder wrote it before the pinned service ran.
 type pinnedEntry struct {
 	ID               string  `json:"id"`

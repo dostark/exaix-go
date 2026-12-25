@@ -5,23 +5,16 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func newTestRunRoot(t *testing.T, dir string) (*ScopedRoots, *RunRoot) {
+func newTestRunRoot(t *testing.T, dir string) *RunRoot {
 	t.Helper()
-	roots := newRoots(t)
-	activate(t, roots, testGrant(1, OperationRead, OperationList, OperationPublish), dir)
-	request := testRequest(1)
-	reader, err := roots.Reader(request)
+	root, err := OpenRunRoot(dir)
 	must(t, err)
-	lister, err := roots.Lister(request)
-	must(t, err)
-	publisher, err := roots.Publisher(request)
-	must(t, err)
-	root, err := NewRunRoot(reader, lister, publisher)
-	must(t, err)
-	return roots, root
+	t.Cleanup(func() { _ = root.Close() })
+	return root
 }
 
 func writeRunTestFile(t *testing.T, dir, name, content string) {
@@ -47,18 +40,15 @@ func TestRunRootRemoveRunFile(t *testing.T) {
 	t.Run("refuses symlink and directory", testRunRootRemoveRefusesSymlinkAndDirectory)
 	t.Run("refuses traversal", testRunRootRemoveRefusesTraversal)
 	t.Run("maps missing to missing category", testRunRootRemoveMissing)
-	t.Run("refuses inactive generation", testRunRootRemoveInactiveGeneration)
-	t.Run("holds writer lock and lease", func(t *testing.T) {
-		t.Run("lease", testRunRootRemoveHoldsLease)
-		t.Run("writer lock", testRunRootRemoveHoldsWriterLock)
-	})
+	t.Run("refuses closed root", testRunRootRefusesClosedRoot)
+	t.Run("atomic write refuses unsafe destinations", testRunRootWriteRefusesUnsafe)
 }
 
 func testRunRootRemoveRegular(t *testing.T) {
 	dir := t.TempDir()
 	name := "runs/run-1/slots/grant/grant-11111111-1111-4111-8111-111111111111"
 	writeRunTestFile(t, dir, name, "descriptor")
-	_, root := newTestRunRoot(t, dir)
+	root := newTestRunRoot(t, dir)
 	if err := root.RemoveRunFile(t.Context(), name); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +73,7 @@ func testRunRootRemoveRefusesSymlinkAndDirectory(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(directory)), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	_, root := newTestRunRoot(t, dir)
+	root := newTestRunRoot(t, dir)
 	if err := root.RemoveRunFile(t.Context(), link); readErrorKind(err) != FileReadSymlink {
 		t.Fatalf("symlink error = %v, want FileReadSymlink", err)
 	}
@@ -111,7 +101,7 @@ func testRunRootRemoveRefusesTraversal(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, root := newTestRunRoot(t, dir)
+	root := newTestRunRoot(t, dir)
 	for _, name := range []string{
 		"../escape.txt", "a/../../escape.txt", filepath.ToSlash(outside), `a\b`,
 	} {
@@ -126,97 +116,70 @@ func testRunRootRemoveRefusesTraversal(t *testing.T) {
 
 func testRunRootRemoveMissing(t *testing.T) {
 	dir := t.TempDir()
-	_, root := newTestRunRoot(t, dir)
+	root := newTestRunRoot(t, dir)
 	err := root.RemoveRunFile(t.Context(), "runs/run-1/slots/grant/absent")
 	if readErrorKind(err) != FileReadMissing {
 		t.Fatalf("missing error = %v, want FileReadMissing", err)
 	}
 }
 
-func testRunRootRemoveInactiveGeneration(t *testing.T) {
+func testRunRootRefusesClosedRoot(t *testing.T) {
 	dir := t.TempDir()
 	name := "runs/run-1/slots/grant/grant-11111111-1111-4111-8111-111111111111"
 	writeRunTestFile(t, dir, name, "descriptor")
-	roots, root := newTestRunRoot(t, dir)
-	activate(t, roots, testGrant(2, OperationRead, OperationList, OperationPublish), dir)
-	err := root.RemoveRunFile(t.Context(), name)
-	if denialReason(err) != DenialStaleGeneration {
-		t.Fatalf("inactive generation error = %v, want DenialStaleGeneration", err)
+	root := newTestRunRoot(t, dir)
+	must(t, root.Close())
+	if err := root.RemoveRunFile(t.Context(), name); readErrorKind(err) != FileReadClosed {
+		t.Fatalf("closed RemoveRunFile error = %v, want FileReadClosed", err)
+	}
+	if err := root.WriteRunFile(t.Context(), "out.txt", []byte("x")); readErrorKind(err) != FileReadClosed {
+		t.Fatalf("closed WriteRunFile error = %v, want FileReadClosed", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); statErr != nil {
-		t.Fatalf("inactive generation removed the file: %v", statErr)
+		t.Fatalf("closed root removed the file: %v", statErr)
 	}
 }
 
-func testRunRootRemoveHoldsLease(t *testing.T) {
-	dir := t.TempDir()
-	name := "runs/run-1/slots/grant/grant-11111111-1111-4111-8111-111111111111"
-	writeRunTestFile(t, dir, name, "descriptor")
-	roots, root := newTestRunRoot(t, dir)
-	observed := make(chan Operation, 1)
-	leaseErr := make(chan error, 1)
-	roots.hooks.insideLease = func(operation Operation) {
-		if root.publisher.entry.mu.TryLock() {
-			root.publisher.entry.mu.Unlock()
-			leaseErr <- errors.New("generation lease was not held")
-		}
-		observed <- operation
-	}
-	if err := root.RemoveRunFile(t.Context(), name); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-observed; got != OperationPublish {
-		t.Errorf("lease operation = %q, want %q", got, OperationPublish)
-	}
-	select {
-	case err := <-leaseErr:
-		t.Error(err)
-	default:
-	}
-}
+func testRunRootWriteRefusesUnsafe(t *testing.T) {
+	outside := fixtureTree(t, map[string]string{"secret.txt": "secret"})
+	dest := fixtureTree(t, map[string]string{"out/existing.txt": "old"})
+	secret := filepath.Join(outside, "secret.txt")
+	must(t, os.Mkdir(filepath.Join(dest, "out", "directory.txt"), 0o700))
+	mustSymlink(t, secret, filepath.Join(dest, "out", "linked.txt"))
+	mustSymlink(t, outside, filepath.Join(dest, "linkdir"))
+	mustSymlink(t, "out", filepath.Join(dest, "inner"))
 
-func testRunRootRemoveHoldsWriterLock(t *testing.T) {
-	dir := t.TempDir()
-	name := "runs/run-1/slots/grant/grant-11111111-1111-4111-8111-111111111111"
-	writeRunTestFile(t, dir, name, "descriptor")
-	roots, root := newTestRunRoot(t, dir)
-	locked := make(chan struct{})
-	release := make(chan struct{})
-	holderDone := make(chan error, 1)
-	go func() {
-		holderDone <- root.publisher.WithWriterLock(t.Context(), func() error {
-			close(locked)
-			<-release
-			return nil
-		})
-	}()
-	<-locked
-	attempted := make(chan struct{})
-	roots.hooks.beforeWriter = func() {
-		select {
-		case <-attempted:
-		default:
-			close(attempted)
+	root := newTestRunRoot(t, dest)
+	must(t, root.WriteRunFile(t.Context(), "out/new.txt", []byte("content")))
+	if got := readText(t, filepath.Join(dest, "out", "new.txt")); got != "content" {
+		t.Fatalf("written = %q, want content", got)
+	}
+	entries, err := os.ReadDir(filepath.Join(dest, "out"))
+	must(t, err)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), publishTempPrefix) {
+			t.Errorf("temporary file %q left behind", entry.Name())
 		}
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	removalDone := make(chan error, 1)
-	go func() { removalDone <- root.RemoveRunFile(ctx, name) }()
-	<-attempted
+	must(t, os.Remove(filepath.Join(dest, "out", "new.txt")))
+
+	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := <-removalDone; !errors.Is(err, context.Canceled) {
-		t.Fatalf("blocked removal error = %v, want context.Canceled", err)
+	if err := root.WriteRunFile(canceled, "out/canceled.txt", []byte("x")); !errors.Is(err, context.Canceled) {
+		t.Errorf("WriteRunFile(canceled) = %v, want context.Canceled", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); statErr != nil {
-		t.Fatalf("blocked removal changed the file: %v", statErr)
+	if err := root.EnsureRunDir(canceled, "sub"); !errors.Is(err, context.Canceled) {
+		t.Errorf("EnsureRunDir(canceled) = %v, want context.Canceled", err)
 	}
-	close(release)
-	must(t, <-holderDone)
-	roots.hooks.beforeWriter = nil
-	if err := root.RemoveRunFile(t.Context(), name); err != nil {
-		t.Fatal(err)
+	for _, bad := range []string{
+		"../escape.txt", "/tmp/escape.txt", "out/linked.txt", "out/directory.txt",
+		"linkdir/new.txt", "inner/new.txt", "absent/new.txt", "", `out\x.txt`, "out/.publish-x",
+	} {
+		if writeErr := root.WriteRunFile(t.Context(), bad, []byte("x")); writeErr == nil {
+			t.Errorf("WriteRunFile(%q) succeeded, want error", bad)
+		}
 	}
-	if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(name))); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("released removal left the file: %v", err)
+	if got := readText(t, secret); got != "secret" {
+		t.Fatalf("outside secret modified: %q", got)
 	}
 }

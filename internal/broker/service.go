@@ -18,7 +18,6 @@ const authnPeerUID = "so_peercred_uid"
 
 // Journal persists broker rows and acknowledges committed appends.
 type Journal interface {
-	l1.AuditSink
 	l1.JournalAppender
 	l1.JournalReader
 }

@@ -26,16 +26,13 @@ import (
 )
 
 const (
-	planningRunsResource   = "runs"
-	planningRunsRootID     = "runs"
-	planningRunsProfile    = "planning-runs"
-	planningViewMode       = 0o600
-	planningViewTemp       = ".plan-"
-	planningViewTempByte   = 8
-	planningRequestLimit   = 4 << 20
-	planningRunsGeneration = 1
-	requestMarkdownSuffix  = ".md"
-	evalSuppressSkillsEnv  = "EXA_EVAL_SUPPRESS_SKILLS"
+	planningRunsResource  = "runs"
+	planningViewMode      = 0o600
+	planningViewTemp      = ".plan-"
+	planningViewTempByte  = 8
+	planningRequestLimit  = 4 << 20
+	requestMarkdownSuffix = ".md"
+	evalSuppressSkillsEnv = "EXA_EVAL_SUPPRESS_SKILLS"
 )
 
 // daemonPlanning is the assembled admission and planning wiring.
@@ -311,37 +308,11 @@ func openPlanningRunRoot(
 	if err != nil {
 		return nil, func() {}, err
 	}
-	roots := platform.NewScopedRoots()
-	grant := platform.RootGrant{
-		Tenant: attemptSourceTenant, Resource: planningRunsResource, RootID: planningRunsRootID,
-		Operations: []platform.Operation{
-			platform.OperationRead, platform.OperationList, platform.OperationPublish,
-		},
-		Generation: planningRunsGeneration, Profile: platform.QualifiedProfile(planningRunsProfile),
-	}
-	if activateErr := roots.Activate(grant, runsDir); activateErr != nil {
-		return nil, func() {}, activateErr
-	}
-	request := platform.AccessRequest{
-		Tenant: attemptSourceTenant, Resource: planningRunsResource, Generation: planningRunsGeneration,
-	}
-	reader, err := roots.Reader(request)
+	runRoot, err := platform.OpenRunRoot(runsDir, l1.MapRunStoreName)
 	if err != nil {
 		return nil, func() {}, err
 	}
-	lister, err := roots.Lister(request)
-	if err != nil {
-		return nil, func() {}, err
-	}
-	publisher, err := roots.Publisher(request)
-	if err != nil {
-		return nil, func() {}, err
-	}
-	runRoot, err := platform.NewRunRoot(reader, lister, publisher, l1.MapRunStoreName)
-	if err != nil {
-		return nil, func() {}, err
-	}
-	return runRoot, func() { _ = roots.Close() }, nil
+	return runRoot, func() { _ = runRoot.Close() }, nil
 }
 
 // daemonPlanAttempts adapts the attempt coordinator to the planning runner.

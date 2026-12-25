@@ -31,10 +31,6 @@ func (j *refusalJournal) AppendInputs(ctx context.Context, inputs []l1.JournalIn
 	return j.ack, j.err
 }
 
-func (j *refusalJournal) Append(context.Context, l1.JournalActivity, string) (l1.AuditReceipt, error) {
-	return l1.AuditReceipt{}, errors.New("unexpected permit append")
-}
-
 func (j *refusalJournal) ChainRows(context.Context) ([]l1.JournalChainRow, error) {
 	return nil, nil
 }
@@ -235,12 +231,31 @@ type portalJournalProbe struct {
 	txNoAck       string
 	permitCalls   int
 	permits       int
-	permitRecords []l1.JournalActivity
+	permitRecords []l1.JournalInput
+}
+
+func isPermitAction(action string) bool {
+	return action == EventReadAllowed || action == EventListAllowed || action == EventBrokerPortalToolsAllowed
 }
 
 func (j *portalJournalProbe) AppendInputs(_ context.Context, rows []l1.JournalInput) (l1.JournalAck, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if isPermitAction(rows[0].ActionType) {
+		j.permitCalls++
+		if !j.root.held {
+			return l1.JournalAck{}, errors.New("permit outside root lease")
+		}
+		if j.permitErr != nil {
+			return l1.JournalAck{}, j.permitErr
+		}
+		if j.badReceipt {
+			return l1.JournalAck{Rows: 0}, nil
+		}
+		j.permits++
+		j.permitRecords = append(j.permitRecords, rows[0])
+		return l1.JournalAck{Rows: len(rows)}, nil
+	}
 	if rows[0].ActionType == j.txFail {
 		return l1.JournalAck{}, errors.New("append failed")
 	}
@@ -249,29 +264,6 @@ func (j *portalJournalProbe) AppendInputs(_ context.Context, rows []l1.JournalIn
 	}
 	j.inputs = append(j.inputs, rows...)
 	return l1.JournalAck{Rows: len(rows)}, nil
-}
-
-func (j *portalJournalProbe) Append(
-	_ context.Context, record l1.JournalActivity, op string,
-) (l1.AuditReceipt, error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.permitCalls++
-	if !j.root.held {
-		return l1.AuditReceipt{}, errors.New("permit outside root lease")
-	}
-	if j.permitErr != nil {
-		return l1.AuditReceipt{}, j.permitErr
-	}
-	j.permits++
-	j.permitRecords = append(j.permitRecords, record)
-	if j.badReceipt {
-		op = "mismatched"
-	}
-	return l1.AuditReceipt{
-		RecordID: record.ID, OperationRef: op, Sequence: int64(j.permits),
-		Digest: l1.HashJournalRecord("", record),
-	}, nil
 }
 
 func (j *portalJournalProbe) ChainRows(context.Context) ([]l1.JournalChainRow, error) {

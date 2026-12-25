@@ -91,6 +91,12 @@ func (b *Broker) journalInput(audit portalAudit, action string, payload portalPa
 	if err != nil {
 		return l1.JournalInput{}, err
 	}
+	return b.journalInputWithID(rowID, audit, action, payload)
+}
+
+func (b *Broker) journalInputWithID(
+	rowID string, audit portalAudit, action string, payload portalPayload,
+) (l1.JournalInput, error) {
 	payload.InstanceID, payload.PrincipalID = b.cfg.InstanceID, audit.principal
 	encoded, err := l1.MarshalJournalPayload(payload)
 	if err != nil {
@@ -159,10 +165,125 @@ func (b *Broker) auditUnavailable(traceID, action string) Reply {
 	return Reply{TraceID: traceID, Reason: ReasonAuditUnavailable}
 }
 
-type portalPermitSink struct{ sink l1.AuditSink }
+type authorizedPortal struct {
+	payload   portalPayload
+	grant     Grant
+	portal    PortalState
+	denied    Reason
+	permitted bool
+	err       error
+}
 
-func (s portalPermitSink) Append(ctx context.Context, row l1.JournalActivity, op string) (l1.AuditReceipt, error) {
-	appendCtx, cancel := context.WithTimeout(ctx, MaxPortalJournalWait)
-	defer cancel()
-	return s.sink.Append(appendCtx, row, op)
+func (b *Broker) prepareAuthorized(
+	sc SecurityContext, req ReadRequest, expectedGen uint64,
+) (authorizedPortal, bool) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
+	_, portal := b.portalState(req.Alias)
+	grant := b.grants[req.GrantID]
+	decision := AuthorizePortalRead(sc, req, grant, portal, b.cfg.Policy, b.cfg.Clock())
+	if decision.Allowed && expectedGen != 0 &&
+		(grant.Grant.Generation != expectedGen || portal.Generation != expectedGen) {
+		decision = ReadDecision{Reason: ReasonStaleGeneration}
+	}
+	payload := b.scopedPayload(req.Alias, portal)
+	if req.Path != "" {
+		payload.PathDigest = digestPath(req.Path)
+	}
+	if grant.Found && grant.Grant.PrincipalID == sc.PrincipalID && grant.Grant.TenantID == sc.TenantID {
+		payload.GrantID = grant.Grant.ID
+	}
+	res := authorizedPortal{payload: payload, grant: grant.Grant, portal: portal}
+	if !decision.Allowed {
+		res.denied = decision.Reason
+		return res, false
+	}
+	return res, true
+}
+
+// executeAuthorized validates the grant once, holds the active root lease, commits the permit
+// journal row before invoking apply, and reports whether the permit was committed.
+func (b *Broker) executeAuthorized(
+	ctx context.Context,
+	sc SecurityContext,
+	req ReadRequest,
+	expectedGen uint64,
+	buildPermit func(string, portalPayload, Grant, PortalState) (l1.JournalInput, error),
+	apply func(context.Context, PortalFS) error,
+) authorizedPortal {
+	res, allowed := b.prepareAuthorized(sc, req, expectedGen)
+	if !allowed {
+		return res
+	}
+	if err := ctx.Err(); err != nil {
+		res.err = err
+		return res
+	}
+	// Allocate permit row ID outside b.mu.RLock so NewID callbacks cannot deadlock with lock writers.
+	permitRowID, err := b.cfg.NewID()
+	if err != nil {
+		res.err = err
+		return res
+	}
+	permitInput, err := buildPermit(permitRowID, res.payload, res.grant, res.portal)
+	if err != nil {
+		res.err = err
+		return res
+	}
+	return b.holdAndPermit(ctx, req, res, permitInput, apply)
+}
+
+func (b *Broker) holdAndPermit(
+	ctx context.Context,
+	req ReadRequest,
+	res authorizedPortal,
+	permitInput l1.JournalInput,
+	apply func(context.Context, PortalFS) error,
+) authorizedPortal {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if reason := b.recheckActiveGrant(req.Alias, req.GrantID, res.grant, res.portal.Generation); reason != "" {
+		res.err = &ReadError{Reason: reason}
+		return res
+	}
+	res.err = b.cfg.Roots.Hold(ctx, req.Alias, res.grant.Generation, func(fsys PortalFS) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		appendCtx, cancel := context.WithTimeout(ctx, MaxPortalJournalWait)
+		defer cancel()
+		ack, appendErr := b.cfg.Journal.AppendInputs(appendCtx, []l1.JournalInput{permitInput})
+		if appendErr != nil || ack.Rows != 1 {
+			return errMissingJournalAck
+		}
+		res.permitted = true
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return apply(ctx, fsys)
+	})
+	return res
+}
+
+func (b *Broker) recheckActiveGrant(alias string, grantID leaf.GrantID, expected Grant, gen uint64) Reason {
+	cur := b.grants[grantID]
+	switch {
+	case !cur.Found || cur.Grant.ID == "":
+		return ReasonGrantNotFound
+	case cur.Revoked:
+		return ReasonGrantRevoked
+	case !b.cfg.Clock().Before(cur.Grant.ExpiresAt):
+		return ReasonGrantExpired
+	case cur.Grant != expected:
+		return ReasonStaleGeneration
+	}
+	curGen, active := b.active[alias]
+	if !active {
+		return ReasonPortalInactive
+	}
+	if curGen != gen {
+		return ReasonStaleGeneration
+	}
+	return ""
 }

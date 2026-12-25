@@ -111,7 +111,6 @@ var (
 	_ l1.JournalReader          = (*Store)(nil)
 	_ l1.JournalAppender        = (*Store)(nil)
 	_ l1.JournalWriter          = (*Store)(nil)
-	_ l1.AuditSink              = (*Store)(nil)
 	_ l1.ApprovalReader         = (*Store)(nil)
 	_ l1.PortalSubmissionReader = (*Store)(nil)
 	_ l1.RunStateReader         = (*Store)(nil)

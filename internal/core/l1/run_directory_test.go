@@ -26,35 +26,11 @@ const runTestID = "run-1"
 
 func newRunDirectory(t *testing.T, dir string) *l1.RunDirectory {
 	t.Helper()
-	roots := platform.NewScopedRoots()
-	t.Cleanup(func() { _ = roots.Close() })
-	grant := platform.RootGrant{
-		Tenant: "tenant-1", Resource: "run-1", RootID: "run-root-1",
-		Operations: []platform.Operation{
-			platform.OperationRead, platform.OperationList, platform.OperationPublish,
-		},
-		Generation: 1, Profile: platform.QualifiedProfile("private-fixture"),
-	}
-	if err := roots.Activate(grant, dir); err != nil {
-		t.Fatal(err)
-	}
-	request := platform.AccessRequest{Tenant: "tenant-1", Resource: "run-1", Generation: 1}
-	reader, err := roots.Reader(request)
+	store, err := platform.OpenRunRoot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lister, err := roots.Lister(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	publisher, err := roots.Publisher(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := platform.NewRunRoot(reader, lister, publisher)
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { _ = store.Close() })
 	run, err := l1.NewRunDirectory(runTestID, store)
 	if err != nil {
 		t.Fatal(err)
@@ -358,35 +334,11 @@ func TestRunContentUsesSingleRunPrefix(t *testing.T) {
 	if err := os.Mkdir(runsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	roots := platform.NewScopedRoots()
-	t.Cleanup(func() { _ = roots.Close() })
-	grant := platform.RootGrant{
-		Tenant: "tenant-1", Resource: "run-1", RootID: "run-root-1",
-		Operations: []platform.Operation{
-			platform.OperationRead, platform.OperationList, platform.OperationPublish,
-		},
-		Generation: 1, Profile: platform.QualifiedProfile("private-fixture"),
-	}
-	if err := roots.Activate(grant, runsDir); err != nil {
-		t.Fatal(err)
-	}
-	request := platform.AccessRequest{Tenant: "tenant-1", Resource: "run-1", Generation: 1}
-	reader, err := roots.Reader(request)
+	store, err := platform.OpenRunRoot(runsDir, l1.MapRunStoreName)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lister, err := roots.Lister(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	publisher, err := roots.Publisher(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := platform.NewRunRoot(reader, lister, publisher, l1.MapRunStoreName)
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { _ = store.Close() })
 	run, err := l1.NewRunDirectory("run-1", store)
 	if err != nil {
 		t.Fatal(err)

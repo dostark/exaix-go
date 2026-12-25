@@ -441,15 +441,15 @@ func roundJSONFieldsContainSecret(
 
 func roundToolCallsContainSecret(secretBytes []byte, calls []l0.ProviderToolCall) bool {
 	for _, call := range calls {
-		if containsReflectedSecret(secretBytes, call.ID, call.Name) {
+		if containsReflectedSecret(secretBytes, call.ID, call.Name) ||
+			containsReflectedSecretJSON(secretBytes, []byte(call.RawArguments)) {
 			return true
 		}
-		if containsReflectedSecretJSON(secretBytes, []byte(call.RawArguments)) {
-			return true
-		}
-		encoded, err := json.Marshal(call.Input)
-		if err == nil && containsReflectedSecretJSON(secretBytes, encoded) {
-			return true
+		for _, param := range call.Input {
+			if containsReflectedSecret(secretBytes, param.Key) ||
+				containsReflectedSecretJSON(secretBytes, param.Value) {
+				return true
+			}
 		}
 	}
 	return false

@@ -100,10 +100,6 @@ func TestStoreReportsBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	record, err := l1.EncodeJournalRecord(appendInput("audit-1", "trace-audit"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	holdLock(t, path)
 	ctx := t.Context()
 	inputs := []l1.JournalInput{appendInput("row-1", "trace-1")}
@@ -119,10 +115,6 @@ func TestStoreReportsBusy(t *testing.T) {
 		"check schema": func() error { return store.CheckSchema(ctx) },
 		"append inputs": func() error {
 			_, appendErr := store.AppendInputs(ctx, inputs)
-			return appendErr
-		},
-		"audit append": func() error {
-			_, appendErr := store.Append(ctx, record, "operation-1")
 			return appendErr
 		},
 		"write tx": func() error {

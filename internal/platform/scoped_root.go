@@ -2,13 +2,10 @@ package platform
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -19,9 +16,8 @@ type Operation string
 
 // The operations a grant can allow.
 const (
-	OperationRead    Operation = "read"
-	OperationList    Operation = "list"
-	OperationPublish Operation = "publish"
+	OperationRead Operation = "read"
+	OperationList Operation = "list"
 )
 
 // DenialReason names why a scoped root refused an access.
@@ -33,20 +29,15 @@ const (
 	DenialStaleGeneration     DenialReason = "stale_generation"
 	DenialRevoked             DenialReason = "revoked"
 	DenialOperationNotGranted DenialReason = "operation_not_granted"
-	DenialUnqualifiedProfile  DenialReason = "unqualified_profile"
 )
 
 const (
 	// MaxListEntries is the largest directory a lister reads.
 	MaxListEntries = 1024
-	// MaxScopedFileBytes is the largest file a reader returns or a publisher writes.
+	// MaxScopedFileBytes is the largest file a reader returns or a run root writes.
 	MaxScopedFileBytes = 4 << 20
 
-	publishTempPrefix = ".publish-"
-	publishTempBytes  = 8
-	publishFileMode   = 0o600
-	directoryMode     = 0o700
-	currentDirectory  = "."
+	currentDirectory = "."
 )
 
 var (
@@ -56,7 +47,7 @@ var (
 	ErrInvalidGrant = errors.New("invalid root grant")
 	// ErrListTooLarge reports a directory with more entries than its lister reads.
 	ErrListTooLarge = errors.New("directory exceeds the entry limit")
-	// ErrInvalidPublication reports a publication whose destination is not a safe relative file name.
+	// ErrInvalidPublication reports a write whose destination is not a safe relative file name.
 	ErrInvalidPublication = errors.New("invalid publication destination")
 	// ErrWriteTooLarge reports content over MaxScopedFileBytes.
 	ErrWriteTooLarge       = errors.New("write content exceeds the byte limit")
@@ -64,31 +55,17 @@ var (
 	errInvalidReadLimit    = errors.New("scoped read limit is negative")
 )
 
-// FilesystemProfile states whether the host qualified the filesystem behind a root for publication.
-// The zero value is unqualified. Only the host creates a qualified profile.
-type FilesystemProfile struct {
-	name      string
-	qualified bool
-}
-
-// QualifiedProfile returns a profile that the host qualified under name.
-func QualifiedProfile(name string) FilesystemProfile {
-	return FilesystemProfile{name: name, qualified: name != ""}
-}
-
-// RootGrant is the authority the host gives to one managed root. The host validates every field
-// before it activates the grant. The generation grows with each replacement of the root.
+// RootGrant is the authority the host gives to one managed read/list root.
+// The generation grows with each replacement of the root.
 type RootGrant struct {
 	Tenant     string
 	Resource   string
 	RootID     string
 	Operations []Operation
 	Generation uint64
-	Profile    FilesystemProfile
 }
 
-// AccessRequest names the authority that a capability asks for. The attempt and the policy revision
-// only identify the caller in a denial record. They never widen the access.
+// AccessRequest names the authority that a capability asks for.
 type AccessRequest struct {
 	Tenant         string
 	Resource       string
@@ -132,40 +109,16 @@ func deny(request AccessRequest, operation Operation, reason DenialReason) error
 type scopedHooks struct {
 	insideLease     func(Operation)
 	beforeExclusive func()
-	beforeWriter    func()
-}
-
-// writerLock serializes writes and lets recovery cancel while it waits.
-type writerLock chan struct{}
-
-func (lock writerLock) Lock() { lock <- struct{}{} }
-
-func (lock writerLock) Unlock() { <-lock }
-
-func (lock writerLock) lockContext(ctx context.Context) error {
-	select {
-	case lock <- struct{}{}:
-		if err := ctx.Err(); err != nil {
-			lock.Unlock()
-			return err
-		}
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }
 
 // scopedEntry is one activation: a root, its grant and its lease. A call holds the lease in shared mode
 // from its authority check to the end of its host I/O. Revocation and replacement hold it exclusively.
 type scopedEntry struct {
-	mu              sync.RWMutex
-	files           *rootFiles
-	grant           RootGrant
-	retired         DenialReason
-	writerLock      writerLock
-	recoveryContext context.Context
-	stopRecovery    context.CancelFunc
-	hooks           *scopedHooks
+	mu      sync.RWMutex
+	files   *rootFiles
+	grant   RootGrant
+	retired DenialReason
+	hooks   *scopedHooks
 }
 
 func (e *scopedEntry) grants(operation Operation) bool {
@@ -185,13 +138,8 @@ func (e *scopedEntry) withLease(request AccessRequest, operation Operation, fn f
 	return fn()
 }
 
-func (e *scopedEntry) cancelOnRetirement(cancel context.CancelFunc) func() bool {
-	return context.AfterFunc(e.recoveryContext, cancel)
-}
-
 // retire waits for the calls in flight, then closes the root. Later calls get the given reason.
 func (e *scopedEntry) retire(reason DenialReason) error {
-	e.stopRecovery()
 	if hook := e.hooks.beforeExclusive; hook != nil {
 		hook()
 	}
@@ -204,18 +152,16 @@ func (e *scopedEntry) retire(reason DenialReason) error {
 	return e.files.close()
 }
 
-// ScopedRoots holds the managed roots that the host activated. The host passes a validated grant and
-// a directory. A consumer gets only a typed capability, never the root, the host path or a launcher.
+// ScopedRoots holds the managed read/list portal roots that the host activated.
 type ScopedRoots struct {
 	mu      sync.RWMutex
 	entries map[string]*scopedEntry
-	writers map[string]writerLock
 	hooks   scopedHooks
 }
 
 // NewScopedRoots returns an empty set of managed roots.
 func NewScopedRoots() *ScopedRoots {
-	return &ScopedRoots{entries: map[string]*scopedEntry{}, writers: map[string]writerLock{}}
+	return &ScopedRoots{entries: map[string]*scopedEntry{}}
 }
 
 func scopeKey(tenant, resource string) string { return tenant + "\x00" + resource }
@@ -228,7 +174,7 @@ func validateGrant(grant RootGrant) error {
 		return fmt.Errorf("%w: no operation granted", ErrInvalidGrant)
 	}
 	for _, operation := range grant.Operations {
-		if operation != OperationRead && operation != OperationList && operation != OperationPublish {
+		if operation != OperationRead && operation != OperationList {
 			return fmt.Errorf("%w: unknown operation", ErrInvalidGrant)
 		}
 	}
@@ -257,12 +203,6 @@ func (s *ScopedRoots) Activate(grant RootGrant, dir string) error {
 		return fmt.Errorf("%w: generation %d does not replace generation %d",
 			ErrInvalidGrant, grant.Generation, previous.grant.Generation)
 	}
-	entry.recoveryContext, entry.stopRecovery = context.WithCancel(context.Background())
-	writerKey := scopeKey(grant.Tenant, grant.RootID)
-	if s.writers[writerKey] == nil {
-		s.writers[writerKey] = make(writerLock, 1)
-	}
-	entry.writerLock = s.writers[writerKey]
 	s.entries[key] = entry
 	s.mu.Unlock()
 
@@ -279,19 +219,6 @@ func (s *ScopedRoots) Revoke(tenant, resource string) error {
 	s.mu.Lock()
 	entry := s.entries[key]
 	delete(s.entries, key)
-	if entry != nil {
-		writerKey := scopeKey(entry.grant.Tenant, entry.grant.RootID)
-		inUse := false
-		for _, other := range s.entries {
-			if scopeKey(other.grant.Tenant, other.grant.RootID) == writerKey {
-				inUse = true
-				break
-			}
-		}
-		if !inUse {
-			delete(s.writers, writerKey)
-		}
-	}
 	s.mu.Unlock()
 	if entry == nil {
 		return deny(AccessRequest{Tenant: tenant, Resource: resource}, "", DenialUnknownResource)
@@ -304,7 +231,6 @@ func (s *ScopedRoots) Close() error {
 	s.mu.Lock()
 	entries := s.entries
 	s.entries = map[string]*scopedEntry{}
-	s.writers = map[string]writerLock{}
 	s.mu.Unlock()
 	errs := make([]error, 0, len(entries))
 	for _, entry := range entries {
@@ -325,8 +251,6 @@ func (s *ScopedRoots) entryFor(request AccessRequest, operation Operation) (*sco
 		return nil, deny(request, operation, DenialStaleGeneration)
 	case !entry.grants(operation):
 		return nil, deny(request, operation, DenialOperationNotGranted)
-	case operation == OperationPublish && !entry.grant.Profile.qualified:
-		return nil, deny(request, operation, DenialUnqualifiedProfile)
 	}
 	return entry, nil
 }
@@ -341,17 +265,6 @@ type RootReader struct {
 type RootLister struct {
 	entry   *scopedEntry
 	request AccessRequest
-}
-
-// RootPublisher writes regular files below a managed root.
-type RootPublisher struct {
-	entry   *scopedEntry
-	request AccessRequest
-}
-
-// ReaderMatchesScope reports whether the reader was issued for this tenant and generation.
-func ReaderMatchesScope(r *RootReader, tenant string, generation uint64) bool {
-	return r != nil && r.request.Tenant == tenant && r.request.Generation == generation
 }
 
 // Reader returns a read capability when the request matches the active grant.
@@ -370,16 +283,6 @@ func (s *ScopedRoots) Lister(request AccessRequest) (*RootLister, error) {
 		return nil, err
 	}
 	return &RootLister{entry: entry, request: request}, nil
-}
-
-// Publisher returns a publish capability when the request matches the active grant
-// and the host qualified the filesystem profile of the root.
-func (s *ScopedRoots) Publisher(request AccessRequest) (*RootPublisher, error) {
-	entry, err := s.entryFor(request, OperationPublish)
-	if err != nil {
-		return nil, err
-	}
-	return &RootPublisher{entry: entry, request: request}, nil
 }
 
 // Read returns the bytes of one regular file. A symlink at any path component is rejected.
@@ -620,233 +523,4 @@ func (r *rootFiles) directoryOnOtherDevice(dir, name string) bool {
 	}
 	_, device, ok := fileIdentity(info)
 	return ok && device != rootDevice
-}
-
-// WithWriterLock holds the writer lock and the active generation lease for fn.
-// Use a recovery facet for file operations inside fn.
-func (p *RootPublisher) WithWriterLock(ctx context.Context, fn func() error) error {
-	if hook := p.entry.hooks.beforeWriter; hook != nil {
-		hook()
-	}
-	if err := p.entry.writerLock.lockContext(ctx); err != nil {
-		return fmt.Errorf("writer lock: %w", err)
-	}
-	defer p.entry.writerLock.Unlock()
-	return p.entry.withLease(p.request, OperationPublish, fn)
-}
-
-// Publish copies one regular file from the source capability into the root. It checks both endpoint
-// scopes: the source through its own lease and the destination through this one. A rejected
-// publication leaves both trees unchanged. The new file replaces an existing regular file in one rename.
-func (p *RootPublisher) Publish(ctx context.Context, source *RootReader, from, to string) error {
-	if source == nil {
-		return deny(p.request, OperationPublish, DenialUnknownResource)
-	}
-	parts, err := publicationParts(to)
-	if err != nil {
-		return err
-	}
-	data, err := source.Read(ctx, from)
-	if err != nil {
-		return err
-	}
-	if hook := p.entry.hooks.beforeWriter; hook != nil {
-		hook()
-	}
-	if err := p.entry.writerLock.lockContext(ctx); err != nil {
-		return fmt.Errorf("publish: %w", err)
-	}
-	defer p.entry.writerLock.Unlock()
-	return p.entry.withLease(p.request, OperationPublish, func() error {
-		return p.entry.files.writeNew(ctx, to, parts, data)
-	})
-}
-
-// publicationParts validates the destination name and returns its components.
-func publicationParts(to string) ([]string, error) {
-	probe := &rootFiles{nested: true}
-	parts, ok := probe.components(to)
-	if !ok || strings.HasPrefix(parts[len(parts)-1], publishTempPrefix) {
-		return nil, ErrInvalidPublication
-	}
-	return parts, nil
-}
-
-// writeNew writes data to a temporary file in the destination directory and renames it over the destination.
-func (r *rootFiles) writeNew(ctx context.Context, to string, parts []string, data []byte) error {
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("publish: %w", err)
-	}
-	if len(parts) > 1 {
-		if err := r.checkDirectories(to, parts[:len(parts)-1]); err != nil {
-			return err
-		}
-	}
-	if info, err := r.root.Lstat(to); err == nil {
-		if info.Mode()&fs.ModeSymlink != 0 {
-			return &FileReadError{Name: to, Kind: FileReadSymlink}
-		}
-		if !info.Mode().IsRegular() {
-			return &FileReadError{Name: to, Kind: FileReadNotRegular}
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return classifyRead(to, err)
-	}
-	temp, err := temporaryName(parts)
-	if err != nil {
-		return err
-	}
-	if err := r.writeFile(temp, data); err != nil {
-		_ = r.root.Remove(temp)
-		return classifyRead(to, err)
-	}
-	if err := r.root.Rename(temp, to); err != nil {
-		_ = r.root.Remove(temp)
-		return classifyRead(to, err)
-	}
-	return nil
-}
-
-func (r *rootFiles) writeFile(name string, data []byte) error {
-	file, err := r.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, publishFileMode)
-	if err != nil {
-		return err
-	}
-	_, writeErr := file.Write(data)
-	if writeErr == nil {
-		writeErr = file.Sync()
-	}
-	return errors.Join(writeErr, file.Close())
-}
-
-func temporaryName(parts []string) (string, error) {
-	suffix := make([]byte, publishTempBytes)
-	if _, err := rand.Read(suffix); err != nil {
-		return "", fmt.Errorf("temporary name: %w", err)
-	}
-	name := publishTempPrefix + hex.EncodeToString(suffix)
-	return strings.Join(append(slices.Clone(parts[:len(parts)-1]), name), "/"), nil
-}
-
-// Write stores content at one relative regular file under the root. A rejected name or content
-// over MaxScopedFileBytes changes nothing. The write holds the writer lock and the generation lease.
-func (p *RootPublisher) Write(ctx context.Context, to string, data []byte) error {
-	if len(data) > MaxScopedFileBytes {
-		return ErrWriteTooLarge
-	}
-	parts, err := publicationParts(to)
-	if err != nil {
-		return err
-	}
-	if hook := p.entry.hooks.beforeWriter; hook != nil {
-		hook()
-	}
-	if err := p.entry.writerLock.lockContext(ctx); err != nil {
-		return fmt.Errorf("publish: %w", err)
-	}
-	defer p.entry.writerLock.Unlock()
-	return p.entry.withLease(p.request, OperationPublish, func() error {
-		return p.entry.files.writeNew(ctx, to, parts, data)
-	})
-}
-
-// IsPublishTemp identifies a name in the writer's temporary namespace.
-func IsPublishTemp(name string) bool {
-	suffix, found := strings.CutPrefix(name, publishTempPrefix)
-	if !found || len(suffix) != hex.EncodedLen(publishTempBytes) {
-		return false
-	}
-	for _, char := range suffix {
-		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
-			return false
-		}
-	}
-	return true
-}
-
-// RemoveTemp removes one writer temporary below the root with the writer lock and lease held.
-func (p *RootPublisher) RemoveTemp(ctx context.Context, name string) error {
-	return p.WithWriterLock(ctx, func() error { return p.entry.files.removeTemp(ctx, name) })
-}
-
-func (r *rootFiles) removeTemp(ctx context.Context, name string) error {
-	parts, ok := r.components(name)
-	if !ok || !IsPublishTemp(parts[len(parts)-1]) {
-		return ErrInvalidPublication
-	}
-	return r.removeRegular(ctx, name, parts)
-}
-
-// removeRegularFile removes one regular file below the root while the writer lock and lease are held.
-func (p *RootPublisher) removeRegularFile(ctx context.Context, name string) error {
-	return p.WithWriterLock(ctx, func() error {
-		parts, ok := p.entry.files.components(name)
-		if !ok {
-			return &FileReadError{Name: name, Kind: FileReadInvalidName}
-		}
-		return p.entry.files.removeRegular(ctx, name, parts)
-	})
-}
-
-// EnsureDir creates a directory below the root. It rejects a symlink or a non-directory at any
-// existing component. It holds the writer lock and the generation lease.
-func (p *RootPublisher) EnsureDir(ctx context.Context, dir string) error {
-	parts, ok := (&rootFiles{nested: true}).components(dir)
-	if !ok {
-		return ErrInvalidPublication
-	}
-	if hook := p.entry.hooks.beforeWriter; hook != nil {
-		hook()
-	}
-	if err := p.entry.writerLock.lockContext(ctx); err != nil {
-		return fmt.Errorf("publish: %w", err)
-	}
-	defer p.entry.writerLock.Unlock()
-	return p.entry.withLease(p.request, OperationPublish, func() error {
-		return p.entry.files.ensureDirectory(ctx, dir, parts)
-	})
-}
-
-func (r *rootFiles) removeRegular(ctx context.Context, name string, parts []string) error {
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("remove: %w", err)
-	}
-	info, err := r.checkPath(name, parts, MaxScopedFileBytes)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return &FileReadError{Name: name, Kind: FileReadNotRegular}
-	}
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("remove: %w", err)
-	}
-	if err := r.root.Remove(name); err != nil {
-		return classifyRead(name, err)
-	}
-	return nil
-}
-
-func (r *rootFiles) ensureDirectory(ctx context.Context, dir string, parts []string) error {
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("ensure directory: %w", err)
-	}
-	for index := range parts {
-		name := strings.Join(parts[:index+1], "/")
-		info, err := r.root.Lstat(name)
-		switch {
-		case err == nil && info.Mode()&fs.ModeSymlink != 0:
-			return &FileReadError{Name: dir, Kind: FileReadSymlink}
-		case err == nil && !info.IsDir():
-			return &FileReadError{Name: dir, Kind: FileReadNotRegular}
-		case err == nil:
-			continue
-		case !errors.Is(err, fs.ErrNotExist):
-			return classifyRead(dir, err)
-		}
-		if err := r.root.Mkdir(name, directoryMode); err != nil {
-			return classifyRead(dir, err)
-		}
-	}
-	return nil
 }

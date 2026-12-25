@@ -205,12 +205,13 @@ func assertToolPermitRecorded(t *testing.T, f *managementFixture, grant Reply) {
 		t.Fatalf("permit records = %d, want 1", len(f.journal.permitRecords))
 	}
 	permit := f.journal.permitRecords[0]
+	payload := string(permit.Payload)
 	if permit.ActionType != EventBrokerPortalToolsAllowed ||
-		!strings.Contains(permit.Payload, `"calls":2`) ||
-		!strings.Contains(permit.Payload, `"alias":"docs"`) ||
-		!strings.Contains(permit.Payload, `"generation":1`) ||
-		!strings.Contains(permit.Payload, `"grant_id":"`+string(grant.GrantID)+`"`) {
-		t.Fatalf("permit record = %s %s", permit.ActionType, permit.Payload)
+		!strings.Contains(payload, `"calls":2`) ||
+		!strings.Contains(payload, `"alias":"docs"`) ||
+		!strings.Contains(payload, `"generation":1`) ||
+		!strings.Contains(payload, `"grant_id":"`+string(grant.GrantID)+`"`) {
+		t.Fatalf("permit record = %s %s", permit.ActionType, payload)
 	}
 }
 

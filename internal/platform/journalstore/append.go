@@ -71,53 +71,6 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 	return ack, nil
 }
 
-// Append links one record to the head inside one immediate transaction and returns its receipt.
-func (s *Store) Append(
-	ctx context.Context, record l1.JournalActivity, operationRef string,
-) (l1.AuditReceipt, error) {
-	if err := l1.ValidateJournalActivity(record); err != nil {
-		s.records.refused(causeInvalidRecord, record.TraceID)
-		return l1.AuditReceipt{}, err
-	}
-	if err := s.records.refuseFactoryAction(record.ActionType, record.TraceID); err != nil {
-		return l1.AuditReceipt{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err = checkSchema(ctx, tx); err != nil {
-		s.records.refusedSchema(err, record.TraceID)
-		return l1.AuditReceipt{}, err
-	}
-	head, err := chainHead(ctx, tx)
-	if err != nil {
-		return l1.AuditReceipt{}, s.records.headFailure(ctx, err, record.TraceID)
-	}
-	linked := record
-	linked.PrevHash = head
-	linked.RowHash = l1.HashJournalRecord(head, linked)
-	sequence, err := insertRecord(ctx, tx, linked)
-	if err != nil {
-		s.records.rolledBack(causeWriteFailed, record.TraceID, 0)
-		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
-	}
-	if err = tx.Commit(); err != nil {
-		s.records.rolledBack(causeCommitFailed, record.TraceID, 1)
-		return l1.AuditReceipt{}, failure(ctx, err, StoreWriteFailed)
-	}
-	ack := l1.JournalAck{
-		Rows: 1, FirstSequence: sequence, LastSequence: sequence, LastRowID: linked.ID,
-		HeadHash: linked.RowHash,
-	}
-	s.records.appended(ack, record.TraceID)
-	return l1.AuditReceipt{
-		RecordID: record.ID, PrevHash: head, Digest: linked.RowHash,
-		OperationRef: operationRef, Sequence: sequence,
-	}, nil
-}
-
 func (r recorder) refuseFactoryInputs(inputs []l1.JournalInput) error {
 	for _, input := range inputs {
 		if err := r.refuseFactoryAction(input.ActionType, input.TraceID); err != nil {

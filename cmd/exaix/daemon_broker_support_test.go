@@ -20,11 +20,10 @@ import (
 )
 
 type toolBrokerJournal struct {
-	mu       sync.Mutex
-	inputs   []l1.JournalInput
-	permits  []l1.JournalActivity
-	sequence int64
-	fail     string
+	mu      sync.Mutex
+	inputs  []l1.JournalInput
+	permits []l1.JournalInput
+	fail    string
 }
 
 func (j *toolBrokerJournal) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.JournalAck, error) {
@@ -36,21 +35,15 @@ func (j *toolBrokerJournal) AppendInputs(ctx context.Context, inputs []l1.Journa
 	if len(inputs) > 0 && inputs[0].ActionType == j.fail {
 		return l1.JournalAck{}, errors.New("journal append failed")
 	}
+	for _, in := range inputs {
+		if in.ActionType == broker.EventBrokerPortalToolsAllowed ||
+			in.ActionType == broker.EventReadAllowed ||
+			in.ActionType == broker.EventListAllowed {
+			j.permits = append(j.permits, in)
+		}
+	}
 	j.inputs = append(j.inputs, inputs...)
 	return l1.JournalAck{Rows: len(inputs)}, nil
-}
-
-func (j *toolBrokerJournal) Append(
-	_ context.Context, record l1.JournalActivity, op string,
-) (l1.AuditReceipt, error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.sequence++
-	j.permits = append(j.permits, record)
-	return l1.AuditReceipt{
-		RecordID: record.ID, PrevHash: "", Digest: l1.HashJournalRecord("", record),
-		OperationRef: op, Sequence: j.sequence,
-	}, nil
 }
 
 func (j *toolBrokerJournal) ChainRows(context.Context) ([]l1.JournalChainRow, error) {

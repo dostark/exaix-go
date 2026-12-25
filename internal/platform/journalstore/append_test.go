@@ -93,7 +93,7 @@ func TestAppendLinksAcrossWriters(t *testing.T) {
 	}
 }
 
-func TestAuditSinkLinksToHead(t *testing.T) {
+func TestAppendInputsLinksToHead(t *testing.T) {
 	store := openCreated(t)
 	if err := store.EnsureSchema(context.Background()); err != nil {
 		t.Fatal(err)
@@ -107,51 +107,40 @@ func TestAuditSinkLinksToHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldHead := *rows[0].RowHash
-	record, err := l1.EncodeJournalRecord(appendInput("audit-1", "trace-audit"), "")
+	second := appendInput("audit-1", "trace-audit")
+	ack, err := store.AppendInputs(context.Background(), []l1.JournalInput{second})
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := store.Append(context.Background(), record, "operation-1")
-	if err != nil {
-		t.Fatal(err)
+	if ack.Rows != 1 || ack.LastRowID != second.ID || ack.LastSequence <= 0 || ack.HeadHash == "" {
+		t.Fatalf("ack %+v", ack)
 	}
-	if receipt.PrevHash != oldHead || receipt.RecordID != record.ID || receipt.OperationRef != "operation-1" ||
-		receipt.Sequence <= 0 {
-		t.Fatalf("receipt %+v", receipt)
-	}
-	stored := assertReceiptStored(t, store, oldHead, receipt)
-	assertInvalidRecordNotStored(t, store, record, len(stored))
-}
-
-func assertReceiptStored(
-	t *testing.T, store *Store, oldHead string, receipt l1.AuditReceipt,
-) []l1.JournalChainRow {
-	t.Helper()
 	stored, err := store.ChainRows(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	last := stored[len(stored)-1]
-	if last.PrevHash == nil || *last.PrevHash != oldHead || last.RowHash == nil || *last.RowHash != receipt.Digest {
-		t.Fatalf("stored row %+v, receipt %+v", last, receipt)
+	if last.PrevHash == nil || *last.PrevHash != oldHead || last.RowHash == nil || *last.RowHash != ack.HeadHash {
+		t.Fatalf("stored row %+v, ack %+v", last, ack)
 	}
-	return stored
+	assertInvalidInputNotStored(t, store, second, len(stored))
 }
 
-func assertInvalidRecordNotStored(t *testing.T, store *Store, record l1.JournalActivity, before int) {
+func assertInvalidInputNotStored(t *testing.T, store *Store, input l1.JournalInput, before int) {
 	t.Helper()
-	invalid := record
+	invalid := input
 	invalid.ID = ""
-	_, err := store.Append(context.Background(), invalid, "operation-2")
-	if !errors.Is(err, l1.ErrInvalidJournalInput) {
-		t.Fatalf("invalid record returned %v", err)
+	if _, err := store.AppendInputs(context.Background(), []l1.JournalInput{invalid}); !errors.Is(
+		err, l1.ErrInvalidJournalInput,
+	) {
+		t.Fatalf("invalid input returned %v", err)
 	}
 	after, err := store.ChainRows(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(after) != before {
-		t.Fatalf("an invalid record wrote %d rows", len(after)-before)
+		t.Fatalf("an invalid input wrote %d rows", len(after)-before)
 	}
 }
 
@@ -167,15 +156,8 @@ func TestAppendRefusesTriggeredTable(t *testing.T) {
 	}()); kind != StoreSchemaRefused {
 		t.Fatalf("AppendInputs returned %q", kind)
 	}
-	record, err := l1.EncodeJournalRecord(appendInput("audit-1", "trace-audit"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = store.Append(context.Background(), record, "operation-1"); KindOf(err) != StoreSchemaRefused {
-		t.Fatalf("Append returned %q", KindOf(err))
-	}
 	var count int64
-	if err = store.db.QueryRowContext(
+	if err := store.db.QueryRowContext(
 		context.Background(), "SELECT count(*) FROM activity",
 	).Scan(&count); err != nil {
 		t.Fatal(err)

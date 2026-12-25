@@ -48,21 +48,6 @@ func (j *checkpointedJournal) WithWriteTx(
 	return ack, err
 }
 
-// Append observes one acknowledged audit append and returns its original receipt.
-func (j *checkpointedJournal) Append(
-	ctx context.Context, record l1.JournalActivity, operationRef string,
-) (l1.AuditReceipt, error) {
-	receipt, err := j.Store.Append(ctx, record, operationRef)
-	if err == nil && j.checkpointer != nil {
-		ack := l1.JournalAck{
-			Rows: 1, FirstSequence: receipt.Sequence, LastSequence: receipt.Sequence,
-			LastRowID: receipt.RecordID, HeadHash: receipt.Digest,
-		}
-		_ = j.checkpointer.Observe(ctx, ack)
-	}
-	return receipt, err
-}
-
 type daemonJournalLayer struct {
 	portal    broker.Journal
 	provider  providerJournal

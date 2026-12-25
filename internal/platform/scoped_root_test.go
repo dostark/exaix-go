@@ -1,11 +1,7 @@
 package platform
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,15 +13,14 @@ import (
 )
 
 const (
-	testTenant     = "tenant-a"
-	testResource   = "run-1"
-	writerFileName = "exa.config.toml"
+	testTenant   = "tenant-a"
+	testResource = "run-1"
 )
 
 func testGrant(generation uint64, operations ...Operation) RootGrant {
 	return RootGrant{
 		Tenant: testTenant, Resource: testResource, RootID: "root-" + testResource, Operations: operations,
-		Generation: generation, Profile: QualifiedProfile("private-fixture"),
+		Generation: generation,
 	}
 }
 
@@ -49,54 +44,6 @@ func fixtureTree(t *testing.T, files map[string]string) string {
 		}
 	}
 	return dir
-}
-
-func treeDigest(t *testing.T, root string) map[string]string {
-	t.Helper()
-	tree := map[string]string{}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		relative, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		switch {
-		case info.Mode()&fs.ModeSymlink != 0:
-			target, linkErr := os.Readlink(path)
-			tree[relative] = "link:" + target
-			return linkErr
-		case entry.IsDir():
-			tree[relative] = "dir"
-		default:
-			data, readErr := os.ReadFile(path)
-			sum := sha256.Sum256(data)
-			tree[relative] = hex.EncodeToString(sum[:])
-			return readErr
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return tree
-}
-
-func sameTree(left, right map[string]string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for key, value := range left {
-		if right[key] != value {
-			return false
-		}
-	}
-	return true
 }
 
 func denialReason(err error) DenialReason {
@@ -123,17 +70,6 @@ func newRoots(t *testing.T) *ScopedRoots {
 func activate(t *testing.T, roots *ScopedRoots, grant RootGrant, dir string) {
 	t.Helper()
 	must(t, roots.Activate(grant, dir))
-}
-
-func publishGrant(resource string) RootGrant {
-	return RootGrant{
-		Tenant: testTenant, Resource: resource, RootID: "root-" + resource,
-		Operations: []Operation{OperationPublish}, Generation: 1, Profile: QualifiedProfile("private-fixture"),
-	}
-}
-
-func publishRequest(resource string) AccessRequest {
-	return AccessRequest{Tenant: testTenant, Resource: resource, Generation: 1}
 }
 
 func mustSymlink(t *testing.T, target, link string) {
@@ -234,88 +170,6 @@ func TestScopedRootReplacementInvalidatesTheOldGeneration(t *testing.T) {
 	}
 }
 
-// publicationFixture holds a readable source, a publishable destination and a tree behind the links.
-type publicationFixture struct {
-	source, destination, outside string
-	reader                       *RootReader
-	publisher                    *RootPublisher
-}
-
-func newPublicationFixture(t *testing.T) publicationFixture {
-	t.Helper()
-	fixture := publicationFixture{
-		source:      fixtureTree(t, map[string]string{"in/file.txt": "content", "in/other.txt": "other"}),
-		outside:     fixtureTree(t, map[string]string{"secret.txt": "secret"}),
-		destination: fixtureTree(t, map[string]string{"out/existing.txt": "old"}),
-	}
-	secret := filepath.Join(fixture.outside, "secret.txt")
-	mustSymlink(t, secret, filepath.Join(fixture.source, "in", "link.txt"))
-	must(t, os.Mkdir(filepath.Join(fixture.destination, "out", "directory.txt"), 0o700))
-	mustSymlink(t, secret, filepath.Join(fixture.destination, "out", "linked.txt"))
-	mustSymlink(t, fixture.outside, filepath.Join(fixture.destination, "linkdir"))
-	mustSymlink(t, "out", filepath.Join(fixture.destination, "inner"))
-	roots := newRoots(t)
-	activate(t, roots, testGrant(1, OperationRead, OperationList), fixture.source)
-	activate(t, roots, publishGrant("published"), fixture.destination)
-	var err error
-	fixture.reader, err = roots.Reader(testRequest(1))
-	must(t, err)
-	fixture.publisher, err = roots.Publisher(publishRequest("published"))
-	must(t, err)
-	return fixture
-}
-
-func TestScopedRootChecksBothEndpoints(t *testing.T) {
-	fixture := newPublicationFixture(t)
-	must(t, fixture.publisher.Publish(t.Context(), fixture.reader, "in/file.txt", "out/new.txt"))
-	published := filepath.Join(fixture.destination, "out", "new.txt")
-	if got := readText(t, published); got != "content" {
-		t.Fatalf("published %q, want the source bytes", got)
-	}
-	entries, err := os.ReadDir(filepath.Dir(published))
-	must(t, err)
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), publishTempPrefix) {
-			t.Errorf("a temporary file %q was left behind", entry.Name())
-		}
-	}
-	must(t, os.Remove(published))
-
-	tests := map[string]struct{ from, to string }{
-		"source traversal":            {"../secret.txt", "out/x.txt"},
-		"source symlink":              {"in/link.txt", "out/x.txt"},
-		"source directory":            {"in", "out/x.txt"},
-		"source missing":              {"in/absent.txt", "out/x.txt"},
-		"destination traversal":       {"in/file.txt", "../escape.txt"},
-		"destination absolute":        {"in/file.txt", "/tmp/escape.txt"},
-		"destination symlink leaf":    {"in/file.txt", "out/linked.txt"},
-		"destination directory leaf":  {"in/file.txt", "out/directory.txt"},
-		"destination symlink parent":  {"in/file.txt", "linkdir/new.txt"},
-		"destination in-root link":    {"in/file.txt", "inner/new.txt"},
-		"destination missing parent":  {"in/file.txt", "absent/new.txt"},
-		"destination empty":           {"in/file.txt", ""},
-		"destination with backslash":  {"in/file.txt", `out\x.txt`},
-		"destination in the temp set": {"in/file.txt", "out/.publish-x"},
-	}
-	trees := []string{fixture.source, fixture.destination, fixture.outside}
-	before := make([]map[string]string, len(trees))
-	for index, tree := range trees {
-		before[index] = treeDigest(t, tree)
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			if publishErr := fixture.publisher.Publish(t.Context(), fixture.reader, tt.from, tt.to); publishErr == nil {
-				t.Fatal("an invalid endpoint was accepted")
-			}
-		})
-	}
-	for index, tree := range trees {
-		if after := treeDigest(t, tree); !sameTree(before[index], after) {
-			t.Errorf("rejected publications changed a tree\n before %v\n after  %v", before[index], after)
-		}
-	}
-}
-
 func exportedNames(kind reflect.Type) (methods, fields []string) {
 	for method := range kind.Methods() {
 		methods = append(methods, method.Name)
@@ -335,20 +189,12 @@ func TestScopedRootCapabilitiesAreSeparateAndIssuedOnlyForGrantedOperations(t *t
 	activate(t, roots, testGrant(1, OperationRead), dir)
 	_, err := roots.Reader(testRequest(1))
 	must(t, err)
-	for name, issue := range map[string]func() error{
-		"lister":    func() error { _, issueErr := roots.Lister(testRequest(1)); return issueErr },
-		"publisher": func() error { _, issueErr := roots.Publisher(testRequest(1)); return issueErr },
-	} {
-		if issueErr := issue(); denialReason(issueErr) != DenialOperationNotGranted {
-			t.Errorf("%s: %v, want an operation not granted denial", name, issueErr)
-		}
+	if _, issueErr := roots.Lister(testRequest(1)); denialReason(issueErr) != DenialOperationNotGranted {
+		t.Errorf("lister: %v, want an operation not granted denial", issueErr)
 	}
 	wantMethods := map[reflect.Type][]string{
 		reflect.TypeFor[*RootReader](): {"HoldTools", "Read"},
 		reflect.TypeFor[*RootLister](): {"List"},
-		reflect.TypeFor[*RootPublisher](): {
-			"EnsureDir", "Publish", "RemoveTemp", "WithWriterLock", "Write",
-		},
 	}
 	for kind, want := range wantMethods {
 		methods, fields := exportedNames(kind)
@@ -358,35 +204,25 @@ func TestScopedRootCapabilitiesAreSeparateAndIssuedOnlyForGrantedOperations(t *t
 	}
 }
 
-func TestScopedRootDeniesWrongScopesAndUnqualifiedPublication(t *testing.T) {
+func TestScopedRootDeniesWrongScopes(t *testing.T) {
 	dir := fixtureTree(t, map[string]string{"a.txt": "a"})
 	roots := newRoots(t)
-	grant := testGrant(1, OperationRead, OperationPublish)
-	grant.Profile = FilesystemProfile{}
-	activate(t, roots, grant, dir)
+	activate(t, roots, testGrant(1, OperationRead), dir)
 	other := func(tenant, resource string, generation uint64) AccessRequest {
 		return AccessRequest{Tenant: tenant, Resource: resource, Generation: generation}
 	}
 	tests := map[string]struct {
 		request AccessRequest
 		want    DenialReason
-		publish bool
 	}{
-		"another tenant":       {other("tenant-b", testResource, 1), DenialUnknownResource, false},
-		"another resource":     {other(testTenant, "run-2", 1), DenialUnknownResource, false},
-		"a future generation":  {other(testTenant, testResource, 2), DenialStaleGeneration, false},
-		"an unqualified mount": {testRequest(1), DenialUnqualifiedProfile, true},
-		"an empty request":     {AccessRequest{}, DenialUnknownResource, false},
+		"another tenant":      {other("tenant-b", testResource, 1), DenialUnknownResource},
+		"another resource":    {other(testTenant, "run-2", 1), DenialUnknownResource},
+		"a future generation": {other(testTenant, testResource, 2), DenialStaleGeneration},
+		"an empty request":    {AccessRequest{}, DenialUnknownResource},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			var issueErr error
-			if tt.publish {
-				_, issueErr = roots.Publisher(tt.request)
-			} else {
-				_, issueErr = roots.Reader(tt.request)
-			}
-			if denialReason(issueErr) != tt.want {
+			if _, issueErr := roots.Reader(tt.request); denialReason(issueErr) != tt.want {
 				t.Fatalf("error = %v, want denial %q", issueErr, tt.want)
 			}
 		})
@@ -452,182 +288,6 @@ func TestScopedRootListIsBoundedSortedAndSkipsLinks(t *testing.T) {
 	writeManyFiles(t, filepath.Join(dir, "exact"), MaxListEntries)
 	if entries, listErr := lister.List(t.Context(), "exact"); listErr != nil || len(entries) != MaxListEntries {
 		t.Errorf("a directory at the limit: %d entries, %v, want all of them", len(entries), listErr)
-	}
-}
-
-func TestScopedRootPublishRespectsTheWriterLock(t *testing.T) {
-	source := fixtureTree(t, map[string]string{"f.txt": "payload"})
-	destination := t.TempDir()
-	roots := newRoots(t)
-	activate(t, roots, testGrant(1, OperationRead), source)
-	activate(t, roots, publishGrant("out"), destination)
-	reader, err := roots.Reader(testRequest(1))
-	must(t, err)
-	publisher, err := roots.Publisher(publishRequest("out"))
-	must(t, err)
-	var (
-		mu    sync.Mutex
-		order []string
-	)
-	record := func(event string) {
-		mu.Lock()
-		defer mu.Unlock()
-		order = append(order, event)
-	}
-	inside, finish := make(chan struct{}), make(chan struct{})
-	done, published := make(chan error, 1), make(chan error, 1)
-	go func() {
-		done <- publisher.WithWriterLock(t.Context(), func() error {
-			close(inside)
-			<-finish
-			record("recovery")
-			return nil
-		})
-	}()
-	<-inside
-	roots.hooks.beforeWriter = func() { close(finish) }
-	roots.hooks.insideLease = func(operation Operation) {
-		if operation == OperationPublish {
-			record("publish")
-		}
-	}
-	go func() { published <- publisher.Publish(t.Context(), reader, "f.txt", "f.txt") }()
-	must(t, <-done)
-	must(t, <-published)
-	if !slices.Equal(order, []string{"recovery", "publish"}) {
-		t.Errorf("order = %v, want the writer lock to serialize recovery before publication", order)
-	}
-	if got := readText(t, filepath.Join(destination, "f.txt")); got != "payload" {
-		t.Errorf("published %q, want the source bytes", got)
-	}
-}
-
-func TestScopedRootPublishWithoutASourceCapabilityIsDenied(t *testing.T) {
-	roots := newRoots(t)
-	activate(t, roots, publishGrant("out"), t.TempDir())
-	publisher, err := roots.Publisher(publishRequest("out"))
-	must(t, err)
-	publishErr := publisher.Publish(t.Context(), nil, "f.txt", "f.txt")
-	if denialReason(publishErr) != DenialUnknownResource {
-		t.Errorf("error = %v, want a denial for the absent source scope", publishErr)
-	}
-}
-
-func TestScopedRootWriterLockHoldsGenerationLease(t *testing.T) {
-	roots := newRoots(t)
-	activate(t, roots, publishGrant("out"), t.TempDir())
-	publisher, err := roots.Publisher(publishRequest("out"))
-	must(t, err)
-	must(t, publisher.WithWriterLock(t.Context(), func() error {
-		if publisher.entry.mu.TryLock() {
-			publisher.entry.mu.Unlock()
-			t.Error("revocation could take the generation during the writer callback")
-		}
-		return nil
-	}))
-}
-
-func TestRunWriteRejectsUnqualifiedBackend(t *testing.T) {
-	dir := fixtureTree(t, map[string]string{"keep.txt": "old"})
-	roots := newRoots(t)
-	grant := testGrant(1, OperationRead, OperationList, OperationPublish)
-	grant.Profile = FilesystemProfile{}
-	must(t, roots.Activate(grant, dir))
-	if _, err := roots.Publisher(testRequest(1)); denialReason(err) != DenialUnqualifiedProfile {
-		t.Fatalf("got %v, want a profile denial", err)
-	}
-	if got := readText(t, filepath.Join(dir, "keep.txt")); got != "old" {
-		t.Errorf("got %q, want the original bytes", got)
-	}
-	entries, err := os.ReadDir(dir)
-	must(t, err)
-	if len(entries) != 1 {
-		t.Errorf("got %d entries, want the original file only", len(entries))
-	}
-}
-
-func TestScopedRootWriteHonorsContextCancellation(t *testing.T) {
-	dir := fixtureTree(t, map[string]string{"target.txt": "old"})
-	roots := newRoots(t)
-	grant := testGrant(1, OperationRead, OperationPublish)
-	must(t, roots.Activate(grant, dir))
-	publisher, err := roots.Publisher(testRequest(1))
-	must(t, err)
-	locked := make(chan struct{})
-	release := make(chan struct{})
-	done := make(chan error, 1)
-	go func() {
-		done <- publisher.WithWriterLock(t.Context(), func() error {
-			close(locked)
-			<-release
-			return nil
-		})
-	}()
-	<-locked
-	t.Cleanup(func() {
-		close(release)
-		if err := <-done; err != nil {
-			t.Errorf("WithWriterLock cleanup error: %v", err)
-		}
-	})
-	canceled, cancel := context.WithCancel(t.Context())
-	cancel()
-	if writeErr := publisher.Write(canceled, "other.txt", []byte("x")); !errors.Is(writeErr, context.Canceled) {
-		t.Errorf("Publisher.Write(canceled) = %v; want context.Canceled", writeErr)
-	}
-	if dirErr := publisher.EnsureDir(canceled, "sub"); !errors.Is(dirErr, context.Canceled) {
-		t.Errorf("Publisher.EnsureDir(canceled) = %v; want context.Canceled", dirErr)
-	}
-}
-
-func TestScopedRootsCleansUpWritersMap(t *testing.T) {
-	dir := t.TempDir()
-	roots := NewScopedRoots()
-	grant := testGrant(1, OperationRead, OperationPublish)
-	must(t, roots.Activate(grant, dir))
-	if len(roots.writers) != 1 {
-		t.Fatalf("writers len = %d; want 1", len(roots.writers))
-	}
-	must(t, roots.Revoke(grant.Tenant, grant.Resource))
-	if len(roots.writers) != 0 {
-		t.Errorf("writers len after Revoke = %d; want 0", len(roots.writers))
-	}
-	must(t, roots.Activate(grant, dir))
-	must(t, roots.Close())
-	if len(roots.writers) != 0 {
-		t.Errorf("writers len after Close = %d; want 0", len(roots.writers))
-	}
-}
-
-func TestRemoveTempRejectsDirectoryTraversalAndSymlink(t *testing.T) {
-	dir := t.TempDir()
-	outside := filepath.Join(t.TempDir(), ".publish-0123456789abcdef")
-	must(t, os.WriteFile(outside, []byte("secret"), 0o600))
-	must(t, os.Mkdir(filepath.Join(dir, ".publish-1111111111111111"), 0o700))
-	must(t, os.Mkdir(filepath.Join(dir, "real"), 0o700))
-	mustSymlink(t, filepath.Join(dir, "real"), filepath.Join(dir, "linkdir"))
-	must(t, os.WriteFile(filepath.Join(dir, "real", ".publish-2222222222222222"), []byte("x"), 0o600))
-	roots := newRoots(t)
-	must(t, roots.Activate(testGrant(1, OperationRead, OperationPublish), dir))
-	publisher, err := roots.Publisher(testRequest(1))
-	must(t, err)
-	for _, bad := range []string{
-		".publish-1111111111111111",
-		"../.publish-0123456789abcdef",
-		"linkdir/.publish-2222222222222222",
-	} {
-		if rmErr := publisher.RemoveTemp(t.Context(), bad); rmErr == nil {
-			t.Errorf("RemoveTemp(%q) succeeded; want error", bad)
-		}
-	}
-	if _, statErr := os.Stat(outside); statErr != nil {
-		t.Errorf("outside file was affected: %v", statErr)
-	}
-}
-
-func TestScopeMatchersReturnFalseForNilHandles(t *testing.T) {
-	if ReaderMatchesScope(nil, testTenant, 1) {
-		t.Error("ReaderMatchesScope(nil, testTenant, 1) = true; want false")
 	}
 }
 

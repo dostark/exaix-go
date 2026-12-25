@@ -137,21 +137,13 @@ func TestAppendRefusesMalformedHead(t *testing.T) {
 	if _, err := store.AppendInputs(t.Context(), inputs); err != nil {
 		t.Fatal(err)
 	}
-	record, err := l1.EncodeJournalRecord(appendInput("audit-1", "trace-audit"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, head := range []string{"NOTHEX", "", strings.Repeat("A", 64)} {
-		if _, err = store.db.ExecContext(t.Context(), "UPDATE activity SET row_hash = ?", head); err != nil {
+		if _, err := store.db.ExecContext(t.Context(), "UPDATE activity SET row_hash = ?", head); err != nil {
 			t.Fatal(err)
 		}
 		calls := map[string]func(context.Context) error{
 			"append inputs": func(ctx context.Context) error {
 				_, appendErr := store.AppendInputs(ctx, []l1.JournalInput{appendInput("row-2", "trace-2")})
-				return appendErr
-			},
-			"audit append": func(ctx context.Context) error {
-				_, appendErr := store.Append(ctx, record, "operation-1")
 				return appendErr
 			},
 			"write tx": func(ctx context.Context) error {
@@ -162,7 +154,7 @@ func TestAppendRefusesMalformedHead(t *testing.T) {
 			},
 		}
 		for name, call := range calls {
-			if err = call(t.Context()); !errors.Is(err, l1.ErrInvalidJournalInput) {
+			if err := call(t.Context()); !errors.Is(err, l1.ErrInvalidJournalInput) {
 				t.Fatalf("head %q, %s returned %v", head, name, err)
 			}
 		}

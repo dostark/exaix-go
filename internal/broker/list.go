@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -49,90 +48,34 @@ func (b *Broker) List(ctx context.Context, uid uint32, req ListRequest) Reply {
 	}
 	req.TraceID = audit.traceID
 	sc := contextForPeer(uid)
-	payload, decision, grant := b.prepareRead(sc, ReadRequest{
-		Alias: req.Alias, GrantID: req.GrantID, Path: req.Dir, Action: leaf.ActionKindRead,
-	})
-	payload.Op = listOp
-	if !decision.Allowed {
-		return b.deny(ctx, audit, EventListDenied, payload, decision.Reason)
-	}
-	return b.releaseList(ctx, audit, sc, req, payload, grant)
-}
-
-func (b *Broker) releaseList(
-	ctx context.Context, audit portalAudit, sc SecurityContext, req ListRequest, payload portalPayload, grant Grant,
-) Reply {
-	payload.Outcome = outcomeAllowed
-	input, err := b.journalInput(audit, EventListAllowed, payload)
-	if err != nil {
-		return b.auditUnavailable(audit.traceID, EventListAllowed)
-	}
-	record, err := l1.EncodeJournalRecord(input, l1.JournalChainGenesis)
-	if err != nil {
-		return b.auditUnavailable(audit.traceID, EventListAllowed)
-	}
-	lease := &portalListLease{broker: b, security: sc, req: req, grant: grant}
+	readReq := ReadRequest{Alias: req.Alias, GrantID: req.GrantID, Path: req.Dir, Action: leaf.ActionKindRead}
 	var names []string
-	receipt, err := l1.ReleaseScopedAfterAudit(ctx, l1.ScopedRelease{
-		Record: record, OperationRef: listOperationRef(audit, payload, sc), Lease: lease,
-		Apply: func(ctx context.Context) error {
+	res := b.executeAuthorized(ctx, sc, readReq, 0,
+		func(rowID string, payload portalPayload, _ Grant, _ PortalState) (l1.JournalInput, error) {
+			payload.PathDigest = digestPath(req.Dir)
+			payload.Op = listOp
+			payload.Outcome = outcomeAllowed
+			return b.journalInputWithID(rowID, audit, EventListAllowed, payload)
+		},
+		func(ctx context.Context, fsys PortalFS) error {
+			dir := req.Dir
+			if dir == "" {
+				dir = "."
+			}
 			var listErr error
-			names, listErr = lease.list(ctx, req)
+			names, listErr = walkPortalList(ctx, fsys, dir, 1)
 			return listErr
 		},
-	}, portalPermitSink{sink: b.cfg.Journal})
-	if receipt.Sequence == 0 {
-		return b.listBeforePermitFailure(ctx, audit, payload, err)
+	)
+	res.payload.PathDigest = digestPath(req.Dir)
+	res.payload.Op = listOp
+	if res.denied != "" {
+		return b.deny(ctx, audit, EventListDenied, res.payload, res.denied)
 	}
-	return b.finishList(ctx, audit, payload, names, err)
-}
-
-func listOperationRef(audit portalAudit, payload portalPayload, sc SecurityContext) string {
-	return strings.Join([]string{
-		string(sc.TenantID), portalResourcePrefix + payload.Portal, audit.traceID,
-		strconv.FormatUint(payload.Generation, 10), payload.PolicyRevision, string(payload.GrantID), payload.PathDigest,
-		listOp,
-	}, "|")
-}
-
-type portalListLease struct {
-	broker   *Broker
-	security SecurityContext
-	req      ListRequest
-	grant    Grant
-	fsys     PortalFS
-}
-
-func (lease *portalListLease) Hold(ctx context.Context, fn func() error) error {
-	b := lease.broker
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
-		return err
+	if !res.permitted {
+		return b.listBeforePermitFailure(ctx, audit, res.payload, res.err)
 	}
-	_, portal := b.portalState(lease.req.Alias)
-	grant := b.grants[lease.req.GrantID]
-	decision := AuthorizePortalRead(lease.security, ReadRequest{
-		Alias: lease.req.Alias, GrantID: lease.req.GrantID, Action: leaf.ActionKindRead,
-	}, grant, portal, b.cfg.Policy, b.cfg.Clock())
-	if !decision.Allowed {
-		return &ReadError{Reason: decision.Reason}
-	}
-	if grant.Grant != lease.grant {
-		return &ReadError{Reason: ReasonStaleGeneration}
-	}
-	return b.cfg.Roots.Hold(ctx, lease.req.Alias, grant.Grant.Generation, func(fsys PortalFS) error {
-		lease.fsys = fsys
-		return fn()
-	})
-}
-
-func (lease *portalListLease) list(ctx context.Context, req ListRequest) ([]string, error) {
-	dir := req.Dir
-	if dir == "" {
-		dir = "."
-	}
-	return walkPortalList(ctx, lease.fsys, dir, 1)
+	return b.finishList(ctx, audit, res.payload, names, res.err)
 }
 
 //nolint:gocognit // depth and entry caps are one walk contract.
