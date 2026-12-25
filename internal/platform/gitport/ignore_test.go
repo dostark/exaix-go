@@ -2,10 +2,14 @@ package gitport
 
 import (
 	"context"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
 )
 
 func ignoreFile(path, content string) l0.TreeEntry {
@@ -189,6 +193,132 @@ func TestIgnoreCheckerAnswersManyPathsInOneCall(t *testing.T) {
 		if want := strings.HasSuffix(query.Path, ".tmp"); got != want {
 			t.Fatalf("ignored(%q) = %t, want %t", query.Path, got, want)
 		}
+	}
+}
+
+// colonPaths are legal file names that Git reads as pathspec magic when they start the input.
+func colonPaths() []string {
+	return []string{
+		":dist/evil.sh", ":secret.txt", ":/secret.txt", "::secret.txt", ":(top)secret.txt",
+		":!secret.txt", ":^secret.txt", ":(bad)secret.txt", ":(glob)*.txt", ":(exclude)secret.txt", ":",
+	}
+}
+
+func TestFixIgnoreCheckerReadsColonPathsLiterally(t *testing.T) {
+	t.Parallel()
+	for _, path := range colonPaths() {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			ignored, err := checkIgnored(t, map[string]string{".gitignore": "/dist/\n/secret.txt\n"},
+				l0.IgnoreQuery{Path: path}, l0.IgnoreQuery{Path: "secret.txt"})
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+			if _, got := ignored["secret.txt"]; !got || len(ignored) != 1 {
+				t.Errorf("ignored = %v, want only secret.txt", ignored)
+			}
+		})
+	}
+}
+
+func TestFixIgnoreCheckerMatchesLiteralColonPatterns(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{".gitignore": ":name\n/:(top)x\n:dir/\n"}
+	ignored, err := checkIgnored(t, files, l0.IgnoreQuery{Path: ":name"}, l0.IgnoreQuery{Path: "sub/:name"},
+		l0.IgnoreQuery{Path: ":(top)x"}, l0.IgnoreQuery{Path: ":dir", IsDir: true},
+		l0.IgnoreQuery{Path: "name"}, l0.IgnoreQuery{Path: "x"})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	want := map[string]struct{}{":name": {}, "sub/:name": {}, ":(top)x": {}, ":dir": {}}
+	if !maps.Equal(ignored, want) {
+		t.Errorf("ignored = %v, want %v", ignored, want)
+	}
+}
+
+func blobEntry(t *testing.T, path, content string) l0.TreeEntry {
+	t.Helper()
+	oid, err := l0.BlobOID(l0.GitObjectFormatSHA1, []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := l0.TreeEntry{
+		Path: path, Mode: 0o100644, Kind: l0.TreeEntryKindFile, GitOID: oid,
+		Size: int64(len(content)), SHA256: digestOf([]byte(content)),
+	}
+	if path == ignoreFileName {
+		entry.Content = []byte(content)
+	}
+	return entry
+}
+
+// filterNewPaths runs the real ignore check over new files in a tree that tracks one .gitignore file.
+func filterNewPaths(t *testing.T, rules string, paths ...string) (kept []l0.TreeChange, dropped []string) {
+	t.Helper()
+	tracked := blobEntry(t, ignoreFileName, rules)
+	base := l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1, Entries: []l0.TreeEntry{tracked}}
+	after := l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1, Entries: []l0.TreeEntry{tracked}}
+	for _, path := range paths {
+		after.Entries = append(after.Entries, blobEntry(t, path, "x"))
+	}
+	changes, err := l0.DiffTrees(base, after)
+	if err != nil {
+		t.Fatalf("DiffTrees: %v", err)
+	}
+	checker, err := NewIgnoreChecker(hostGitRunner(t))
+	if err != nil {
+		t.Fatalf("NewIgnoreChecker: %v", err)
+	}
+	kept, dropped, err = l0.FilterIgnoredNew(t.Context(), base, after, changes, checker.Check)
+	if err != nil {
+		t.Fatalf("FilterIgnoredNew: %v", err)
+	}
+	return kept, dropped
+}
+
+func TestFixColonPathsStayInStepScope(t *testing.T) {
+	t.Parallel()
+	for name, colon := range map[string][]string{
+		"valid magic":   {":/secret.txt", ":dist/evil.sh", ":secret.txt"},
+		"invalid magic": {":!x", ":(bad)x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			kept, dropped := filterNewPaths(t, "/dist/\n/secret.txt\n", append(slices.Clone(colon), "secret.txt")...)
+			if !slices.Equal(dropped, []string{"secret.txt"}) {
+				t.Errorf("dropped = %v, want only secret.txt", dropped)
+			}
+			outside := make([]string, 0, len(kept))
+			for _, change := range l0.CheckStepScope(l0.StepScope{}, kept).Outside {
+				outside = append(outside, change.Path)
+			}
+			if !slices.Equal(outside, colon) {
+				t.Errorf("outside = %v, want %v", outside, colon)
+			}
+		})
+	}
+}
+
+func TestFixIgnoreCheckerAcceptsOverOneMiBOfIgnoredPaths(t *testing.T) {
+	t.Parallel()
+	const count = 20_000
+	pad := strings.Repeat("p", 60)
+	queries := make([]l0.IgnoreQuery, 0, count)
+	total := 0
+	for i := range count {
+		path := fmt.Sprintf("node_modules/%s/%05d.js", pad, i)
+		total += len(path) + 1
+		queries = append(queries, l0.IgnoreQuery{Path: path})
+	}
+	if total <= l1.MaxProcessOutputBytes {
+		t.Fatalf("query bytes = %d, want over %d", total, l1.MaxProcessOutputBytes)
+	}
+	ignored, err := checkIgnored(t, map[string]string{".gitignore": "node_modules/\n"}, queries...)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if len(ignored) != count {
+		t.Errorf("ignored paths = %d, want %d", len(ignored), count)
 	}
 }
 

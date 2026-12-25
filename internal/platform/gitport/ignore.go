@@ -22,6 +22,8 @@ const (
 	gitNoTemplateFlag    = "--template="
 	gitCheckIgnoreNoHit  = 1
 	gitCheckIgnoreOutPad = 1
+	// The prefix makes Git read a path that starts with ':' as a name, not as pathspec magic.
+	ignorePathPrefix = "./"
 )
 
 // IgnoreChecker asks hardened Git which paths the tracked base .gitignore files ignore.
@@ -78,7 +80,8 @@ func (c *IgnoreChecker) Check(
 	return ignored, nil
 }
 
-// ignoreStdin encodes the queries as NUL-ended paths, marking directories with a trailing slash.
+// ignoreStdin encodes the queries as NUL-ended paths with a "./" prefix, marking directories with a trailing slash.
+// Git reports each ignored path in the same form, so sent maps that form to the query path.
 func ignoreStdin(queries []l0.IgnoreQuery) (stdin []byte, sent map[string]string, err error) {
 	var buffer bytes.Buffer
 	sent = make(map[string]string, len(queries))
@@ -86,7 +89,7 @@ func ignoreStdin(queries []l0.IgnoreQuery) (stdin []byte, sent map[string]string
 		if query.Path == "" || strings.ContainsRune(query.Path, 0) || strings.HasSuffix(query.Path, "/") {
 			return nil, nil, errGitOperation
 		}
-		wire := query.Path
+		wire := ignorePathPrefix + query.Path
 		if query.IsDir {
 			wire += "/"
 		}
@@ -152,11 +155,15 @@ func (c *IgnoreChecker) checkIgnore(ctx context.Context, dir string, stdin []byt
 		"-c", "core.excludesFile=/dev/null",
 		"check-ignore", "--no-index", "-z", "--stdin",
 	})
+	// Git reports a subset of the input paths, so the input length bounds the output.
+	maxStdout := len(stdin) + gitCheckIgnoreOutPad
+	request := c.request(dir, args)
+	request.MaxOutputBytes = maxStdout
 	var out []byte
 	raw, err := c.runner.RunStream(ctx, hostexec.StreamRequest{
-		ProcessRequest: c.request(dir, args),
+		ProcessRequest: request,
 		Stdin:          bytes.NewReader(stdin), MaxStdinBytes: int64(len(stdin)) + 1,
-		OnStdout: appendStdout(&out, len(stdin)+gitCheckIgnoreOutPad),
+		OnStdout: appendStdout(&out, maxStdout),
 	})
 	if err != nil {
 		if errorsIsContext(err) {
