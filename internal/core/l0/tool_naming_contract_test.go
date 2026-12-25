@@ -89,8 +89,8 @@ func TestSharedToolOperationsExistInBothCatalogs(t *testing.T) {
 		if _, err := leaf.ParseToolName(canonical); err != nil {
 			t.Errorf("SharedToolOperations entry %q failed leaf.ParseToolName: %v", canonical, err)
 		}
-		if _, err := leaf.ParseMcpToolName(canonical); err != nil {
-			t.Errorf("SharedToolOperations entry %q failed leaf.ParseMcpToolName: %v", canonical, err)
+		if _, err := leaf.ParseMCPToolName(canonical); err != nil {
+			t.Errorf("SharedToolOperations entry %q failed leaf.ParseMCPToolName: %v", canonical, err)
 		}
 	}
 }

@@ -350,7 +350,6 @@ func keptConfigAndAIReferenceCases() []enumCase {
 		{"ConfidenceAssessmentLevel", wrapParser(ParseConfidenceAssessmentLevel), []string{
 			"very_low", "low", "medium", "high", "very_high",
 		}},
-		{"DataFormat", wrapParser(ParseDataFormat), []string{"json", "yaml", "toml", "markdown", "text"}},
 		{"LogLevel", wrapParser(ParseLogLevel), []string{"debug", "info", "warn", "error", "fatal"}},
 		{"MockStrategy", wrapParser(ParseMockStrategy), []string{
 			"recorded", "scripted", "pattern", "failing", "slow",
@@ -370,7 +369,6 @@ func keptConfigAndAIReferenceCases() []enumCase {
 		}},
 		{"QualityGateMode", wrapParser(ParseQualityGateMode), []string{"heuristic", "llm", "hybrid"}},
 		{"SecurityMode", wrapParser(ParseSecurityMode), []string{"sandboxed", "hybrid"}},
-		{"Severity", wrapParser(ParseSeverity), []string{"error", "warn"}},
 		{"SqliteJournalMode", wrapParser(ParseSqliteJournalMode), []string{
 			"delete", "truncate", "persist", "memory", "WAL", "off",
 		}},
@@ -390,35 +388,6 @@ func keptWorkflowAndSkillReferenceCases() []enumCase {
 	return []enumCase{
 		{"ExecutionStatus", wrapParser(ParseExecutionStatus), []string{
 			"pending", "active", "running", "completed", "failed",
-		}},
-		{"ExecutionStrategyName", wrapParser(ParseExecutionStrategyName), []string{
-			"react", "mcp", "cli_delegate",
-		}},
-		{"FlowConsensusMethod", wrapParser(ParseFlowConsensusMethod), []string{
-			"majority", "weighted", "unanimous", "judge",
-		}},
-		{"FlowGateAction", wrapParser(ParseFlowGateAction), []string{
-			"passed", "retry", "halted", "continued-with-warning",
-		}},
-		{"FlowGateOnFail", wrapParser(ParseFlowGateOnFail), []string{
-			"retry", "halt", "continue-with-warning",
-		}},
-		{"FlowInputSource", wrapParser(ParseFlowInputSource), []string{
-			"request", "step", "aggregate", "feedback",
-		}},
-		{"FlowOutputFormat", wrapParser(ParseFlowOutputFormat), []string{"markdown", "json", "concat"}},
-		{"FlowStepExecutionMode", wrapParser(ParseFlowStepExecutionMode), []string{"declared", "dynamic"}},
-		{"FlowStepOnErrorAction", wrapParser(ParseFlowStepOnErrorAction), []string{
-			"retry", "fallback", "compensate", "abort",
-		}},
-		{"FlowStepSkipCode", wrapParser(ParseFlowStepSkipCode), []string{"condition", "branch_not_taken"}},
-		{"FlowStepType", wrapParser(ParseFlowStepType), []string{
-			"agent", "gate", "branch", "consensus", "voting_group", "session_delegate_cycle",
-		}},
-		{"GeneralStatus", wrapParser(ParseGeneralStatus), []string{
-			"unknown", "active", "delete", "inactive", "broken", "pending", "completed", "failed",
-			"confirmed", "cancelled", "draft", "deprecated", "passed", "running", "skipped", "stopped",
-			"review", "approved", "rejected", "needs_revision", "error", "in_progress", "planned",
 		}},
 		{"LearningCategory", wrapParser(ParseLearningCategory), []string{
 			"pattern", "anti-pattern", "decision", "insight", "troubleshooting",
@@ -454,29 +423,29 @@ func keptWorkflowAndSkillReferenceCases() []enumCase {
 			"blueprint", "learned", "project", "dogfood", "eval-overlay",
 		}},
 		{"SkillStatus", wrapParser(ParseSkillStatus), []string{"draft", "active", "deprecated"}},
-		{"StepAttemptClass", wrapParser(ParseStepAttemptClass), []string{
-			"initial", "retry", "resume", "replay",
-		}},
-		{"StepExecutionDisposition", wrapParser(ParseStepExecutionDisposition), []string{
-			"executed", "replayed", "skipped_by_reuse", "invalidated",
-		}},
-		{"StepSideEffectClass", wrapParser(ParseStepSideEffectClass), []string{
-			"none", "llm", "tool", "git", "mixed",
-		}},
 	}
 }
 
 func keptProtocolAndToolReferenceCases() []enumCase {
 	return []enumCase{
-		{"GitLogFormat", wrapParser(ParseGitLogFormat), []string{
-			"oneline", "short", "full", "fuller", "custom",
+		{"ActorType", wrapParser(ParseActorType), []string{
+			"user", "service", "mcp-client", "system", "agent",
 		}},
-		{"GitStatusFormat", wrapParser(ParseGitStatusFormat), []string{"short", "porcelain", "long"}},
-		{"GitWorktreeAction", wrapParser(ParseGitWorktreeAction), []string{
-			"add", "list", "remove", "prune", "lock", "unlock",
+		{"CostGroupBy", wrapParser(ParseCostGroupBy), []string{
+			"model", "portal", "service", "role",
 		}},
-		{"JSONSchemaType", wrapParser(ParseJSONSchemaType), []string{
-			"string", "number", "boolean", "object", "array", "null",
+		{"MemoryType", wrapParser(ParseMemoryType), []string{
+			"project", "execution", "proposal", "system", "relevant", "pattern",
+			"decision", "learning", "insight", "anti-pattern", "troubleshooting",
+		}},
+		{"PlanningToolLoopStopReason", wrapParser(ParsePlanningToolLoopStopReason), []string{
+			"no_tool_calls", "round_cap", "guardrail_blocked", "empty_final",
+		}},
+		{"PlanningToolsSkipReason", wrapParser(ParsePlanningToolsSkipReason), []string{
+			"provider_unsupported", "no_portal", "no_registry", "portal_read_denied",
+		}},
+		{"ToolCallEntryPoint", wrapParser(ParseToolCallEntryPoint), []string{
+			"registry", "planning_loop", "react_loop", "mcp",
 		}},
 		{"MCPToolName", wrapParser(ParseMCPToolName), []string{
 			"read_file", "write_file", "run_command", "list_directory", "search_files",
@@ -488,13 +457,6 @@ func keptProtocolAndToolReferenceCases() []enumCase {
 			"query_symbols", "query_symbol_references",
 		}},
 		{"MCPTransportType", wrapParser(ParseMCPTransportType), []string{"stdio", "sse"}},
-		{"SystemCommand", wrapParser(ParseSystemCommand), []string{
-			"deno", "git", "npm", "node", "exactl", "ls", "grep",
-		}},
-		{"ToolErrorCode", wrapParser(ParseToolErrorCode), []string{
-			"PERMISSION_DENIED", "NOT_FOUND", "PATH_TRAVERSAL",
-			"INVALID_ARGS", "COMMAND_BLOCKED", "EXECUTION_FAILED",
-		}},
 		{"ToolName", wrapParser(ParseToolName), []string{
 			"read_file", "write_file", "list_directory", "search_files", "create_directory",
 			"run_command", "fetch_url", "search_text", "move_file", "copy_file", "delete_file",

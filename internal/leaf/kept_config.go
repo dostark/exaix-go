@@ -48,25 +48,6 @@ func ParseConfidenceAssessmentLevel(raw string) (ConfidenceAssessmentLevel, erro
 	)
 }
 
-// DataFormat names a supported serialization format.
-type DataFormat string
-
-// DataFormat values match the kept reference strings.
-const (
-	DataFormatJSON     DataFormat = "json"
-	DataFormatYAML     DataFormat = "yaml"
-	DataFormatTOML     DataFormat = "toml"
-	DataFormatMarkdown DataFormat = "markdown"
-	DataFormatText     DataFormat = "text"
-)
-
-// ParseDataFormat validates a DataFormat string.
-func ParseDataFormat(raw string) (DataFormat, error) {
-	return parseEnum("data format", raw,
-		DataFormatJSON, DataFormatYAML, DataFormatTOML, DataFormatMarkdown, DataFormatText,
-	)
-}
-
 // LogLevel names a logging severity threshold.
 type LogLevel string
 
@@ -275,20 +256,6 @@ const (
 // ParseSecurityMode validates a SecurityMode string.
 func ParseSecurityMode(raw string) (SecurityMode, error) {
 	return parseEnum("security mode", raw, SecurityModeSandboxed, SecurityModeHybrid)
-}
-
-// Severity classifies a validation finding severity.
-type Severity string
-
-// Severity values match the kept reference strings.
-const (
-	SeverityError Severity = "error"
-	SeverityWarn  Severity = "warn"
-)
-
-// ParseSeverity validates a Severity string.
-func ParseSeverity(raw string) (Severity, error) {
-	return parseEnum("severity", raw, SeverityError, SeverityWarn)
 }
 
 // SqliteJournalMode names a SQLite journal mode setting.

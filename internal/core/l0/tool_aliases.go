@@ -52,7 +52,7 @@ func isCanonicalToolName(name string) bool {
 	if _, err := leaf.ParseToolName(name); err == nil {
 		return true
 	}
-	_, err := leaf.ParseMcpToolName(name)
+	_, err := leaf.ParseMCPToolName(name)
 	return err == nil
 }
 
