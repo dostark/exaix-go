@@ -115,7 +115,7 @@ rm)
 	printf 'rm %s\n' "$*" >> "$dir/rm-runs"
 	if [ -f "$dir/block-reclaim" ]; then
 		printf 'blocked\n' > "$dir/reclaim-signal"
-		read _ < "$dir/reclaim-release"
+		timeout 15 cat "$dir/reclaim-release" >/dev/null 2>&1 || true
 	fi
 	exit 0 ;;
 unshare)
@@ -244,14 +244,105 @@ func startAttemptDaemonConfigSince(
 	}
 }
 
+type descendantProcess struct {
+	pid  int
+	pgid int
+}
+
+// processDescendants lists every live child of root from the Linux proc tree.
+func processDescendants(root int) []descendantProcess {
+	pids := descendantPIDs(root, processParents())
+	out := make([]descendantProcess, 0, len(pids))
+	for _, pid := range pids {
+		pgid, groupErr := syscall.Getpgid(pid)
+		if groupErr != nil {
+			pgid = 0
+		}
+		out = append(out, descendantProcess{pid: pid, pgid: pgid})
+	}
+	return out
+}
+
+func processParents() map[int]int {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	parents := map[int]int{}
+	for _, entry := range entries {
+		pid, parseErr := strconv.Atoi(entry.Name())
+		if parseErr != nil {
+			continue
+		}
+		raw, readErr := os.ReadFile("/proc/" + entry.Name() + "/stat")
+		if readErr != nil {
+			continue
+		}
+		if parent, ok := processParentPID(raw); ok {
+			parents[pid] = parent
+		}
+	}
+	return parents
+}
+
+func descendantPIDs(root int, parents map[int]int) []int {
+	var pids []int
+	seen := map[int]bool{root: true}
+	frontier := []int{root}
+	for len(frontier) > 0 {
+		parent := frontier[0]
+		frontier = frontier[1:]
+		for pid, candidateParent := range parents {
+			if candidateParent != parent || seen[pid] {
+				continue
+			}
+			seen[pid] = true
+			pids = append(pids, pid)
+			frontier = append(frontier, pid)
+		}
+	}
+	return pids
+}
+
+func processParentPID(stat []byte) (int, bool) {
+	closeIndex := bytes.LastIndexByte(stat, ')')
+	if closeIndex < 0 || closeIndex+1 >= len(stat) {
+		return 0, false
+	}
+	fields := strings.Fields(string(stat[closeIndex+1:]))
+	if len(fields) < 2 {
+		return 0, false
+	}
+	parent, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return 0, false
+	}
+	return parent, true
+}
+
 // kill terminates the daemon abruptly without a stop drain, as a host crash would.
+// It kills every descendant process group first, so no host child outlives the simulated crash.
 func (d attemptDaemon) kill(t *testing.T) {
 	t.Helper()
 	if d.proc == nil || d.proc.Process == nil {
 		t.Fatal("daemon process is unavailable")
 	}
+	descendants := processDescendants(d.proc.Process.Pid)
+	ownGroup := syscall.Getpgrp()
+	groups := map[int]bool{}
+	for _, child := range descendants {
+		if child.pgid > 0 && child.pgid != ownGroup {
+			groups[child.pgid] = true
+		}
+	}
 	if err := d.proc.Process.Kill(); err != nil {
 		t.Fatalf("kill daemon: %v", err)
+	}
+	for group := range groups {
+		_ = syscall.Kill(-group, syscall.SIGKILL)
+	}
+	for _, child := range descendants {
+		_ = syscall.Kill(child.pid, syscall.SIGKILL)
 	}
 	_ = d.proc.Wait()
 	if d.drained != nil {

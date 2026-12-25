@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -41,6 +42,8 @@ const (
 	execScenarioStep1Name = "Write a.txt"
 	execScenarioStep2Name = "Write b.txt"
 	execScenarioTimeout   = 60 * time.Second
+
+	restartReclaimSignalTimeout = 10 * time.Second
 )
 
 const fakeExecuteStepAgent = `#!/bin/sh
@@ -115,7 +118,6 @@ type execScenarioFixture struct {
 	digest    leaf.Digest
 	requestID leaf.RequestID
 	format    l0.GitObjectFormat
-	server    *compatibleRoundServer
 }
 
 func newExecScenarioFixture(
@@ -139,7 +141,7 @@ func newExecScenarioFixture(
 	f := &execScenarioFixture{
 		binary: binary, binDir: binDir, root: root, repo: repo, head: head,
 		config: configPath, body: body, journal: filepath.Join(root, planTestRuntime, "journal.db"),
-		startup: startup, requestID: execScenarioRequestID, format: l0.GitObjectFormatSHA1, server: server,
+		startup: startup, requestID: execScenarioRequestID, format: l0.GitObjectFormatSHA1,
 	}
 	f.seedRun(t, plan)
 	return f
@@ -179,7 +181,7 @@ func newExecFullScenarioFixture(t *testing.T, opts execFullScenarioOptions) *exe
 	return &execScenarioFixture{
 		binary: binary, binDir: binDir, root: root, repo: repo, head: head,
 		config: configPath, body: body, journal: filepath.Join(root, planTestRuntime, "journal.db"),
-		startup: startup, requestID: execScenarioRequestID, format: opts.format, server: server,
+		startup: startup, requestID: execScenarioRequestID, format: opts.format,
 	}
 }
 
@@ -1241,12 +1243,9 @@ func scenarioReadEffectSlot(t *testing.T, f *execScenarioFixture, effectID leaf.
 }
 
 type scenarioCommitLog struct {
-	Step   int
-	Title  string
-	Commit string
-	Tree   string
-	Parent string
-	Files  map[string]string
+	Step  int
+	Title string
+	Files map[string]string
 }
 
 func scenarioCommitLogs() []scenarioCommitLog {
@@ -1341,8 +1340,15 @@ func assertScenarioEffectRows(
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, duplicate := finishedByEffect[event.RecordID]; duplicate {
+			t.Fatalf("duplicate finished event for effect %s", event.RecordID)
+		}
 		finishedByEffect[event.RecordID] = event
 	}
+	seenEffects := map[leaf.EffectID]bool{}
+	seenOperations := map[leaf.OperationID]bool{}
+	seenKeys := map[string]bool{}
+	seenSteps := map[int]bool{}
 	zero := strings.Repeat("0", scenarioOIDLength(f.format))
 	for _, row := range intended {
 		event, err := schemas.DecodeFactoryEvent([]byte(row.Payload), schemas.DefaultLimits())
@@ -1352,15 +1358,31 @@ func assertScenarioEffectRows(
 		if event.Type != schemas.FactoryEventEffectIntended {
 			t.Fatalf("intended event type = %s", event.Type)
 		}
-		runID, step, round, err := l1.ParseEffectID(leaf.EffectID(event.RecordID))
+		effectID := leaf.EffectID(event.RecordID)
+		if seenEffects[effectID] {
+			t.Fatalf("duplicate intended effect ID %s", effectID)
+		}
+		seenEffects[effectID] = true
+		runID, step, round, err := l1.ParseEffectID(effectID)
 		if err != nil || runID != execScenarioRunID || round != 1 || (step != 1 && step != 2) {
 			t.Fatalf("intended effect ID %q parsed as %s/%d/%d, %v", event.RecordID, runID, step, round, err)
+		}
+		if seenSteps[step] {
+			t.Fatalf("duplicate intended effect step %d", step)
+		}
+		seenSteps[step] = true
+		wantEffectID, err := l1.EffectID(execScenarioRunID, step, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if effectID != wantEffectID {
+			t.Fatalf("step %d effect ID = %s, want %s", step, effectID, wantEffectID)
 		}
 		commit, ok := commitsByStep[step]
 		if !ok {
 			t.Fatalf("no commit for effect step %d", step)
 		}
-		raw := scenarioReadEffectSlot(t, f, leaf.EffectID(event.RecordID))
+		raw := scenarioReadEffectSlot(t, f, effectID)
 		if want := daemon.PlanReplyDigest(raw); event.ContentDigest != want {
 			t.Fatalf("step %d intended digest = %s, want slot digest %s", step, event.ContentDigest, want)
 		}
@@ -1372,12 +1394,31 @@ func assertScenarioEffectRows(
 		if err != nil {
 			t.Fatal(err)
 		}
-		if intent.RunID != execScenarioRunID || intent.EffectID != leaf.EffectID(event.RecordID) ||
-			intent.OperationID != wantOperation || intent.Kind != leaf.EffectKindRefUpdate ||
-			intent.IdempotencyKey == "" || !intent.PinnedCommitDate.IsSet() ||
-			intent.PinnedCommitDate.Value != approvalTime.UTC().Format(time.RFC3339) {
-			t.Fatalf("step %d effect intent = %+v", step, intent)
+		treeDigest, err := l0.GitTreeDigest(f.format, l0.GitOID(commit.Tree))
+		if err != nil {
+			t.Fatal(err)
 		}
+		wantKey, err := l0.DeriveIdempotencyKey(
+			execScenarioRunID, wantOperation, leaf.EffectKindRefUpdate, treeDigest,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if intent.RunID != execScenarioRunID || intent.EffectID != wantEffectID ||
+			intent.OperationID != wantOperation || intent.Kind != leaf.EffectKindRefUpdate ||
+			intent.IdempotencyKey != wantKey || !intent.PinnedCommitDate.IsSet() ||
+			intent.PinnedCommitDate.Value != approvalTime.UTC().Format(time.RFC3339) {
+			t.Fatalf("step %d effect intent = %+v, want operation %s and key %s",
+				step, intent, wantOperation, wantKey)
+		}
+		if seenOperations[intent.OperationID] {
+			t.Fatalf("duplicate operation ID %s", intent.OperationID)
+		}
+		seenOperations[intent.OperationID] = true
+		if seenKeys[intent.IdempotencyKey] {
+			t.Fatalf("duplicate idempotency key %s", intent.IdempotencyKey)
+		}
+		seenKeys[intent.IdempotencyKey] = true
 		base, oldRef := f.head, zero
 		if step == 2 {
 			base, oldRef = commitsByStep[1].Commit, commitsByStep[1].Commit
@@ -1411,6 +1452,18 @@ func assertScenarioEffectRows(
 			done.EffectStatus.Value != leaf.EffectStatusSucceeded || !done.ObservedResult.IsSet() ||
 			done.ObservedResult.Value != commit.Commit {
 			t.Fatalf("step %d finished event = %+v", step, done)
+		}
+	}
+	if !seenSteps[1] || !seenSteps[2] {
+		t.Fatalf("intended effect steps = %v, want steps 1 and 2", seenSteps)
+	}
+	if len(seenEffects) != 2 || len(seenOperations) != 2 || len(seenKeys) != 2 {
+		t.Fatalf("distinct effects=%d operations=%d keys=%d, want 2 each",
+			len(seenEffects), len(seenOperations), len(seenKeys))
+	}
+	for effectID := range finishedByEffect {
+		if !seenEffects[leaf.EffectID(effectID)] {
+			t.Fatalf("finished event for unknown effect %s", effectID)
 		}
 	}
 }
@@ -1710,6 +1763,41 @@ func prepareRestartScenario(
 	}
 }
 
+func TestRestartReclaimSignalReadDeadline(t *testing.T) {
+	signalPath := filepath.Join(t.TempDir(), "reclaim-signal")
+	if err := syscall.Mkfifo(signalPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	signalFile, err := os.OpenFile(signalPath, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = signalFile.Close() })
+	line, readErr := readReclaimSignal(signalFile, 20*time.Millisecond)
+	if line != "" || !errors.Is(readErr, os.ErrDeadlineExceeded) {
+		t.Fatalf("read reclaim signal = %q, %v; want empty line and deadline exceeded", line, readErr)
+	}
+}
+
+func readReclaimSignal(signalFile *os.File, timeout time.Duration) (string, error) {
+	if err := signalFile.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		return "", err
+	}
+	return bufio.NewReader(signalFile).ReadString('\n')
+}
+
+func releaseReclaim(releasePath string) error {
+	releaser, err := os.OpenFile(releasePath, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := releaser.WriteString("go\n"); err != nil {
+		_ = releaser.Close()
+		return err
+	}
+	return releaser.Close()
+}
+
 func restartWithPortalActivation(
 	t *testing.T, f *execScenarioFixture, prevRowID int64,
 ) attemptDaemon {
@@ -1733,30 +1821,27 @@ func restartWithPortalActivation(
 		t.Fatal(err)
 	}
 	restarted := f.startSince(t, prevRowID)
-	line, readErr := bufio.NewReader(signalFile).ReadString('\n')
-	if readErr != nil || line != "blocked\n" {
+	started := false
+	defer func() {
+		if started {
+			return
+		}
+		_ = releaseReclaim(releasePath)
 		restarted.stop()
-		t.Fatalf("reclaim signal = %q, %v", line, readErr)
+	}()
+	line, readErr := readReclaimSignal(signalFile, restartReclaimSignalTimeout)
+	if readErr != nil || line != "blocked\n" {
+		t.Fatalf("reclaim signal within %s = %q, %v; rm-runs=%v", restartReclaimSignalTimeout,
+			line, readErr, readFakeOCILog(t, filepath.Join(f.binDir, "rm-runs")))
 	}
 	f.activatePortal(t)
 	if err = os.Remove(filepath.Join(f.binDir, "block-reclaim")); err != nil {
-		restarted.stop()
 		t.Fatal(err)
 	}
-	releaser, err := os.OpenFile(releasePath, os.O_WRONLY, 0)
-	if err != nil {
-		restarted.stop()
+	if err = releaseReclaim(releasePath); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = releaser.WriteString("go\n"); err != nil {
-		_ = releaser.Close()
-		restarted.stop()
-		t.Fatal(err)
-	}
-	if err := releaser.Close(); err != nil {
-		restarted.stop()
-		t.Fatal(err)
-	}
+	started = true
 	return restarted
 }
 
@@ -1832,10 +1917,9 @@ func assertRestartStartedAttempts(
 		started[2].RowID <= prevRowID {
 		t.Fatalf("started rows after restart = %+v", started)
 	}
-	for _, row := range scenarioRowsAfter(rows, prevRowID) {
-		if row.ActionType == daemon.EventExecutionStepStarted &&
-			strings.Contains(row.Payload, `"step":1`) {
-			t.Fatal("restart re-executed completed step 1")
+	for _, row := range scenarioStartedRows(t, scenarioRowsAfter(rows, prevRowID)) {
+		if row.Step == 1 {
+			t.Fatalf("restart re-executed completed step 1: %+v", row)
 		}
 	}
 }
