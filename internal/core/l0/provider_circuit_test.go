@@ -384,3 +384,9 @@ func TestCircuitDefaultsAreNamedConstants(t *testing.T) {
 		t.Fatalf("default plain 429 cooldown until = %v", transition.OpenUntil)
 	}
 }
+
+// Allow decides one call at now and drops the attempt token.
+func (c *Circuit) Allow(now time.Time) (CircuitDecision, CircuitTransition) {
+	decision, transition, _ := c.AllowTicket(now)
+	return decision, transition
+}

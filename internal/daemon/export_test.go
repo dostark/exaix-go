@@ -93,7 +93,8 @@ func (p *CircuitRegistryProbe) Allow(
 	destinationID, providerID, model string, now time.Time,
 ) (l0.CircuitDecision, l0.CircuitTransition) {
 	key := circuitKey{DestinationID: destinationID, ProviderID: providerID, Model: model}
-	return p.registry.Allow(key, now)
+	decision, transition, _ := p.registry.AllowTicket(key, now)
+	return decision, transition
 }
 
 // Record applies one result to a route key in the breaker registry at now.

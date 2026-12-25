@@ -102,12 +102,6 @@ func NewCircuit(limits CircuitLimits, _ time.Time) *Circuit {
 	return &Circuit{limits: limits, state: leaf.CircuitStateClosed, generation: 1}
 }
 
-// Allow decides whether a call may proceed at now and claims the single half-open probe.
-func (c *Circuit) Allow(now time.Time) (CircuitDecision, CircuitTransition) {
-	decision, transition, _ := c.AllowTicket(now)
-	return decision, transition
-}
-
 // AllowTicket decides whether a call may proceed at now and returns the token that
 // binds the attempt outcome to this admission epoch and probe owner.
 func (c *Circuit) AllowTicket(now time.Time) (CircuitDecision, CircuitTransition, CircuitToken) {

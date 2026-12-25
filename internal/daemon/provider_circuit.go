@@ -65,12 +65,6 @@ func (r *circuitRegistry) entry(key circuitKey, now time.Time) *l0.Circuit {
 	return circuit
 }
 
-// Allow decides one route attempt at now and returns the circuit transition.
-func (r *circuitRegistry) Allow(key circuitKey, now time.Time) (l0.CircuitDecision, l0.CircuitTransition) {
-	decision, transition, _ := r.AllowTicket(key, now)
-	return decision, transition
-}
-
 // AllowTicket decides one route attempt at now and returns the attempt token.
 func (r *circuitRegistry) AllowTicket(
 	key circuitKey, now time.Time,
