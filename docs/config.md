@@ -290,11 +290,14 @@ An unknown value fails configuration validation with
 The daemon resolves one route plan at startup. When `EXA_LLM_PROVIDER` or `EXA_LLM_MODEL` is
 set, the selection uses one overridden route and bypasses chains. Otherwise, when
 `fallback_enabled = true` and `[provider_strategy.fallback_chains][default_model]` exists, the
-chain is active: only ported targets (`openai-chat`, `openrouter` and `mock`) can serve calls;
-built-in unported targets (`ollama`, `anthropic`, `openai`, `google`, `vertex-ai`) skip with
-`fallback_unsupported`; a chain target that names a `[models]` entry resolves that entry, and a
-missing target fails configuration validation. Without an active chain, the daemon resolves
-`[models][default_model]`, then `[models]["default"]`, then `[ai]`, then the mock.
+chain is active: ported chain targets `openai-chat` and `openrouter` can serve fallback calls;
+built-in unported targets (`ollama`, `anthropic`, `openai`, `google`, `vertex-ai`) and a
+chain target whose provider is `mock`, including built-in `mock` and built-in `default` when
+it resolves to the mock, skip with `fallback_unsupported` and issue zero hop permits; a chain
+target that names a `[models]` entry resolves that entry, and a missing target fails
+configuration validation. The `mock` provider remains available as the selected primary
+route. Without an active chain, the daemon resolves `[models][default_model]`, then
+`[models]["default"]`, then `[ai]`, then the mock.
 
 A fallback runs after a fallback-eligible failure: a confirmed pre-send failure without
 cancellation, a plain HTTP `429` after retries, or an HTTP `503` routing refusal after retries.

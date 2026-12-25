@@ -314,7 +314,10 @@ overridden route and bypasses chains. Otherwise, when `fallback_enabled = true` 
 `fallback_chains` has an entry for `[agents].default_model`, that chain is active. A disabled
 chain or an absent entry resolves `[models][default_model]`, then `[models]["default"]`, then
 `[ai]`, then the mock. A chain has at most 16 flattened hops; blank, duplicate, cyclic and
-unknown targets fail configuration validation.
+unknown targets fail configuration validation. A chain target whose provider is `mock`,
+including built-in `mock` and built-in `default` when it resolves to the mock, remains
+config-valid but is primary-only: the mock chain hop skips with `fallback_unsupported` and
+issues zero hop permits. The mock remains available as the selected primary route.
 
 A fallback runs after a fallback-eligible failure: a confirmed pre-send failure (not
 cancellation), a plain HTTP `429` after retries, or an HTTP `503` routing refusal after

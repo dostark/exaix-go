@@ -435,6 +435,93 @@ func TestFallbackSkipsDowngrade(t *testing.T) {
 	})
 }
 
+func mockFallbackConfigRaw(target string) string {
+	return fmt.Sprintf(`[system]
+root = "."
+allow_net = ["api.deepseek.com"]
+
+[agents]
+default_model = "balanced"
+
+[models.deepseek]
+provider = "openai-chat"
+max_tokens = 50000
+
+[models.deepseek.compatible]
+profile = "deepseek"
+
+[provider_strategy]
+fallback_enabled = true
+
+[provider_strategy.fallback_chains]
+balanced = ["deepseek", %q]
+
+[ai_retry]
+max_attempts = 3
+[ai_retry.providers.openai-chat]
+max_attempts = 1
+backoff_base_ms = 100
+
+[rate_limiting]
+max_cost_per_day = 1000
+
+[[security.egress.destinations]]
+id = "deepseek"
+origin = "https://api.deepseek.com"
+purposes = ["generation"]
+max_classification = "restricted"
+`, target)
+}
+
+//nolint:gocognit // The policy test checks plan resolution, skip reason and zero permits for both mock paths.
+func TestMockFallbackTargetPolicy(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		target string
+	}{
+		{name: "explicit mock chain target", target: "mock"},
+		{name: "built-in default resolves to mock", target: "default"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := decodeFallbackConfig(t, mockFallbackConfigRaw(tc.target))
+			env := l0.NewSelectionEnv(func(string) (string, bool) { return "", false })
+			plan, err := l0.ResolveProviderRoutePlan(cfg, env)
+			if err != nil {
+				t.Fatalf("ResolveProviderRoutePlan: %v", err)
+			}
+			if len(plan.Chain) != 2 || plan.Chain[1].Provider != leaf.ProviderMock ||
+				plan.Targets[plan.Chain[1]].Provider != leaf.ProviderMock {
+				t.Fatalf("route plan = %+v, want a config-valid mock chain target", plan)
+			}
+			sender := &fakeProviderSender{onSend: func(
+				_ context.Context, _ broker.EgressPermit,
+			) (daemon.ProviderHTTPResult, error) {
+				return daemon.ProviderHTTPResult{}, preSendDialError()
+			}}
+			h := newFallbackHarness(t, cfg, sender)
+			_, err = h.broker.Complete(t.Context(), fallbackCall(1))
+			assertProviderReason(t, err, leaf.ProviderFallbackUnsupported)
+			if sender.count() != 1 || !slices.Equal(allowedOrdinals(t, h.journal), []int{1}) {
+				t.Fatalf("mock chain hop sends=%d ordinals=%v, want one primary permit",
+					sender.count(), allowedOrdinals(t, h.journal))
+			}
+			if attempted := readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted); len(attempted) != 0 {
+				t.Fatalf("mock chain hop attempted rows = %+v, want none", attempted)
+			}
+			skipped := readFallbackRows(t, h.journal, daemon.EventProviderFallbackSkipped)
+			if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderFallbackUnsupported ||
+				skipped[0].HopIndex != 1 || skipped[0].To != "mock-mock-model" ||
+				skipped[0].From != "openai-chat-deepseek-flash" {
+				t.Fatalf("skipped rows = %+v, want one fallback_unsupported mock hop", skipped)
+			}
+		})
+	}
+}
+
 func unsupportedTargetConfigRaw(target string) string {
 	return fmt.Sprintf(`[system]
 root = "."
