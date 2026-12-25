@@ -738,6 +738,18 @@ func TestRunStepProgressReportsTerminalAndHeldAttempt(t *testing.T) {
 		t.Fatalf("held progress = %+v", progress)
 	}
 
+	emptyPaths := createdJournal(t)
+	appendExecutionStarted(t, emptyPaths, "started-held-empty", execTestAttemptA, 1)
+	appendAttemptTerminal(t, emptyPaths, "finished-held-empty", "attempt.finished", execTestAttemptA, "")
+	appendRawPayloadRow(t, emptyPaths, "quarantined-scope-empty", "execution.step.quarantined", map[string]any{
+		"run_id": execTestRunID, "step": 1, "round": 1, "attempt_id": execTestAttemptA,
+		"reason": "out_of_scope_change", "paths": []string{},
+	})
+	if emptyProg, emptyErr := emptyPaths.RunStepProgress(t.Context(), execTestRunID); emptyErr != nil ||
+		emptyProg.HeldAttemptID != execTestAttemptA {
+		t.Fatalf("empty-paths held progress = %+v, %v", emptyProg, emptyErr)
+	}
+
 	quarantined := createdJournal(t)
 	appendExecutionStarted(t, quarantined, "started-q-1", execTestAttemptB, 1)
 	appendAttemptTerminal(

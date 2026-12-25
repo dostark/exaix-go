@@ -199,11 +199,15 @@ func cappedTreeChangePaths(changes []l0.TreeChange, limit int) []string {
 	seen := make(map[string]struct{}, len(changes))
 	paths := make([]string, 0, len(changes))
 	for _, change := range changes {
-		if _, dup := seen[change.Path]; dup {
+		canonical, ok := l0.CanonicalWorkPath(change.Path)
+		if !ok {
 			continue
 		}
-		seen[change.Path] = struct{}{}
-		paths = append(paths, change.Path)
+		if _, dup := seen[canonical]; dup {
+			continue
+		}
+		seen[canonical] = struct{}{}
+		paths = append(paths, canonical)
 	}
 	slices.Sort(paths)
 	if len(paths) > limit {

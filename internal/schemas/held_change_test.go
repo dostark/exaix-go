@@ -219,3 +219,56 @@ func assertHeldChangeDecodeRefusals(t *testing.T, validJSON string) {
 		})
 	}
 }
+
+func TestFixHeldChangeDescriptorContainment(t *testing.T) {
+	t.Parallel()
+
+	depthAtCap := strings.Repeat("d/", 63) + "f"
+	atCap := validHeldChangeDescriptor()
+	atCap.ChangedPaths = []string{depthAtCap}
+	if raw, err := EncodeHeldChangeDescriptor(atCap); err != nil {
+		t.Fatalf("EncodeHeldChangeDescriptor depth=64 failed: %v", err)
+	} else if _, err := DecodeHeldChangeDescriptor(raw, DefaultLimits()); err != nil {
+		t.Fatalf("DecodeHeldChangeDescriptor depth=64 failed: %v", err)
+	}
+
+	validRaw, err := EncodeHeldChangeDescriptor(validHeldChangeDescriptor())
+	if err != nil {
+		t.Fatal(err)
+	}
+	validJSON := string(validRaw)
+	depthOverCap := strings.Repeat("d/", 64) + "f"
+	upperAttemptID := "11111111-2222-4333-8444-55555555555A"
+	cases := map[string]string{
+		"non-uuid attempt_id":     strings.Replace(validJSON, testHeldAttemptID, "not-a-uuid", 1),
+		"traversal attempt_id":    strings.Replace(validJSON, testHeldAttemptID, "../escape", 1),
+		"uppercase attempt_id":    strings.Replace(validJSON, testHeldAttemptID, upperAttemptID, 1),
+		"short attempt_id":        strings.Replace(validJSON, testHeldAttemptID, testHeldAttemptID[:35], 1),
+		"relative kept_dir":       strings.Replace(validJSON, testHeldKeptDir, "relative/dir", 1),
+		"unclean kept_dir":        strings.Replace(validJSON, testHeldKeptDir, "/tmp/a/../b", 1),
+		"double-slash kept_dir":   strings.Replace(validJSON, testHeldKeptDir, "/tmp//a", 1),
+		"trailing-slash kept_dir": strings.Replace(validJSON, testHeldKeptDir, "/tmp/a/", 1),
+		"root kept_dir":           strings.Replace(validJSON, testHeldKeptDir, "/", 1),
+		"backslash kept_dir":      strings.Replace(validJSON, testHeldKeptDir, `/tmp\\a`, 1),
+		"abs changed_path":        strings.Replace(validJSON, `"a.txt","dir/b.txt"`, `"/etc/passwd"`, 1),
+		"trailing slash path":     strings.Replace(validJSON, `"a.txt","dir/b.txt"`, `"dir/"`, 1),
+		"backslash path":          strings.Replace(validJSON, `"a.txt","dir/b.txt"`, `"dir\\file"`, 1),
+		"empty segment path":      strings.Replace(validJSON, `"a.txt","dir/b.txt"`, `"a//b"`, 1),
+		"dot segment path":        strings.Replace(validJSON, `"a.txt","dir/b.txt"`, `"./a.txt"`, 1),
+		"dotdot segment path":     strings.Replace(validJSON, `"a.txt","dir/b.txt"`, `"../escape"`, 1),
+		"nested dotdot path":      strings.Replace(validJSON, `"a.txt","dir/b.txt"`, `"a/../b"`, 1),
+		"over depth cap path":     strings.Replace(validJSON, `"a.txt","dir/b.txt"`, `"`+depthOverCap+`"`, 1),
+		"dotgit path":             strings.Replace(validJSON, `"a.txt","dir/b.txt"`, `".git/config"`, 1),
+		"upper dotgit path":       strings.Replace(validJSON, `"a.txt","dir/b.txt"`, `".GIT/HEAD"`, 1),
+		"trailing dot dotgit":     strings.Replace(validJSON, `"a.txt","dir/b.txt"`, `"dir/.git./x"`, 1),
+		"git shortname path":      strings.Replace(validJSON, `"a.txt","dir/b.txt"`, `"GIT~1/x"`, 1),
+	}
+	for name, raw := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := DecodeHeldChangeDescriptor([]byte(raw), DefaultLimits()); err == nil {
+				t.Errorf("DecodeHeldChangeDescriptor accepted %s", name)
+			}
+		})
+	}
+}

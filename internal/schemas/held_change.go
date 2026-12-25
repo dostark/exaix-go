@@ -2,6 +2,7 @@ package schemas
 
 import (
 	"fmt"
+	"path"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -23,6 +24,7 @@ const (
 
 	// Bounds.
 	maxHeldChangeAttemptIDBytes = 128
+	maxHeldChangePathDepth      = 64
 )
 
 // HeldChangeDescriptor records the kept workspace and changed paths of a scope-quarantined attempt.
@@ -102,8 +104,8 @@ func decodeHeldChangeDescriptorValue(val Value, limits Limits) (HeldChangeDescri
 	_, issues = requireSchemaVersion(kept, keySchemaVersion, nil, issues)
 	out.SchemaVersion = supportedSchemaVersion
 	out.RunID, issues = requireHeldChangeRunID(kept, issues)
-	out.AttemptID, issues = requireHeldChangeText(kept, keyAttemptID, maxHeldChangeAttemptIDBytes, issues)
-	out.KeptDir, issues = requireHeldChangeText(kept, keyKeptDir, leaf.MaxPortalPathBytes, issues)
+	out.AttemptID, issues = requireHeldChangeAttemptID(kept, issues)
+	out.KeptDir, issues = requireHeldChangeKeptDir(kept, issues)
 	out.ManifestDigest, issues = requireEnum(kept, keyManifestDigest, leaf.ParseDigest, nil, issues)
 	out.ChangedPaths, issues = decodeHeldChangePaths(kept, limits.MaxCollectionEntries, issues)
 	if len(issues) > 0 {
@@ -127,20 +129,66 @@ func requireHeldChangeRunID(fields map[string]Value, issues []Issue) (leaf.RunID
 	return runID, next
 }
 
-func requireHeldChangeText(
-	fields map[string]Value, key string, maxBytes int, issues []Issue,
-) (string, []Issue) {
-	value, ok := fields[key]
-	path := Path{}.Append(KeySeg(key))
+func requireHeldChangeAttemptID(fields map[string]Value, issues []Issue) (string, []Issue) {
+	value, ok := fields[keyAttemptID]
+	fieldPath := Path{}.Append(KeySeg(keyAttemptID))
 	if !ok || value.Kind != KindString {
-		return "", append(issues, Issue{Path: path, Code: IssueInvalidType, Message: msgExpectedString})
+		return "", append(issues, Issue{Path: fieldPath, Code: IssueInvalidType, Message: msgExpectedString})
 	}
-	if !validHeldChangeText(value.Text, maxBytes) {
+	if !isValidUUID(value.Text) || strings.ToLower(value.Text) != value.Text {
 		return "", append(issues, Issue{
-			Path: path, Code: IssueInvalidValue, Message: "invalid " + key,
+			Path: fieldPath, Code: IssueInvalidValue, Message: "invalid " + keyAttemptID,
 		})
 	}
 	return value.Text, issues
+}
+
+func requireHeldChangeKeptDir(fields map[string]Value, issues []Issue) (string, []Issue) {
+	value, ok := fields[keyKeptDir]
+	fieldPath := Path{}.Append(KeySeg(keyKeptDir))
+	if !ok || value.Kind != KindString {
+		return "", append(issues, Issue{Path: fieldPath, Code: IssueInvalidType, Message: msgExpectedString})
+	}
+	if !validHeldChangeKeptDir(value.Text) {
+		return "", append(issues, Issue{
+			Path: fieldPath, Code: IssueInvalidValue, Message: "invalid " + keyKeptDir,
+		})
+	}
+	return value.Text, issues
+}
+
+func validHeldChangeKeptDir(dir string) bool {
+	if !validHeldChangeText(dir, leaf.MaxPortalPathBytes) {
+		return false
+	}
+	if !strings.HasPrefix(dir, "/") || strings.Contains(dir, "\\") {
+		return false
+	}
+	return dir != "/" && path.Clean(dir) == dir
+}
+
+func validHeldChangePath(raw string) bool {
+	if !validHeldChangeText(raw, leaf.MaxPortalPathBytes) {
+		return false
+	}
+	if strings.HasPrefix(raw, "/") || strings.HasSuffix(raw, "/") || strings.Contains(raw, "\\") {
+		return false
+	}
+	parts := strings.Split(raw, "/")
+	if len(parts) > maxHeldChangePathDepth {
+		return false
+	}
+	for _, segment := range parts {
+		if segment == "" || segment == "." || segment == ".." || isHeldChangeGitComponent(segment) {
+			return false
+		}
+	}
+	return true
+}
+
+func isHeldChangeGitComponent(part string) bool {
+	trimmed := strings.TrimRight(strings.ToLower(part), ". ")
+	return trimmed == gitDirName || trimmed == "git~1"
 }
 
 func decodeHeldChangePaths(
@@ -165,7 +213,7 @@ func decodeHeldChangePaths(
 			issues = append(issues, Issue{Path: itemPath, Code: IssueInvalidType, Message: msgExpectedString})
 			continue
 		}
-		if !validHeldChangeText(item.Text, leaf.MaxPortalPathBytes) {
+		if !validHeldChangePath(item.Text) {
 			issues = append(issues, Issue{Path: itemPath, Code: IssueInvalidValue, Message: "invalid path"})
 			continue
 		}

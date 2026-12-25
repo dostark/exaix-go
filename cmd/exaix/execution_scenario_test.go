@@ -372,6 +372,20 @@ func (f *execScenarioFixture) start(t *testing.T) attemptDaemon {
 	return startAttemptDaemonConfig(t, f.binary, f.root, f.body)
 }
 
+func (f *execScenarioFixture) startSince(t *testing.T, sinceRowID int64) attemptDaemon {
+	t.Helper()
+	return startAttemptDaemonConfigSince(t, f.binary, f.root, f.body, sinceRowID)
+}
+
+func (f *execScenarioFixture) maxRowID(t *testing.T) int64 {
+	t.Helper()
+	rows := readDaemonActivityRows(t, f.journal)
+	if len(rows) == 0 {
+		return 0
+	}
+	return rows[len(rows)-1].RowID
+}
+
 func (f *execScenarioFixture) activatePortal(t *testing.T) {
 	t.Helper()
 	got := runExactl(t, f.binary, "portal", "activate", execScenarioAlias, "--config", f.config, "-o", "json")
@@ -418,12 +432,20 @@ func (f *execScenarioFixture) isParked(t *testing.T) bool {
 func (f *execScenarioFixture) waitQuarantinedAndParked(t *testing.T) daemonActivityRow {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
 		if qRow, ok := f.findQuarantineRow(t); ok && f.isParked(t) {
 			return qRow
 		}
-		//nolint:forbidigo // Polls built daemon journal until asynchronous execution parks.
-		time.Sleep(50 * time.Millisecond)
+		if !time.Now().Before(deadline) {
+			break
+		}
+		select {
+		case <-t.Context().Done():
+			t.Fatalf("context ended waiting for quarantine and park: %v", t.Context().Err())
+		case <-ticker.C:
+		}
 	}
 	t.Fatalf("timed out waiting for quarantine and park; rows = %+v", readDaemonActivityRows(t, f.journal))
 	return daemonActivityRow{}
@@ -586,12 +608,34 @@ func assertScenarioKeptFiles(t *testing.T, keptDir, keptFile string) {
 	}
 }
 
+func assertRestartLifecycleRows(t *testing.T, f *execScenarioFixture, prevRowID int64) {
+	t.Helper()
+	var readyRowID, stoppedRowID int64
+	for _, row := range readDaemonActivityRows(t, f.journal) {
+		if row.RowID <= prevRowID {
+			continue
+		}
+		if row.ActionType == "daemon.ready" && readyRowID == 0 {
+			readyRowID = row.RowID
+		}
+		if row.ActionType == "daemon.stopped" && readyRowID > 0 && row.RowID > readyRowID {
+			stoppedRowID = row.RowID
+		}
+	}
+	if readyRowID == 0 || stoppedRowID == 0 {
+		t.Fatalf("restarted lifecycle missing new ready/stopped after rowid %d (ready=%d stopped=%d)",
+			prevRowID, readyRowID, stoppedRowID)
+	}
+}
+
 func assertScenarioHeldSurvivesRestart(t *testing.T, f *execScenarioFixture, attemptID, keptFile string) {
 	t.Helper()
+	prevRowID := f.maxRowID(t)
 	_ = os.Remove(filepath.Join(f.binDir, "worker-runs"))
 	_ = os.Remove(filepath.Join(f.binDir, "rm-runs"))
-	restarted := f.start(t)
-	defer restarted.stop()
+	restarted := f.startSince(t, prevRowID)
+	restarted.stop()
+	assertRestartLifecycleRows(t, f, prevRowID)
 	if _, err := os.Stat(filepath.Join(f.binDir, "worker-runs")); !os.IsNotExist(err) {
 		t.Fatal("restarted daemon re-ran held attempt")
 	}

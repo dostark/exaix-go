@@ -210,6 +210,7 @@ const (
 	objectCollection  = "object"
 	listCollection    = "list"
 	wildcardAgent     = "*"
+	gitDirName        = ".git"
 	checkKindDenoTask = "deno_task"
 	checkKindDenoLint = "deno_lint"
 

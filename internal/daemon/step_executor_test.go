@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -1373,55 +1374,131 @@ func assertHeldDescriptorMatches(
 	assertNoKeptDirInLogs(t, f, wantKeptDir)
 }
 
+type heldPublishFailureCase struct {
+	wantReason string
+	setupFix   func(*testing.T, *executorFixture)
+	mutateWS   func(*testing.T, *executorFixture, *l0.TreeManifest, *fakeWorkspace)
+}
+
+func useNonUUIDAttemptID(t *testing.T, f *executorFixture) {
+	t.Helper()
+	var next int
+	coord, err := daemon.NewAttemptCoordinator(daemon.Startup{
+		Journal: f.h.journal,
+		Logger:  slog.New(slog.NewJSONHandler(f.h.logs, nil)),
+		Clock:   func() time.Time { return time.Unix(1, 0) },
+		NewID: func() (string, error) {
+			next++
+			return fmt.Sprintf("not-a-uuid-%d", next), nil
+		},
+		Attempts: &daemon.AttemptSeams{
+			Runtime: f.h.runtime, Assets: fakeAssets{}, Workspaces: f.h.workspaces,
+			Channels: f.h.channels, NewToken: func() (string, error) { return attemptToken, nil },
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.coord = coord
+	f.cfg.Attempts = coord
+	exec, err := daemon.NewStepExecutor(f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec = exec
+}
+
+func overMaxBytesOutsideEntries(t *testing.T, format l0.GitObjectFormat) []l0.TreeEntry {
+	t.Helper()
+	const entryCount = 1400
+	dirPad := strings.Repeat("a", 200)
+	prefix := "outside/" + dirPad + "/" + dirPad + "/" + dirPad + "/" + dirPad + "/"
+	entries := make([]l0.TreeEntry, entryCount)
+	for index := range entryCount {
+		path := fmt.Sprintf("%sf%05d.txt", prefix, index)
+		entries[index] = scopeTreeFileEntry(t, format, path, 0o100644, "x")
+	}
+	return entries
+}
+
 func TestHeldChangeDescriptorPublishFailureParksAndKeepsWorkspace(t *testing.T) {
-	cases := map[string]func(*testing.T, *executorFixture, *l0.TreeManifest, *fakeWorkspace){
-		"release error": func(t *testing.T, _ *executorFixture, _ *l0.TreeManifest, ws *fakeWorkspace) {
-			t.Helper()
-			ws.releaseKeepErr = errors.New("release failed")
+	cases := map[string]heldPublishFailureCase{
+		"release error": {
+			wantReason: "workspace_release_failed",
+			mutateWS: func(t *testing.T, _ *executorFixture, _ *l0.TreeManifest, ws *fakeWorkspace) {
+				t.Helper()
+				ws.releaseKeepErr = errors.New("release failed")
+			},
 		},
-		"non-absolute kept_dir": func(t *testing.T, _ *executorFixture, _ *l0.TreeManifest, ws *fakeWorkspace) {
-			t.Helper()
-			ws.keptDir = "relative/dir"
+		"non-uuid attempt_id": {
+			wantReason: "invalid_attempt_id",
+			setupFix:   useNonUUIDAttemptID,
 		},
-		"unclean kept_dir": func(t *testing.T, _ *executorFixture, _ *l0.TreeManifest, ws *fakeWorkspace) {
-			t.Helper()
-			ws.keptDir = "/tmp/dir/../other"
+		"non-absolute kept_dir": {
+			wantReason: "invalid_kept_dir",
+			mutateWS: func(t *testing.T, _ *executorFixture, _ *l0.TreeManifest, ws *fakeWorkspace) {
+				t.Helper()
+				ws.keptDir = "relative/dir"
+			},
 		},
-		"slot publish error": func(t *testing.T, f *executorFixture, _ *l0.TreeManifest, _ *fakeWorkspace) {
-			t.Helper()
-			f.f.store.failWrite = func(name string) error {
-				if strings.Contains(name, "/slots/held-change/") {
-					return errors.New("disk full")
+		"unclean kept_dir": {
+			wantReason: "invalid_kept_dir",
+			mutateWS: func(t *testing.T, _ *executorFixture, _ *l0.TreeManifest, ws *fakeWorkspace) {
+				t.Helper()
+				ws.keptDir = "/tmp/dir/../other"
+			},
+		},
+		"slot publish error": {
+			wantReason: "descriptor_publish_failed",
+			mutateWS: func(t *testing.T, f *executorFixture, _ *l0.TreeManifest, _ *fakeWorkspace) {
+				t.Helper()
+				f.f.store.failWrite = func(name string) error {
+					if strings.Contains(name, "/slots/held-change/") {
+						return errors.New("disk full")
+					}
+					return nil
 				}
-				return nil
-			}
+			},
 		},
-		"over max changed_paths": func(t *testing.T, _ *executorFixture, cand *l0.TreeManifest, _ *fakeWorkspace) {
-			t.Helper()
-			*cand = scopeManifest(t,
-				manyOutsideEntries(t, l0.GitObjectFormatSHA1, schemas.MaxHeldChangePaths+1)...,
-			)
+		"over max changed_paths": {
+			wantReason: "changed_paths_limit",
+			mutateWS: func(t *testing.T, _ *executorFixture, cand *l0.TreeManifest, _ *fakeWorkspace) {
+				t.Helper()
+				*cand = scopeManifest(t,
+					manyOutsideEntries(t, l0.GitObjectFormatSHA1, schemas.MaxHeldChangePaths+1)...,
+				)
+			},
+		},
+		"over max descriptor bytes": {
+			wantReason: "descriptor_encode_failed",
+			mutateWS: func(t *testing.T, _ *executorFixture, cand *l0.TreeManifest, _ *fakeWorkspace) {
+				t.Helper()
+				*cand = scopeManifest(t, overMaxBytesOutsideEntries(t, l0.GitObjectFormatSHA1)...)
+			},
 		},
 	}
-	for name, mutate := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			assertHeldPublishFailureParksAndKeeps(t, mutate)
+			assertHeldPublishFailureParksAndKeeps(t, tc)
 		})
 	}
 }
 
-func assertHeldPublishFailureParksAndKeeps(
-	t *testing.T, mutate func(*testing.T, *executorFixture, *l0.TreeManifest, *fakeWorkspace),
-) {
+func assertHeldPublishFailureParksAndKeeps(t *testing.T, tc heldPublishFailureCase) {
 	t.Helper()
 	f := newExecutorFixture(t)
+	if tc.setupFix != nil {
+		tc.setupFix(t, f)
+	}
 	candidate := scopeManifest(t,
 		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "outside/extra.txt", 0o100644, "x"),
 	)
 	var wsRef *fakeWorkspace
 	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{}, func(ws *fakeWorkspace) {
 		wsRef = ws
-		mutate(t, f, &ws.walkManifest, ws)
+		if tc.mutateWS != nil {
+			tc.mutateWS(t, f, &ws.walkManifest, ws)
+		}
 	})
 	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
 	if err != nil {
@@ -1439,13 +1516,18 @@ func assertHeldPublishFailureParksAndKeeps(
 	if listErr != nil || len(slots) != 0 {
 		t.Fatalf("held-change slots = %+v, %v; want none", slots, listErr)
 	}
-	failedLogs := f.f.records(daemon.RecordExecutionHeldChangeFailed)
+	assertHeldPublishFailureLog(t, f.f, outcome.AttemptID, tc.wantReason, wsRef.keptDir)
+}
+
+func assertHeldPublishFailureLog(t *testing.T, f *planFixture, attemptID, wantReason, keptDir string) {
+	t.Helper()
+	failedLogs := f.records(daemon.RecordExecutionHeldChangeFailed)
 	if len(failedLogs) != 1 || failedLogs[0]["run_id"] != planRunIDValue ||
-		failedLogs[0]["step"] != float64(1) || failedLogs[0]["attempt_id"] != outcome.AttemptID ||
-		failedLogs[0]["reason"] == "" {
-		t.Fatalf("held_change_failed logs = %+v", failedLogs)
+		failedLogs[0]["step"] != float64(1) || failedLogs[0]["attempt_id"] != attemptID ||
+		failedLogs[0]["reason"] != wantReason {
+		t.Fatalf("held_change_failed logs = %+v, want reason %q", failedLogs, wantReason)
 	}
-	assertNoKeptDirInLogs(t, f.f, wsRef.keptDir)
+	assertNoKeptDirInLogs(t, f, keptDir)
 }
 
 func TestHeldWorkspaceSurvivesRestart(t *testing.T) {
@@ -1542,6 +1624,10 @@ func assertRecoveredHeldParkIdempotent(t *testing.T, restarted *schedulerFixture
 	if len(f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 {
 		t.Fatal("out_of_scope_change park wrote a security row")
 	}
+	escAfterFirst := f.store.names(slotName(l1.RunSlotEscalation, ""))
+	if len(escAfterFirst) != 1 {
+		t.Fatalf("escalation slots after first Reconcile = %v, want 1", escAfterFirst)
+	}
 	parksAfterFirst := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged))
 	syncSchedulerStateFromJournal(restarted)
 	if err := restarted.scheduler.Reconcile(t.Context()); err != nil {
@@ -1550,27 +1636,32 @@ func assertRecoveredHeldParkIdempotent(t *testing.T, restarted *schedulerFixture
 	if len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged)) != parksAfterFirst {
 		t.Fatal("repeated Reconcile appended a second park transition")
 	}
+	escAfterSecond := f.store.names(slotName(l1.RunSlotEscalation, ""))
+	if len(escAfterSecond) != 1 {
+		t.Fatalf("escalation slots after second Reconcile = %v, want 1", escAfterSecond)
+	}
 	if calls, _ := restarted.executor.snapshot(); len(calls) != 0 || restarted.runtime.lastReclaimedAttempt != "" {
 		t.Fatalf("recovered ran=%v reclaimed=%q", calls, restarted.runtime.lastReclaimedAttempt)
 	}
 }
 
 func TestHeldAttemptQuarantineCrashBeforeDescriptorRecovers(t *testing.T) {
-	for _, name := range []string{
-		"crash after marker before Release(true)",
-		"crash after Release(true) before publishHeldChange",
-	} {
-		t.Run(name, func(t *testing.T) {
-			assertCrashBeforeDescriptorRecovers(t)
-		})
-	}
+	t.Run("crash after marker before Release(true)", func(t *testing.T) {
+		assertCrashAfterMarkerBeforeReleaseRecovers(t)
+	})
+	t.Run("crash after Release(true) before publishHeldChange", func(t *testing.T) {
+		assertCrashAfterReleaseBeforePublishRecovers(t)
+	})
 }
 
-func assertCrashBeforeDescriptorRecovers(t *testing.T) {
+func assertCrashAfterMarkerBeforeReleaseRecovers(t *testing.T) {
 	t.Helper()
 	f := corePlanFixture(t)
 	f.approved()
 	f.journal.events = append(f.journal.events, f.stateEvent(leaf.RunStateExecuting, f.planDigest))
+	if slots, err := f.directory().ListRunContent(t.Context(), l1.RunSlotHeldChange); err != nil || len(slots) != 0 {
+		t.Fatalf("held-change slots before Reconcile = %+v, %v; want none", slots, err)
+	}
 	restarted := newRestartSchedulerFixture(t, f, l1.StepProgress{
 		TerminalAttemptID: schedulerAttemptA, TerminalAttemptAction: daemon.EventAttemptFinished,
 		HeldAttemptID: schedulerAttemptA, HeldAttemptReason: "out_of_scope_change",
@@ -1581,6 +1672,134 @@ func assertCrashBeforeDescriptorRecovers(t *testing.T) {
 	if len(logs) != 1 || logs[0]["run_id"] != planRunIDValue || logs[0]["step"] != float64(1) ||
 		logs[0]["attempt_id"] != schedulerAttemptA || logs[0]["reason"] != "held_change_missing" {
 		t.Fatalf("omission logs = %+v", logs)
+	}
+}
+
+func assertCrashAfterReleaseBeforePublishRecovers(t *testing.T) {
+	t.Helper()
+	f := newExecutorFixture(t)
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "outside/extra.txt", 0o100644, "kept"),
+	)
+	var wsRef *fakeWorkspace
+	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{}, func(ws *fakeWorkspace) {
+		wsRef = ws
+	})
+	f.f.store.failWrite = func(name string) error {
+		if strings.Contains(name, "/slots/held-change/") {
+			return errors.New("publish interrupted")
+		}
+		return nil
+	}
+	f.f.journal.failCommit = errors.New("park commit interrupted")
+	if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err == nil {
+		t.Fatal("ExecuteStep succeeded despite park failure")
+	}
+	f.f.store.failWrite = nil
+	f.f.journal.failCommit = nil
+
+	if len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)) != 1 {
+		t.Fatalf("quarantined markers = %d, want 1",
+			len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)))
+	}
+	if wsRef.tokenRemoved != 1 || !reflect.DeepEqual(wsRef.released, []bool{true}) {
+		t.Fatalf("tokenRemoved=%d released=%v, want 1 and [true]", wsRef.tokenRemoved, wsRef.released)
+	}
+	if slots, err := f.f.directory().ListRunContent(t.Context(), l1.RunSlotHeldChange); err != nil || len(slots) != 0 {
+		t.Fatalf("held-change slots before Reconcile = %+v, %v; want none", slots, err)
+	}
+	attemptID := wsRef.identity.AttemptID
+	restarted := newRestartSchedulerFixture(t, f.f, l1.StepProgress{
+		TerminalAttemptID: attemptID, TerminalAttemptAction: daemon.EventAttemptFinished,
+		HeldAttemptID: attemptID, HeldAttemptReason: "out_of_scope_change",
+		HeldAttemptStep: 1, HeldAttemptRound: 1, PendingStep: 1, PendingRound: 1,
+	})
+	assertRecoveredHeldParkIdempotent(t, restarted, f.f)
+	logs := f.f.records(daemon.RecordExecutionHeldChangeFailed)
+	foundMissing := false
+	for _, entry := range logs {
+		if entry["run_id"] == planRunIDValue && entry["step"] == float64(1) &&
+			entry["attempt_id"] == attemptID && entry["reason"] == "held_change_missing" {
+			foundMissing = true
+		}
+	}
+	if !foundMissing {
+		t.Fatalf("missing held_change_missing recovery log in %+v", logs)
+	}
+}
+
+type quarantineRowPayload struct {
+	RunID     leaf.RunID `json:"run_id"`
+	Step      int        `json:"step"`
+	Round     int        `json:"round"`
+	AttemptID string     `json:"attempt_id"`
+	Reason    string     `json:"reason"`
+	Paths     []string   `json:"paths"`
+}
+
+func decodeCanonicalQuarantineRow(t *testing.T, f *planFixture) quarantineRowPayload {
+	t.Helper()
+	qRows := f.journal.rowsOf(daemon.EventExecutionStepQuarantined)
+	if len(qRows) != 1 {
+		t.Fatalf("quarantine rows = %d, want 1", len(qRows))
+	}
+	var payload quarantineRowPayload
+	if err := json.Unmarshal(qRows[0].Payload, &payload); err != nil {
+		t.Fatalf("unmarshal quarantine payload: %v", err)
+	}
+	if payload.Paths == nil {
+		t.Fatalf("quarantine payload paths is nil: %s", qRows[0].Payload)
+	}
+	for _, p := range payload.Paths {
+		if _, ok := l0.CanonicalWorkPath(p); !ok {
+			t.Fatalf("quarantine payload wrote non-canonical path (len=%d): %q", len(p), p)
+		}
+	}
+	return payload
+}
+
+func TestFixQuarantineLongOutsidePathSurvivesReconcile(t *testing.T) {
+	f := newExecutorFixture(t)
+	seg := strings.Repeat("a", 200)
+	longPath := "outside/" + seg + "/" + seg + "/" + seg + "/" + seg + "/" + strings.Repeat("b", 213)
+	if len(longPath) != leaf.MaxPortalPathBytes+1 {
+		t.Fatalf("longPath len = %d, want %d", len(longPath), leaf.MaxPortalPathBytes+1)
+	}
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, longPath, 0o100644, "outside"),
+	)
+	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{}, nil)
+
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if !outcome.Quarantined || !outcome.Held || lastParkRunState(f.f) != leaf.RunStateParked {
+		t.Fatalf("outcome=%+v state=%q, want held parked", outcome, lastParkRunState(f.f))
+	}
+	qPayload := decodeCanonicalQuarantineRow(t, f.f)
+	if len(qPayload.Paths) != 0 {
+		t.Fatalf("quarantine payload paths = %v, want empty canonical slice", qPayload.Paths)
+	}
+	if scopeLogs := f.f.records(daemon.RecordExecutionScopeRefused); len(scopeLogs) != 1 ||
+		scopeLogs[0]["path_count"] != float64(1) {
+		t.Fatalf("scope_refused logs = %+v, want path_count=1", scopeLogs)
+	}
+	if failedLogs := f.f.records(daemon.RecordExecutionHeldChangeFailed); len(failedLogs) != 1 ||
+		failedLogs[0]["reason"] != "invalid_changed_path" {
+		t.Fatalf("held_change_failed logs = %+v, want reason=invalid_changed_path", failedLogs)
+	}
+	restarted := newRestartSchedulerFixture(t, f.f, l1.StepProgress{
+		TerminalAttemptID: outcome.AttemptID, TerminalAttemptAction: daemon.EventAttemptFinished,
+		HeldAttemptID: qPayload.AttemptID, HeldAttemptReason: qPayload.Reason,
+		HeldAttemptStep: qPayload.Step, HeldAttemptRound: qPayload.Round,
+		PendingStep: 1, PendingRound: 1,
+	})
+	if err := restarted.scheduler.Reconcile(t.Context()); err != nil {
+		t.Fatalf("Reconcile after restart: %v", err)
+	}
+	if calls, _ := restarted.executor.snapshot(); len(calls) != 0 || restarted.runtime.lastReclaimedAttempt != "" {
+		t.Fatalf("restarted ran=%v reclaimed=%q", calls, restarted.runtime.lastReclaimedAttempt)
 	}
 }
 

@@ -636,18 +636,15 @@ func TestTerminalMalformedTurnJournalsParseErrorBeforeAttemptFinished(t *testing
 	t.Run("invalid report refuses without rows", func(t *testing.T) {
 		journal := &executionTestJournal{}
 		provider := &executionTestProvider{}
-		handler := newExecutionTestHandler(t, journal, provider, 10)
-		bad := attempt.WorkerReport{
-			RefusedCalls: []attempt.RefusedCall{{Tool: "write_file", Path: "../escape"}},
+		badCases := []attempt.WorkerReport{
+			{RefusedCalls: []attempt.RefusedCall{{Tool: "write_file", Path: "../escape"}}},
+			{ParseErrors: []attempt.ParseErrorEntry{{Iteration: 1, Error: "bad\nline"}}},
 		}
-		if err := handler.ReportResult(t.Context(), bad); !errors.Is(err, attempt.ErrInvalidWorkerReport) {
-			t.Fatalf("ReportResult error = %v, want ErrInvalidWorkerReport", err)
-		}
-		bad = attempt.WorkerReport{
-			ParseErrors: []attempt.ParseErrorEntry{{Iteration: 1, Error: "bad\nline"}},
-		}
-		if err := handler.ReportResult(t.Context(), bad); !errors.Is(err, attempt.ErrInvalidWorkerReport) {
-			t.Fatalf("ReportResult error = %v, want ErrInvalidWorkerReport", err)
+		for _, bad := range badCases {
+			handler := newExecutionTestHandler(t, journal, provider, 10)
+			if err := handler.ReportResult(t.Context(), bad); !errors.Is(err, attempt.ErrInvalidWorkerReport) {
+				t.Fatalf("ReportResult error = %v, want ErrInvalidWorkerReport", err)
+			}
 		}
 		coordinator := newExecutionJudgeCoordinator(journal)
 		run := executionJudgeRun()

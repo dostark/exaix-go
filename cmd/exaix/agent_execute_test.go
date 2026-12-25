@@ -1499,3 +1499,136 @@ func assertWorkerDeathHitlRows(t *testing.T) {
 		t.Fatalf("worker death refused count = %v, want 0", payload["refused"])
 	}
 }
+
+func TestFixReportResultOrderingPreservesHitlAudit(t *testing.T) {
+	t.Run("valid then hostile keeps HITL rows", func(t *testing.T) {
+		assertValidThenHostileReportKeepsHitl(t)
+	})
+	t.Run("hostile then valid refuses second report", func(t *testing.T) {
+		assertHostileThenValidReportRefusesCompletion(t)
+	})
+}
+
+type reportOrderFixture struct {
+	h       *execTestHarness
+	task    attempt.ExecutionTask
+	prompt  string
+	valid   attempt.WorkerReport
+	hostile attempt.WorkerReport
+}
+
+func setupReportOrderHarness(t *testing.T) reportOrderFixture {
+	t.Helper()
+	task := execTestTask()
+	prompt := execTestPrompt(t, task)
+	h := newExecTestHarness(t, &execTestProvider{})
+	h.runtime.outcome = attempt.AttemptOutcome{Category: attempt.OutcomeOK, CleanedUp: true}
+	resultBytes, err := attempt.EncodeStepResult(attempt.StepResult{
+		SchemaVersion: 1, Answer: "done", Iterations: 1, ToolCalls: 1,
+		Files: []string{}, Outcome: "completed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultDigest := execTestDigest(resultBytes)
+	h.workspace.report = attempt.StagingReport{
+		OK: true,
+		Entries: []attempt.StagingEntry{{
+			RelPath: attempt.StepResultFilename, Kind: attempt.EntryKindRegular,
+			Size: int64(len(resultBytes)), Links: 1, SHA256: resultDigest,
+		}},
+	}
+	valid := execTestReport(t, task, prompt, resultDigest)
+	valid.RefusedCalls = []attempt.RefusedCall{{Tool: "write_file", Path: "outside/one.txt"}}
+	hostile := execTestReport(t, task, prompt, resultDigest)
+	hostile.RefusedCalls = []attempt.RefusedCall{{Tool: "write_file", Path: "../escape"}}
+	return reportOrderFixture{h: h, task: task, prompt: prompt, valid: valid, hostile: hostile}
+}
+
+func assertValidThenHostileReportKeepsHitl(t *testing.T) {
+	t.Helper()
+	fix := setupReportOrderHarness(t)
+	var firstErr, secondErr error
+	fix.h.scriptChannels.script = func(ctx context.Context, handler daemon.WorkerHandler) {
+		firstErr = handler.ReportResult(ctx, fix.valid)
+		secondErr = handler.ReportResult(ctx, fix.hostile)
+	}
+	resp := fix.h.run(t, fix.task, fix.prompt)
+	if firstErr != nil {
+		t.Fatalf("first ReportResult = %v, want nil", firstErr)
+	}
+	if secondErr == nil || !strings.Contains(secondErr.Error(), "report_already_received") {
+		t.Fatalf("second ReportResult = %v, want report_already_received", secondErr)
+	}
+	if resp.Category != daemon.AttemptCategoryCompleted {
+		t.Fatalf("response = %+v, want completed", resp)
+	}
+	rows := fix.h.journal.snapshot()
+	if len(actionRowIndices(rows, daemon.EventHitlWriteRefused)) != 1 ||
+		len(actionRowIndices(rows, daemon.EventHitlCoveredByPlan)) != 1 {
+		t.Fatalf("HITL rows suppressed after hostile second report: %v", fix.h.journal.actions())
+	}
+}
+
+func assertHostileThenValidReportRefusesCompletion(t *testing.T) {
+	t.Helper()
+	fix := setupReportOrderHarness(t)
+	var firstErr, secondErr error
+	fix.h.scriptChannels.script = func(ctx context.Context, handler daemon.WorkerHandler) {
+		firstErr = handler.ReportResult(ctx, fix.hostile)
+		secondErr = handler.ReportResult(ctx, fix.valid)
+	}
+	resp := fix.h.run(t, fix.task, fix.prompt)
+	if !errors.Is(firstErr, attempt.ErrInvalidWorkerReport) {
+		t.Fatalf("first ReportResult = %v, want ErrInvalidWorkerReport", firstErr)
+	}
+	if secondErr == nil || !strings.Contains(secondErr.Error(), "report_already_received") {
+		t.Fatalf("second ReportResult = %v, want report_already_received", secondErr)
+	}
+	if resp.Category == daemon.AttemptCategoryCompleted {
+		t.Fatalf("response = %+v, must not complete after rejected first report", resp)
+	}
+	for _, row := range fix.h.journal.snapshot() {
+		if row.ActionType == daemon.EventHitlWriteRefused ||
+			row.ActionType == daemon.EventHitlCoveredByPlan {
+			t.Fatalf("rejected attempt wrote HITL row %s: %s", row.ActionType, row.Payload)
+		}
+	}
+}
+
+func TestFixHostileRefusedToolRejected(t *testing.T) {
+	hostileTools := []string{
+		"arbitrary_tool",
+		"read_file",
+		"list_directory",
+		"write",
+		"create_dir",
+		"delete",
+		"WRITE_FILE",
+		"write_file ",
+		"",
+	}
+	for _, tool := range hostileTools {
+		t.Run(fmt.Sprintf("tool=%q", tool), func(t *testing.T) {
+			task := execTestTask()
+			prompt := execTestPrompt(t, task)
+			h := newExecTestHarness(t, &execTestProvider{})
+			report := execTestReport(t, task, prompt, "")
+			report.RefusedCalls = []attempt.RefusedCall{{Tool: tool, Path: "outside/one.txt"}}
+			var reportErr error
+			h.scriptChannels.script = func(ctx context.Context, handler daemon.WorkerHandler) {
+				reportErr = handler.ReportResult(ctx, report)
+			}
+			_ = h.run(t, task, prompt)
+			if !errors.Is(reportErr, attempt.ErrInvalidWorkerReport) {
+				t.Fatalf("ReportResult accepted hostile tool %q: err=%v", tool, reportErr)
+			}
+			for _, row := range h.journal.snapshot() {
+				if row.ActionType == daemon.EventHitlWriteRefused ||
+					row.ActionType == daemon.EventHitlCoveredByPlan {
+					t.Fatalf("hostile tool %q wrote HITL row %s: %s", tool, row.ActionType, row.Payload)
+				}
+			}
+		})
+	}
+}

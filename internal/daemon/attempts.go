@@ -1323,18 +1323,16 @@ type attemptHandler struct {
 func (h *attemptHandler) Ping(context.Context) error { return nil }
 
 func (h *attemptHandler) ReportResult(_ context.Context, r attempt.WorkerReport) error {
-	if h.run != nil && h.run.req.Task == AttemptTaskExecuteStep {
-		if err := validateExecuteStepReport(r, executeStepMaxIterations(h.run.req)); err != nil {
-			h.mu.Lock()
-			h.reportRejected = true
-			h.mu.Unlock()
-			return err
-		}
-	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.report != nil {
+	if h.report != nil || h.reportRejected {
 		return errSecondReport
+	}
+	if h.run != nil && h.run.req.Task == AttemptTaskExecuteStep {
+		if err := validateExecuteStepReport(r, executeStepMaxIterations(h.run.req)); err != nil {
+			h.reportRejected = true
+			return err
+		}
 	}
 	h.report = &r
 	return nil

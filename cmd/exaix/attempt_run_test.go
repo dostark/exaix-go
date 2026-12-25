@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -158,6 +159,13 @@ func startAttemptDaemonAt(t *testing.T, binary, root string) attemptDaemon {
 
 func startAttemptDaemonConfig(t *testing.T, binary, root, config string) attemptDaemon {
 	t.Helper()
+	return startAttemptDaemonConfigSince(t, binary, root, config, 0)
+}
+
+func startAttemptDaemonConfigSince(
+	t *testing.T, binary, root, config string, sinceRowID int64,
+) attemptDaemon {
+	t.Helper()
 	cfg := writeDaemonConfig(t, root, config)
 	proc, scanner := startDaemonProcess(t, binary, "--config", cfg)
 	startup := waitForDaemonStarting(t, scanner)
@@ -166,7 +174,7 @@ func startAttemptDaemonConfig(t *testing.T, binary, root, config string) attempt
 	}
 	journal := filepath.Join(root, ".exa", "journal.db")
 	ready := runExactl(t, binary, "log", "wait", "--db", journal, "--event", "daemon.ready",
-		"--since-rowid", "0", "--timeout", "10")
+		"--since-rowid", strconv.FormatInt(sinceRowID, 10), "--timeout", "10")
 	if ready.code != wantOK {
 		t.Fatalf("daemon readiness wait: %+v", ready)
 	}

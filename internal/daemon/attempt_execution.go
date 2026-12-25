@@ -180,6 +180,15 @@ func validateExecutionParseErrors(entries []attempt.ParseErrorEntry, maxIteratio
 	return nil
 }
 
+func isHitlWriteTool(tool string) bool {
+	switch tool {
+	case string(leaf.ToolWriteFile), string(leaf.ToolCreateDirectory), string(leaf.ToolDeleteFile):
+		return true
+	default:
+		return false
+	}
+}
+
 func validateExecuteStepReport(report attempt.WorkerReport, maxIterations int) error {
 	if maxIterations < 1 {
 		return fmt.Errorf("%w: max iterations", attempt.ErrInvalidWorkerReport)
@@ -188,6 +197,9 @@ func validateExecuteStepReport(report attempt.WorkerReport, maxIterations int) e
 		return err
 	}
 	for _, call := range report.RefusedCalls {
+		if !isHitlWriteTool(call.Tool) {
+			return fmt.Errorf("%w: refused call tool", attempt.ErrInvalidWorkerReport)
+		}
 		if _, ok := l0.CanonicalWorkPath(call.Path); !ok {
 			return fmt.Errorf("%w: refused call path", attempt.ErrInvalidWorkerReport)
 		}
