@@ -33,6 +33,7 @@ func (h *attemptHandler) Complete(
 }
 
 // Plan answers the single planning send of an admitted attempt, or drives the planning tool session.
+// The production direct path is AttemptCoordinator.executeDirectProviderCall, which carries the same restriction.
 func (h *attemptHandler) Plan(ctx context.Context, promptSHA256 string) (attempt.ProviderCompletion, error) {
 	if reason := h.claimPlan(ctx, promptSHA256); reason != "" {
 		return attempt.ProviderCompletion{}, providerReasonErr(reason)
@@ -47,6 +48,8 @@ func (h *attemptHandler) Plan(ctx context.Context, promptSHA256 string) (attempt
 	})
 }
 
+// planTools drives the planning tool session with the startup route plan and the run restriction.
+// AttemptCoordinator.executeDirectPlanTools is the production direct path, with the same carrier fields.
 func (h *attemptHandler) planTools(ctx context.Context) (attempt.ProviderCompletion, error) {
 	spec := h.run.req.PlanningTools
 	startup := h.coordinator.startup

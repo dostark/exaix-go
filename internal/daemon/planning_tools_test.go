@@ -1417,6 +1417,161 @@ func TestEmptyFinalFallsBackToSingleCall(t *testing.T) {
 	}
 }
 
+func productionGoalPlanningConfig(t *testing.T) schemas.Config {
+	t.Helper()
+	return decodeFallbackConfig(t, deepSeekOpenRouterConfigRaw(3,
+		"[ai_retry.providers.openai-chat]\nmax_attempts = 1\nbackoff_base_ms = 100\n")+
+		"\n[planning]\ntools_enabled = true\nmax_tool_rounds = 2\n"+
+		"\n[[portals]]\nalias = \"docs\"\ntarget_path = \"/srv/docs\"\noperations = [\"read\"]\n")
+}
+
+func productionGoalPlanningLoop(t *testing.T) l0.PlanningLoopConfig {
+	t.Helper()
+	loop := testLoopConfig(t)
+	loop.Replay = l0.ReplayNativeConversation
+	loop.MaxRounds = 2
+	return loop
+}
+
+type productionPlanningBroker struct {
+	inner         daemon.ProviderBroker
+	replies       []l0.ProviderRoundResponse
+	roundCalls    []daemon.AdmittedRound
+	completeCalls []daemon.AdmittedCompletion
+}
+
+func (b *productionPlanningBroker) Complete(
+	ctx context.Context, call daemon.AdmittedCompletion,
+) (attempt.ProviderCompletion, error) {
+	b.completeCalls = append(b.completeCalls, call)
+	return b.inner.Complete(ctx, call)
+}
+
+func (b *productionPlanningBroker) CompleteRound(
+	ctx context.Context, call daemon.AdmittedRound,
+) (l0.ProviderRoundResponse, error) {
+	b.roundCalls = append(b.roundCalls, call)
+	if len(b.replies) == 0 {
+		return b.inner.CompleteRound(ctx, call)
+	}
+	reply := b.replies[0]
+	b.replies = b.replies[1:]
+	return reply, nil
+}
+
+//nolint:gocognit,gocyclo // The carrier test checks the route plan, round, empty-final and skip rows together.
+func TestProductionPlanToolSessionCarriesRoutePlanAndRestriction(t *testing.T) {
+	cfg := productionGoalPlanningConfig(t)
+	emptyReplies := func() []l0.ProviderRoundResponse {
+		return []l0.ProviderRoundResponse{
+			{Model: "deepseek-flash", FinishReason: leaf.ProviderFinishStop},
+			{Model: "deepseek-flash", FinishReason: leaf.ProviderFinishStop},
+		}
+	}
+	for _, tc := range []struct {
+		name          string
+		restriction   leaf.RouteRestriction
+		want          leaf.RouteRestriction
+		replies       []l0.ProviderRoundResponse
+		wantRounds    int
+		wantCompletes int
+	}{
+		{
+			name: "portal content tool round", restriction: leaf.RouteRestrictionPortalContent,
+			want: leaf.RouteRestrictionPortalContent, wantRounds: 1,
+		},
+		{
+			name: "none tool round", restriction: leaf.RouteRestrictionNone,
+			want: leaf.RouteRestrictionPlanningToolRound, wantRounds: 1,
+		},
+		{
+			name: "portal content empty final", restriction: leaf.RouteRestrictionPortalContent,
+			want: leaf.RouteRestrictionPortalContent, replies: emptyReplies(),
+			wantRounds: 2, wantCompletes: 1,
+		},
+		{
+			name: "none empty final", restriction: leaf.RouteRestrictionNone,
+			want: leaf.RouteRestrictionPlanningToolRound, replies: emptyReplies(),
+			wantRounds: 2, wantCompletes: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sender := &fakeProviderSender{
+				onSend: func(context.Context, brokerpkg.EgressPermit) (daemon.ProviderHTTPResult, error) {
+					return daemon.ProviderHTTPResult{}, preSendDialError()
+				},
+				onSendRound: func(context.Context, brokerpkg.EgressPermit) (daemon.ProviderRoundHTTPResult, error) {
+					return daemon.ProviderRoundHTTPResult{}, preSendDialError()
+				},
+			}
+			journal := &providerTestJournal{}
+			clock := newCircuitFakeClock(circuitEpoch())
+			base := fallbackBrokerConfig(t, cfg, journal, sender, &logBuffer{}, clock)
+			realBroker, err := daemon.NewProviderBroker(base)
+			if err != nil {
+				t.Fatalf("NewProviderBroker: %v", err)
+			}
+			broker := &productionPlanningBroker{inner: realBroker, replies: tc.replies}
+			tokenizer := &recordingTokenizer{}
+			coordinator := productionAttemptCoordinator(t, daemon.Startup{
+				Journal: journal, Provider: broker,
+				PlanningConfig: daemon.NewStaticPlanningConfig(l1.StartupConfig{
+					Config: cfg, Generation: "gen-1",
+				}),
+				PortalTools: &fakePortalReader{}, BindingChecker: &sequenceBindingChecker{},
+				Tokenizer: tokenizer, ProviderSelection: base.Selection,
+				RoutePlan: base.RoutePlan, Clock: clock.Now,
+			})
+			prompt := "plan the portal tool round"
+			response := coordinator.Run(t.Context(), daemon.AttemptRunRequest{
+				Image: attemptImage, Task: daemon.AttemptTaskPlan, Role: "coder", Prompt: &prompt,
+				Classification:   leaf.DataClassificationRestricted,
+				RouteRestriction: tc.restriction,
+				PlanningTools: &daemon.PlanningToolsSpec{
+					Binding:      daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
+					Loop:         productionGoalPlanningLoop(t),
+					PromptBudget: &l0.PromptBudget{TotalBudgetTokens: 1_000_000},
+				},
+			})
+			if response.Reason == string(leaf.ProviderProfileMismatch) {
+				t.Fatalf("planning tool session failed route resolution: %+v", response)
+			}
+			if response.Category != daemon.AttemptCategoryFailed ||
+				response.Reason != string(leaf.ProviderErrorReason) {
+				t.Fatalf("response = %+v, want provider_error failure", response)
+			}
+			if len(broker.roundCalls) != tc.wantRounds {
+				t.Fatalf("round calls = %d, want %d", len(broker.roundCalls), tc.wantRounds)
+			}
+			for index, call := range broker.roundCalls {
+				if call.Restriction != tc.want {
+					t.Fatalf("round %d restriction = %q, want %q", index, call.Restriction, tc.want)
+				}
+			}
+			if len(broker.completeCalls) != tc.wantCompletes {
+				t.Fatalf("complete calls = %d, want %d", len(broker.completeCalls), tc.wantCompletes)
+			}
+			for index, call := range broker.completeCalls {
+				if call.Restriction != tc.want {
+					t.Fatalf("complete %d restriction = %q, want %q", index, call.Restriction, tc.want)
+				}
+			}
+			if sender.count() != 1 || !slices.Equal(allowedOrdinals(t, journal), []int{1}) {
+				t.Fatalf("sends = %d ordinals = %v, want one primary send",
+					sender.count(), allowedOrdinals(t, journal))
+			}
+			skipped := readFallbackRows(t, journal, daemon.EventProviderFallbackSkipped)
+			if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderContentRestrictedToRoute ||
+				skipped[0].Restriction != tc.want {
+				t.Fatalf("fallback skipped rows = %+v, want restriction %q", skipped, tc.want)
+			}
+			if models := tokenizer.recorded(); !slices.Contains(models, "deepseek-flash") {
+				t.Fatalf("tokenizer models = %v, want resolved deepseek route", models)
+			}
+		})
+	}
+}
+
 func TestConcurrentEngagedPlansKeepSeparateSessions(t *testing.T) {
 	type runOutcome struct {
 		index    int

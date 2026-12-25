@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -76,6 +77,40 @@ func newFallbackHarness(
 	return &fallbackHarness{
 		t: t, broker: brokerInstance, journal: journal, sender: sender, logs: logs, clock: clock,
 	}
+}
+
+// productionAttemptCoordinator builds a coordinator with inert worker seams for direct plan tasks.
+func productionAttemptCoordinator(t *testing.T, startup daemon.Startup) *daemon.AttemptCoordinator {
+	t.Helper()
+	var (
+		idMu   sync.Mutex
+		nextID int
+	)
+	startup.Attempts = &daemon.AttemptSeams{
+		Runtime: newFakeRuntime(), Assets: fakeAssets{},
+		Workspaces: &fakeWorkspaces{report: attempt.StagingReport{OK: true}},
+		Channels:   &fakeChannels{},
+		NewToken:   func() (string, error) { return attemptToken, nil },
+	}
+	if startup.Clock == nil {
+		startup.Clock = func() time.Time { return time.Unix(10, 0).UTC() }
+	}
+	if startup.NewID == nil {
+		startup.NewID = func() (string, error) {
+			idMu.Lock()
+			defer idMu.Unlock()
+			nextID++
+			return fmt.Sprintf("production-row-%d", nextID), nil
+		}
+	}
+	if startup.Logger == nil {
+		startup.Logger = slog.New(slog.DiscardHandler)
+	}
+	coordinator, err := daemon.NewAttemptCoordinator(startup)
+	if err != nil {
+		t.Fatalf("NewAttemptCoordinator: %v", err)
+	}
+	return coordinator
 }
 
 func deepSeekOpenRouterConfigRaw(attempts int, retryExtra string) string {
@@ -932,6 +967,53 @@ func TestPortalContentNeverFallsBack(t *testing.T) {
 	}
 	if got := lastRunState(t, plain.journal); got != leaf.RunStateAwaitingPlanApproval {
 		t.Fatalf("plain fallback run state = %q", got)
+	}
+}
+
+func TestProductionPlanPortalContentNeverFallsBack(t *testing.T) {
+	t.Parallel()
+	cfg := defaultDeepSeekOpenRouterConfig(t)
+	sender := &fakeProviderSender{onSend: func(
+		_ context.Context, _ broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		return daemon.ProviderHTTPResult{}, preSendDialError()
+	}}
+	journal := &providerTestJournal{}
+	logs := &logBuffer{}
+	clock := newCircuitFakeClock(circuitEpoch())
+	base := fallbackBrokerConfig(t, cfg, journal, sender, logs, clock)
+	provider, err := daemon.NewProviderBroker(base)
+	if err != nil {
+		t.Fatalf("NewProviderBroker: %v", err)
+	}
+	coordinator := productionAttemptCoordinator(t, daemon.Startup{
+		Journal: journal, Provider: provider, RoutePlan: base.RoutePlan,
+		ProviderSelection: base.Selection, Clock: clock.Now,
+		Logger: slog.New(slog.NewJSONHandler(logs, nil)),
+	})
+	prompt := "plan the portal request"
+	response := coordinator.Run(t.Context(), daemon.AttemptRunRequest{
+		Image: attemptImage, Task: daemon.AttemptTaskPlan, Role: "coder", Prompt: &prompt,
+		Classification:   leaf.DataClassificationRestricted,
+		RouteRestriction: leaf.RouteRestrictionPortalContent,
+	})
+	if response.Category != daemon.AttemptCategoryFailed ||
+		response.Reason != string(leaf.ProviderErrorReason) {
+		t.Fatalf("response = %+v, want the original provider_error failure", response)
+	}
+	if sender.count() != 1 {
+		t.Fatalf("portal plan sends = %d, want one primary send", sender.count())
+	}
+	if got := allowedOrdinals(t, journal); !slices.Equal(got, []int{1}) {
+		t.Fatalf("allowed ordinals = %v, want the primary permit only", got)
+	}
+	if rows := readFallbackRows(t, journal, daemon.EventProviderFallbackAttempted); len(rows) != 0 {
+		t.Fatalf("fallback attempted rows = %+v, want none", rows)
+	}
+	skipped := readFallbackRows(t, journal, daemon.EventProviderFallbackSkipped)
+	if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderContentRestrictedToRoute ||
+		skipped[0].Restriction != leaf.RouteRestrictionPortalContent {
+		t.Fatalf("fallback skipped rows = %+v, want portal_content restriction", skipped)
 	}
 }
 
