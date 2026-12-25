@@ -183,15 +183,21 @@ retry permits of the same reservation carry only `call_id`. The terminal batch w
   result. A completed call with an exact cost settles `cost_usd`. A post-send failure, an
   unknown outcome or an own-key (BYOK) receipt settles the reserved upper bound, with
   `cost_status` set to `unknown` or `partial` and `cost_source` set to `unknown` or `partial`.
-  A paid reply with no reported cost and no token counts also charges the reserved upper
-  bound with `cost_source: estimated`.
+  On OpenRouter, a paid reply with no reported cost and absent, null or all-zero usage charges
+  the reserved upper bound with `cost_source: estimated` and delivers the reply. On a priced
+  compatible route, only explicit all-zero token counts take that `estimated` settlement; a
+  reply with absent or null usage fails `response_invalid`, is not delivered, and settles
+  `charged` at the reserved upper bound with `cost_status: unknown` and `cost_source: unknown`.
 - `cost_source` values are `provider_reported`, `partial`, `estimated` and `unknown`. A
   malformed, negative or overflowing settlement row, a duplicate settlement row, or a paid
   permit without a settlement row refuses capped paid calls with `pricing_unavailable` until
   the next local day. A restart folds the journal rows, so a charged or partial reservation
-  stays charged and an unresolved one still blocks. An OpenRouter reply with an invalid
-  reported cost records the reserved bound as `unknown` and fails the call with
-  `pricing_unavailable`.
+  stays charged and an unresolved one still blocks. An OpenRouter wire reply with an invalid
+  `usage.cost`, `cost_details.upstream_inference_cost` or `cache_discount` fails
+  `response_invalid`; it is not delivered, does not retry or fall back, and settles charged at
+  the reserved bound with `cost_status: unknown` and `cost_source: unknown`. A reported-cost
+  record with an invalid value that reaches settlement maps to `cost_source: unknown` and
+  fails a capped call with `pricing_unavailable` after the rows are recorded.
 
 ## Request quality gate settings
 
@@ -321,7 +327,7 @@ pins, static capability table and refusal rules.
 | `routing.provider.order`, `only`, `ignore` | absent | Non-blank string lists. A managed fallback hop needs singleton `only` and `order` naming the same provider and an empty `ignore`. |
 | `routing.provider.sort` | absent | `throughput`, `latency` or `cost`. |
 | `routing.provider.require_parameters` | `true` when routed | Boolean; operator value wins. |
-| `routing.provider.allow_fallbacks` | absent | Boolean; forced `false` at `restricted` and `confidential`. |
+| `routing.provider.allow_fallbacks` | absent | Boolean; forced `false` at `restricted` and `confidential`, and on every managed fallback hop. |
 | `routing.provider.quantizations` | absent | `int4`, `int8`, `fp4`, `mxfp4`, `nvfp4`, `fp6`, `fp8`, `mxfp8`, `fp16`, `bf16`, `fp32` or `unknown`. |
 | `routing.provider.max_price.prompt`, `completion`, `request`, `image` | absent | Non-negative numbers. |
 

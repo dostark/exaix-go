@@ -236,9 +236,11 @@ matches it. A locked or missing collection and duplicate items fail with
 
 For a `restricted` or `confidential` classification, the request forces
 `provider.zdr = true`, `provider.data_collection = "deny"` and
-`provider.allow_fallbacks = false`. An authored conflicting value is refused
-`fallback_privacy_unenforceable` before any permit. The daemon admits `internal` and
-`restricted` calls; a `confidential` call is refused `scope_denied` before route resolution.
+`provider.allow_fallbacks = false`. Every managed fallback hop also forces
+`provider.allow_fallbacks = false`, at every classification including `internal`. An authored
+conflicting value is refused `fallback_privacy_unenforceable` before any permit. The daemon
+admits `internal` and `restricted` calls; a `confidential` call is refused `scope_denied` before
+route resolution.
 
 Only fallback hops and their retries are pinned to one upstream provider. Retries of an
 OpenRouter primary call are not pinned, and the operator privacy settings still apply to them.
@@ -286,11 +288,13 @@ An OpenRouter request carries `model`, `messages`, `max_tokens` when positive, o
   selects the lowest supported effort for a mandatory reasoning entry.
 - `response_format` is omitted when no JSON schema is supplied. A schema request sends
   `{"type":"json_schema","json_schema":{"name":"exaix_structured_output","strict":true,"schema":...}}`.
-  A routing refusal retries once with `{"type":"json_object"}` and a prompt instruction, then
-  validates the reply locally; a second refusal or an invalid structured reply fails with
-  `response_invalid`. A routing refusal on a forced tool choice retries once with
-  `tool_choice: "auto"`; a second refusal propagates. Ordinary planning requests carry no
-  schema and omit `response_format`.
+  A `404` routing refusal on a `json_schema` planning tool round retries once with
+  `{"type":"json_object"}` and a prompt instruction, then validates the reply locally; a second
+  refusal propagates as `provider_error`, and an invalid structured reply fails with
+  `response_invalid`. A `404` routing refusal on a forced tool choice retries once with
+  `tool_choice: "auto"`; a second refusal propagates. A `503` routing refusal retries the
+  unchanged request body and keeps the schema or forced tool choice. Ordinary planning requests
+  carry no schema and omit `response_format`.
 - `provider.require_parameters` is `true` for a request with tools, a response format or
   reasoning unless the operator sets it. Operator routing fields merge with the forced privacy
   fields; no `models` routing key is sent.
@@ -386,20 +390,30 @@ A completed OpenRouter call reports a `cost_source`:
 | --- | --- | --- |
 | `provider_reported` | The reply has a valid non-negative `usage.cost` credit amount. | `charged` at `cost_usd`; `cost_status` is empty when exact. |
 | `partial` | The receipt marks the request as own-key (`is_byok`), even when it reports credits. | `charged` at the reserved upper bound (`reserved_nusd`) with `cost_status: partial`; reported credits, upstream inference cost and cache discount stay separate and no exact charge is recorded. |
-| `estimated` | No reported credit and the model has static capability prices. | `charged` at the computed cost; a reply with no token counts uses the reserved upper bound. |
-| `unknown` | No usable price or an invalid reported cost value. | `charged` at `reserved_nusd` with `cost_status: unknown`; a capped paid call then fails with `pricing_unavailable` after the row is recorded. |
+| `estimated` | No reported credit and the model has static capability prices. | `charged` at the computed cost; OpenRouter absent, null or all-zero usage and compatible explicit all-zero usage use the reserved upper bound. |
+| `unknown` | No usable price, or a settlement-boundary reported-cost record with an invalid value. | `charged` at `reserved_nusd` with `cost_status: unknown`; a capped paid call then fails with `pricing_unavailable` after the row is recorded. |
 
 A model absent from the static table is refused `pricing_unavailable` before send for a paid
-call. An invalid reported cost value on a sent call resolves `unknown`: costs must be finite,
-non-negative and round to a non-negative int64 nano-USD, so `NaN`, infinity, negative or
-overflowing credits, upstream inference cost or cache discount become unknown. When no exact
-cost exists, `cost_usd` is omitted from `llm.usage` and null in `llm.call.completed`. The
-reserved upper bound is recorded in `reserved_nusd`; `llm.usage` also carries `cost_source`,
-`cost_status`, `reported_credits_usd`, `upstream_inference_cost_usd`, `cache_discount_usd`,
-`estimated_usd` and `delta_usd` where they apply. `estimated_usd` is the reserved bound, and
-`delta_usd` is the settled cost minus that bound. A compatible `openai-chat` call leaves
-`cost_source` empty on an ordinary priced reply; it sets `cost_source: estimated` when a
-paid reply with no token counts charges the reserved bound.
+call. Reported costs must be finite, non-negative and round to a non-negative int64 nano-USD.
+An OpenRouter wire reply with `NaN`, infinity, negative or overflowing `usage.cost`,
+`cost_details.upstream_inference_cost` or `cache_discount` fails `response_invalid` at response
+decode: the call is not delivered, is not counted on the circuit, does not retry or fall back,
+and settles as a post-send failure at the reserved bound with `cost_status: unknown` and
+`cost_source: unknown`. A reported-cost record with an invalid value that reaches settlement
+maps to `cost_source: unknown`; a capped call then fails `pricing_unavailable` after its rows
+are recorded. When no exact cost exists, `cost_usd` is omitted from `llm.usage` and null in
+`llm.call.completed`. The reserved upper bound is recorded in `reserved_nusd`; `llm.usage` also
+carries `cost_source`, `cost_status`, `reported_credits_usd`, `upstream_inference_cost_usd`,
+`cache_discount_usd`, `estimated_usd` and `delta_usd` where they apply. `estimated_usd` is the
+reserved bound, and `delta_usd` is the settled cost minus that bound.
+
+On OpenRouter, a paid reply with no reported cost and absent, null or all-zero usage charges
+the reserved bound with `cost_source: estimated` and delivers the reply. A compatible
+`openai-chat` call leaves `cost_source` empty on an ordinary priced reply; it sets
+`cost_source: estimated` only when a paid reply has explicit all-zero token counts and charges
+the reserved bound. A compatible reply with absent or null usage fails `response_invalid`, is
+not delivered, and settles `charged` at the reserved bound with `cost_status: unknown` and
+`cost_source: unknown`.
 
 A confirmed pre-send failure settles `released` with `cost_nusd: 0` and frees the reservation.
 A post-send failure, an `outcome_unknown` result or a completed call settles `charged`; when
@@ -621,13 +635,17 @@ retries. `[ai_retry.providers.openrouter]` and `[ai_retry.providers.openai-chat]
 attempts and backoff per provider.
 
 An OpenRouter route also retries a routing refusal on HTTP `503` and retries HTTP `429`. It does
-not retry `408`, other `5xx` statuses, other `4xx` statuses or an invalid `200` reply. A routing
-refusal on a forced tool choice retries once with `tool_choice: "auto"`; a routing refusal on a
-`json_schema` request retries once with `json_object`; a second refusal propagates.
+not retry `408`, other `5xx` statuses, other `4xx` statuses or an invalid `200` reply. A `503`
+routing refusal retries the unchanged request body through the backoff path; after the retry
+limit it propagates and remains fallback-eligible. A `404` routing refusal does not use the
+status retry path: a planning tool round with a forced tool choice retries once with
+`tool_choice: "auto"`, and a `json_schema` round retries once with `json_object`; a second
+refusal propagates. That alternate-body retry consumes an attempt and a permit ordinal, waits no
+backoff delay and writes no `provider.retry` log.
 
 | OpenRouter failure | Reason | Circuit class | Retry | Fallback |
 | --- | --- | --- | --- | --- |
-| `400`, `404` (including routing refusal), `413`, other `4xx` | `provider_error` | not counted | no | no |
+| `400`, `404` (including routing refusal), `413`, other `4xx` | `provider_error` | not counted | no; a `404` routing refusal in a planning tool round gets one alternate-body retry | no |
 | `401` | `provider_auth_failed` | open at once | no | no |
 | `402` | `provider_billing_failed` | open at once | no | no |
 | `403` moderation or guardrail | `moderation_blocked` | not counted | no | no |
@@ -636,7 +654,7 @@ refusal on a forced tool choice retries once with `tool_choice: "auto"`; a routi
 | `408` | `provider_error` | counted | no | no |
 | `429` plain | `provider_error` | cooldown | yes | after retries |
 | `500`, `502`, `504`, other `5xx`, non-routing `503` | `outcome_unknown` | counted | no | no |
-| `503` routing refusal | `provider_error` | not counted | yes | after retries |
+| `503` routing refusal | `provider_error` | not counted | yes, unchanged request body | after retries |
 | `200` error envelope, `finish_reason: "error"`, model mismatch, truncation, invalid UTF-8 | `response_invalid` | not counted | no | no |
 | Pre-send dial failure | `provider_error` | counted | yes | after retries |
 | Post-write timeout, lost reply or cancellation | `outcome_unknown` | counted | no | no |
@@ -649,9 +667,11 @@ or invalid `Retry-After` uses the 1,000 ms backoff and the 60 s default cooldown
 OpenRouter target, timeout precedence is the route target `TimeoutMs` (`[models.<name>].timeout_ms`),
 then `[ai].timeout_ms`, then `[ai_timeout.providers] openrouter`, then 60,000 ms.
 
-The daemon log records each retry as `provider.retry` with `ordinal`, `delay_ms` and `cause`. The
-`cause` is `status_429` for an HTTP `429` answer, `status_503` for a `503` routing retry and
-`pre_send_dial` for a connection that failed before the request was written.
+The daemon log records each status or pre-send retry as `provider.retry` with `ordinal`,
+`delay_ms` and `cause`. The `cause` is `status_429` for an HTTP `429` answer, `status_503` for a
+`503` routing retry and `pre_send_dial` for a connection that failed before the request was
+written. The one-time alternate-body retry after a `404` routing refusal writes no `provider.retry`
+record and waits no backoff delay.
 
 After the request is written, a lost reply, a timeout or an HTTP `5xx` answer ends the call with
 `outcome_unknown`. The provider may have done the work and charged for it. The daemon does not
