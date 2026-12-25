@@ -18,32 +18,18 @@ const (
 )
 
 const (
-	selected         = ` FROM main.config_overrides WHERE key = ? ORDER BY id DESC LIMIT ?`
-	preflightColumns = `SELECT id, value, source, swap_class, created_at`
-	preflight        = `SELECT COALESCE(SUM(
-		COALESCE(length(CAST(value AS BLOB)),0) + length(CAST(source AS BLOB)) +
-		length(CAST(swap_class AS BLOB)) + length(CAST(created_at AS BLOB))
-	),0), COALESCE(MAX(NOT (
-		typeof(id) = 'integer' AND typeof(value) IN ('text','null') AND
-		typeof(source) = 'text' AND typeof(swap_class) = 'text' AND typeof(created_at) = 'text'
-	)),0) FROM (` + preflightColumns + selected + `)`
-	readSelected = `SELECT id, value IS NULL, CAST(value AS BLOB), CAST(source AS BLOB),
-		CAST(swap_class AS BLOB), CAST(created_at AS BLOB)` + selected
+	selected     = ` FROM main.config_overrides WHERE key = ? ORDER BY id DESC LIMIT ?`
+	readSelected = `SELECT typeof(id), id, typeof(value), value IS NULL, CAST(value AS BLOB), ` +
+		`typeof(source), CAST(source AS BLOB), typeof(swap_class), CAST(swap_class AS BLOB), ` +
+		`typeof(created_at), CAST(created_at AS BLOB)` + selected
 
 	overridesSelected = ` FROM main.config_overrides WHERE id IN (
 		SELECT MAX(id) FROM main.config_overrides GROUP BY key
 	) AND key <> ? ORDER BY key`
-	overridesPreflightColumns = `SELECT key, id, value, source, swap_class, created_at`
-	overridesPreflight        = `SELECT COALESCE(SUM(
-		COALESCE(length(CAST(key AS BLOB)),0) + COALESCE(length(CAST(value AS BLOB)),0) +
-		length(CAST(source AS BLOB)) + length(CAST(swap_class AS BLOB)) +
-		length(CAST(created_at AS BLOB))
-	),0), COALESCE(MAX(NOT (
-		typeof(id) = 'integer' AND typeof(key) = 'text' AND typeof(value) IN ('text','null') AND
-		typeof(source) = 'text' AND typeof(swap_class) = 'text' AND typeof(created_at) = 'text'
-	)),0) FROM (` + overridesPreflightColumns + overridesSelected + `)`
-	readOverrides = `SELECT typeof(key), CAST(key AS BLOB), id, value IS NULL, CAST(value AS BLOB),
-		CAST(source AS BLOB), CAST(swap_class AS BLOB), CAST(created_at AS BLOB)` + overridesSelected
+	readOverrides = `SELECT typeof(key), CAST(key AS BLOB), typeof(id), id, typeof(value), ` +
+		`value IS NULL, CAST(value AS BLOB), typeof(source), CAST(source AS BLOB), ` +
+		`typeof(swap_class), CAST(swap_class AS BLOB), typeof(created_at), CAST(created_at AS BLOB)` +
+		overridesSelected
 )
 
 // OverrideRow holds the raw persisted value and its provenance.
@@ -73,9 +59,9 @@ func (s *Store) History(ctx context.Context, key string, limit int) ([]OverrideR
 	return s.selectedRows(ctx, key, limit)
 }
 
-// Overrides returns the latest override row of every key except the integrity checksum, ordered by key.
+// Overrides returns the latest override row of every key except the legacy checksum row, ordered by key.
 func (s *Store) Overrides(ctx context.Context) ([]OverrideRow, error) {
-	rows, err := s.overrideRows(ctx)
+	rows, err := readBoundedList(ctx, s, readOverrides, scanOverrideKey, configChecksumKey)
 	if err == nil {
 		return rows, nil
 	}
@@ -83,49 +69,10 @@ func (s *Store) Overrides(ctx context.Context) ([]OverrideRow, error) {
 		_ = s.Close()
 	}
 	return nil, classify(ctx, err, InvalidRow)
-}
-
-func (s *Store) overrideRows(ctx context.Context) ([]OverrideRow, error) {
-	tx, err := s.handle.Conn().BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	var size int64
-	var invalid bool
-	if scanErr := tx.QueryRowContext(ctx, overridesPreflight, configChecksumKey).Scan(&size, &invalid); scanErr != nil {
-		return nil, scanErr
-	}
-	if invalid {
-		return nil, &Error{Kind: InvalidRow}
-	}
-	if size > MaxConfigResultBytes {
-		return nil, &Error{Kind: ResultTooLarge}
-	}
-	rows, err := tx.QueryContext(ctx, readOverrides, configChecksumKey)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	result := make([]OverrideRow, 0)
-	for rows.Next() {
-		row, scanErr := scanOverrideKey(rows)
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		result = append(result, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return result, nil
 }
 
 func (s *Store) selectedRows(ctx context.Context, key string, limit int) ([]OverrideRow, error) {
-	rows, err := s.readRows(ctx, key, limit)
+	rows, err := readBoundedList(ctx, s, readSelected, scanOverride, key, limit)
 	if err == nil {
 		return rows, nil
 	}
@@ -135,76 +82,28 @@ func (s *Store) selectedRows(ctx context.Context, key string, limit int) ([]Over
 	return nil, classify(ctx, err, InvalidRow)
 }
 
-func (s *Store) readRows(ctx context.Context, key string, limit int) ([]OverrideRow, error) {
-	tx, err := s.handle.Conn().BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if checkErr := checkSelection(ctx, tx, key, limit); checkErr != nil {
-		return nil, checkErr
-	}
-	rows, err := scanSelection(ctx, tx, key, limit)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return rows, nil
+func validOverrideTypes(idType, valType, srcType, swapType, createdType string) bool {
+	return idType == sqliteIntegerType &&
+		(valType == sqliteTextType || valType == sqliteNullType) &&
+		srcType == sqliteTextType && swapType == sqliteTextType && createdType == sqliteTextType
 }
 
-func checkSelection(ctx context.Context, tx *sql.Tx, key string, limit int) error {
-	var size int64
-	var invalid bool
-	if err := tx.QueryRowContext(ctx, preflight, key, limit).Scan(&size, &invalid); err != nil {
-		return err
-	}
-	if invalid {
-		return &Error{Kind: InvalidRow}
-	}
-	if size > MaxConfigResultBytes {
-		return &Error{Kind: ResultTooLarge}
-	}
-	return nil
-}
-
-func scanSelection(ctx context.Context, tx *sql.Tx, key string, limit int) ([]OverrideRow, error) {
-	rows, err := tx.QueryContext(ctx, readSelected, key, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	result := make([]OverrideRow, 0)
-	for rows.Next() {
-		row, scanErr := scanOverride(rows)
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		result = append(result, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
-func scanOverrideKey(rows *sql.Rows) (OverrideRow, error) {
-	var keyType string
-	var key []byte
+func scanOverrideKey(rows *sql.Rows) (OverrideRow, int64, error) {
+	var keyType, idType, valType, srcType, swapType, createdType string
+	var key, value, source, swap, created []byte
 	var id int64
 	var unset bool
-	var value, source, swap, created []byte
-	if err := rows.Scan(&keyType, &key, &id, &unset, &value, &source, &swap, &created); err != nil {
-		return OverrideRow{}, err
+	if err := rows.Scan(
+		&keyType, &key, &idType, &id, &valType, &unset, &value,
+		&srcType, &source, &swapType, &swap, &createdType, &created,
+	); err != nil {
+		return OverrideRow{}, 0, err
 	}
-	if keyType != "text" || !utf8.Valid(key) {
-		return OverrideRow{}, &Error{Kind: InvalidRow}
+	if keyType != sqliteTextType || !validOverrideTypes(idType, valType, srcType, swapType, createdType) {
+		return OverrideRow{}, 0, &Error{Kind: InvalidRow}
 	}
-	for _, field := range [][]byte{value, source, swap, created} {
-		if !utf8.Valid(field) {
-			return OverrideRow{}, &Error{Kind: InvalidRow}
-		}
+	if !allValidUTF8(key, value, source, swap, created) {
+		return OverrideRow{}, 0, &Error{Kind: InvalidRow}
 	}
 	row := OverrideRow{
 		Key: string(key), ID: id, Source: string(source), SwapClass: string(swap), CreatedAt: string(created),
@@ -212,24 +111,38 @@ func scanOverrideKey(rows *sql.Rows) (OverrideRow, error) {
 	if !unset {
 		row.Value = new(string(value))
 	}
-	return row, nil
+	size := int64(len(key) + len(value) + len(source) + len(swap) + len(created))
+	return row, size, nil
 }
 
-func scanOverride(rows *sql.Rows) (OverrideRow, error) {
+func scanOverride(rows *sql.Rows) (OverrideRow, int64, error) {
+	var idType, valType, srcType, swapType, createdType string
+	var value, source, swap, created []byte
 	var id int64
 	var unset bool
-	var value, source, swap, created []byte
-	if err := rows.Scan(&id, &unset, &value, &source, &swap, &created); err != nil {
-		return OverrideRow{}, err
+	if err := rows.Scan(
+		&idType, &id, &valType, &unset, &value,
+		&srcType, &source, &swapType, &swap, &createdType, &created,
+	); err != nil {
+		return OverrideRow{}, 0, err
 	}
-	for _, field := range [][]byte{value, source, swap, created} {
-		if !utf8.Valid(field) {
-			return OverrideRow{}, &Error{Kind: InvalidRow}
-		}
+	if !validOverrideTypes(idType, valType, srcType, swapType, createdType) ||
+		!allValidUTF8(value, source, swap, created) {
+		return OverrideRow{}, 0, &Error{Kind: InvalidRow}
 	}
 	row := OverrideRow{ID: id, Source: string(source), SwapClass: string(swap), CreatedAt: string(created)}
 	if !unset {
 		row.Value = new(string(value))
 	}
-	return row, nil
+	size := int64(len(value) + len(source) + len(swap) + len(created))
+	return row, size, nil
+}
+
+func allValidUTF8(fields ...[]byte) bool {
+	for _, field := range fields {
+		if !utf8.Valid(field) {
+			return false
+		}
+	}
+	return true
 }

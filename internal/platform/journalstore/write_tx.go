@@ -200,41 +200,11 @@ func (v *writeTx) refuseConsumedDecision(event schemas.FactoryEvent) error {
 
 // RunEvents returns the run transition events in rowid order.
 func (v *writeTx) RunEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error) {
-	events, err := v.runEvents(runID)
-	return events, v.keep(err)
-}
-
-func (v *writeTx) runEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error) {
 	if err := v.bindRun(runID); err != nil {
-		return nil, err
+		return nil, v.keep(err)
 	}
-	query, args := runEventsQuery(runID)
-	rows, err := v.tx.QueryContext(v.ctx, query, args...)
-	if err != nil {
-		return nil, failure(v.ctx, err, StoreWriteFailed)
-	}
-	defer func() { _ = rows.Close() }()
-	events := make([]schemas.FactoryEvent, 0)
-	for rows.Next() {
-		var action, payload string
-		if err = rows.Scan(&action, &payload); err != nil {
-			return nil, failure(v.ctx, err, StoreWriteFailed)
-		}
-		event, decodeErr := schemas.DecodeFactoryEvent([]byte(payload), schemas.DefaultLimits())
-		if decodeErr != nil {
-			v.records.refused(causeRowMismatch, string(runID))
-			return nil, decodeErr
-		}
-		if string(event.Type) != action {
-			v.records.refused(causeRowMismatch, string(runID))
-			return nil, l1.ErrJournalRowMismatch
-		}
-		events = append(events, event)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, failure(v.ctx, err, StoreWriteFailed)
-	}
-	return events, nil
+	events, err := queryRunEvents(v.ctx, v.tx, runID, StoreWriteFailed, false, &v.records)
+	return events, v.keep(err)
 }
 
 // runEventsQuery builds the indexed transition-event query and its arguments.

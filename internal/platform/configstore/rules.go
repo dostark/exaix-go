@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -12,25 +11,12 @@ import (
 const (
 	configLockedByCLI = "cli"
 
-	locksPreflight = `SELECT COALESCE(SUM(
-		COALESCE(length(CAST(key AS BLOB)),0) + length(CAST(locked_at AS BLOB)) +
-		length(CAST(locked_by AS BLOB)) + COALESCE(length(CAST(reason AS BLOB)),0)
-	),0), COALESCE(MAX(NOT (
-		typeof(key) = 'text' AND typeof(locked_at) = 'text' AND
-		typeof(locked_by) = 'text' AND typeof(reason) IN ('text','null')
-	)),0) FROM main.config_locked_keys`
-	locksRead = `SELECT CAST(key AS BLOB), CAST(locked_at AS BLOB), CAST(locked_by AS BLOB),
-		reason IS NULL, CAST(reason AS BLOB)
-		FROM main.config_locked_keys ORDER BY locked_at DESC, key`
-	blocksPreflight = `SELECT COALESCE(SUM(
-		length(CAST(key_pattern AS BLOB)) + length(CAST(created_at AS BLOB)) +
-		COALESCE(length(CAST(reason AS BLOB)),0)
-	),0), COALESCE(MAX(NOT (
-		typeof(key_pattern) = 'text' AND typeof(created_at) = 'text' AND
-		typeof(reason) IN ('text','null')
-	)),0) FROM main.config_mcp_blocklist`
-	blocksRead = `SELECT CAST(key_pattern AS BLOB), reason IS NULL, CAST(reason AS BLOB),
-		CAST(created_at AS BLOB) FROM main.config_mcp_blocklist ORDER BY id DESC`
+	locksRead = `SELECT typeof(key), CAST(key AS BLOB), typeof(locked_at), CAST(locked_at AS BLOB), ` +
+		`typeof(locked_by), CAST(locked_by AS BLOB), typeof(reason), reason IS NULL, CAST(reason AS BLOB) ` +
+		`FROM main.config_locked_keys ORDER BY locked_at DESC, key`
+	blocksRead = `SELECT typeof(key_pattern), CAST(key_pattern AS BLOB), typeof(reason), reason IS NULL, ` +
+		`CAST(reason AS BLOB), typeof(created_at), CAST(created_at AS BLOB) ` +
+		`FROM main.config_mcp_blocklist ORDER BY id DESC`
 
 	lockUpsertSQL = `INSERT INTO main.config_locked_keys (key, locked_by, reason) VALUES (?, ?, ?)
 		ON CONFLICT(key) DO UPDATE SET locked_by = excluded.locked_by,
@@ -185,30 +171,32 @@ func (s *Store) Locks(ctx context.Context) ([]LockedKey, error) {
 }
 
 func (s *Store) readLocks(ctx context.Context) ([]LockedKey, error) {
-	return readBoundedList(ctx, s, locksPreflight, locksRead, scanLockedKey)
+	return readBoundedList(ctx, s, locksRead, scanLockedKey)
 }
 
 func readBoundedList[T any](
-	ctx context.Context, s *Store, preflight, query string, scan func(*sql.Rows) (T, error),
+	ctx context.Context, s *Store, query string, scan func(*sql.Rows) (T, int64, error), args ...any,
 ) ([]T, error) {
 	tx, err := s.handle.Conn().BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if checkErr := checkListSize(ctx, tx, preflight); checkErr != nil {
-		return nil, checkErr
-	}
-	rows, err := tx.QueryContext(ctx, query)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	result := make([]T, 0)
+	var total int64
 	for rows.Next() {
-		item, scanErr := scan(rows)
+		item, size, scanErr := scan(rows)
 		if scanErr != nil {
 			return nil, scanErr
+		}
+		total += size
+		if total > MaxConfigResultBytes {
+			return nil, &Error{Kind: ResultTooLarge}
 		}
 		result = append(result, item)
 	}
@@ -221,22 +209,25 @@ func readBoundedList[T any](
 	return result, nil
 }
 
-func scanLockedKey(rows *sql.Rows) (LockedKey, error) {
+func scanLockedKey(rows *sql.Rows) (LockedKey, int64, error) {
+	var keyType, atType, byType, reasonType string
 	var key, at, by, reason []byte
 	var nullReason bool
-	if err := rows.Scan(&key, &at, &by, &nullReason, &reason); err != nil {
-		return LockedKey{}, err
+	if err := rows.Scan(
+		&keyType, &key, &atType, &at, &byType, &by, &reasonType, &nullReason, &reason,
+	); err != nil {
+		return LockedKey{}, 0, err
 	}
-	for _, field := range [][]byte{key, at, by, reason} {
-		if !utf8.Valid(field) {
-			return LockedKey{}, &Error{Kind: InvalidRow}
-		}
+	if keyType != sqliteTextType || atType != sqliteTextType || byType != sqliteTextType ||
+		(reasonType != sqliteTextType && reasonType != sqliteNullType) ||
+		!allValidUTF8(key, at, by, reason) {
+		return LockedKey{}, 0, &Error{Kind: InvalidRow}
 	}
 	item := LockedKey{Key: string(key), LockedAt: string(at), LockedBy: string(by)}
 	if !nullReason {
 		item.Reason = new(string(reason))
 	}
-	return item, nil
+	return item, int64(len(key) + len(at) + len(by) + len(reason)), nil
 }
 
 // Blocks returns all stored block patterns, newest first.
@@ -252,38 +243,26 @@ func (s *Store) Blocks(ctx context.Context) ([]BlockRule, error) {
 }
 
 func (s *Store) readBlocks(ctx context.Context) ([]BlockRule, error) {
-	return readBoundedList(ctx, s, blocksPreflight, blocksRead, scanBlockRule)
+	return readBoundedList(ctx, s, blocksRead, scanBlockRule)
 }
 
-func scanBlockRule(rows *sql.Rows) (BlockRule, error) {
+func scanBlockRule(rows *sql.Rows) (BlockRule, int64, error) {
+	var patternType, reasonType, createdType string
 	var pattern, reason, created []byte
 	var nullReason bool
-	if err := rows.Scan(&pattern, &nullReason, &reason, &created); err != nil {
-		return BlockRule{}, err
+	if err := rows.Scan(
+		&patternType, &pattern, &reasonType, &nullReason, &reason, &createdType, &created,
+	); err != nil {
+		return BlockRule{}, 0, err
 	}
-	for _, field := range [][]byte{pattern, reason, created} {
-		if !utf8.Valid(field) {
-			return BlockRule{}, &Error{Kind: InvalidRow}
-		}
+	if patternType != sqliteTextType || createdType != sqliteTextType ||
+		(reasonType != sqliteTextType && reasonType != sqliteNullType) ||
+		!allValidUTF8(pattern, reason, created) {
+		return BlockRule{}, 0, &Error{Kind: InvalidRow}
 	}
 	item := BlockRule{Pattern: string(pattern), CreatedAt: string(created)}
 	if !nullReason {
 		item.Reason = new(string(reason))
 	}
-	return item, nil
-}
-
-func checkListSize(ctx context.Context, tx *sql.Tx, query string) error {
-	var size int64
-	var invalid bool
-	if err := tx.QueryRowContext(ctx, query).Scan(&size, &invalid); err != nil {
-		return err
-	}
-	if invalid {
-		return &Error{Kind: InvalidRow}
-	}
-	if size > MaxConfigResultBytes {
-		return &Error{Kind: ResultTooLarge}
-	}
-	return nil
+	return item, int64(len(pattern) + len(reason) + len(created)), nil
 }

@@ -216,8 +216,8 @@ func (s *Store) Project(ctx context.Context, portal string) (ProjectView, bool, 
 	}
 	return ProjectView{
 		Portal: portal, Overview: strings.TrimSpace(string(overview)),
-		Patterns:   patternViews(string(patternsData)),
-		Decisions:  decisionViews(string(decisionsData)),
+		Patterns:   parsePatternsMarkdown(string(patternsData)),
+		Decisions:  parseDecisionsMarkdown(string(decisionsData)),
 		References: parseReferencesMarkdown(string(referencesData)),
 	}, true, nil
 }
@@ -244,24 +244,6 @@ func (s *Store) dirExists(rel string) (bool, error) {
 
 func validSegment(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00")
-}
-
-func patternViews(content string) []PatternView {
-	patterns := parsePatternsMarkdown(content)
-	views := make([]PatternView, 0, len(patterns))
-	for _, pattern := range patterns {
-		views = append(views, PatternView(pattern))
-	}
-	return views
-}
-
-func decisionViews(content string) []DecisionView {
-	decisions := parseDecisionsMarkdown(content)
-	views := make([]DecisionView, 0, len(decisions))
-	for _, decision := range decisions {
-		views = append(views, DecisionView(decision))
-	}
-	return views
 }
 
 func parseReferencesMarkdown(content string) []ReferenceView {
