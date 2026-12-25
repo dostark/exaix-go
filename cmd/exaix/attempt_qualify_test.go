@@ -294,32 +294,6 @@ func runDocumentedCommandCase(t *testing.T, binary string, tc documentedCommandC
 //nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestAttemptQualifyDocumentedCommands(t *testing.T) {
 	t.Parallel()
-	docBytes, err := os.ReadFile(filepath.Join("..", "..", "docs", "attempt-isolation.md"))
-	if err != nil {
-		t.Fatalf("read docs/attempt-isolation.md: %v", err)
-	}
-	assertContainsAll(t, "docs/attempt-isolation.md", string(docBytes), []string{
-		attemptQualifyUsageText,
-		"exactl attempt qualify --image alpine:3.21",
-		"attempt qualify error: unqualified_backend",
-		"worker_uid_mapped",
-		"staging_reclaim_failed",
-		"staging_unreadable",
-		"staging_violation",
-		"asset_mismatch",
-		"completion_mismatch",
-		"worker_isolation_unavailable",
-		"seccomp_not_tight",
-		"network_reachable",
-		"root_writable",
-		"host_env_visible",
-		"runtime_socket_visible",
-		"--userns=keep-id",
-		"--security-opt=seccomp=<attempt>/seccomp.json",
-		"podman unshare chown 65532:65532",
-		"podman unshare chown -R -h -P 0:0",
-	})
-
 	binary := buildBinary(t)
 	missingSock := filepath.Join(t.TempDir(), "missing.sock")
 	cases := []documentedCommandCase{

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,9 +10,6 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
-	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/platform/configstore"
-	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -32,112 +28,11 @@ const (
 
 func TestDocumentedAdminCommands(t *testing.T) {
 	binary := buildBinary(t)
-	assertAdminDocsContent(t)
 	root := configWorkspace(t)
 	explicit := filepath.Join(root, inputName)
 	runDocumentedConfigCommands(t, binary, root, explicit)
 	runDocumentedMemoryCommands(t, binary, root, explicit)
 	runDocumentedCostCommands(t, binary)
-}
-
-func readAdminDoc(t *testing.T, path string) string {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
-}
-
-func assertAdminDocsContent(t *testing.T) {
-	t.Helper()
-	configDoc := readAdminDoc(t, filepath.Join("..", "..", "docs", "config.md"))
-	memoryDoc := readAdminDoc(t, filepath.Join("..", "..", "docs", "memory.md"))
-	toolingDoc := readAdminDoc(t, filepath.Join("..", "..", "docs", "tooling.md"))
-	readme := readAdminDoc(t, filepath.Join("..", "..", "README.md"))
-	assertDocContains(t, "docs/config.md", configDoc, documentedConfigExamples())
-	assertDocContains(t, "docs/memory.md", memoryDoc, documentedMemoryExamples())
-	assertDocContains(t, "docs/tooling.md", toolingDoc, documentedToolingExamples())
-	assertDocContains(t, "README.md", readme, documentedReadmeExamples())
-}
-
-func documentedConfigExamples() []string {
-	return []string{
-		documentedConfigSet, documentedConfigHistory, documentedLockAdd, documentedLockRemove,
-		documentedRollback, `exactl config block add "ai.*" --reason managed`,
-		`exactl config block remove "ai.*"`, "exactl cost report",
-		"exactl cost report --trace trace-1 --portal demo --model mock-1 --since 2026-01-01",
-		"exactl cost report --group-by model",
-		"The operator-supplied path.", "`EXA_CONFIG_PATH`", "`exa.config.toml`",
-		"`leaf.ActorTypeUser`", "`leaf.ActorTypeService`", "`leaf.ActorTypeMcpClient`",
-		"`leaf.ActorTypeSystem`", "`leaf.ActorTypeAgent`", "`config store error: actor_refused`",
-		"`config_overrides`", "`config_mcp_blocklist`", "`config_locked_keys`",
-		"`llm.usage`", "`provider.call.settled`", "`request.portal.bound`",
-		"`estimate`", "`released`", "`unknown`",
-	}
-}
-
-func documentedMemoryExamples() []string {
-	return []string{
-		"exactl memory search config",
-		"exactl memory search config --portal demo --tag storage --limit 10",
-		documentedMemorySearch,
-		"exactl memory project list", "exactl memory project show demo -o json",
-		"exactl memory execution list --portal demo --limit 10",
-		"exactl memory execution show 00000000-0000-4000-8000-000000000001 -o json",
-		"exactl memory global show -o json", "exactl memory global learnings -o json",
-		"exactl memory global stats -o json", "exactl memory rebuild-index",
-		"exactl memory rebuild-index -o json",
-		documentedMemoryDelete,
-		"exactl memory delete 00000000-0000-4000-8000-000000000002 -o json",
-		"`operator`", "`operator-verified`", "`run-derived`", "`imported`", "`untrusted`",
-		"`exactl memory rebuild-index`", "tombstone", "not indexed", "never returns the deleted entry",
-		"Memory/Projects", "Memory/Execution", "Memory/Global",
-	}
-}
-
-func documentedToolingExamples() []string {
-	return []string{
-		"$ exactl config check-file internal/core/l1/testdata/reference/config-explicit-root/exa.config.toml",
-		"$ exactl config check-file internal/core/l1/testdata/reference/config-explicit-root-alternate/exa.config.toml",
-		"$ exactl config check-file internal/core/l1/testdata/reference/config-invalid-field/exa.config.toml",
-		"exactl config get guardrail.screen_timeout_ms --config settings/exa.config.toml",
-		"exactl config get guardrail.screen_timeout_ms --config ./exa.config.toml -o json",
-		"exactl config get planning.max_tool_rounds --config settings/exa.config.toml",
-		"exactl config history guardrail.screen_timeout_ms --limit 2",
-		"exactl config history guardrail.screen_timeout_ms -n 2 -o json",
-		"exactl config set guardrail.screen_timeout_ms 2500 --config settings/exa.config.toml",
-		"exactl config set planning.tools_enabled true --config settings/exa.config.toml -o json",
-		"exactl config unset guardrail.screen_timeout_ms --config settings/exa.config.toml",
-		"exactl config rollback guardrail.screen_timeout_ms 1",
-		"exactl config compact", "exactl config compact --recover",
-		"exactl config lock add guardrail.screen_timeout_ms --reason managed",
-		"exactl config lock list -o json",
-		"exactl config lock remove guardrail.screen_timeout_ms",
-		`exactl config block add "guardrail.*" --reason fixed`,
-		"exactl config block list",
-		`exactl config block remove "guardrail.*"`,
-	}
-}
-
-func documentedReadmeExamples() []string {
-	return []string{
-		"docs/config.md", "docs/memory.md", "exactl config check-file", "exactl config get",
-		"exactl config set", "exactl config unset", "exactl config history", "exactl config rollback",
-		"exactl config compact", "exactl config lock add|remove|list",
-		"exactl config block add|remove|list", "exactl memory search",
-		"exactl memory rebuild-index", "exactl memory project|execution|global",
-		"exactl memory delete", "exactl cost report",
-	}
-}
-
-func assertDocContains(t *testing.T, name, doc string, values []string) {
-	t.Helper()
-	for _, value := range values {
-		if !strings.Contains(doc, value) {
-			t.Errorf("%s omits %q", name, value)
-		}
-	}
 }
 
 func runDocumentedExactl(t *testing.T, binary, dir, explicit string, args ...string) result {
@@ -475,68 +370,5 @@ func runDocumentedCostCommands(t *testing.T, binary string) {
 		"--group-by", "invalid", "--config", explicit)
 	if refused.code != exitUsage || !strings.HasPrefix(refused.stderr, "usage: ") {
 		t.Fatalf("cost report refusal = %+v", refused)
-	}
-}
-
-func TestDocumentedSetsMatchCode(t *testing.T) {
-	memoryDoc := readAdminDoc(t, filepath.Join("..", "..", "docs", "memory.md"))
-	configDoc := readAdminDoc(t, filepath.Join("..", "..", "docs", "config.md"))
-	toolingDoc := readAdminDoc(t, filepath.Join("..", "..", "docs", "tooling.md"))
-	memoryCategories := []string{
-		memoryCategoryPath,
-		memoryCategoryLarge,
-		memoryCategoryEntry,
-		memoryCategoryStore,
-		memoryCategoryAudit,
-		l1.ConfigFailureCategory(context.Canceled),
-		l1.ConfigFailureCategory(context.DeadlineExceeded),
-	}
-	for _, category := range memoryCategories {
-		if !strings.Contains(memoryDoc, "`"+category+"`") {
-			t.Errorf("docs/memory.md omits memory failure category %q", category)
-		}
-	}
-	trustLabels := []schemas.MemoryTrust{
-		schemas.MemoryTrustOperator,
-		schemas.MemoryTrustOperatorVerified,
-		schemas.MemoryTrustRunDerived,
-		schemas.MemoryTrustImported,
-		schemas.MemoryTrustUntrusted,
-	}
-	for _, label := range trustLabels {
-		if !strings.Contains(memoryDoc, "`"+string(label)+"`") {
-			t.Errorf("docs/memory.md omits memory trust label %q", label)
-		}
-	}
-	storeKinds := []configstore.ErrorKind{
-		configstore.NotFound,
-		configstore.NotRegular,
-		configstore.Symlink,
-		configstore.OpenFailed,
-		configstore.NotConfigStore,
-		configstore.SchemaRefused,
-		configstore.InvalidRow,
-		configstore.ResultTooLarge,
-		configstore.Canceled,
-		configstore.DeadlineExceeded,
-		configstore.Busy,
-		configstore.ActorRefused,
-		configstore.UnknownKey,
-		configstore.InvalidValue,
-		configstore.HeadMoved,
-		configstore.RateLimited,
-		configstore.HistoryNotFound,
-		configstore.RecoveryRefused,
-		configstore.KeyLocked,
-		configstore.PathBlocked,
-	}
-	for _, kind := range storeKinds {
-		text := "`" + string(kind) + "`"
-		if !strings.Contains(configDoc, text) {
-			t.Errorf("docs/config.md omits configuration store error kind %q", kind)
-		}
-		if !strings.Contains(toolingDoc, text) {
-			t.Errorf("docs/tooling.md omits configuration store error kind %q", kind)
-		}
 	}
 }

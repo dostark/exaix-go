@@ -134,22 +134,18 @@ func checkBlockUnactionableOptIn(t *testing.T) {
 }
 
 func checkThresholdsOptIn(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "scenarios", "fixtures", "request.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	defaults, err := schemas.DecodeConfig([]byte("[system]\n"), schemas.DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
-	assessment := l0.AssessHeuristic(string(raw), defaults.QualityGate.Thresholds)
+	assessment := l0.AssessHeuristic(e2eSmokeRequest, defaults.QualityGate.Thresholds)
 	if outcome, decideErr := l0.GateDecision(assessment, defaults.QualityGate); decideErr != nil ||
 		outcome != l0.GateClarify {
 		t.Fatalf("default outcome %s (score %d): %v", outcome, assessment.Score, decideErr)
 	}
 	d := startGateDaemon(t, "[quality_gate.thresholds]\nenrichment = 25\nproceed = 30\n")
 	defer d.stop()
-	admitted := d.createRequest(t, string(raw), leaf.DefaultAgentRole)
+	admitted := d.createRequest(t, e2eSmokeRequest, leaf.DefaultAgentRole)
 	d.waitPlanned(t)
 	if countRows(t, d, l1.ActionRequestClarificationRequested) != 0 {
 		t.Fatal("configured thresholds still held the request")

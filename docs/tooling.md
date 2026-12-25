@@ -199,7 +199,7 @@ Package and exported comments are enforced by `godoclint` and `revive` inside `m
 See the [daemon guide](daemon.md) for foreground daemon startup, authenticated `status`/`stop`, refusal reasons and recovery.
 
 The [pure-service layer rules](layout.md#layer-checker) apply to production and test files.
-`tools/layercheck/registry_test.go` checks the import and clock registrations.
+`tools/layercheck` checks cross-OS build-tag rules, the `cgo` ban, and test-file host/wall-clock rules.
 Use an injected time or `context.WithTimeout` in tests. The linter forbids `time.Sleep` across
 `cmd/` and `internal/` unless a `//nolint:forbidigo` directive states a reason.
 
@@ -919,8 +919,8 @@ Retired on 2026-12-23 (the Dafny `internal/verified/` tree, `tools/formalgate`, 
 | Tier | When | Command | Adds to the tier above |
 | --- | --- | --- | --- |
 | Focused | RED, GREEN and fixes | `go test -run '<Test>' ./<package>` | — |
-| Step (internal) | once per `internal/`-only (or `internal/` + docs) plan step or repair round, before its commit | `make check-step` | index, parallel static gates (format, agent docs, layers, vet), scoped `golangci-lint` and tests on every changed `internal/` package plus its transitive `internal/` importers, doc-reading tests for any changed docs, and `go build ./...`; falls back to `make check` for `cmd/`, `tools/`, or module changes |
-| Step (full) | `cmd/` steps, cutover steps, or whenever a step changes files outside `internal/` | `make check` | full host test suite including `cmd/exaix` built-binary tests and `linux/amd64` release build |
+| Step (internal) | once per `internal/`-only step before commit | `make check-step` | index, format, agent docs, layers, vet, tidy, lint, `go test ./internal/...`, and `go build ./...` |
+| Step (full) | `cmd/` steps or before committing outside `internal/` | `make check` | full host test suite including `cmd/exaix` built-binary tests and `linux/amd64` release build |
 | Close | once, to close a phase or before a merge | `GOFLAGS=-count=1 make check RACE=1` | the race detector; `-count=1` makes every test run fresh instead of reusing a cached pass |
 | CI | every pull request | `make ci` | the vulnerability scan and every release target (`make build-all`) |
 
@@ -929,41 +929,12 @@ suite once. A step that adds a module runs `make vuln`; a step that adds a platf
 build tag or a cgo file runs `make build-all`. Both stay out of the step tier because they
 are slow.
 
-`make check` prints one line per target with its duration, for example `gate lint: ok (41.2s)`,
-and a total, so a slow gate shows in every run. A commit that stages only documents runs a
-shorter list in the pre-commit hook; the [gate runner](#gate-runner) section describes it.
-
 ## Gate runner
 
-`tools/gaterun` runs the gate lists. `make check` calls `go run ./tools/gaterun run -make make <targets>`:
-it runs each target in order, prints its duration and stops at the first failure with
-`gate <target>: failed (<duration>)`.
-
-The pre-commit hook calls `go run ./tools/gaterun precommit` through `make check-cached` when neither
-stamp matches. `make check` writes the full check stamp; `make check-step` writes the step stamp,
-which `make check-cached` accepts when `gaterun step-eligible` confirms every staged path is
-under `internal/` plus optional docs. When
-neither stamp matches, `precommit` reads the staged paths with `git diff --cached --name-only --no-renames`:
-when every staged path is a document, it runs `check-index`, `agentsdoc`, `docs-check`, and the tests
-that read a staged document; when every staged path is under `internal/` (outside verified paths) plus
-optional documents, it runs the same fast step path as `make check-step` without triggering unrelated
-`cmd/exaix` or `tools/layercheck` test suites; otherwise it runs `make check`.
-
-A document here is `README.md`, `AGENTS.md`, or a `.md` file under `docs/` or `.agents/`. A `.md`
-file under `testdata/`, a fixture or a package `README.md` is test input, so staging one runs the
-full list. A renamed file counts as its deleted and its added path.
-
-A test reads a document when the test, or a function or variable that it refers to, holds a
-string literal that is the document's file name, or a relative path that ends with it. The
-runner runs those tests with `go test -count=1 -run`. When no test reaches a reading function
-or variable, it runs the whole package. A file name that several
-documents share, such as `README.md`, selects the readers of all of them.
-
-The documents-only path skips `*_planwitness_test.go` and planwitness-constrained files during
-test selection so tagged witnesses never run untagged, and it never writes the check stamp, so
-the next commit that stages code runs the full list. When witness files exist in the tree,
-`CHECK_TARGETS` includes `witness` automatically for `make check`, `make check-cached` and
-`make ci`. CI runs `make ci` on every pull request whatever the hook ran.
+`Makefile` runs the gate lists directly. `make check` runs each target in `CHECK_TARGETS` in
+order and records the tree key in `.git/exaix-check-pass`. The pre-commit hook calls
+`make check-cached`, which skips `make check` when the staged tree, Go version, and untracked
+files match the recorded pass stamp. CI runs `make ci` on every pull request.
 
 ## Built-binary tests
 
@@ -1003,18 +974,15 @@ make scenarios    # run the standalone scenario pack end to end
 make audit-bloat  # manual-only overengineering and design-drag health check
 ```
 
-`make scenarios` builds `exaix` and `exactl` with the test-only `exaix_fakeoci` tag, puts fake `podman` and
-`run-plan-agent` programs beside them and runs `tools/scenariorun` on `testdata/scenarios`. `make test`, and
-therefore `make check`, runs the same test. The [scenario runner guide](scenario-runner.md) describes the
-command.
+`make scenarios` runs `TestE2EScenarios` in `cmd/exaix` against the built `exaix` and `exactl` binaries.
+`make test`, and therefore `make check`, runs the same suite.
 
-`TestLiveCutoverBuiltBinariesWithoutDeno` runs the passing pack scenario with real Podman. It builds `exaix`,
-`exactl` and `scenariorun` with `CGO_ENABLED=0` and no build tags, puts a `deno` program first on `PATH` and runs
-the compiled runner in a copy of the pack. The scenario ends with `exactl log verify` on its own journal. The test
+`TestLiveCutoverBuiltBinariesWithoutDeno` runs the smoke request-to-plan flow with an untagged
+`CGO_ENABLED=0` `exaix` binary and no `deno` on `PATH`, ending with `exactl log verify`. The test
 skips unless `EXA_LIVE_OCI_IMAGE` names a digest-pinned image and rootless Podman is available:
 
 ```bash
-EXA_LIVE_OCI_IMAGE=alpine@sha256:<64 hex> go test -count=1 -run TestLiveCutoverBuiltBinariesWithoutDeno ./tools/scenariorun/
+EXA_LIVE_OCI_IMAGE=alpine@sha256:<64 hex> go test -count=1 -run TestLiveCutoverBuiltBinariesWithoutDeno ./cmd/exaix/
 ```
 
 `make check` refuses to run with unstaged tracked changes, because a staged snapshot
@@ -1022,8 +990,7 @@ must not hide a worktree fix. The workflow invokes `make ci`. The local list lea
 vulnerability scan, the race detector and the other release targets, because they are slow;
 CI runs them on every pull request. The pre-commit hook runs
 `make check-cached`, which skips the list when `make check` already passed on the same
-index tree, Go version and untracked files. Any other change runs the full list, or the
-shorter documents-only list of the [gate runner](#gate-runner). The workflow uses Go 1.27.5, `GOTOOLCHAIN=local`, `contents: read` and full
+index tree, Go version and untracked files. The workflow uses Go 1.27.5, `GOTOOLCHAIN=local`, `contents: read` and full
 history. It does not use a separate lint Action.
 
 The layer checker runs before every target that compiles an internal package. A forbidden

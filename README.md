@@ -95,10 +95,10 @@ unstaged edits. Stage or revert them first.
 - `internal/core/l0` — Layer 0 with no Layer 1 or platform I/O imports.
 - `internal/core/l1` — Layer 1 boundary.
 - `internal/platform` — the platform seam.
-- `tools/` — the linter bootstrap, the layer checker, the documentation checker, the
-  commit-message validator, the gate runner, and the [scenario runner](docs/scenario-runner.md).
+- `tools/` — the linter bootstrap, the layer checker, the documentation checker, and the
+  commit-message validator.
 - `docs/` — [runtime architecture](docs/architecture.md), [layout](docs/layout.md), [tooling](docs/tooling.md), [daemon](docs/daemon.md), [configuration](docs/config.md),
-  [attempt isolation](docs/attempt-isolation.md), [provider egress](docs/provider-egress.md), [mock provider](docs/mock-provider.md), [scenario runner](docs/scenario-runner.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
+  [attempt isolation](docs/attempt-isolation.md), [provider egress](docs/provider-egress.md), [mock provider](docs/mock-provider.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
   [Factory model](docs/factory-model.md) and the [glossary](docs/glossary.md).
 
 ## Gates

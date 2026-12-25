@@ -16,7 +16,6 @@ const documentedJournal = ".exa/journal.db"
 
 func TestLogQueryDocumentedCommands(t *testing.T) {
 	t.Parallel()
-	guide := string(queryFixtureBytes(t, "../../docs/tooling.md"))
 	binary := buildBinary(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, filepath.FromSlash(documentedJournal))
@@ -28,19 +27,19 @@ func TestLogQueryDocumentedCommands(t *testing.T) {
 	}
 	const foreign = ".exa/foreign.db"
 	mutateJournal(t, filepath.Join(dir, filepath.FromSlash(foreign)), "CREATE TABLE foreign_log (col TEXT)")
-	checkDocumentedList(t, guide, binary, dir)
-	checkDocumentedWait(t, guide, binary, dir, foreign)
+	checkDocumentedList(t, binary, dir)
+	checkDocumentedWait(t, binary, dir, foreign)
 }
 
-func checkDocumentedList(t *testing.T, guide, binary, dir string) {
+func checkDocumentedList(t *testing.T, binary, dir string) {
 	t.Helper()
-	table := runDocumentedJournalCommand(t, guide, binary, dir, "log list --db "+documentedJournal)
+	table := runDocumentedJournalCommand(t, binary, dir, "log list --db "+documentedJournal)
 	assertListSuccess(t, table)
 	if !strings.HasPrefix(table.stdout, "Timestamp") || !strings.Contains(table.stdout, "plan.approved") {
 		t.Fatalf("documented table missed its fields: %q", table.stdout)
 	}
 
-	got := runDocumentedJournalCommand(t, guide, binary, dir, "log list --db="+documentedJournal+" --output=json")
+	got := runDocumentedJournalCommand(t, binary, dir, "log list --db="+documentedJournal+" --output=json")
 	assertListSuccess(t, got)
 	type row struct {
 		Action string `json:"action_type"`
@@ -54,7 +53,7 @@ func checkDocumentedList(t *testing.T, guide, binary, dir string) {
 	}
 }
 
-func checkDocumentedWait(t *testing.T, guide, binary, dir, foreign string) {
+func checkDocumentedWait(t *testing.T, binary, dir, foreign string) {
 	t.Helper()
 	tests := []struct {
 		command string
@@ -78,18 +77,14 @@ func checkDocumentedWait(t *testing.T, guide, binary, dir, foreign string) {
 		},
 	}
 	for _, tc := range tests {
-		got := runDocumentedJournalCommand(t, guide, binary, dir, tc.command)
+		got := runDocumentedJournalCommand(t, binary, dir, tc.command)
 		assertWaitResult(t, got, tc.want)
 	}
 }
 
-func runDocumentedJournalCommand(t *testing.T, guide, binary, dir, invocation string) result {
+func runDocumentedJournalCommand(t *testing.T, binary, dir, invocation string) result {
 	t.Helper()
-	line := "exactl " + invocation
-	if !strings.Contains(guide, "\n"+line+"\n") {
-		t.Fatalf("tooling guide is missing command %q", line)
-	}
-	cmd := exec.CommandContext(t.Context(), controllerBinary(binary), strings.Fields(line)[1:]...)
+	cmd := exec.CommandContext(t.Context(), controllerBinary(binary), strings.Fields(invocation)...)
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

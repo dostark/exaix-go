@@ -378,15 +378,11 @@ at the line.
 ## Fixtures
 
 Passive fixtures live under `tools/layercheck/testdata`. Go tools ignore that directory, so
-no forbidden package joins a clean build. A fixture copied into the matching production
-path of a disposable checkout makes `make check` fail with the expected file and rule. The
-allowed fixtures prove that leaf, schema, Layer 0, Layer 1 typed time, the platform and command adapters, and
-`cmd/exaix_native` edges pass. `go test ./tools/layercheck` plants the Layer 1 fixtures in a disposable module for
-each of the four target contexts.
+no forbidden package joins a clean build. `go test ./tools/layercheck` plants the Layer 1
+fixtures in a disposable module for each of the four target contexts.
 
-`testdata/scenarios` is the standalone acceptance pack, and `tools/scenariorun/testdata` holds the recorded
-scenario cases and the export manifest. The [scenario runner guide](scenario-runner.md) describes the pack layout
-and how to add a scenario.
+End-to-end acceptance scenarios run as ordinary Go tests in `cmd/exaix/scenarios_e2e_test.go`
+(`make scenarios`).
 
 ## Adding a package
 

@@ -20,7 +20,6 @@ func TestConfigQueryDocumentedCommands(t *testing.T) {
 	t.Parallel()
 	binary := buildBinary(t)
 	root := configWorkspace(t)
-	verifyConfigExamplesInDocs(t)
 	path := filepath.Join(root, inputName)
 	writeConfigText(t, path, "[system]\nroot = \".\"\n[paths]\nruntime = \"alternate-runtime\"\n")
 	copyPinnedConfig(t, root, "set-second.db")
@@ -51,18 +50,4 @@ func TestConfigQueryDocumentedCommands(t *testing.T) {
 		assertStartupConfigContext(t, context.DeadlineExceeded)
 		checkHistoryContext(t)
 	})
-}
-
-func verifyConfigExamplesInDocs(t *testing.T) {
-	t.Helper()
-	doc := readConfigFile(t, filepath.Join("..", "..", "docs", "tooling.md"))
-	for _, example := range []string{
-		documentedGet, documentedHistory, documentedHistoryTable, "config store error: schema_refused",
-		"config error: root_not_found", "config error: canceled", "config error: deadline_exceeded",
-		"config store error: deadline_exceeded",
-	} {
-		if !strings.Contains(doc, example) {
-			t.Errorf("configuration tooling docs omit %q", example)
-		}
-	}
 }

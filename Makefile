@@ -1,7 +1,5 @@
 # Shared Go gates for exaix-go. The pre-commit hook and CI both call this file.
 GO ?= go
-GOFMT ?= $(shell $(GO) env GOROOT)/bin/gofmt
-GO_FILES := $(shell find . -name '*.go' -not -path './.build/*' -not -path './vendor/*')
 # TARGETS are the release targets that make ci builds. make check builds BUILD_TARGETS only.
 TARGETS := linux/amd64 linux/arm64 darwin/arm64 windows/amd64
 BUILD_TARGETS ?= linux/amd64
@@ -12,49 +10,36 @@ VULN_DB ?= https://vuln.go.dev
 # CHECK_STAMP holds the key of the last tree that passed check. The key covers the index tree,
 # the Go version and the untracked files, so any change to them runs check again.
 CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-check-pass 2>/dev/null)
-CHECK_STEP_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-check-step-pass 2>/dev/null)
-STEP_BASE ?=
 CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
   git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
 .PHONY: check check-step check-cached ci build-all check-index fmt agentsdoc layercheck vet tidy lint lint-version vuln test build hooks scenarios audit-bloat
 
-# STEP_STATIC_TARGETS are the static gates shared by check-step and check.
-STEP_STATIC_TARGETS := check-index fmt agentsdoc layercheck vet tidy lint
-
-# CHECK_TARGETS is the full gate list. tools/gaterun runs it in order and prints each target's duration.
-CHECK_TARGETS := $(STEP_STATIC_TARGETS) test build
-# Only pass fast-step static targets to gaterun precommit when CHECK_TARGETS was not overridden.
-PRECOMMIT_STEP_ARGS := $(if $(filter file,$(origin CHECK_TARGETS)),$(STEP_STATIC_TARGETS),)
+CHECK_TARGETS := check-index fmt agentsdoc layercheck vet tidy lint test build
 
 # The stamp is written on its own recipe line: make runs a line that names $(MAKE) even under -n,
 # and a dry run must never record a pass.
 check:
-	@GOWORK=off $(GO) run ./tools/gaterun run -make "$(MAKE)" $(CHECK_TARGETS)
+	@set -eu; \
+	for target in $(CHECK_TARGETS); do \
+	  $(MAKE) --no-print-directory "$$target"; \
+	done
 	@set -eu; \
 	if [ -n "$(CHECK_STAMP)" ]; then key="$$($(CHECK_KEY))"; printf '%s\n' "$$key" > "$(CHECK_STAMP)"; fi
 
-# check-step runs the static gates, affected internal package tests, and go build ./... when all
-# changed paths sit under internal/ (outside verified components) plus optional docs; otherwise it
-# runs full make check.
-check-step:
-	@GOWORK=off $(GO) run ./tools/gaterun step -make "$(MAKE)" -go "$(GO)" -base "$(STEP_BASE)" $(STEP_STATIC_TARGETS)
-	@set -eu; \
-	if [ -n "$(CHECK_STEP_STAMP)" ]; then key="$$($(CHECK_KEY))"; printf '%s\n' "$$key" > "$(CHECK_STEP_STAMP)"; fi
+# check-step runs the static gates and compiles all packages (use make check before committing).
+check-step: check-index fmt agentsdoc layercheck vet tidy lint
+	@GOWORK=off $(GO) test ./internal/...
+	@GOWORK=off CGO_ENABLED=0 $(GO) build ./...
 
-# check-cached skips check when the full stamp matches, or when the step stamp matches on an
-# internal-plus-docs staged tree. The pre-commit hook calls it.
+# check-cached skips check when the stamp matches the staged tree. The pre-commit hook calls it.
 check-cached:
 	@set -eu; \
 	if [ -n "$(CHECK_STAMP)" ] && [ -s "$(CHECK_STAMP)" ] && git diff --quiet && \
 	  key="$$($(CHECK_KEY))" && [ "$$key" = "$$(cat "$(CHECK_STAMP)")" ]; then \
 	  echo "make check passed on this tree. Skipping the rerun."; \
-	elif [ -n "$(CHECK_STEP_STAMP)" ] && [ -s "$(CHECK_STEP_STAMP)" ] && git diff --quiet && \
-	  key="$$($(CHECK_KEY))" && [ "$$key" = "$$(cat "$(CHECK_STEP_STAMP)")" ] && \
-	  GOWORK=off $(GO) run ./tools/gaterun step-eligible >/dev/null 2>&1; then \
-	  echo "make check-step passed on this internal-only tree. Skipping the rerun."; \
 	else \
-	  GOWORK=off $(GO) run ./tools/gaterun precommit -make "$(MAKE)" -go "$(GO)" $(PRECOMMIT_STEP_ARGS); \
+	  $(MAKE) --no-print-directory check; \
 	fi
 
 # ci adds the vulnerability scan, the race detector and the release targets to the check list.
@@ -67,17 +52,12 @@ build-all:
 check-index:
 	@set -eu; \
 	if [ -n "$(CHECK_STAMP)" ]; then : > "$(CHECK_STAMP)"; fi; \
-	if [ -n "$(CHECK_STEP_STAMP)" ]; then : > "$(CHECK_STEP_STAMP)"; fi; \
 	if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
 	  git diff --quiet || { echo "Unstaged tracked changes are present. Stage or revert them before check."; exit 1; }; \
 	fi
 
 fmt:
-	@set -eu; \
-	unformatted="$$($(GOFMT) -l $(GO_FILES))"; \
-	if [ -n "$$unformatted" ]; then echo "gofmt needs to format:"; echo "$$unformatted"; exit 1; fi; \
-	unformatted="$$($(GO) tool goimports -l $(GO_FILES))"; \
-	if [ -n "$$unformatted" ]; then echo "goimports needs to format:"; echo "$$unformatted"; exit 1; fi
+	@GOWORK=off $(GO) run ./tools/lint fmt --diff
 
 vet:
 	@GOWORK=off $(GO) vet ./...
@@ -94,9 +74,7 @@ layercheck:
 	@GOWORK=off $(GO) run ./tools/layercheck
 
 lint: lint-version
-	@set -eu; \
-	GOWORK=off $(GO) run ./tools/lint run; \
-	GOWORK=off $(GO) run ./tools/lint fmt --diff
+	@GOWORK=off $(GO) run ./tools/lint run
 
 lint-version:
 	@GOWORK=off $(GO) run ./tools/lint version
@@ -106,9 +84,9 @@ vuln:
 	$(GO) tool govulncheck -db "$(VULN_DB)" -version; \
 	$(GO) tool govulncheck -db "$(VULN_DB)" ./...
 
-# scenarios runs the standalone scenario pack end to end. make test runs the same test inside check.
+# scenarios runs the standalone E2E scenario suite. make test runs the same test inside check.
 scenarios:
-	@GOWORK=off $(GO) test ./tools/scenariorun -run '^TestStandaloneFixturePackEndToEnd$$' -count=1
+	@GOWORK=off $(GO) test ./cmd/exaix -run '^TestE2EScenarios$$' -count=1
 
 test:
 	@set -eu; \
