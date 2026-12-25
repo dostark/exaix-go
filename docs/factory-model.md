@@ -456,6 +456,12 @@ journals `execution.scheduler.resume` with `run_id`, `step`, `round` and reason 
 the scheduler before `daemon.stopped` and journal close; a drain timeout logs
 `execution.scheduler.drain_timeout` with `operation` and `timeout_ms`.
 
+Every execution error that is not a cancellation parks the run once with a bounded reason. The
+scheduler first reads the progress again and reconciles a pending effect once. A run whose ref moved
+therefore records one commit and is never dispatched twice. Unreadable progress or a failed
+reconciliation parks with `effect_reconciliation_required`. The
+[daemon guide](daemon.md#execution-lifecycle-and-recovery) lists the reasons.
+
 `RunStepProgress` is the single producer of durable execution progress. It reads `git.commit.created`
 rows into the last committed step, its greatest round, head and tree, and folds `factory.effect.*`
 events for the selected effect. It reads the latest `execution.step.started` row and sets a pending
@@ -494,7 +500,8 @@ old ref are the previous committed head. The executor computes the round with `N
 reserves an attempt.
 
 The executor reserves the single attempt slot and prepares the `execute-step` workspace before it
-exports the base tree. It builds the strict `ExecutionTask` and prompt from the step, Blueprint and
+exports the base tree. When another attempt holds the slot, it waits until the slot is free or the
+daemon stops. It builds the strict `ExecutionTask` and prompt from the step, Blueprint and
 request objective, sets the five core tools in `AllowedTools`, and uses the existing
 `[agents].max_iterations` and `[agents].timeout_sec` inputs with the fixed task values `temperature
 = 0.1`, `max_tokens = 8192`, `max_tool_calls = 100`, `max_file_bytes = 8 MiB` and
@@ -513,7 +520,9 @@ The worker `StepResult.Files` list is advisory and never shrinks or authorizes c
 invalid result, mismatched staged result or failed work-tree walk fails the attempt and parks with
 its bounded reason (`step_result_mismatch`, `asset_mismatch`, `special_file_refused`,
 `hardlink_refused`, `unsupported_tree_entry`, `tree_entry_limit`, `tree_bytes_exceeded`,
-`work_tree_changed` or `export_failed`). An export failure parks `export_failed`. A completed step
+`work_tree_changed` or `export_failed`). The candidate must also be a valid tree without its ignored
+paths, because an ignored link can be the only reason that a kept link stays inside the tree. An
+invalid result parks with `unsupported_tree_entry` before any effect intent. An export failure parks `export_failed`. A completed step
 result that is not accepted fails with the bounded reason and does not advance the step ordinal or
 branch.
 
@@ -625,7 +634,8 @@ pinned commit date from the latest `ApprovedAt` as RFC3339 UTC seconds. It encod
 `schemas.EncodeEffectIntent` and publishes the effect slot `effect/<effect-id>`. Equal existing slot
 bytes are reused; different bytes refuse `effect_preconditions_mismatch`. A failed journal
 transaction removes a newly published slot and logs `execution.effect_slot_cleanup_failed` with
-`run_id`, `item` and `reason` when removal fails. Startup and retry remove every orphan effect slot
+`run_id`, `item` and `reason` when removal fails. A failed removal parks the run with
+`effect_reconciliation_required`. Startup and retry remove every orphan effect slot
 with no matching `factory.effect.*` event before re-issuing the intent.
 
 Inside one journal transaction `l0.PlanEffectDispatch` selects exactly one branch:
@@ -710,7 +720,7 @@ and no host path or content.
 | `execution.step.started` | `run_id`, `step`, `round`, `attempt_id`, `base_commit` |
 | `execution.step.failed` | `run_id`, `step`, `round`, `reason` |
 | `execution.step.quarantined` | `run_id`, `step`, `round`, `attempt_id`, `reason`, `paths` (sorted, capped at 20) |
-| `execution.step.finished` | `run_id`, `step`, `round`, `commit`, `tree` |
+| `execution.step.finished` | `run_id`, `step`, `round`, `commit`, `tree`, `ignored_dropped` (count of ignored new paths that the commit omits) |
 | `execution.scheduler.resume` | `run_id`, `step`, `round`, `reason` |
 | `sensitive_path_change` | `run_id`, `step`, `paths` (sorted, capped at 20), `classes` |
 | `hitl.covered_by_plan` | `run_id`, `step`, `tools` (sorted unique canonical names), `refused` |

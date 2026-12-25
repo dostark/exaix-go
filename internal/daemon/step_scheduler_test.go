@@ -1447,7 +1447,7 @@ func TestStepExecutorCommitAcceptedStepOnlyForAccepted(t *testing.T) {
 		})
 	})
 
-	t.Run("commit error logs failure and clears pending", func(t *testing.T) {
+	t.Run("commit error logs failure and parks", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f := newSchedulerFixture(t, nil)
 			ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
@@ -1472,6 +1472,7 @@ func TestStepExecutorCommitAcceptedStepOnlyForAccepted(t *testing.T) {
 			if calls, _ := f.executor.snapshot(); len(calls) != 1 {
 				t.Fatalf("ExecuteStep calls = %d, want 1", len(calls))
 			}
+			assertParkedWithEscalation(t, f, "attempt_failed", leaf.EscalationKindBlocked)
 			_ = f.scheduler.Wait(t.Context())
 		})
 	})
@@ -1742,6 +1743,7 @@ func TestStepSchedulerRejectsInconsistentPendingRound(t *testing.T) {
 		if calls, _ := f.executor.snapshot(); len(calls) != 0 {
 			t.Fatalf("inconsistent pending round executed: %+v", calls)
 		}
+		assertParkedWithEscalation(t, f, "attempt_failed", leaf.EscalationKindBlocked)
 		if err := f.scheduler.Wait(t.Context()); err != nil {
 			t.Fatalf("Wait: %v", err)
 		}
@@ -2225,6 +2227,9 @@ func TestStepFailurePreservesOrdinalAndHead(t *testing.T) {
 
 //nolint:gocognit // The test checks each event payload and log record.
 func TestExecutionJournalPayloadsExact(t *testing.T) {
+	for _, dropped := range []int{0, 2} {
+		assertFinishedRowCountsDroppedPaths(t, dropped)
+	}
 	exec := newExecutorFixture(t)
 	if _, err := exec.exec.ExecuteStep(t.Context(), planRunIDValue, 1, exec.grant); err != nil {
 		t.Fatalf("ExecuteStep: %v", err)

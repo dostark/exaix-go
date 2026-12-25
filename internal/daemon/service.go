@@ -299,17 +299,33 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 		)
 	}
 	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateReady))
-	if startup.ExecutionScheduler != nil {
-		startup.ExecutionScheduler.Start(ctx)
-		if err := startup.ExecutionScheduler.Reconcile(ctx); err != nil {
-			return svc.finishLifecycle(
-				ctx, StopReasonJournalFailed, err, cancelWatch, watchErrCh, cancelControl, controlErrCh,
-			)
-		}
+	if stopReason, err := startExecution(ctx, startup.ExecutionScheduler); stopReason != "" {
+		return svc.finishLifecycle(
+			ctx, stopReason, err, cancelWatch, watchErrCh, cancelControl, controlErrCh,
+		)
 	}
 
 	reason, runErr := waitLifecycle(ctx, svc.operatorStop, controlErrCh, watchErrCh)
 	return svc.finishLifecycle(ctx, reason, runErr, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+}
+
+// startExecution starts the scheduler and recovers durable runs. It returns a stop reason when the
+// daemon must stop. A signal during the recovery is an ordered stop, not a journal failure.
+func startExecution(ctx context.Context, scheduler *StepScheduler) (StopReason, error) {
+	if scheduler == nil {
+		return "", nil
+	}
+	scheduler.Start(ctx)
+	err := scheduler.Reconcile(ctx)
+	switch {
+	case err == nil:
+		return "", nil
+	case ctx.Err() != nil:
+		//nolint:nilerr // Signal cancellation during the recovery is an ordered stop, not a failure.
+		return StopReasonSignal, nil
+	default:
+		return StopReasonJournalFailed, err
+	}
 }
 
 func startupCapabilities(startup Startup) ProfileCapabilities {

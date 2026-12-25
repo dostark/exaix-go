@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -206,5 +207,70 @@ func requireOneGrantAndView(t *testing.T, runs daemon.RunDirectoryFactory, files
 	}
 	if _, err = files.plansRoot.Stat(planControllerView); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("plans source = %v", err)
+	}
+}
+
+func TestApprovalHookReturnsHandoffError(t *testing.T) {
+	t.Parallel()
+	if approvalHook(nil) != nil {
+		t.Error("a daemon without execution has an approval hook")
+	}
+	s := newPlanningSetup(t)
+	files, err := openPlanningFiles(s.root, s.startup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(files.Close)
+	runRoot, cleanup, err := openPlanningRunRoot(s.root, s.startup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
+		return l1.NewRunDirectory(string(runID), runRoot)
+	}
+	store, ok := s.journal.(*journalstore.Store)
+	if !ok {
+		t.Fatalf("journal = %T", s.journal)
+	}
+	digest := seedPlanRun(t, s, runs)
+	if err = files.plansRoot.WriteFile(
+		planControllerView, []byte("---\nstatus: review\n---\n\nPlan.\n"), 0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	logs := &bytes.Buffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	noIDs := errors.New("no IDs at /home/operator")
+	handoff, err := daemon.NewExecutionHandoff(daemon.ExecutionHandoffConfig{
+		Journal: store, Runs: runs, Clock: time.Now, Logger: logger,
+		NewID:     func() (string, error) { return "", noIDs },
+		Approvals: store, Scanner: store,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller, err := newDaemonPlanController(
+		store, runs, files, staticPlanningSource{daemon.PlanningConfigSnapshot{
+			Config: schemas.Config{Portals: []schemas.PortalPermissions{{Alias: "app"}}},
+		}}, 0, logger, daemonExecution{handoff: handoff},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved := controller.Approve(t.Context(), daemon.ControlRequest{
+		Version: daemon.ControlProtocolVersion, RunID: planControllerRunID,
+		PlanDigest: digest, RequestID: "approve-1",
+	})
+	if !approved.OK {
+		t.Fatalf("a handoff error failed the approval: %+v", approved)
+	}
+	records := scenarioLogRecords(logs.String(), daemon.RecordExecutionHandoffFailed)
+	if len(records) != 1 || records[0]["run_id"] != string(planControllerRunID) ||
+		records[0]["reason"] != "handoff_failed" {
+		t.Fatalf("handoff failure records = %v, want one with the reason", records)
+	}
+	if hookErr := approvalHook(handoff)(t.Context(), planControllerRunID); !errors.Is(hookErr, noIDs) {
+		t.Fatalf("approval hook = %v, want the handoff error", hookErr)
 	}
 }

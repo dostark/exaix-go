@@ -300,18 +300,28 @@ func (s *stepExecutor) prepareRunContext(
 	}, "", nil
 }
 
+// prepareAttempt waits while another attempt, such as a planning attempt, holds the single slot.
 func (s *stepExecutor) prepareAttempt(
 	ctx context.Context, runID leaf.RunID, step int, prompt string,
 	task attempt.ExecutionTask, timeoutMS int64,
 ) (*PreparedAttempt, error) {
-	return s.cfg.Attempts.PrepareExecution(ctx, AttemptRunRequest{
+	req := AttemptRunRequest{
 		Image: s.cfg.Image, Task: AttemptTaskExecuteStep, TraceID: string(runID),
 		RunID: runID, Step: step, TimeoutMS: timeoutMS,
 		Classification: leaf.DataClassificationInternal,
 		ExecuteStep: &ExecuteStepSpec{
 			RunID: runID, Step: step, Prompt: prompt, Task: task,
 		},
-	})
+	}
+	for {
+		prepared, err := s.cfg.Attempts.PrepareExecution(ctx, req)
+		if !errors.Is(err, ErrAttemptBusy) {
+			return prepared, err
+		}
+		if !s.cfg.Attempts.WaitForSlot(ctx) {
+			return nil, ctx.Err()
+		}
+	}
 }
 
 func (s *stepExecutor) exportAndExecute(
@@ -792,6 +802,10 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 		}
 		return held, err
 	}
+	// An ignored link can keep a committed link inside the tree, so the tree without it needs its own check.
+	if _, err := l0.TreeObjectOID(l0.WithoutIgnored(candidate, dropped)); err != nil {
+		return s.failAccepted(ctx, state, parkReasonUnsupportedTreeEntry)
+	}
 	if err := s.recordScopeFlags(ctx, state.runID, state.step, decision); err != nil {
 		_ = state.prepared.releaseWorkspace()
 		return StepOutcome{}, err
@@ -837,7 +851,7 @@ func (s *stepExecutor) failAccepted(
 
 func treeWalkReason(err error) string {
 	switch err.Error() {
-	case "special_file_refused", "hardlink_refused", "unsupported_tree_entry",
+	case "special_file_refused", "hardlink_refused", parkReasonUnsupportedTreeEntry,
 		"tree_entry_limit", "tree_bytes_exceeded", "work_tree_changed":
 		return err.Error()
 	default:

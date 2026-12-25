@@ -32,7 +32,11 @@ const (
 	effectCleanupReasonRemove  = "remove_failed"
 )
 
-var errEffectPreconditionsMismatch = errors.New("effect_preconditions_mismatch")
+var (
+	errEffectPreconditionsMismatch = errors.New("effect_preconditions_mismatch")
+	// The errEffectSlotCleanup error reports an effect slot that stays after its intent was not recorded.
+	errEffectSlotCleanup = errors.New("effect_slot_cleanup_failed")
+)
 
 // ExecutionRuntime carries the shared journal, run-directory, clock, ID and logger seams.
 type ExecutionRuntime struct {
@@ -141,7 +145,7 @@ func (s *stepExecutor) IssueEffectIntent(
 	)
 	if err != nil {
 		if publishedNew {
-			s.cleanupEffectSlot(ctx, runID, directory, slot, effectID)
+			err = errors.Join(err, s.cleanupEffectSlot(ctx, runID, directory, slot))
 		}
 		return EffectIntentState{}, err
 	}
@@ -275,17 +279,13 @@ func runSlotMissing(err error) bool {
 
 func (s *stepExecutor) cleanupEffectSlot(
 	ctx context.Context, runID leaf.RunID, directory *l1.RunDirectory,
-	slot l1.RunSlot, effectID leaf.EffectID,
-) {
-	cleanupCtx := context.WithoutCancel(ctx)
-	if err := directory.RemoveRunContent(cleanupCtx, slot); err != nil {
-		reason := effectCleanupReasonRemove
-		if runErr, ok := errors.AsType[*l1.RunDirectoryError](err); ok && runErr.Category != "" {
-			reason = runErr.Category
-		}
-		s.cfg.Logger.Warn(RecordExecutionEffectSlotCleanupFailed,
-			fieldRunID, string(runID), fieldItem, string(effectID), fieldReason, reason)
+	slot l1.RunSlot,
+) error {
+	if err := directory.RemoveRunContent(context.WithoutCancel(ctx), slot); err != nil {
+		s.logEffectSlotCleanupFailure(runID, slot, err)
+		return errEffectSlotCleanup
 	}
+	return nil
 }
 
 //nolint:gocognit,gocyclo,revive // Transaction helper carries dispatch inputs and branches.

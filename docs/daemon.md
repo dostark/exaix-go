@@ -326,7 +326,28 @@ With an execution image and worker runtime configured, `plan.approve` and startu
 the serial `StepScheduler`. The scheduler owns one worker goroutine, a pending run set, a wake
 channel, a stop channel and a `ready` barrier. `Reconcile` closes the barrier on every return,
 including errors, and the worker waits on the barrier, the context and the stop channel. A
-reconcile error fails the lifecycle with `journal_failed` and drains before `daemon.stopped`.
+reconcile error fails the lifecycle with `journal_failed` and drains before `daemon.stopped`. A
+signal during reconciliation is an ordered stop with reason `signal`.
+
+Planning and execution share one attempt slot. A run that meets a busy slot waits, takes the slot
+after the other attempt ends and continues without a restart. The scheduler is serial, so later runs
+wait too. A daemon stop ends the wait at once.
+
+An execution error parks the run once. The `run.parked` record and the escalation carry the reason:
+
+| Park reason | Cause |
+| --- | --- |
+| `execution_config_invalid` | The configuration gives no valid step task, for example a fractional `max_iterations` |
+| The refusal reason of the attempt, for example `backend_unqualified` or `worker_isolation_unavailable` | The daemon could not prepare the attempt |
+| `unsupported_tree_entry` | The work tree without its ignored paths is not a valid tree |
+| `effect_failed` | Reconciliation found that the Git ref did not move |
+| `effect_reconciliation_required` | The state of a Git effect cannot be read or settled, or its slot cannot be removed |
+| `attempt_failed` | Any other execution error |
+
+After a commit error the scheduler settles the Git effect before it parks. When the ref already
+moved, it records the one commit and continues with the next step. A stop leaves the run in
+`executing` with no park, and the next start resumes it. When the park itself cannot be written, the
+daemon logs `execution.park_failed` and does not retry; the run stays in `executing` for the next start.
 
 Startup reconciliation does these steps in order:
 

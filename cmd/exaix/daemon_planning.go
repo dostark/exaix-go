@@ -340,44 +340,16 @@ func newDaemonPlanController(
 	return daemon.NewPlanController(daemon.PlanControllerConfig{
 		Journal: journal, State: journal, Runs: runs, Approvals: journal, Submissions: journal,
 		Views: requests, Config: configSource, OwnerUID: ownerUID, Clock: time.Now, NewID: newUUIDv4,
-		Logger: logger, OnApproved: approvalHook(execution.handoff, logger),
+		Logger: logger, OnApproved: approvalHook(execution.handoff),
 	})
 }
 
-func approvalHook(
-	handoff *daemon.ExecutionHandoff, logger *slog.Logger,
-) func(context.Context, leaf.RunID) error {
+// approvalHook returns the handoff error. The plan controller logs it once and keeps the approval.
+func approvalHook(handoff *daemon.ExecutionHandoff) func(context.Context, leaf.RunID) error {
 	if handoff == nil {
 		return nil
 	}
-	return func(ctx context.Context, runID leaf.RunID) error {
-		if err := handoff.StartApprovedRun(ctx, runID); err != nil {
-			logHandoffFailure(logger, runID, err)
-		}
-		return nil
-	}
-}
-
-func logHandoffFailure(logger *slog.Logger, runID leaf.RunID, err error) {
-	if logger == nil {
-		return
-	}
-	logger.Warn("execution.handoff.failed",
-		"run_id", string(runID), "reason", executionHandoffFailureReason(err))
-}
-
-func executionHandoffFailureReason(err error) string {
-	if refusal, ok := errors.AsType[*daemon.HandoffRefusal](err); ok && refusal.Reason != "" {
-		return refusal.Reason
-	}
-	switch {
-	case errors.Is(err, context.Canceled):
-		return "canceled"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "deadline_exceeded"
-	default:
-		return "handoff_failed"
-	}
+	return handoff.StartApprovedRun
 }
 
 const (

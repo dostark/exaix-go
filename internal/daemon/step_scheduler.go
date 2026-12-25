@@ -21,7 +21,7 @@ const (
 	RecordExecutionSchedulerDrainTimeout = "execution.scheduler.drain_timeout"
 	// RecordExecutionStepCommitFailed is the warn log record of a refused accepted-step commit.
 	RecordExecutionStepCommitFailed = "execution.step.commit_failed"
-	// RecordExecutionParkFailed is the warn log record of a failed park after a progress error.
+	// RecordExecutionParkFailed is the warn log record of a park that was not written.
 	RecordExecutionParkFailed = "execution.park_failed"
 
 	parkReasonVerificationUnported    = "verification_unported"
@@ -492,65 +492,144 @@ type stepSelection struct {
 
 func (s *StepScheduler) runStep(ctx context.Context, runID leaf.RunID) {
 	grant, valid, err := s.readGrant(ctx, runID)
-	if err != nil || !valid {
-		if err == nil {
-			_ = s.cfg.Parks.ParkStepRun(ctx, runID, PlanReasonApprovalBindingMissing, schemas.ApprovalGrant{}, nil)
-		}
-		s.removePending(runID)
+	if err != nil {
+		s.failRun(ctx, runID, grant, err)
 		return
 	}
-	progress, ok := s.stepProgress(ctx, runID, grant)
+	if !valid {
+		s.parkRun(ctx, runID, grant, PlanReasonApprovalBindingMissing)
+		return
+	}
+	progress, ok := s.prepareStep(ctx, runID, grant)
 	if !ok {
 		return
 	}
-	state, err := s.foldRunState(ctx, runID)
+	done, err := s.parkIfPlanDone(ctx, runID, grant, progress)
 	if err != nil {
-		s.removePending(runID)
+		s.failRun(ctx, runID, grant, err)
 		return
 	}
-	handled, err := s.handleHeldOrQuarantined(ctx, runID, grant, progress, state)
-	if err != nil || handled {
-		s.removePending(runID)
-		return
-	}
-	if state != leaf.RunStateExecuting {
-		s.removePending(runID)
-		return
-	}
-	progress, proceed := s.reconcileBeforeStep(ctx, runID, progress)
-	if !proceed {
-		s.removePending(runID)
-		return
-	}
-	done, completeErr := s.parkIfPlanDone(ctx, runID, grant, progress)
-	if completeErr != nil || done {
+	if done {
 		s.removePending(runID)
 		return
 	}
 	selection, ok := s.selectStepExecution(runID, progress)
 	if !ok {
-		s.removePending(runID)
+		s.failRun(ctx, runID, grant, l1.ErrStepNotPending)
 		return
 	}
 	outcome, err := s.cfg.Executor.ExecuteStep(ctx, runID, selection.step, grant)
 	if err != nil {
-		s.removePending(runID)
+		s.failRun(ctx, runID, grant, err)
 		return
 	}
 	s.finishSelectedStep(ctx, runID, grant, selection, progress, outcome)
 }
 
-func (s *StepScheduler) reconcileBeforeStep(
-	ctx context.Context, runID leaf.RunID, progress l1.StepProgress,
+// prepareStep reads the progress of a run that can execute and settles its pending effect.
+// It returns false when the run is not executing, is parked now or failed.
+func (s *StepScheduler) prepareStep(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
 ) (l1.StepProgress, bool) {
+	progress, state, err := s.progressAndState(ctx, runID)
+	if err != nil {
+		s.failRun(ctx, runID, grant, err)
+		return l1.StepProgress{}, false
+	}
+	handled, err := s.handleHeldOrQuarantined(ctx, runID, grant, progress, state)
+	if err != nil {
+		s.failRun(ctx, runID, grant, err)
+		return l1.StepProgress{}, false
+	}
+	if handled || state != leaf.RunStateExecuting {
+		s.removePending(runID)
+		return l1.StepProgress{}, false
+	}
 	if progress.EffectIntent == nil {
 		return progress, true
 	}
-	outcome, err := s.cfg.Executor.ReconcilePendingEffect(ctx, runID)
-	if err != nil || outcome.Parked {
+	return s.settleEffect(ctx, runID, grant)
+}
+
+// failRun parks a run after an execution error. It settles a pending Git effect first, so that a run
+// whose ref already moved never parks as a plain failure. A cancelled run stays executing for startup.
+func (s *StepScheduler) failRun(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, err error,
+) {
+	if progress, ok := s.settleEffect(ctx, runID, grant); ok {
+		s.parkFailure(ctx, runID, grant, err, executionFailureReason(progress, err))
+	}
+}
+
+// settleEffect reads the progress and reconciles its effect once. It returns false when the run is
+// parked, cancelled or cannot be settled. Unreadable progress can hide a moved ref.
+func (s *StepScheduler) settleEffect(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+) (l1.StepProgress, bool) {
+	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
+	if err == nil && progress.EffectIntent != nil {
+		var outcome ReconcileOutcome
+		outcome, err = s.cfg.Executor.ReconcilePendingEffect(ctx, runID)
+		if err == nil && outcome.Parked {
+			s.removePending(runID)
+			return l1.StepProgress{}, false
+		}
+		progress = outcome.Progress
+	}
+	if err != nil {
+		s.parkFailure(ctx, runID, grant, err, parkReasonEffectReconciliation)
 		return l1.StepProgress{}, false
 	}
-	return outcome.Progress, true
+	return progress, true
+}
+
+// parkFailure parks once with a bounded reason. A failed park is logged and never replaced by another
+// park, so the run stays executing and startup recovers it.
+func (s *StepScheduler) parkFailure(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, err error, reason string,
+) {
+	if ctx.Err() != nil {
+		s.removePending(runID)
+		return
+	}
+	if _, ok := errors.AsType[*parkWriteError](err); ok {
+		s.logParkFailed(runID, err)
+		s.removePending(runID)
+		return
+	}
+	s.parkRun(ctx, runID, grant, reason)
+}
+
+func (s *StepScheduler) parkRun(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, reason string,
+) {
+	if err := s.cfg.Parks.ParkStepRun(ctx, runID, reason, grant, nil); err != nil {
+		s.logParkFailed(runID, err)
+	}
+	s.removePending(runID)
+}
+
+func (s *StepScheduler) logParkFailed(runID leaf.RunID, err error) {
+	s.cfg.Logger.Warn(RecordExecutionParkFailed,
+		fieldRunID, string(runID), fieldReason, parkFailureReason(err))
+}
+
+// executionFailureReason maps an execution error to a bounded park reason. It never returns raw error text.
+func executionFailureReason(progress l1.StepProgress, err error) string {
+	if reason, _, held := heldOrQuarantinedReason(progress, nil); held {
+		return reason
+	}
+	if refusal, ok := errors.AsType[*attemptPrepareError](err); ok {
+		return refusal.reason
+	}
+	switch {
+	case errors.Is(err, ErrExecutionConfig):
+		return ErrExecutionConfig.Error()
+	case errors.Is(err, l0.ErrEffectSlotInvalid), errors.Is(err, errEffectSlotCleanup):
+		return parkReasonEffectReconciliation
+	default:
+		return AttemptReasonAttemptFailed
+	}
 }
 
 func (s *StepScheduler) selectStepExecution(
@@ -595,17 +674,13 @@ func (s *StepScheduler) finishSelectedStep(
 		ctx, runID, selection.step, grant, outcome,
 	)
 	if err != nil {
-		s.cfg.Logger.Warn(RecordExecutionStepCommitFailed,
-			fieldRunID, string(runID), fieldStep, selection.step,
-			fieldReason, commitFailureReason(err))
-		s.removePending(runID)
-		return
+		var settled bool
+		commitOutcome, settled = s.settleCommitError(ctx, runID, grant, selection, err)
+		if !settled {
+			return
+		}
 	}
-	if commitOutcome.Parked {
-		s.removePending(runID)
-		return
-	}
-	if commitOutcome.Commit == "" {
+	if commitOutcome.Parked || commitOutcome.Commit == "" {
 		s.removePending(runID)
 		return
 	}
@@ -614,27 +689,45 @@ func (s *StepScheduler) finishSelectedStep(
 		EventExecutionStepFinished, executionStepFinishedPayload{
 			RunID: runID, Step: selection.step, Round: commitOutcome.Round,
 			Commit: string(commitOutcome.Commit), Tree: string(commitOutcome.Tree),
+			IgnoredDropped: len(outcome.ScopeDecision.IgnoredDropped),
 		},
 	); appendErr != nil {
-		s.removePending(runID)
+		s.failRun(ctx, runID, grant, appendErr)
 		return
 	}
 	done, err := s.planComplete(ctx, runID, commitOutcome.Progress)
 	if err != nil {
-		s.removePending(runID)
+		s.failRun(ctx, runID, grant, err)
 		return
 	}
 	if done {
-		if parkErr := s.cfg.Parks.ParkStepRun(
-			ctx, runID, parkReasonVerificationUnported, grant, nil,
-		); parkErr != nil {
-			s.removePending(runID)
-			return
-		}
-		s.removePending(runID)
+		s.parkRun(ctx, runID, grant, parkReasonVerificationUnported)
 		return
 	}
 	s.Notify(runID)
+}
+
+// settleCommitError returns the durable commit when the step committed despite the error.
+// Otherwise it parks the run and returns false.
+func (s *StepScheduler) settleCommitError(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	selection stepSelection, commitErr error,
+) (CommitStepOutcome, bool) {
+	s.cfg.Logger.Warn(RecordExecutionStepCommitFailed,
+		fieldRunID, string(runID), fieldStep, selection.step,
+		fieldReason, commitFailureReason(commitErr))
+	progress, ok := s.settleEffect(ctx, runID, grant)
+	if !ok {
+		return CommitStepOutcome{}, false
+	}
+	if progress.Committed != selection.step || progress.Round != selection.round {
+		s.parkFailure(ctx, runID, grant, commitErr, executionFailureReason(progress, commitErr))
+		return CommitStepOutcome{}, false
+	}
+	return CommitStepOutcome{
+		Commit: l0.GitOID(progress.Head), Tree: l0.GitOID(progress.Tree),
+		Round: progress.Round, Progress: progress,
+	}, true
 }
 
 func (s *StepScheduler) startedAttemptChanged(
@@ -657,25 +750,6 @@ func (s *StepScheduler) reconcileError(
 	}
 	s.removePending(runID)
 	return s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonEffectReconciliation, grant, nil)
-}
-
-func (s *StepScheduler) stepProgress(
-	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
-) (l1.StepProgress, bool) {
-	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
-	if err != nil {
-		if errors.Is(err, l0.ErrEffectSlotInvalid) {
-			if parkErr := s.cfg.Parks.ParkStepRun(
-				ctx, runID, parkReasonEffectReconciliation, grant, nil,
-			); parkErr != nil {
-				s.cfg.Logger.Warn(RecordExecutionParkFailed,
-					fieldRunID, string(runID), fieldReason, parkFailureReason(parkErr))
-			}
-		}
-		s.removePending(runID)
-		return l1.StepProgress{}, false
-	}
-	return progress, true
 }
 
 func parkFailureReason(err error) string {

@@ -20,10 +20,12 @@ type gitCommitCreatedPayload struct {
 	Tree   string     `json:"tree"`
 }
 
+// executionStepFinishedPayload counts the ignored new paths that the commit omits. It never lists them.
 type executionStepFinishedPayload struct {
-	RunID  leaf.RunID `json:"run_id"`
-	Step   int        `json:"step"`
-	Round  int        `json:"round"`
-	Commit string     `json:"commit"`
-	Tree   string     `json:"tree"`
+	RunID          leaf.RunID `json:"run_id"`
+	Step           int        `json:"step"`
+	Round          int        `json:"round"`
+	Commit         string     `json:"commit"`
+	Tree           string     `json:"tree"`
+	IgnoredDropped int        `json:"ignored_dropped"`
 }

@@ -19,6 +19,7 @@ const (
 	parkReasonMaxBytes               = 128
 	parkEscalationIDPrefix           = "esc-"
 	parkReasonEffectFailed           = "effect_failed"
+	parkReasonUnsupportedTreeEntry   = "unsupported_tree_entry"
 )
 
 // ParkWriterConfig carries the shared durable park writer dependencies.
@@ -40,8 +41,25 @@ func NewParkWriter(cfg ParkWriterConfig) (*ParkWriter, error) {
 	return &ParkWriter{cfg: cfg}, nil
 }
 
+// parkWriteError marks a park that was not written. A caller must not replace it with another park,
+// because the second reason would hide the first.
+type parkWriteError struct{ err error }
+
+func (e *parkWriteError) Error() string { return e.err.Error() }
+func (e *parkWriteError) Unwrap() error { return e.err }
+
 // ParkStepRun parks an executing run once with a deterministic escalation and selected security row.
 func (w *ParkWriter) ParkStepRun(
+	ctx context.Context, runID leaf.RunID, reason string, grant schemas.ApprovalGrant,
+	security *schemas.SecurityEvent, extraEvents ...schemas.FactoryEvent,
+) error {
+	if err := w.parkStepRun(ctx, runID, reason, grant, security, extraEvents...); err != nil {
+		return &parkWriteError{err: err}
+	}
+	return nil
+}
+
+func (w *ParkWriter) parkStepRun(
 	ctx context.Context, runID leaf.RunID, reason string, grant schemas.ApprovalGrant,
 	security *schemas.SecurityEvent, extraEvents ...schemas.FactoryEvent,
 ) error {
