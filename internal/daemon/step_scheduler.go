@@ -21,6 +21,8 @@ const (
 	RecordExecutionSchedulerDrainTimeout = "execution.scheduler.drain_timeout"
 	// RecordExecutionStepCommitFailed is the warn log record of a refused accepted-step commit.
 	RecordExecutionStepCommitFailed = "execution.step.commit_failed"
+	// RecordExecutionParkFailed is the warn log record of a failed park after a progress error.
+	RecordExecutionParkFailed = "execution.park_failed"
 
 	parkReasonVerificationUnported    = "verification_unported"
 	resumeReasonStaleAttemptReclaimed = "stale_attempt_reclaimed"
@@ -663,14 +665,31 @@ func (s *StepScheduler) stepProgress(
 	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
 	if err != nil {
 		if errors.Is(err, l0.ErrEffectSlotInvalid) {
-			_ = s.cfg.Parks.ParkStepRun(
+			if parkErr := s.cfg.Parks.ParkStepRun(
 				ctx, runID, parkReasonEffectReconciliation, grant, nil,
-			)
+			); parkErr != nil {
+				s.cfg.Logger.Warn(RecordExecutionParkFailed,
+					fieldRunID, string(runID), fieldReason, parkFailureReason(parkErr))
+			}
 		}
 		s.removePending(runID)
 		return l1.StepProgress{}, false
 	}
 	return progress, true
+}
+
+func parkFailureReason(err error) string {
+	if runErr, ok := errors.AsType[*l1.RunDirectoryError](err); ok && runErr.Category != "" {
+		return runErr.Category
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		return PlanViewReasonCanceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return PlanViewReasonDeadline
+	default:
+		return "park_failed"
+	}
 }
 
 func (s *StepScheduler) parkIfPlanDone(

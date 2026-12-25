@@ -216,11 +216,11 @@ func commitFailure(err, fallback error) error {
 func classifyCommitRefError(
 	ctx context.Context, git PortalGit, req CommitRequest, commit l0.GitOID, updateErr error,
 ) error {
-	if errors.Is(updateErr, l0.ErrPortalGitConfigUnsafe) || errors.Is(updateErr, ErrPortalGitNotActive) {
-		return updateErr
-	}
 	if errors.Is(updateErr, context.Canceled) || errors.Is(updateErr, context.DeadlineExceeded) {
 		return fmt.Errorf("%w: %w", ErrCommitOutcomeUnknown, updateErr)
+	}
+	if errors.Is(updateErr, l0.ErrPortalGitConfigUnsafe) || errors.Is(updateErr, ErrPortalGitNotActive) {
+		return updateErr
 	}
 	current, found, readErr := git.ReadRef(ctx, req.Portal, req.TargetRef)
 	if readErr != nil {

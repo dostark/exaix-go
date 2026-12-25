@@ -952,3 +952,35 @@ func TestCommitStepPreservesContextAndUnknownRefOutcome(t *testing.T) {
 		}
 	})
 }
+
+func TestFixCommitStepDeactivatedUpdateRefStaysUnknown(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		updateErr   error
+		wantContext error
+	}{
+		"canceled": {
+			updateErr:   errors.Join(ErrPortalGitNotActive, context.Canceled),
+			wantContext: context.Canceled,
+		},
+		"deadline exceeded": {
+			updateErr:   errors.Join(ErrPortalGitNotActive, context.DeadlineExceeded),
+			wantContext: context.DeadlineExceeded,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newCommitFixture(t, nil)
+			f.git.updateRefErr = tc.updateErr
+			_, err := f.broker.CommitStep(t.Context(), f.req)
+			if !errors.Is(err, ErrCommitOutcomeUnknown) || errors.Is(err, ErrCommitFailed) ||
+				!errors.Is(err, tc.wantContext) {
+				t.Fatalf("CommitStep error = %v, want unknown outcome with %v", err, tc.wantContext)
+			}
+			if len(f.git.updateRefCalls) != 1 {
+				t.Fatalf("update ref calls = %d, want 1", len(f.git.updateRefCalls))
+			}
+		})
+	}
+}

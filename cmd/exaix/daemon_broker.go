@@ -378,6 +378,9 @@ func (p portalGitPort) runCall(
 	}
 	runErr := fn(opCtx, p.port)
 	if runErr != nil && ctx.Err() == nil && !p.roots.gitRefActive(ref) {
+		if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
+			return errors.Join(broker.ErrPortalGitNotActive, runErr)
+		}
 		return broker.ErrPortalGitNotActive
 	}
 	return runErr

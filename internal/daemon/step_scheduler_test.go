@@ -1767,6 +1767,34 @@ func TestStepSchedulerMissingEffectSlotParks(t *testing.T) {
 		"run parked for an unknown effect outcome", "")
 }
 
+func TestFixStepSchedulerLogsParkFailureOnProgressError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newSchedulerFixture(t, nil)
+		f.state.runs = nil
+		f.scheduler.Start(t.Context())
+		if err := f.scheduler.Reconcile(t.Context()); err != nil {
+			t.Fatalf("Reconcile: %v", err)
+		}
+		f.progress.err = l0.ErrEffectSlotInvalid
+		f.f.journal.failCommit = errors.New("park unavailable")
+		f.scheduler.Notify(planRunIDValue)
+		synctest.Wait()
+		logs := f.f.records(daemon.RecordExecutionParkFailed)
+		if len(logs) != 1 {
+			t.Fatalf("park failure logs = %+v, want 1", logs)
+		}
+		if logs[0]["run_id"] != planRunIDValue || logs[0]["reason"] != "park_failed" {
+			t.Fatalf("park failure log = %+v", logs[0])
+		}
+		if calls, _ := f.executor.snapshot(); len(calls) != 0 {
+			t.Fatalf("progress failure executed step: %+v", calls)
+		}
+		if err := f.scheduler.Wait(t.Context()); err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+	})
+}
+
 //nolint:gocognit,gocyclo // The test checks restart and reconciled-final-effect park paths together.
 func TestFinalVerificationParkRecoversAfterRestart(t *testing.T) {
 	commit := l0.GitOID(strings.Repeat("a", 40))

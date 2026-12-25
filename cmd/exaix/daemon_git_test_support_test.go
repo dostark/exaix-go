@@ -53,6 +53,16 @@ func testGitTrustedDirs(t *testing.T) []string {
 
 func writeTestGitBlockingWrapper(t *testing.T, dir, marker string) {
 	t.Helper()
+	writeTestGitBlockingWrapperFor(t, dir, marker, "ls-tree")
+}
+
+func writeTestGitBlockingUpdateRefWrapper(t *testing.T, dir, marker string) {
+	t.Helper()
+	writeTestGitBlockingWrapperFor(t, dir, marker, "update-ref")
+}
+
+func writeTestGitBlockingWrapperFor(t *testing.T, dir, marker, command string) {
+	t.Helper()
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatalf("look up host git: %v", err)
@@ -63,8 +73,8 @@ func writeTestGitBlockingWrapper(t *testing.T, dir, marker string) {
 	}
 	script := fmt.Sprintf("#!/bin/sh\nif [ \"${1:-}\" = \"--version\" ]; then\n"+
 		"  printf 'git version %s\\n'\n  exit 0\nfi\n"+
-		"case \" $* \" in\n  *\" ls-tree \"*)\n    printf 'started\\n' > %q\n    sleep 30\n    ;;\nesac\n"+
-		"exec %q \"$@\"\n", testGitAcceptedVersion, marker, resolved)
+		"case \" $* \" in\n  *\" %s \"*)\n    printf 'started\\n' > %q\n    sleep 30\n    ;;\nesac\n"+
+		"exec %q \"$@\"\n", testGitAcceptedVersion, command, marker, resolved)
 	path := filepath.Join(dir, "git")
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatalf("write blocking test git wrapper: %v", err)

@@ -24,6 +24,8 @@ const (
 	EventExecutionStepStarted = "execution.step.started"
 	// EventExecutionStepFailed records one bounded execute-step failure.
 	EventExecutionStepFailed = "execution.step.failed"
+	// RecordExecutionStepProgressFailed is the warn log record of a failed progress read after a park.
+	RecordExecutionStepProgressFailed = "execution.step.progress_failed"
 )
 
 const (
@@ -781,9 +783,12 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 		Workspace:    state.prepared.Workspace(), Proof: state.prepared.Proof(),
 	}
 	if len(decision.Outside) > 0 {
-		held, _, err := s.quarantineHeld(
+		held, released, err := s.quarantineHeld(
 			ctx, state.runID, state.step, state.round, state.grant, outcome,
 		)
+		if err != nil && !released {
+			_ = state.prepared.releaseWorkspace()
+		}
 		return held, err
 	}
 	if err := s.recordScopeFlags(ctx, state.runID, state.step, decision); err != nil {
@@ -918,7 +923,12 @@ func (s *stepExecutor) CommitAcceptedStep(
 		if quarantineErr != nil {
 			return CommitStepOutcome{}, quarantineErr
 		}
-		progress, _ := s.cfg.Progress.RunStepProgress(ctx, runID)
+		progress, progressErr := s.cfg.Progress.RunStepProgress(ctx, runID)
+		if progressErr != nil {
+			s.cfg.Logger.Warn(RecordExecutionStepProgressFailed,
+				fieldRunID, string(runID), fieldStep, step,
+				fieldReason, progressFailureReason(progressErr))
+		}
 		return CommitStepOutcome{
 			Round: quarantined.Round, Parked: true, Reason: parkReasonOutOfScopeChange,
 			ScopeDecision: decision, Changes: kept, Progress: progress,
@@ -1215,4 +1225,20 @@ func releaseCommitWorkspace(ws AttemptWorkspace) error {
 	}
 	_, err := ws.Release(false)
 	return err
+}
+
+func progressFailureReason(err error) string {
+	if runErr, ok := errors.AsType[*l1.RunDirectoryError](err); ok && runErr.Category != "" {
+		return runErr.Category
+	}
+	switch {
+	case errors.Is(err, l0.ErrEffectSlotInvalid):
+		return "effect_slot_invalid"
+	case errors.Is(err, context.Canceled):
+		return PlanViewReasonCanceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return PlanViewReasonDeadline
+	default:
+		return "progress_unavailable"
+	}
 }

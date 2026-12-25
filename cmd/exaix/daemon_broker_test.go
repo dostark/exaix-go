@@ -380,6 +380,42 @@ func TestPortalGitDeactivateFencesInFlight(t *testing.T) {
 	}
 }
 
+func TestFixPortalGitDeactivateUpdateRefPreservesCancel(t *testing.T) {
+	t.Parallel()
+	repo := newTestGitRepo(t)
+	commit := l0.GitOID(testGitOutput(t, repo, "rev-parse", "HEAD"))
+	f := newToolBrokerFixture(t, repo, nil)
+	trustedDir := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "update-ref-started")
+	writeTestGitBlockingUpdateRefWrapper(t, trustedDir, marker)
+	f.portalRoots.gitRunner = newTestGitRunner(t, []string{trustedDir})
+	ref := broker.PortalRef{Alias: "docs", Generation: f.generation, RepositoryID: "portal/docs"}
+	git, err := f.portalRoots.Git(ref)
+	if err != nil {
+		t.Fatalf("Git(active ref): %v", err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		result <- git.UpdateRef(
+			t.Context(), ref, "refs/heads/factory-test", commit, l0.ZeroGitOID("sha1"),
+		)
+	}()
+	waitForTestMarker(t, marker)
+	deactivateDone := make(chan broker.Reply, 1)
+	go func() {
+		deactivateDone <- f.broker.Deactivate(t.Context(), 42, "docs")
+	}()
+	reply := <-deactivateDone
+	if reply.Reason != "" {
+		t.Fatalf("Deactivate = %+v", reply)
+	}
+	updateErr := <-result
+	if !errors.Is(updateErr, broker.ErrPortalGitNotActive) ||
+		!errors.Is(updateErr, context.Canceled) {
+		t.Fatalf("in-flight UpdateRef = %v, want ErrPortalGitNotActive and context.Canceled", updateErr)
+	}
+}
+
 func TestOpenDaemonPortalRefusesOldGitWithoutPortals(t *testing.T) {
 	t.Parallel()
 	trustedDir := t.TempDir()

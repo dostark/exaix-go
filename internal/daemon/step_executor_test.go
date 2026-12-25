@@ -1137,6 +1137,31 @@ func TestOutOfScopeChangeQuarantines(t *testing.T) {
 	}
 }
 
+func TestFixStepExecutorReleasesWorkspaceOnQuarantineMarkerFailure(t *testing.T) {
+	f := newExecutorFixture(t)
+	base := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "old"),
+	)
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "new"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "outside/extra.txt", 0o100644, "evil"),
+	)
+	configureScopeAttempt(t, f, base, candidate, []string{"src/a.txt"}, nil)
+	f.f.journal.failAppend = daemon.EventExecutionStepQuarantined
+	if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err == nil {
+		t.Fatal("ExecuteStep succeeded despite quarantine marker failure")
+	}
+	ws := f.h.workspaces.last(t)
+	if !reflect.DeepEqual(ws.released, []bool{false}) {
+		t.Fatalf("workspace releases = %v, want [false] once", ws.released)
+	}
+	if len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)) != 0 ||
+		len(f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 ||
+		lastParkRunState(f.f) != leaf.RunStateExecuting {
+		t.Fatal("marker failure left a quarantine marker, security row or park")
+	}
+}
+
 func TestAdvisoryListDoesNotHideChanges(t *testing.T) {
 	f := newExecutorFixture(t)
 	base := scopeManifest(t)
@@ -2131,6 +2156,36 @@ func TestCommitAcceptedStepReleasesWorkspaceOnMissingRunDirectory(t *testing.T) 
 	}
 	if !reflect.DeepEqual(ws.released, []bool{false}) {
 		t.Fatalf("workspace releases = %v, want [false]", ws.released)
+	}
+}
+
+func TestFixCommitAcceptedStepLogsProgressFailureAfterQuarantine(t *testing.T) {
+	f := newExecutorFixture(t)
+	format := l0.GitObjectFormatSHA1
+	candidate := effectTestManifest(format,
+		scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "hello"),
+		scopeTreeFileEntry(t, format, "outside/extra.txt", 0o100644, "evil"),
+	)
+	ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+	outcome := outcomeForEffectTest(t, f, emptyBase(format), candidate, ws, 1, f.opts.resolved)
+	f.prog.err = errors.New("progress down")
+	result, err := f.exec.CommitAcceptedStep(t.Context(), planRunIDValue, 1, f.grant, outcome)
+	if err != nil {
+		t.Fatalf("CommitAcceptedStep: %v", err)
+	}
+	if !result.Parked || result.Reason != "out_of_scope_change" {
+		t.Fatalf("outcome = %+v, want parked out_of_scope_change", result)
+	}
+	if !reflect.DeepEqual(ws.released, []bool{true}) {
+		t.Fatalf("workspace releases = %v, want [true] once", ws.released)
+	}
+	logs := f.f.records(daemon.RecordExecutionStepProgressFailed)
+	if len(logs) != 1 {
+		t.Fatalf("progress failure logs = %+v, want 1", logs)
+	}
+	if logs[0]["run_id"] != planRunIDValue || logs[0]["step"] != float64(1) ||
+		logs[0]["reason"] != "progress_unavailable" {
+		t.Fatalf("progress failure log = %+v", logs[0])
 	}
 }
 
