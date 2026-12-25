@@ -81,6 +81,9 @@ type CircuitTransition struct {
 	Cause        leaf.ProviderReason
 	FailureCount int
 	OpenUntil    time.Time
+	// OpenAtOnce reports that an open-at-once failure caused the last opening of an open or
+	// half-open circuit. It is false when counted failures caused that opening.
+	OpenAtOnce bool
 }
 
 // Circuit is an in-memory per-route circuit breaker over an injected clock.
@@ -91,6 +94,7 @@ type Circuit struct {
 	failureCount  int
 	successCount  int
 	probeInFlight bool
+	openAtOnce    bool
 	openUntil     time.Time
 	cooldownUntil time.Time
 	generation    uint64
@@ -251,6 +255,7 @@ func (c *Circuit) recordCountedFailure(now time.Time) {
 	c.failureCount++
 	if c.state == leaf.CircuitStateHalfOpen {
 		c.state = leaf.CircuitStateOpen
+		c.openAtOnce = false
 		c.generation++
 		c.successCount = 0
 		c.openUntil = now.Add(c.limits.ResetTimeout)
@@ -258,6 +263,7 @@ func (c *Circuit) recordCountedFailure(now time.Time) {
 	}
 	if c.state == leaf.CircuitStateClosed && c.failureCount >= c.limits.FailureThreshold {
 		c.state = leaf.CircuitStateOpen
+		c.openAtOnce = false
 		c.generation++
 		c.openUntil = now.Add(c.limits.ResetTimeout)
 	}
@@ -268,6 +274,7 @@ func (c *Circuit) recordOpenAtOnce(now time.Time) {
 	c.failureCount++
 	c.successCount = 0
 	c.state = leaf.CircuitStateOpen
+	c.openAtOnce = true
 	c.generation++
 	c.openUntil = now.Add(c.limits.OpenAtOnceCooldown)
 }
@@ -289,6 +296,7 @@ func (c *Circuit) transition(
 ) CircuitTransition {
 	transition := CircuitTransition{
 		FromState: from, State: state, Changed: changed, Cause: cause, FailureCount: c.failureCount,
+		OpenAtOnce: c.openAtOnce && state != leaf.CircuitStateClosed,
 	}
 	if state == leaf.CircuitStateOpen {
 		transition.OpenUntil = c.openUntil

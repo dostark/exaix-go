@@ -1113,8 +1113,10 @@ func TestBuiltBinaryDaemonFallbackCutover(t *testing.T) {
 		return
 	}
 	prepareCutoverNetwork(t)
-	t.Run("failed primary completes the plan through one fallback", assertCutoverFallback)
-	t.Run("open primary circuit refuses before send", assertCutoverCircuit)
+	t.Run("failed and cooled primary completes each plan through one fallback", assertCutoverFallback)
+	t.Run("open primary circuit falls back before send", assertCutoverCircuit)
+	t.Run("primary circuit open after an auth error refuses", assertCutoverAuthCircuit)
+	t.Run("default gates complete through the fallback", assertCutoverDefaultGates)
 	t.Run("portal content never falls back", assertCutoverPortalContent)
 	t.Run("planning tool round never falls back", assertCutoverToolRound)
 	t.Run("restricted request carries the forced privacy fields", assertCutoverForcedPrivacy)

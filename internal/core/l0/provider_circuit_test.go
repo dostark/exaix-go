@@ -364,6 +364,65 @@ func TestCircuitTokenDiscardsStaleOutcome(t *testing.T) {
 	}
 }
 
+// The kind of an open circuit is the kind of the failure that opened or reopened it last.
+func TestCircuitReportsOpenAtOnceKind(t *testing.T) {
+	const counted, atOnce = CircuitResultCountedFailure, CircuitResultOpenAtOnce
+	for _, opening := range []CircuitResult{counted, atOnce} {
+		for _, reopening := range []CircuitResult{counted, atOnce} {
+			t.Run(string(opening)+" then "+string(reopening), func(t *testing.T) {
+				assertCircuitKinds(t, opening, reopening)
+			})
+		}
+	}
+}
+
+func assertCircuitKinds(t *testing.T, opening, reopening CircuitResult) {
+	t.Helper()
+	waits := map[CircuitResult]time.Duration{
+		CircuitResultCountedFailure: CircuitDefaultResetTimeout, CircuitResultOpenAtOnce: CircuitOpenAtOnceCooldown,
+	}
+	openedAtOnce, reopenedAtOnce := opening == CircuitResultOpenAtOnce, reopening == CircuitResultOpenAtOnce
+	now := circuitAt(0)
+	c := NewCircuit(DefaultCircuitLimits(), now)
+	var got CircuitTransition
+	for got.State != leaf.CircuitStateOpen {
+		if got.OpenAtOnce {
+			t.Fatalf("closed circuit = %+v, want no open-at-once kind", got)
+		}
+		got = c.Record(opening, leaf.ProviderErrorReason, now, 0)
+	}
+	if got.OpenAtOnce != openedAtOnce {
+		t.Fatalf("opened circuit = %+v, want open at once %t", got, openedAtOnce)
+	}
+	assertCircuitKind(t, c, now, CircuitDecisionDeniedOpen, openedAtOnce)
+
+	now = now.Add(waits[opening])
+	assertCircuitKind(t, c, now, CircuitDecisionAllowedHalfOpenProbe, openedAtOnce)
+	assertCircuitKind(t, c, now, CircuitDecisionDeniedProbeInFlight, openedAtOnce)
+	got = c.Record(reopening, leaf.ProviderErrorReason, now, 0)
+	if got.State != leaf.CircuitStateOpen || got.OpenAtOnce != reopenedAtOnce {
+		t.Fatalf("reopened circuit = %+v, want open at once %t", got, reopenedAtOnce)
+	}
+	assertCircuitKind(t, c, now, CircuitDecisionDeniedOpen, reopenedAtOnce)
+
+	now = now.Add(waits[reopening])
+	for range CircuitDefaultHalfOpenSuccessThreshold {
+		assertCircuitKind(t, c, now, CircuitDecisionAllowedHalfOpenProbe, reopenedAtOnce)
+		got = c.Record(CircuitResultSuccess, "", now, 0)
+	}
+	if got.State != leaf.CircuitStateClosed || got.OpenAtOnce {
+		t.Fatalf("closed circuit = %+v, want no open-at-once kind", got)
+	}
+}
+
+func assertCircuitKind(t *testing.T, c *Circuit, now time.Time, want CircuitDecision, openAtOnce bool) {
+	t.Helper()
+	decision, transition := c.Allow(now)
+	if decision != want || transition.OpenAtOnce != openAtOnce {
+		t.Fatalf("Allow = %s %+v, want %s with open at once %t", decision, transition, want, openAtOnce)
+	}
+}
+
 func TestCircuitDefaultsAreNamedConstants(t *testing.T) {
 	limits := DefaultCircuitLimits()
 	if CircuitDefaultFailureThreshold != 5 || CircuitDefaultHalfOpenSuccessThreshold != 2 ||

@@ -859,7 +859,7 @@ func (b *providerBroker) dispatchAdmittedCall(
 ) (completionAttemptResult, error) {
 	circuit, err := b.enterCircuit(ctx, call, plan)
 	if err != nil {
-		return completionAttemptResult{}, err
+		return completionAttemptResult{eligible: circuit.fallbackEligible}, err
 	}
 	target := admissionTarget{
 		provider: plan.route.ProviderID, model: plan.route.Model, profile: plan.route.Profile,

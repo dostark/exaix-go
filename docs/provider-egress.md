@@ -328,6 +328,23 @@ moderation, cancellation, a route restriction, budget exhaustion or a budget ref
 open-at-once response (`401`, `402`, auth or billing `403`), `408`, other `5xx` and moderation
 never fall back, even when they open or cool a route circuit.
 
+The daemon can also refuse the primary route before a send, because of its
+[circuit](#circuit-breaker). The reason decides if the call uses the chain:
+
+| Refusal of the primary route | Reason | Uses the chain |
+| --- | --- | --- |
+| A `429` cooldown | `route_cooldown` | yes |
+| A circuit that counted failures opened, or its half-open probe is in flight | `circuit_open` | yes |
+| A circuit that an auth or billing error opened, or its half-open probe is in flight | `circuit_open` | no |
+
+An auth or billing error needs an operator: correct the credential or the provider account. The
+refusal keeps that error visible. A refused primary writes one `broker.egress.denied` row with
+ordinal 1. It gets no permit and uses no send of the attempt budget, so the hops share the full
+budget and the first hop permit has ordinal 2. `provider.fallback.attempted` carries the refusal
+reason. The call returns the refusal reason when no route follows the primary in an active chain,
+and for planning tool rounds and portal content.
+A refusal whose journal row cannot be written fails with `audit_unavailable` and starts no hop.
+
 A restricted request never enters a hop: planning tool rounds (`planning_tool_round`) and
 portal content (`portal_content`) journal `provider.fallback.skipped` with
 `content_restricted_to_route` and zero extra permits. The same zero-permit skip uses
@@ -346,14 +363,14 @@ send remains, the failure can start a fallback and the chain has a route after t
 
 | Global `max_attempts` | Primary sends | Sends left for the chain |
 | --- | --- | --- |
-| 1 | 1 | 0, so no fallback runs |
+| 1 | 1 | 0, so no fallback runs after a primary send |
 | 2 | 1 | 1 |
 | 3 (default) | 2 | 1 |
 
 A primary override below these limits leaves more sends for the chain. The primary does not get
 the reserved send back when every hop is skipped. The primary keeps all sends of the budget when
-no chain is active, when no route follows it in the chain, and for planning tool rounds and
-portal content.
+no chain is active, when no route follows it in the chain, when the failure cannot start a
+fallback, and for planning tool rounds and portal content.
 
 Each hop is admitted in one order: request
 restriction, target support and route resolution, OpenRouter privacy pins, request build,
@@ -394,9 +411,15 @@ once. Other requests are refused `circuit_open` or `route_cooldown` until the pr
 arrives. A probe failure reopens the circuit for 60 s; an open-at-once result reopens it for
 15 min; two half-open successes close it with a zero failure count. A probe released by an
 admission or audit failure leaves the circuit half-open for the next request. A route cooldown
-refuses requests with `route_cooldown` until it expires. Wait for the cooldown or reset wait,
-then check the route credential and budget before a new call. A restart starts all circuits
-closed.
+refuses requests with `route_cooldown` until it expires. A restart starts all circuits closed.
+
+The last failure that opened or reopened the circuit sets its kind, and the half-open state keeps
+that kind. A counted failure at the probe changes an open-at-once circuit to a counted one, and an
+auth or billing error at the probe changes it back. A call that a cooldown or a counted circuit
+refuses goes to the next route of the active chain, as [Fallback rules](#fallback-rules)
+describes. A call that an open-at-once circuit refuses fails with `circuit_open`: correct the
+credential or the provider account, then wait 15 min or restart the daemon. A fallback hop with a
+cooldown or an open circuit of any kind is skipped with `fallback_circuit_open`.
 
 Every state change journals one row and logs one `provider.circuit` record:
 `provider.circuit.opened`, `provider.circuit.half_opened`, `provider.circuit.closed` and
@@ -730,8 +753,8 @@ A refusal exits 1 and prints the reason in the result.
 | `fallback_circuit_open` | Every fallback hop has an open circuit or a cooldown. | Wait for the reset timeout or check the route health. |
 | `fallback_privacy_unenforceable` | A call cannot enforce the forced privacy fields, or a fallback hop lacks one equal `only` and `order` upstream pin. | Remove conflicting routing values or set one matching `only` and `order` pin. |
 | `fallback_unsupported` | A fallback hop names a provider that this build does not port. | Use a ported provider target. |
-| `circuit_open` | The route circuit is open after counted failures, an open-at-once failure, or while a half-open probe is in flight. | Wait for the reset timeout or fix the route. |
-| `route_cooldown` | The route is in a `429` cooldown or a half-open cooldown. | Wait for the cooldown to expire. |
+| `circuit_open` | The route circuit is open, or its half-open probe is in flight. After counted failures, the call uses the fallback chain and fails with this reason only when no route follows in an active chain or the call has a route restriction. After an auth or billing error, the call does not use the chain. | After counted failures, wait for the reset timeout. After an auth or billing error, correct the credential or the provider account, then wait 15 min or restart the daemon. |
+| `route_cooldown` | The route is in a `429` cooldown or a half-open cooldown. The call uses the fallback chain and fails with this reason only when no route follows in an active chain or the call has a route restriction. | Wait for the cooldown to expire, or configure a chain with a route after the primary. |
 | `provider_auth_failed` | The provider rejected the credential. | Check the provider key and its account. |
 | `provider_billing_failed` | The provider reported insufficient credits or a spent budget. | Add credits or raise the account limit. |
 | `moderation_blocked` | The provider moderation or guardrail policy refused the request. | Change the prompt content. |

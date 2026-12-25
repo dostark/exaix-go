@@ -34,6 +34,8 @@ const (
 	cutoverHostsFile   = "/etc/hosts"
 	cutoverCertFileEnv = "SSL_CERT_FILE"
 	cutoverRequestText = "Implement the login page with tests."
+	// The default gates ask the model to assess, enrich, analyze and review this request before the plan.
+	cutoverGateRequestText = "Phase 1: maybe fix the login page? Implement the login form in src/login.ts with tests."
 	// The cutover config names no attempt limit, so the default global budget applies.
 	cutoverAttempts = schemas.DefaultAIRetryMaxAttempts
 )
@@ -94,8 +96,10 @@ type cutoverSpec struct {
 	withoutPins bool
 	portal      bool
 	tools       bool
-	deepSeek    builtTLSReplyFunc
-	openRouter  builtTLSReplyFunc
+	// defaultGates leaves the quality gate and the request analysis at their defaults.
+	defaultGates bool
+	deepSeek     builtTLSReplyFunc
+	openRouter   builtTLSReplyFunc
 }
 
 // cutoverRun is one compiled daemon with its two provider servers.
@@ -150,8 +154,11 @@ func cutoverConfig(t *testing.T, root string, spec cutoverSpec) string {
 		base.Routing = ""
 	}
 	config := builtFallbackConfigRaw(base)
-	config += fmt.Sprintf("[planning]\nimage = %q\ntools_enabled = %t\nmax_tool_rounds = 2\n"+
-		"[quality_gate]\nenabled = false\n[request_analysis]\nenabled = false\n", planTestImage, spec.tools)
+	config += fmt.Sprintf(
+		"[planning]\nimage = %q\ntools_enabled = %t\nmax_tool_rounds = 2\n", planTestImage, spec.tools)
+	if !spec.defaultGates {
+		config += "[quality_gate]\nenabled = false\n[request_analysis]\nenabled = false\n"
+	}
 	if spec.portal {
 		target := filepath.Join(root, "portal-target")
 		if err := os.Mkdir(target, 0o700); err != nil {
@@ -168,15 +175,20 @@ func cutoverConfig(t *testing.T, root string, spec cutoverSpec) string {
 // submit creates one request with exactl and waits for its final event. It returns the trace ID.
 func (r cutoverRun) submit(t *testing.T, portal bool, event string) string {
 	t.Helper()
+	return r.submitText(t, portal, cutoverRequestText, event)
+}
+
+func (r cutoverRun) submitText(t *testing.T, portal bool, text, event string) string {
+	t.Helper()
 	cursor := journalHeadRowID(t, r.journal)
 	var traceID string
 	if portal {
 		traceID = toolsSliceTraceID
-		if got := createPortalRequest(t, r.planDaemon, "docs", traceID, cutoverRequestText); got.code != wantOK {
+		if got := createPortalRequest(t, r.planDaemon, "docs", traceID, text); got.code != wantOK {
 			t.Fatalf("portal request create = %+v", got)
 		}
 	} else {
-		traceID = r.createRequest(t, cutoverRequestText, leaf.DefaultAgentRole).TraceID
+		traceID = r.createRequest(t, text, leaf.DefaultAgentRole).TraceID
 	}
 	wait := runExactl(t, r.binary, "log", "wait", "--db", r.journal, "--event", event,
 		"--since-rowid", strconv.FormatInt(cursor, 10), "--timeout", "30")
@@ -249,6 +261,37 @@ func cutoverPlanReply(t *testing.T) builtTLSReplyFunc {
 	cost := builtOpenRouterCostUSD
 	return func(int, []byte) builtTLSReply {
 		return builtOpenRouterSuccess(t, builtOpenRouterModel, builtPlanReplyJSON, 10, 5, &cost)
+	}
+}
+
+func rowsOfTrace(rows []journalstore.ActivityRow, traceID string) []journalstore.ActivityRow {
+	return slices.DeleteFunc(slices.Clone(rows), func(row journalstore.ActivityRow) bool {
+		return row.TraceID != traceID
+	})
+}
+
+// assertCutoverRefusedCall requires that the primary refused the only call of the trace before a send
+// and that the first hop completed it.
+func assertCutoverRefusedCall(
+	t *testing.T, rows []journalstore.ActivityRow, traceID string, reason leaf.ProviderReason,
+) {
+	t.Helper()
+	rows = rowsOfTrace(rows, traceID)
+	assertCutoverDenied(t, rows, builtDeepSeekProviderID, reason, traceID)
+	permits := assertCutoverPermits(
+		t, rows, traceID, leaf.DataClassificationInternal, builtOpenRouterProvider)
+	if permits[0].Ordinal != 2 {
+		t.Fatalf("hop permit ordinal = %d, want 2", permits[0].Ordinal)
+	}
+	assertCutoverStarted(t, rows, builtOpenRouterProvider)
+	attempts := builtFallbackAttempts(t, rows)
+	if len(attempts) != 1 || attempts[0].Reason != reason || attempts[0].Ordinal != 2 ||
+		attempts[0].From != builtDeepSeekProviderID || attempts[0].To != builtOpenRouterProvider {
+		t.Fatalf("fallback attempts = %+v, want one for %s", attempts, reason)
+	}
+	if settlements := builtSettlements(t, rows); len(settlements) != 1 ||
+		settlements[0].CallID != permits[0].CallID || settlements[0].Outcome != l0.SettlementCharged {
+		t.Fatalf("settlements = %+v, want one charge for the hop", settlements)
 	}
 }
 
@@ -377,7 +420,13 @@ func assertCutoverFallback(t *testing.T) {
 	if plan := readSlotObject(t, run.planDaemon, traceID, l1SlotPlan()); !bytes.Contains(plan, []byte("Do it.")) {
 		t.Fatalf("stored plan = %s, want the OpenRouter reply", plan)
 	}
-	rows := run.finish(t)
+	// The second request arrives in the cooldown that the 429 started.
+	cooled := run.submit(t, false, daemon.EventRequestPlanned)
+	run.assertSends(t, cutoverAttempts-1, 2)
+	allRows := run.finish(t)
+	assertCutoverRefusedCall(t, allRows, cooled, leaf.ProviderRouteCooldown)
+	rows := rowsOfTrace(allRows, traceID)
+	assertCutoverDenied(t, rows, builtDeepSeekProviderID, leaf.ProviderRouteCooldown)
 	permits := assertCutoverPermits(t, rows, traceID, leaf.DataClassificationInternal,
 		builtDeepSeekProviderID, builtDeepSeekProviderID, builtOpenRouterProvider)
 	assertBuiltPermit(t, permits[0], builtPermitWant{
@@ -445,9 +494,9 @@ func assertCutoverCircuit(t *testing.T) {
 	}
 	run.assertSends(t, threshold, 0)
 	refused := []string{
-		run.submit(t, false, daemon.EventRequestFailed), run.submit(t, false, daemon.EventRequestFailed),
+		run.submit(t, false, daemon.EventRequestPlanned), run.submit(t, false, daemon.EventRequestPlanned),
 	}
-	run.assertSends(t, threshold, 0)
+	run.assertSends(t, threshold, 2)
 	rows := run.finish(t)
 	for _, traceID := range failed {
 		assertCutoverFailed(t, rows, traceID, leaf.ProviderOutcomeUnknown)
@@ -458,16 +507,101 @@ func assertCutoverCircuit(t *testing.T) {
 		opened[0].ToState != leaf.CircuitStateOpen || opened[0].FailureCount != threshold {
 		t.Fatalf("circuit opened rows = %+v, want one from the last failure", opened)
 	}
-	if permits := builtPermitPayloads(t, rows); len(permits) != threshold ||
+	if permits := builtPermitPayloads(t, rows); len(permits) != threshold+len(refused) ||
 		builtProviderPermitCount(permits, builtDeepSeekProviderID) != threshold {
-		t.Fatalf("permits = %+v, want one primary permit for each failure", permits)
-	}
-	for _, traceID := range refused {
-		assertCutoverFailed(t, rows, traceID, leaf.ProviderCircuitOpen)
+		t.Fatalf("permits = %+v, want one primary permit for each failure and one hop permit after it", permits)
 	}
 	assertCutoverDenied(t, rows, builtDeepSeekProviderID, leaf.ProviderCircuitOpen, refused...)
+	for _, traceID := range refused {
+		assertCutoverRefusedCall(t, rows, traceID, leaf.ProviderCircuitOpen)
+	}
+	if attempts := builtFallbackAttempts(t, rows); len(attempts) != len(refused) {
+		t.Fatalf("fallback attempts = %+v, want one for each refused call", attempts)
+	}
+}
+
+func assertCutoverAuthCircuit(t *testing.T) {
+	run := startCutover(t, cutoverSpec{
+		deepSeek: cutoverStatus(http.StatusUnauthorized), openRouter: cutoverPlanReply(t),
+	})
+	defer run.stop()
+	rejected := run.submit(t, false, daemon.EventRequestFailed)
+	refused := run.submit(t, false, daemon.EventRequestFailed)
+	run.assertSends(t, 1, 0)
+	rows := run.finish(t)
+	assertCutoverFailed(t, rows, rejected, leaf.ProviderAuthFailed)
+	assertCutoverFailed(t, rows, refused, leaf.ProviderCircuitOpen)
+	assertCutoverDenied(t, rows, builtDeepSeekProviderID, leaf.ProviderCircuitOpen, refused)
+	assertCutoverPermits(t, rows, rejected, leaf.DataClassificationInternal, builtDeepSeekProviderID)
 	if attempts := builtFallbackAttempts(t, rows); len(attempts) != 0 {
 		t.Fatalf("fallback attempts = %+v, want none", attempts)
+	}
+}
+
+// cutoverGateReplies answers each model call of the default gates by its prompt. A prompt that matches
+// no gate gets the plan. Each call sends its name to calls.
+func cutoverGateReplies(t *testing.T, calls chan<- string) builtTLSReplyFunc {
+	t.Helper()
+	const (
+		assessment = `{"score":60,"level":"acceptable","issues":[],"recommendation":"auto-enrich"}`
+		analysis   = `{"goals":[{"description":"Implement the login form","explicit":true,"priority":1}],` +
+			`"requirements":[],"constraints":[],"acceptanceCriteria":[],"ambiguities":[],` +
+			`"actionabilityScore":80,"complexity":"medium","taskType":"feature","tags":[],"referencedFiles":[]}`
+	)
+	if _, err := l0.ParseAssessorResponse(assessment); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l0.ParseAnalysisResponse(analysis); err != nil {
+		t.Fatal(err)
+	}
+	cost := builtOpenRouterCostUSD
+	return func(_ int, body []byte) builtTLSReply {
+		name, content := "plan", builtPlanReplyJSON
+		for _, gate := range []struct{ name, marker, reply string }{
+			{"assess", "You are a technical product manager assessing", assessment},
+			{"enrich", "You are improving a task request", cutoverRequestText},
+			{"analyze", "You are a request intent analyzer", analysis},
+			{"review", "You are reviewing a request analysis", analysis},
+		} {
+			if bytes.Contains(body, []byte(gate.marker)) {
+				name, content = gate.name, gate.reply
+			}
+		}
+		calls <- name
+		return builtOpenRouterSuccess(t, builtOpenRouterModel, content, 10, 5, &cost)
+	}
+}
+
+func assertCutoverDefaultGates(t *testing.T) {
+	names := make(chan string, 16)
+	run := startCutover(t, cutoverSpec{
+		defaultGates: true,
+		deepSeek:     cutoverStatus(http.StatusTooManyRequests), openRouter: cutoverGateReplies(t, names),
+	})
+	defer run.stop()
+	traceID := run.submitText(t, false, cutoverGateRequestText, daemon.EventRequestPlanned)
+	served := []string{}
+	for len(names) > 0 {
+		served = append(served, <-names)
+	}
+	calls := len(served)
+	// The first call finds the 429. The cooldown refuses the primary for each later call.
+	run.assertSends(t, cutoverAttempts-1, int64(calls))
+	if want := []string{"assess", "enrich", "analyze", "review", "plan"}; !slices.Equal(served, want) {
+		t.Fatalf("model calls = %v, want %v", served, want)
+	}
+	rows := run.finish(t)
+	if failed := rowsWithAction(rows, daemon.EventRequestQualityGateFailed); len(failed) != 0 {
+		t.Fatalf("quality gate failures = %+v, want none", failed)
+	}
+	assertCutoverDenied(t, rows, builtDeepSeekProviderID, leaf.ProviderRouteCooldown,
+		slices.Repeat([]string{traceID}, calls-1)...)
+	reasons := map[leaf.ProviderReason]int{}
+	for _, attempted := range builtFallbackAttempts(t, rows) {
+		reasons[attempted.Reason]++
+	}
+	if len(reasons) != 2 || reasons[leaf.ProviderErrorReason] != 1 || reasons[leaf.ProviderRouteCooldown] != calls-1 {
+		t.Fatalf("fallback reasons = %v, want one 429 and %d cooldowns", reasons, calls-1)
 	}
 }
 

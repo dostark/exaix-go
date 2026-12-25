@@ -303,15 +303,20 @@ route. Without an active chain, the daemon resolves `[models][default_model]`, t
 
 A fallback runs after a fallback-eligible failure: a confirmed pre-send failure without
 cancellation, a plain HTTP `429`, or an HTTP `503` routing refusal. The failed route first uses
-its retries within its share of the attempt budget.
+its retries within its share of the attempt budget. A fallback also runs when the daemon refuses
+the primary before a send because of a `429` cooldown, or because counted failures opened its
+circuit. A circuit that an auth or billing error opened refuses with `circuit_open` and no fallback.
 Open-at-once statuses, `408`, other `5xx`, moderation, cancellation, unknown outcomes, invalid
 or too-large responses and delivered output never fall back. Planning tool rounds and portal
 content never fall back. Each hop applies one admission order: restriction, target support,
 OpenRouter privacy pins, destination, `allow_net`, purpose and ceiling, credential
 availability, circuit, then token and paid budget. One attempt budget, the global
 `ai_retry.max_attempts`, covers retries and hops. The primary route leaves the last send to the
-chain, so the default of 3 gives two primary sends and one fallback send, and
-`max_attempts = 1` gives no fallback. A skipped hop consumes no permit ordinal or attempt. The [provider egress
+chain when a chain is active, a route follows the primary, the failure can start a fallback and the
+call has no route restriction. The default of 3 then gives two primary sends and one fallback send,
+and `max_attempts = 1` gives no fallback after a primary send. Otherwise the primary keeps all
+sends. A primary that is refused before a send uses no send, so the hops share the full budget. A
+skipped hop consumes no permit ordinal or attempt. The [provider egress
 guide](provider-egress.md#fallback-rules) lists every skip reason, row and log field.
 
 ### OpenRouter options

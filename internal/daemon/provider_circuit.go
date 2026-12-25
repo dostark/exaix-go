@@ -100,6 +100,8 @@ type circuitAttempt struct {
 	probe         bool
 	token         l0.CircuitToken
 	retryAfterCap time.Duration
+	// fallbackEligible reports that a refused attempt can use the fallback chain.
+	fallbackEligible bool
 }
 
 type circuitTransitionPayload struct {
@@ -116,6 +118,9 @@ type circuitTransitionPayload struct {
 	RetryAfterMs  int64               `json:"retry_after_ms,omitempty"`
 }
 
+// enterCircuit claims the route circuit for one attempt or refuses the attempt before any permit.
+// A refusal by a cooldown or by a circuit that counted failures opened is fallback-eligible. A circuit
+// that an auth or billing error opened is not, so the operator sees the error.
 func (b *providerBroker) enterCircuit(
 	ctx context.Context, call AdmittedCompletion, plan ordinalOnePlan,
 ) (circuitAttempt, error) {
@@ -144,18 +149,19 @@ func (b *providerBroker) enterCircuit(
 		}
 		return attempt, nil
 	case l0.CircuitDecisionDeniedCooldown:
-		return circuitAttempt{}, b.denyCircuit(ctx, call, plan, key, leaf.ProviderRouteCooldown)
+		return b.denyCircuit(ctx, call, plan, key, leaf.ProviderRouteCooldown, true)
 	case l0.CircuitDecisionDeniedOpen, l0.CircuitDecisionDeniedProbeInFlight:
-		return circuitAttempt{}, b.denyCircuit(ctx, call, plan, key, leaf.ProviderCircuitOpen)
+		return b.denyCircuit(ctx, call, plan, key, leaf.ProviderCircuitOpen, !transition.OpenAtOnce)
 	default:
-		return circuitAttempt{}, b.denyCircuit(ctx, call, plan, key, leaf.ProviderCircuitOpen)
+		return b.denyCircuit(ctx, call, plan, key, leaf.ProviderCircuitOpen, false)
 	}
 }
 
+// denyCircuit journals one refusal. A refusal without its journal row is never fallback-eligible.
 func (b *providerBroker) denyCircuit(
 	ctx context.Context, call AdmittedCompletion, plan ordinalOnePlan,
-	key circuitKey, reason leaf.ProviderReason,
-) error {
+	key circuitKey, reason leaf.ProviderReason, fallbackEligible bool,
+) (circuitAttempt, error) {
 	size := plan.permit.BodyLen()
 	payload := egressAuditPayload{
 		AttemptID:        call.AttemptID,
@@ -171,7 +177,8 @@ func (b *providerBroker) denyCircuit(
 		CredentialRef:    plan.permit.CredentialRef(),
 		Ordinal:          plan.permit.Ordinal(),
 	}
-	return b.recordDenial(ctx, call, payload, reason)
+	err := b.recordDenial(ctx, call, payload, reason)
+	return circuitAttempt{fallbackEligible: fallbackEligible && providerReasonOf(err) == reason}, err
 }
 
 func (b *providerBroker) abortCircuit(
