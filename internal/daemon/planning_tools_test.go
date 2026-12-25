@@ -256,17 +256,21 @@ func testConfigSource(portals []schemas.PortalPermissions) daemon.PlanningConfig
 }
 
 func toolsSession(
-	t *testing.T, broker daemon.ProviderBroker, portal daemon.PortalToolReader,
+	t *testing.T, broker daemon.ProviderBroker, portal *fakePortalReader,
 	journal daemon.Journal, checker daemon.PortalBindingChecker,
 ) *daemon.PlanningToolSession {
 	t.Helper()
 	nextID := 0
+	var portalFn func(context.Context, daemon.PortalToolRequest) ([]l0.ToolCallResult, error)
+	if portal != nil {
+		portalFn = portal.ExecuteReadTools
+	}
 	session, err := daemon.NewPlanningToolSession(daemon.PlanningToolSessionConfig{
 		AttemptID: "attempt-1", TraceID: toolsTestTraceID, Role: "coder",
 		Binding: daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
 		Loop:    testLoopConfig(t), Classification: leaf.DataClassificationRestricted,
 		ConfigSource:   testConfigSource([]schemas.PortalPermissions{{Alias: "docs"}}),
-		BindingChecker: checker, Provider: broker, Portal: portal, Journal: journal,
+		BindingChecker: checker, Provider: broker, Portal: portalFn, Journal: journal,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
 	})
@@ -491,7 +495,7 @@ func TestSessionRechecksBindingBeforeEachRound(t *testing.T) {
 }
 
 func nativeToolsSession(
-	t *testing.T, broker daemon.ProviderBroker, portal daemon.PortalToolReader,
+	t *testing.T, broker daemon.ProviderBroker, portal *fakePortalReader,
 	journal daemon.Journal, checker daemon.PortalBindingChecker, budget *l0.PromptBudget,
 ) *daemon.PlanningToolSession {
 	t.Helper()
@@ -515,7 +519,7 @@ func nativeToolsSession(
 		AttemptID: "attempt-1", TraceID: toolsTestTraceID, Role: "coder",
 		Binding: daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
 		Loop:    loop, Classification: leaf.DataClassificationRestricted,
-		ConfigSource: source, BindingChecker: checker, Provider: broker, Portal: portal,
+		ConfigSource: source, BindingChecker: checker, Provider: broker, Portal: portal.ExecuteReadTools,
 		Journal: journal, PromptBudget: budget,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
@@ -584,7 +588,7 @@ func TestSessionRefusesRoundOverPromptBudget(t *testing.T) {
 
 func selectedNativeToolsSession(
 	t *testing.T, source daemon.PlanningConfigSource, selection l0.ProviderSelection,
-	broker daemon.ProviderBroker, portal daemon.PortalToolReader, journal daemon.Journal,
+	broker daemon.ProviderBroker, portal *fakePortalReader, journal daemon.Journal,
 	budget *l0.PromptBudget,
 ) *daemon.PlanningToolSession {
 	t.Helper()
@@ -597,7 +601,7 @@ func selectedNativeToolsSession(
 		Binding:           daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
 		Loop:              loop, Classification: leaf.DataClassificationRestricted,
 		ConfigSource:   source,
-		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: portal,
+		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: portal.ExecuteReadTools,
 		Journal: journal, PromptBudget: budget,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
@@ -1363,7 +1367,7 @@ func TestEmptyFinalFallsBackToSingleCall(t *testing.T) {
 		Loop:    loop, Classification: leaf.DataClassificationRestricted,
 		ConfigSource:   testConfigSource([]schemas.PortalPermissions{{Alias: "docs"}}),
 		BindingChecker: &sequenceBindingChecker{}, Provider: wrapper,
-		Portal: &fakePortalReader{}, Journal: sessionJournal,
+		Portal: (&fakePortalReader{}).ExecuteReadTools, Journal: sessionJournal,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) {
 			nextID++
@@ -1509,20 +1513,24 @@ func catalogTool(t *testing.T, name string) l0.Tool {
 }
 
 func memorySession(
-	t *testing.T, broker daemon.ProviderBroker, portal daemon.PortalToolReader,
-	journal daemon.Journal, memory daemon.MemorySearcher, offered []l0.Tool,
+	t *testing.T, broker daemon.ProviderBroker, portal *fakePortalReader,
+	journal daemon.Journal, memory *fakeMemorySearcher, offered []l0.Tool,
 ) *daemon.PlanningToolSession {
 	t.Helper()
 	nextID := 0
 	loop := testLoopConfig(t)
 	loop.Offered = offered
+	var memFn func(context.Context, l0.MemoryQuery) ([]schemas.MemoryHit, error)
+	if memory != nil {
+		memFn = memory.SearchMemory
+	}
 	session, err := daemon.NewPlanningToolSession(daemon.PlanningToolSessionConfig{
 		AttemptID: "attempt-1", TraceID: toolsTestTraceID, Role: "coder",
 		Binding: daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
 		Loop:    loop, Classification: leaf.DataClassificationRestricted,
 		ConfigSource:   testConfigSource([]schemas.PortalPermissions{{Alias: "docs"}}),
-		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: portal,
-		MemorySearch: memory, Journal: journal,
+		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: portal.ExecuteReadTools,
+		MemorySearch: memFn, Journal: journal,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
 	})

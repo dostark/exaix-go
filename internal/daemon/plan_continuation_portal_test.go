@@ -63,9 +63,9 @@ func TestPortalRefusalCannotContinueAfterCommit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 				if tc.source != nil {
-					cfg.Bindings = tc.source
+					cfg.Bindings = tc.source.PortalBinding
 					cfg.BindingChecker = tc.source
-					cfg.PortalContext = tc.source
+					cfg.PortalContext = tc.source.BuildListing
 				}
 			}, completedReply(validPlanReply))
 			err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest))
@@ -131,7 +131,7 @@ func TestBoundPortalStopsBeforeValidationRetry(t *testing.T) {
 	portal := &flippingPortal{}
 	var logs bytes.Buffer
 	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
-		cfg.Bindings, cfg.BindingChecker, cfg.PortalContext = portal, portal, portal
+		cfg.Bindings, cfg.BindingChecker, cfg.PortalContext = portal.PortalBinding, portal, portal.BuildListing
 		cfg.Attempts = refusingAfterAttempt{inner: cfg.Attempts, portal: portal}
 		cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
 	}, completedReply("not a plan"), completedReply(validPlanReply))
@@ -178,7 +178,7 @@ func assertParkedRecord(t *testing.T, logs []byte, reason, refusal string) {
 func TestPortalPromptUsesContextBlock(t *testing.T) {
 	portal := &flippingPortal{}
 	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
-		cfg.Bindings, cfg.BindingChecker, cfg.PortalContext = portal, portal, portal
+		cfg.Bindings, cfg.BindingChecker, cfg.PortalContext = portal.PortalBinding, portal, portal.BuildListing
 	}, completedReply(validPlanReply))
 	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 		t.Fatal(err)

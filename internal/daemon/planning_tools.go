@@ -84,16 +84,6 @@ type PortalToolRequest struct {
 	Calls      []l0.ProviderToolCall
 }
 
-// PortalToolReader executes confined read-tool calls through the portal broker.
-type PortalToolReader interface {
-	ExecuteReadTools(ctx context.Context, req PortalToolRequest) ([]l0.ToolCallResult, error)
-}
-
-// MemorySearcher searches the derived memory index for planning.
-type MemorySearcher interface {
-	SearchMemory(ctx context.Context, query l0.MemoryQuery) ([]schemas.MemoryHit, error)
-}
-
 // PlanningToolsSpec carries one engaged planning attempt's binding and loop configuration.
 type PlanningToolsSpec struct {
 	Binding      PortalBinding
@@ -114,8 +104,8 @@ type PlanningToolSessionConfig struct {
 	BindingChecker     PortalBindingChecker
 	Tokenizer          l0.Tokenizer
 	Provider           ProviderBroker
-	Portal             PortalToolReader
-	MemorySearch       MemorySearcher
+	Portal             func(ctx context.Context, req PortalToolRequest) ([]l0.ToolCallResult, error)
+	MemorySearch       func(ctx context.Context, query l0.MemoryQuery) ([]schemas.MemoryHit, error)
 	Journal            Journal
 	Clock              func() time.Time
 	NewID              func() (string, error)
@@ -454,7 +444,7 @@ func (s *PlanningToolSession) executeTools(
 		portalIndices = append(portalIndices, index)
 	}
 	if len(portalCalls) > 0 {
-		portalResults, err := s.cfg.Portal.ExecuteReadTools(ctx, PortalToolRequest{
+		portalResults, err := s.cfg.Portal(ctx, PortalToolRequest{
 			TraceID: s.cfg.TraceID, Alias: s.cfg.Binding.Alias,
 			GrantID: s.cfg.Binding.GrantID, Generation: s.cfg.Binding.Generation,
 			Limits: portalToolLimits(snapshot.Config.Tools), Calls: portalCalls,
@@ -489,7 +479,7 @@ func (s *PlanningToolSession) executeMemoryTool(ctx context.Context, call l0.Pro
 		return memoryToolError(call.ID, err.Error())
 	}
 	query.Portal = s.cfg.Binding.Alias
-	hits, err := s.cfg.MemorySearch.SearchMemory(ctx, query)
+	hits, err := s.cfg.MemorySearch(ctx, query)
 	if err != nil {
 		return memoryToolError(call.ID, planningMemoryToolUnavailable)
 	}
@@ -862,7 +852,7 @@ func (c *PlanContinuation) prePlanningGate(
 		state.skip = leaf.PlanningToolsSkipReasonPortalReadDenied
 		return state
 	}
-	binding, found, err := c.cfg.Bindings.PortalBinding(ctx, admitted.RequestSHA256, alias)
+	binding, found, err := c.cfg.Bindings(ctx, admitted.RequestSHA256, alias)
 	if err != nil || !found || binding.Alias != alias ||
 		c.cfg.BindingChecker.BindingRefusal(ctx, binding) != "" ||
 		!l0.CheckPortalOperationAllowed(snapshot.Config.Portals, alias, role, leaf.PortalOperationRead) {

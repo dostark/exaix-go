@@ -108,13 +108,11 @@ type Options struct {
 
 // The Layer 1 journal contracts that the store and its transaction view satisfy.
 var (
-	_ l1.JournalReader          = (*Store)(nil)
-	_ l1.JournalAppender        = (*Store)(nil)
-	_ l1.JournalWriter          = (*Store)(nil)
-	_ l1.ApprovalReader         = (*Store)(nil)
-	_ l1.PortalSubmissionReader = (*Store)(nil)
-	_ l1.RunStateReader         = (*Store)(nil)
-	_ l1.JournalTx              = (*writeTx)(nil)
+	_ l1.JournalReader      = (*Store)(nil)
+	_ l1.JournalAppender    = (*Store)(nil)
+	_ l1.JournalWriter      = (*Store)(nil)
+	_ l1.PlanApprovalReader = (*Store)(nil)
+	_ l1.JournalTx          = (*writeTx)(nil)
 )
 
 // Store owns the SQLite handle of one journal file.

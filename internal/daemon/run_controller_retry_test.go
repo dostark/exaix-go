@@ -121,7 +121,7 @@ func newRetryHarnessWith(
 			return l1.NewRunDirectory(string(runID), store)
 		},
 		Blueprints: fakeBlueprintSource{role: "coder", content: "You are a planner."},
-		Skills:     &fakeSkills{}, Attempts: attempts, Tokens: fakeTokens{}, Views: views,
+		Skills:     &fakeSkills{}, Attempts: attempts, Tokens: fakeTokens{}, Views: views.WritePlanView,
 		Image: "registry.example/planner@sha256:" +
 			"1111111111111111111111111111111111111111111111111111111111111111",
 		Model: "mock/model", PolicyRevision: "gen-1", NewID: newID,

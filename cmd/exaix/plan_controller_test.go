@@ -152,7 +152,7 @@ func TestPlanControllerOverDaemonStores(t *testing.T) {
 		t.Fatal(err)
 	}
 	controller, err := daemon.NewPlanController(daemon.PlanControllerConfig{
-		Journal: store, State: store, Approvals: store, Submissions: store, Runs: runs,
+		Journal: store, Store: store, Runs: runs,
 		Views: files, Clock: time.Now, NewID: newUUIDv4, Logger: slog.New(slog.DiscardHandler),
 		Config: staticPlanningSource{daemon.PlanningConfigSnapshot{
 			Config: schemas.Config{Portals: []schemas.PortalPermissions{{Alias: "app"}}},

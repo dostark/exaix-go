@@ -581,7 +581,7 @@ func newPlanFixture(t *testing.T, edits ...func(*planFixtureSpec)) *planFixture 
 
 func (f *planFixture) controllerConfig() daemon.PlanControllerConfig {
 	return daemon.PlanControllerConfig{
-		Journal: f.journal, State: f.journal, Approvals: f.journal, Submissions: f.journal,
+		Journal: f.journal, Store: f.journal,
 		Runs: func(runID leaf.RunID) (*l1.RunDirectory, error) {
 			if f.runsErr != nil {
 				return nil, f.runsErr

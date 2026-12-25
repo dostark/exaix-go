@@ -298,9 +298,7 @@ func verifiedPlanningSnapshot(checkTimeoutMs int) daemon.PlanningConfigSnapshot 
 
 // The planning journal serves the plan readers over the one store.
 var (
-	_ l1.RunStateReader         = daemonPlanningJournal(nil)
-	_ l1.ApprovalReader         = daemonPlanningJournal(nil)
-	_ l1.PortalSubmissionReader = daemonPlanningJournal(nil)
-	_ daemonPlanningJournal     = (*journalstore.Store)(nil)
-	_ daemonPlanningJournal     = (*checkpointedJournal)(nil)
+	_ l1.PlanApprovalReader = daemonPlanningJournal(nil)
+	_ daemonPlanningJournal = (*journalstore.Store)(nil)
+	_ daemonPlanningJournal = (*checkpointedJournal)(nil)
 )

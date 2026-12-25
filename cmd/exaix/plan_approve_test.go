@@ -494,7 +494,7 @@ func (f planFixture) planController(t *testing.T, owner uint32) *daemon.PlanCont
 	}
 	t.Cleanup(cleanup)
 	controller, err := daemon.NewPlanController(daemon.PlanControllerConfig{
-		Journal: store, State: store, Approvals: store, Submissions: store, Views: files,
+		Journal: store, Store: store, Views: files,
 		Runs: func(runID leaf.RunID) (*l1.RunDirectory, error) {
 			return l1.NewRunDirectory(string(runID), runRoot)
 		},

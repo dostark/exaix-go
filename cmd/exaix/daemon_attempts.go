@@ -20,6 +20,7 @@ import (
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 	"github.com/dostark/exaix-go/internal/platform/workeripc"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -284,20 +285,35 @@ type skillSidecarFile struct {
 	filePatterns []string
 }
 
+// readOptionalSkillSidecar reads and decodes the optional exaix.yaml sidecar for one skill.
+// It returns a nil sidecar when the file is absent.
+func readOptionalSkillSidecar(
+	ctx context.Context, source *platform.SkillSource, name string,
+) (*schemas.SkillSidecar, []byte, error) {
+	raw, err := source.ReadSkillFile(ctx, name, platform.SkillSidecarFileName)
+	if readErr, ok := errors.AsType[*platform.FileReadError](err); ok && readErr.Kind == platform.FileReadMissing {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	sidecar, err := l1.DecodeSkillSidecar(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &sidecar, raw, nil
+}
+
 // readSkillSidecar reports present false without an error when the skill has no sidecar.
 func readSkillSidecar(
 	ctx context.Context, source *platform.SkillSource, name string,
 ) (file skillSidecarFile, present bool, err error) {
-	raw, err := source.ReadSkillFile(ctx, name, platform.SkillSidecarFileName)
-	if readErr, ok := errors.AsType[*platform.FileReadError](err); ok && readErr.Kind == platform.FileReadMissing {
+	sidecar, raw, err := readOptionalSkillSidecar(ctx, source, name)
+	if err != nil {
+		return skillSidecarFile{}, false, fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
+	}
+	if sidecar == nil {
 		return skillSidecarFile{}, false, nil
-	}
-	if err != nil {
-		return skillSidecarFile{}, false, fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
-	}
-	sidecar, err := l1.DecodeSkillSidecar(raw)
-	if err != nil {
-		return skillSidecarFile{}, false, fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
 	}
 	return skillSidecarFile{raw: raw, filePatterns: sidecar.Triggers.Value.FilePatterns.Value}, true, nil
 }

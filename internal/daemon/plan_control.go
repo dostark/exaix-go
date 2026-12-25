@@ -55,17 +55,15 @@ type PlanResult struct {
 
 // PlanControllerConfig carries the trusted plan controller dependencies.
 type PlanControllerConfig struct {
-	Journal     RunJournal
-	State       l1.RunStateReader
-	Runs        RunDirectoryFactory
-	Approvals   l1.ApprovalReader
-	Submissions l1.PortalSubmissionReader
-	Views       PlanViewStore
-	Config      PlanningConfigSource
-	OwnerUID    uint32
-	Clock       func() time.Time
-	NewID       func() (string, error)
-	Logger      *slog.Logger
+	Journal  RunJournal
+	Store    l1.PlanApprovalReader
+	Runs     RunDirectoryFactory
+	Views    PlanViewStore
+	Config   PlanningConfigSource
+	OwnerUID uint32
+	Clock    func() time.Time
+	NewID    func() (string, error)
+	Logger   *slog.Logger
 }
 
 // PlanController shows and approves the stored plan of one run for the daemon owner.
@@ -78,8 +76,8 @@ type PlanController struct {
 
 // NewPlanController requires every dependency and returns ErrInvalidStartup without one.
 func NewPlanController(cfg PlanControllerConfig) (*PlanController, error) {
-	if cfg.Journal == nil || cfg.State == nil || cfg.Runs == nil || cfg.Approvals == nil ||
-		cfg.Submissions == nil || cfg.Views == nil || cfg.Config == nil || cfg.Clock == nil ||
+	if cfg.Journal == nil || cfg.Store == nil || cfg.Runs == nil ||
+		cfg.Views == nil || cfg.Config == nil || cfg.Clock == nil ||
 		cfg.NewID == nil || cfg.Logger == nil {
 		return nil, ErrInvalidStartup
 	}
@@ -136,7 +134,7 @@ func (c *PlanController) show(ctx context.Context, req ControlRequest) (PlanResu
 	if _, err = decodeStoredPlan(stored.planBytes); err != nil {
 		return PlanResult{}, err
 	}
-	events, err := c.cfg.State.RunEvents(ctx, runID)
+	events, err := c.cfg.Store.RunEvents(ctx, runID)
 	if err != nil {
 		return PlanResult{}, err
 	}
@@ -172,7 +170,7 @@ func (c *PlanController) show(ctx context.Context, req ControlRequest) (PlanResu
 func (c *PlanController) showApproval(
 	ctx context.Context, stored storedPlan, result *PlanResult, policyRevision string,
 ) error {
-	approval, found, err := c.cfg.Approvals.PlanApprovalByRun(ctx, result.RunID)
+	approval, found, err := c.cfg.Store.PlanApprovalByRun(ctx, result.RunID)
 	if err != nil || !found {
 		return err
 	}

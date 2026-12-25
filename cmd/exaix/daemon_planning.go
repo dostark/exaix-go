@@ -124,24 +124,19 @@ func planningToolCatalogNames() []string {
 	return names
 }
 
-// daemonPortalTools adapts the portal broker to the daemon planning tool reader.
-type daemonPortalTools struct {
-	broker *broker.Broker
-	uid    uint32
-}
-
-// ExecuteReadTools runs one planning read-tool round under the daemon's own uid.
-func (p daemonPortalTools) ExecuteReadTools(
-	ctx context.Context, req daemon.PortalToolRequest,
-) ([]l0.ToolCallResult, error) {
-	return p.broker.ExecuteReadTools(ctx, p.uid, broker.ReadToolsRequest{
-		TraceID: req.TraceID, Alias: req.Alias, GrantID: req.GrantID, Generation: req.Generation,
-		Limits: broker.ToolLimits{
-			MaxResultBytes: req.Limits.MaxResultBytes, GrepMaxResults: req.Limits.GrepMaxResults,
-			GrepExcludeDirs: req.Limits.GrepExcludeDirs,
-		},
-		Calls: req.Calls,
-	})
+func daemonPortalToolsFunc(
+	b *broker.Broker, uid uint32,
+) func(context.Context, daemon.PortalToolRequest) ([]l0.ToolCallResult, error) {
+	return func(ctx context.Context, req daemon.PortalToolRequest) ([]l0.ToolCallResult, error) {
+		return b.ExecuteReadTools(ctx, uid, broker.ReadToolsRequest{
+			TraceID: req.TraceID, Alias: req.Alias, GrantID: req.GrantID, Generation: req.Generation,
+			Limits: broker.ToolLimits{
+				MaxResultBytes: req.Limits.MaxResultBytes, GrepMaxResults: req.Limits.GrepMaxResults,
+				GrepExcludeDirs: req.Limits.GrepExcludeDirs,
+			},
+			Calls: req.Calls,
+		})
+	}
 }
 
 // daemonPlanningJournal is the journal contract consumed by the admission controller and continuation.
@@ -149,10 +144,8 @@ type daemonPlanningJournal interface {
 	daemon.Journal
 	daemon.RunJournal
 	daemon.TokenSummaryReader
-	daemon.PortalBindingReader
-	l1.RunStateReader
-	l1.ApprovalReader
-	l1.PortalSubmissionReader
+	l1.PlanApprovalReader
+	PortalBinding(ctx context.Context, digest leaf.Digest, alias string) (daemon.PortalBinding, bool, error)
 	PortalSubmission(ctx context.Context, trace string) (journalstore.PortalSubmission, bool, error)
 }
 
@@ -204,8 +197,8 @@ func openDaemonPlanningWith(
 	resources.add(func() { _ = memoryStore.Close() })
 	_, promptTokenizer := planningPromptSettings(startup.Config)
 	coordinator, err := daemon.NewAttemptCoordinator(daemon.Startup{
-		Journal: journal, Provider: provider, PortalTools: daemonPortalTools{broker: portal.broker, uid: ownerUID},
-		MemorySearch:   memoryStore,
+		Journal: journal, Provider: provider, PortalTools: daemonPortalToolsFunc(portal.broker, ownerUID),
+		MemorySearch:   memoryStore.SearchMemory,
 		PlanningConfig: configSource, Tokenizer: promptTokenizer, BindingChecker: submitter,
 		ProviderSelection: selection, Clock: time.Now, NewID: newUUIDv4, Attempts: attempts, Logger: logger,
 	})
@@ -237,19 +230,19 @@ func openDaemonPlanningWith(
 	continuationCfg.Skills = daemonPlanSkills{source: skills}
 	continuationCfg.Attempts = planAttempts
 	continuationCfg.Tokens = journal
-	continuationCfg.Views = requests
-	continuationCfg.Bindings = journal
+	continuationCfg.Views = requests.WritePlanView
+	continuationCfg.Bindings = journal.PortalBinding
 	continuationCfg.BindingChecker = submitter
-	continuationCfg.PortalContext = daemonPortalContext{broker: portal.broker, uid: ownerUID}
+	continuationCfg.PortalContext = daemonPortalListingFunc(portal.broker, ownerUID)
 	continuationCfg.Logger = logger
 	continuation, err := daemon.NewPlanContinuation(continuationCfg)
 	if err != nil {
 		return failed(err)
 	}
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
-		Files: requests, Journal: journal, Runs: runs, Continue: continuation,
+		Files: requests, Journal: journal, Runs: runs, Continue: continuation.ContinueAdmitted,
 		Gate:     daemon.NewIntakeGate(startup.Config.QualityGate, provider),
-		Replacer: requests, OwnerUID: ownerUID,
+		Replacer: requests.ReplaceRequestFile, OwnerUID: ownerUID,
 		TenantID: attemptSourceTenant, PrincipalID: leaf.SubjectID(planningPrincipalID),
 		AdapterID: "workspace-request-watcher", Model: startup.Config.Agents.DefaultModel,
 		Blueprint: leaf.DefaultAgentRole, WorkflowVer: requestWorkflowVersion,
@@ -286,7 +279,7 @@ func openPlanningStores(
 		configSource = daemon.NewStaticPlanningConfig(startup)
 	}
 	planControl, err := daemon.NewPlanController(daemon.PlanControllerConfig{
-		Journal: journal, State: journal, Runs: runs, Approvals: journal, Submissions: journal,
+		Journal: journal, Store: journal, Runs: runs,
 		Views: requests, Config: configSource, OwnerUID: ownerUID, Clock: time.Now, NewID: newUUIDv4,
 		Logger: logger,
 	})
@@ -364,21 +357,18 @@ func planAttemptResult(response daemon.AttemptRunResponse) daemon.PlanAttemptRes
 	return result
 }
 
-// daemonPortalContext lists one bound portal through the broker.
-type daemonPortalContext struct {
-	broker *broker.Broker
-	uid    uint32
-}
-
-// BuildListing returns the relative names below the bound portal root.
-func (c daemonPortalContext) BuildListing(ctx context.Context, binding daemon.PortalBinding) ([]string, error) {
-	reply := c.broker.List(ctx, c.uid, broker.ListRequest{
-		Alias: binding.Alias, GrantID: binding.GrantID,
-	})
-	if reply.Reason != "" {
-		return nil, &daemon.PortalListingError{Reason: string(reply.Reason)}
+func daemonPortalListingFunc(
+	b *broker.Broker, uid uint32,
+) func(context.Context, daemon.PortalBinding) ([]string, error) {
+	return func(ctx context.Context, binding daemon.PortalBinding) ([]string, error) {
+		reply := b.List(ctx, uid, broker.ListRequest{
+			Alias: binding.Alias, GrantID: binding.GrantID,
+		})
+		if reply.Reason != "" {
+			return nil, &daemon.PortalListingError{Reason: string(reply.Reason)}
+		}
+		return reply.Names, nil
 	}
-	return reply.Names, nil
 }
 
 // daemonPlanSkills loads the selected skill files into a planning context.
@@ -577,19 +567,11 @@ func sidecarSkillTools(sidecar schemas.SkillSidecar, hasSidecar bool) []string {
 func (r daemonPlanSkills) skillSidecar(
 	ctx context.Context, name string,
 ) (schemas.SkillSidecar, bool, error) {
-	raw, err := r.source.ReadSkillFile(ctx, name, platform.SkillSidecarFileName)
-	readErr, isRead := errors.AsType[*platform.FileReadError](err)
-	if isRead && readErr.Kind == platform.FileReadMissing {
-		return schemas.SkillSidecar{}, false, nil
-	}
-	if err != nil {
+	sidecar, _, err := readOptionalSkillSidecar(ctx, r.source, name)
+	if err != nil || sidecar == nil {
 		return schemas.SkillSidecar{}, false, err
 	}
-	sidecar, err := l1.DecodeSkillSidecar(raw)
-	if err != nil {
-		return schemas.SkillSidecar{}, false, err
-	}
-	return sidecar, true, nil
+	return *sidecar, true, nil
 }
 
 func skillBody(raw []byte) string {

@@ -97,19 +97,9 @@ type PortalBinding struct {
 	FileSHA256 leaf.Digest
 }
 
-// PortalBindingReader reads the binding of one request digest and alias.
-type PortalBindingReader interface {
-	PortalBinding(ctx context.Context, digest leaf.Digest, alias string) (PortalBinding, bool, error)
-}
-
 // PortalBindingChecker reports why one binding no longer authorizes planning, or "" when it is live.
 type PortalBindingChecker interface {
 	BindingRefusal(ctx context.Context, binding PortalBinding) string
-}
-
-// PortalContextReader returns the relative names listed under one bound portal.
-type PortalContextReader interface {
-	BuildListing(ctx context.Context, binding PortalBinding) ([]string, error)
 }
 
 // PortalListingError reports a broker listing refusal that parks the run.
@@ -144,15 +134,10 @@ type SkillCatalogReader interface {
 	LoadSkills(ctx context.Context, req SkillLoadRequest) (SkillLoadResult, error)
 }
 
-// PlanViewWriter stores the rendered plan view.
-type PlanViewWriter interface {
-	WritePlanView(ctx context.Context, filename string, data []byte) error
-}
-
 // PlanViewStore stores the review view and publishes the approved view of one plan.
 // A view is a projection of the journal decision and is never read as authority.
 type PlanViewStore interface {
-	PlanViewWriter
+	WritePlanView(ctx context.Context, filename string, data []byte) error
 	PublishApproved(
 		ctx context.Context, requestID leaf.RequestID, approvedBy leaf.SubjectID, approvedAt time.Time,
 	) error
@@ -167,8 +152,8 @@ type PlanContinuationConfig struct {
 	SuppressedSkills []string
 	Attempts         PlanAttemptRunner
 	Tokens           TokenSummaryReader
-	Views            PlanViewWriter
-	Bindings         PortalBindingReader
+	Views            func(ctx context.Context, filename string, data []byte) error
+	Bindings         func(ctx context.Context, digest leaf.Digest, alias string) (PortalBinding, bool, error)
 	BindingChecker   PortalBindingChecker
 	Image            string
 	Model            string
@@ -177,7 +162,7 @@ type PlanContinuationConfig struct {
 	BudgetPolicy l0.PromptBudgetPolicy
 	// Tokenizer counts prompt tokens. Nil uses l0.EstimateTokens.
 	Tokenizer         l0.Tokenizer
-	PortalContext     PortalContextReader
+	PortalContext     func(ctx context.Context, binding PortalBinding) ([]string, error)
 	ConfigSource      PlanningConfigSource
 	BlueprintGrant    l1.BlueprintAccessGrant
 	RouteReplay       l0.ReplayMode
@@ -362,7 +347,7 @@ func (c *PlanContinuation) continuePortal(
 		return planContextOutcome{}, c.parkRun(ctx, admitted,
 			reasonPortalBindingMissing, leaf.EscalationKindAccessDenied)
 	}
-	binding, found, err := c.cfg.Bindings.PortalBinding(ctx, admitted.RequestSHA256, alias)
+	binding, found, err := c.cfg.Bindings(ctx, admitted.RequestSHA256, alias)
 	if err != nil {
 		return planContextOutcome{}, c.failRun(ctx, admitted, "portal_binding_unreadable")
 	}
@@ -379,7 +364,7 @@ func (c *PlanContinuation) continuePortal(
 	if c.cfg.PortalContext == nil {
 		return result, nil
 	}
-	names, err := c.cfg.PortalContext.BuildListing(ctx, binding)
+	names, err := c.cfg.PortalContext(ctx, binding)
 	if err != nil {
 		return planContextOutcome{}, c.failRun(ctx, admitted, "portal_listing_failed")
 	}
@@ -1057,7 +1042,7 @@ func (c *PlanContinuation) writeView(
 	if err != nil {
 		return err
 	}
-	if err := c.cfg.Views.WritePlanView(ctx, filename, []byte(markdown)); err != nil {
+	if err := c.cfg.Views(ctx, filename, []byte(markdown)); err != nil {
 		return err
 	}
 	c.cfg.Logger.Info(RecordPlanViewWritten, fieldRunID, string(admitted.RunID),

@@ -201,7 +201,7 @@ func newReloadScenario(
 		Binding: daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
 		Loop:    loop, Classification: leaf.DataClassificationRestricted,
 		ConfigSource: source, BindingChecker: &sequenceBindingChecker{},
-		Provider: broker, Portal: scenario.portal, Journal: journal,
+		Provider: broker, Portal: scenario.portal.ExecuteReadTools, Journal: journal,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) {
 			sessionIDs++

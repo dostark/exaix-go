@@ -938,7 +938,9 @@ func testStopJoinsAttempt(t *testing.T) {
 		<-ctx.Done()
 		return attempt.AttemptOutcome{Category: attempt.OutcomeCanceled, CleanedUp: true}, nil
 	}
-	controller := newBacklogController(t, backlogFiles{names: backlogNames(1)}, attemptContinuation{coord: h.coord}, 1)
+	controller := newBacklogController(
+		t, backlogFiles{names: backlogNames(1)}, attemptContinuation{coord: h.coord}.ContinueAdmitted, 1,
+	)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := runDaemon(ctx, daemon.Startup{
@@ -966,7 +968,7 @@ func testStopReportsDrainTimeout(t *testing.T) {
 	const drainLimit = 10 * time.Millisecond
 	stuck := &stuckContinuation{entered: make(chan struct{}), release: make(chan struct{})}
 	t.Cleanup(func() { close(stuck.release) })
-	controller := newBacklogController(t, backlogFiles{names: backlogNames(1)}, stuck, 1)
+	controller := newBacklogController(t, backlogFiles{names: backlogNames(1)}, stuck.ContinueAdmitted, 1)
 	logs := &logBuffer{}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

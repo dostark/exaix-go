@@ -95,15 +95,19 @@ func grantCatalogTools() l1.BlueprintAccessGrant {
 }
 
 func configureEngagedTools(
-	cfg *daemon.PlanContinuationConfig, portal daemon.PortalBindingReader,
-	checker daemon.PortalBindingChecker, listing daemon.PortalContextReader,
+	cfg *daemon.PlanContinuationConfig, portal *toolsPortal,
+	checker daemon.PortalBindingChecker, listing *toolsPortal,
 ) {
 	cfg.ConfigSource = toolsConfigSource(nil, defaultToolsPortals())
 	cfg.BlueprintGrant = grantCatalogTools()
 	cfg.RouteReplay = l0.ReplayGroupedRound
-	cfg.Bindings = portal
+	if portal != nil {
+		cfg.Bindings = portal.PortalBinding
+	}
 	cfg.BindingChecker = checker
-	cfg.PortalContext = listing
+	if listing != nil {
+		cfg.PortalContext = listing.BuildListing
+	}
 }
 
 func skipReasons(t *testing.T, actions []string, journal *admissionJournal) []string {
@@ -315,7 +319,7 @@ func TestEmptyListingEngagedRoundIsRestricted(t *testing.T) {
 		Binding: specs[0].PlanningTools.Binding, Loop: specs[0].PlanningTools.Loop,
 		Classification: specs[0].Classification,
 		ConfigSource:   toolsConfigSource(nil, defaultToolsPortals()),
-		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: reader, Journal: journal,
+		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: reader.ExecuteReadTools, Journal: journal,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
 	})
@@ -639,7 +643,8 @@ func (r *loopingPlanAttempts) RunPlanAttempt(
 		Binding: spec.PlanningTools.Binding, Loop: spec.PlanningTools.Loop,
 		Classification: spec.Classification,
 		ConfigSource:   toolsConfigSource(nil, defaultToolsPortals()),
-		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: r.reader, Journal: r.journal,
+		BindingChecker: &sequenceBindingChecker{}, Provider: broker,
+		Portal: r.reader.ExecuteReadTools, Journal: r.journal,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
 	})

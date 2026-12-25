@@ -87,14 +87,14 @@ func (c *PlanController) approve(ctx context.Context, req ControlRequest) (PlanR
 	case <-ctx.Done():
 		return PlanResult{}, ctx.Err()
 	}
-	stored, found, err := c.cfg.Approvals.PlanApprovalByRequestID(ctx, command.requestID)
+	stored, found, err := c.cfg.Store.PlanApprovalByRequestID(ctx, command.requestID)
 	if err != nil {
 		return PlanResult{}, err
 	}
 	if found {
 		return replayApproval(command, stored)
 	}
-	if _, found, err = c.cfg.Approvals.PlanApprovalByRun(ctx, command.runID); err != nil {
+	if _, found, err = c.cfg.Store.PlanApprovalByRun(ctx, command.runID); err != nil {
 		return PlanResult{}, err
 	}
 	if found {
@@ -175,7 +175,7 @@ func (c *PlanController) checkApproval(
 	if !ok {
 		return nil, nil, refusePlan(PlanReasonUnsupportedRepository)
 	}
-	events, err := c.cfg.State.RunEvents(ctx, command.runID)
+	events, err := c.cfg.Store.RunEvents(ctx, command.runID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -229,7 +229,7 @@ func (c *PlanController) removeUnreferencedGrants(
 			referenced[event.RecordID] = true
 		}
 	}
-	latest, found, err := c.cfg.Approvals.PlanApprovalByRun(ctx, stored.run.RunID)
+	latest, found, err := c.cfg.Store.PlanApprovalByRun(ctx, stored.run.RunID)
 	if err != nil {
 		return err
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 // State names one lifecycle phase of the foreground daemon.
@@ -159,9 +160,9 @@ type Startup struct {
 	Provider           ProviderBroker
 	ProviderConfigured bool
 	// PortalTools executes planning read-tool rounds through the portal broker.
-	PortalTools PortalToolReader
+	PortalTools func(ctx context.Context, req PortalToolRequest) ([]l0.ToolCallResult, error)
 	// MemorySearch searches the derived memory index for planning.
-	MemorySearch MemorySearcher
+	MemorySearch func(ctx context.Context, query l0.MemoryQuery) ([]schemas.MemoryHit, error)
 	// PlanningConfig supplies the current planning config snapshot.
 	PlanningConfig PlanningConfigSource
 	// Tokenizer counts planning tool tokens. Nil uses l0.EstimateTokens.

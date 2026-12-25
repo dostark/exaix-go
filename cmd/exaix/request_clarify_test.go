@@ -151,7 +151,7 @@ func TestRequestFilesReplaceMapsChanged(t *testing.T) {
 	if err = os.WriteFile(path, held, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var files daemon.RequestFileReplacer = daemonRequestFiles{requestsRoot: root}
+	files := daemonRequestFiles{requestsRoot: root}
 	sum := sha256.Sum256(held)
 	digest := leaf.Digest(hex.EncodeToString(sum[:]))
 	if err = files.ReplaceRequestFile(t.Context(), "request-12345678.md", []byte("new\n"),

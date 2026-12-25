@@ -240,7 +240,7 @@ func TestOfflineRequestAdmittedOnceAlongsideExistingRun(t *testing.T) {
 	nextID := 0
 	newID := func() (string, error) { nextID++; return "row-" + string(rune('0'+nextID)), nil }
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
-		Files: files, Journal: journal, Continue: continuation, QueueSize: queueSize,
+		Files: files, Journal: journal, Continue: continuation.ContinueAdmitted, QueueSize: queueSize,
 		Runs: func(runID leaf.RunID) (*l1.RunDirectory, error) {
 			return l1.NewRunDirectory(string(runID), store)
 		},

@@ -124,7 +124,7 @@ func portalRepositoryAlias(repository schemas.RunRepository) (string, bool) {
 
 // bindPortal requires the portal submission of the run and one permission entry for the alias.
 func (c *PlanController) bindPortal(ctx context.Context, run schemas.Run, alias string) (portalBinding, error) {
-	submission, found, err := c.cfg.Submissions.PortalSubmissionByTrace(ctx, string(run.RunID))
+	submission, found, err := c.cfg.Store.PortalSubmissionByTrace(ctx, string(run.RunID))
 	if err != nil {
 		return portalBinding{}, err
 	}

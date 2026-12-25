@@ -119,7 +119,7 @@ func (j *admissionJournal) actions() []string {
 }
 
 func newPlanningController(
-	t *testing.T, journal *admissionJournal, views daemon.PlanViewWriter, attempts *fakePlanAttempts,
+	t *testing.T, journal *admissionJournal, views *viewSpy, attempts *fakePlanAttempts,
 ) *daemon.RunController {
 	t.Helper()
 	store := &memoryRunStore{files: map[string][]byte{}}
@@ -131,7 +131,7 @@ func newPlanningController(
 	continuation, err := daemon.NewPlanContinuation(daemon.PlanContinuationConfig{
 		Journal: journal, Runs: runs,
 		Blueprints: fakeBlueprintSource{role: "coder", content: "You are a planner."},
-		Skills:     &fakeSkills{}, Attempts: attempts, Tokens: fakeTokens{}, Views: views,
+		Skills:     &fakeSkills{}, Attempts: attempts, Tokens: fakeTokens{}, Views: views.WritePlanView,
 		Image: "registry.example/planner@sha256:" +
 			"1111111111111111111111111111111111111111111111111111111111111111",
 		Model: "mock/model",
@@ -151,7 +151,8 @@ func newPlanningController(
 		t.Fatal(err)
 	}
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
-		Files: requestFiles{raw: controllerRequest}, Journal: journal, Runs: runs, Continue: continuation,
+		Files: requestFiles{raw: controllerRequest}, Journal: journal, Runs: runs,
+		Continue: continuation.ContinueAdmitted,
 		TenantID: "solo-local", PrincipalID: "user-1", AdapterID: "workspace-request-watcher",
 		Model: "mock/model", Blueprint: "coder", WorkflowVer: "1.0.0",
 		NewID: newID, Clock: func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },

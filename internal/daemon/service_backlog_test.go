@@ -94,7 +94,8 @@ func (blockingWatcher) Run(ctx context.Context, _ func(daemon.WatchChange) error
 }
 
 func newBacklogController(
-	t *testing.T, files daemon.RequestFileStore, next daemon.AdmissionContinuation, queueSize int,
+	t *testing.T, files daemon.RequestFileStore,
+	next func(context.Context, daemon.AdmittedIngress) error, queueSize int,
 ) *daemon.RunController {
 	t.Helper()
 	store := &memoryRunStore{files: map[string][]byte{}}
@@ -154,7 +155,7 @@ func TestServiceReadyWithRequestBacklog(t *testing.T) {
 	const queueSize = 1
 	names := backlogNames(queueSize + 2)
 	next := &heldContinuation{release: make(chan struct{}), admitted: make(chan leaf.RunID, len(names)+1)}
-	controller := newBacklogController(t, backlogFiles{names: names}, next, queueSize)
+	controller := newBacklogController(t, backlogFiles{names: names}, next.ContinueAdmitted, queueSize)
 	journal := newLifecycleJournal()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
