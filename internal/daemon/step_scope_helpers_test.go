@@ -262,3 +262,31 @@ func manyOutsideEntries(t *testing.T, format l0.GitObjectFormat, count int) []l0
 	}
 	return entries
 }
+
+// testIgnoreCheck ignores a path that equals a listed name, ends in a listed name or sits under a listed directory.
+// It covers only the plain patterns of the daemon tests. Git semantics are tested in internal/platform/gitport.
+func testIgnoreCheck(_ context.Context, files []l0.TreeEntry, queries []l0.IgnoreQuery) (map[string]struct{}, error) {
+	ignored := make(map[string]struct{})
+	for _, file := range files {
+		for line := range strings.SplitSeq(string(file.Content), "\n") {
+			for _, query := range queries {
+				if plainIgnoreMatches(strings.TrimSpace(line), query.Path) {
+					ignored[query.Path] = struct{}{}
+				}
+			}
+		}
+	}
+	return ignored, nil
+}
+
+func plainIgnoreMatches(line, path string) bool {
+	name, isDir := strings.CutSuffix(line, "/")
+	switch {
+	case name == "":
+		return false
+	case isDir:
+		return strings.HasPrefix(path, name+"/") || strings.Contains(path, "/"+name+"/")
+	default:
+		return path == name || strings.HasSuffix(path, "/"+name)
+	}
+}

@@ -722,14 +722,6 @@ func TestExportPopulatesGitIgnoreContent(t *testing.T) {
 	if string(sink.data[".gitignore"]) != string(ignore) {
 		t.Fatalf("sink .gitignore = %q, want %q", sink.data[".gitignore"], ignore)
 	}
-	matcher, err := l0.NewGitIgnoreMatcher(exported.Manifest)
-	if err != nil {
-		t.Fatalf("NewGitIgnoreMatcher: %v", err)
-	}
-	if !matcher.Match("build/out.txt", false) || matcher.Match("src/a.txt", false) {
-		t.Fatal("exported .gitignore content does not drive the matcher")
-	}
-
 	checkGitIgnoreRefusalCases(t, exportTestRef())
 }
 

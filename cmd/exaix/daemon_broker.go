@@ -89,6 +89,18 @@ func openDaemonPortalWithGitTrustedDirs(
 	return &daemonPortalAdapter{broker: service, portalRoots: portalRoots}, nil
 }
 
+// ignoreCheck returns the Git-backed check of the tracked base .gitignore files.
+func (a *daemonPortalAdapter) ignoreCheck() (l0.IgnoreCheck, error) {
+	if a == nil || a.portalRoots == nil {
+		return nil, broker.ErrInvalidConfig
+	}
+	checker, err := gitport.NewIgnoreChecker(a.portalRoots.gitRunner)
+	if err != nil {
+		return nil, err
+	}
+	return checker.Check, nil
+}
+
 func (a *daemonPortalAdapter) Close() error {
 	if a == nil || a.portalRoots == nil {
 		return nil

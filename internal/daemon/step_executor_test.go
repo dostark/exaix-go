@@ -317,7 +317,7 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		ExecutionRuntime: testExecutionRuntime(f, nil),
 		Parks:            parks, Progress: progress, Approvals: f.journal,
 		Submissions: f.journal, Lease: &executorLease{},
-		Git: resolver, Broker: exportBroker, Attempts: h.coord, Blueprints: blue,
+		Git: resolver, Broker: exportBroker, IgnoreCheck: testIgnoreCheck, Attempts: h.coord, Blueprints: blue,
 		Config:            f.config,
 		ProviderSelection: l0.ProviderSelection{Provider: opts.provider, Model: "mock", ID: "mock"},
 		Image:             opts.image,

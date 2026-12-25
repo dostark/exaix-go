@@ -247,11 +247,16 @@ func openDaemonPlanningWith(
 		return failed(err)
 	}
 	resources.add(func() { _ = skills.Close() })
+	ignoreCheck, err := portal.ignoreCheck()
+	if err != nil {
+		return failed(err)
+	}
 	execJournal, _ := journal.(daemonExecutionJournal)
 	reclaimer, _ := attempts.Runtime.(daemon.AttemptReclaimer)
 	execution, err := openExecution(executionResources{
 		Journal: execJournal, Runs: runs, Blueprints: agents, Config: configSource,
-		Git: portal, Broker: portal.broker, Lease: e.lease, Attempts: coordinator, Runtime: reclaimer,
+		Git: portal, Broker: portal.broker, IgnoreCheck: ignoreCheck, Lease: e.lease,
+		Attempts: coordinator, Runtime: reclaimer,
 		ProviderSelection: selection, Image: image, Clock: time.Now, NewID: newUUIDv4, Logger: logger,
 	})
 	if err != nil {

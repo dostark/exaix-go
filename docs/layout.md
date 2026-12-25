@@ -13,7 +13,7 @@ The reserved trees are:
 | `internal/daemon`      | Foreground daemon lifecycle state machine, provider broker, attempt coordinator, approved-run handoff, serial step scheduler, step executor, park writer and effect authority. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1`, `internal/attempt` and `internal/broker`; no `internal/platform`, host packages, or wall clock. |
 | `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces, per-attempt workspaces with the execute-step work tree, and work-tree writing and walking. |
 | `internal/platform/trustedbin` | Resolves trusted binaries from fixed absolute system directories outside `PATH`. Rejects relative directories, path separators, symlink escapes and group- or world-writable files. |
-| `internal/platform/gitport` | Bounded hardened Git plumbing over explicit argument slices: version floor, repository configuration refusal, object-format detection, base ref resolution, base tree and blob export, commit and ref compare-and-swap. It never invokes a shell or runs inside `/work`. |
+| `internal/platform/gitport` | Bounded hardened Git plumbing over explicit argument slices: version floor, repository configuration refusal, object-format detection, base ref resolution, base tree and blob export, the `.gitignore` check of new paths, commit and ref compare-and-swap. It never invokes a shell or runs inside `/work`. |
 | `internal/platform/journalstore` | Owns the journal. It imports `internal/core/l1` and may import the SQLite driver. |
 | `internal/platform/configstore` | Owns durable configuration reads and may import the SQLite driver. |
 | `internal/platform/memorystore` | Owns the canonical Memory tree and the derived memory index. It may import the SQLite driver. |
@@ -56,7 +56,7 @@ organized by file, one file per domain.
 | `func_*.go`, `portal_knowledge_*.go`, `parsing.go` | Prompt and skill rendering, flow transforms, JSON repair, redaction, the code response parser, portal knowledge scoring and the request frontmatter parser. |
 | `cost.go`, `capabilities.go`, `request.go`, `retry.go`, `observability.go`, `prompt_budget.go` | Cost arithmetic, edition tier eligibility, request types, the retry delay, the milestone projection and the prompt section budgets. |
 | `run_state.go`, `decision.go`, `policy.go`, `effect.go`, `evidence.go`, `escalation.go`, `dispatch.go` | The [Factory rules](factory-model.md#factory-rules). |
-| `execution_tree.go`, `execution_scope.go`, `execution_ignore.go`, `git_config.go`, `execution_tools.go`, `execution_react.go` | The Git tree, OID and digest rules, step scope and sensitive-path rules, tracked `.gitignore` filtering, repository config refusal, the five core execution tools and the core text ReAct parser and prompt rules. |
+| `execution_tree.go`, `execution_scope.go`, `execution_ignore.go`, `git_config.go`, `execution_tools.go`, `execution_react.go` | The Git tree, OID and digest rules, step scope and sensitive-path rules, the selection of new paths for the tracked `.gitignore` check, repository config refusal, the five core execution tools and the core text ReAct parser and prompt rules. |
 
 - **Facts come in as arguments.** A function reads no clock, file, environment variable or random
   source. The caller passes the journal events, the identifiers, the time and the random values.

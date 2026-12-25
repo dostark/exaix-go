@@ -564,12 +564,15 @@ tree change as outside, sensitive, lockfile, new symlink or executable-bit chang
   unique classes from `sensitive_path`, `lockfile`, `new_symlink` and `executable_bit`.
 
 New paths ignored by the base tree's tracked `.gitignore` files are dropped from the diff and
-counted. Git ignored-ancestor and directory-only prefix semantics apply, with Git wildmatch
-brackets, POSIX classes, range syntax and no slash match. The matcher is built only from tracked
-`.gitignore` content and never reads host ignore files. `FilterIgnoredNew` fails closed on a
-malformed base manifest or invalid `.gitignore` content; tracked files stay in scope. The content,
-line, pattern and total-byte bounds are 4096 lines and 4096 patterns per file, 10,000 patterns
-total, and 256 KiB per file with 1 MiB total tracked `.gitignore` content.
+counted. Git decides: `gitport.IgnoreChecker` writes only the tracked `.gitignore` files into a
+fresh scratch repository with no templates, no host ignore files and the hardened Git environment,
+asks `git check-ignore --no-index` once for every new path, and removes the scratch directory.
+Directories are queried with a trailing slash. Ignored-ancestor, directory-only and wildmatch
+rules are therefore exactly Git's. `l0.FilterIgnoredNew` fails closed on a malformed base
+manifest, invalid UTF-8 `.gitignore` content or a failed Git call, and never asks Git when no
+`.gitignore` file or no new path exists; tracked files stay in scope. The content bounds are
+256 KiB per file and 1 MiB total tracked `.gitignore` content, and each Git call has a 30 second
+timeout.
 
 HITL for the core slice covers the three write-class tools `write_file`, `create_directory` and
 `delete_file`. A call whose canonical tool and path pair is not named by a matching approved action

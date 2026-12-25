@@ -28,6 +28,7 @@ type executionResources struct {
 	Config            daemon.PlanningConfigSource
 	Git               daemon.PortalGitResolver
 	Broker            daemon.BrokerPort
+	IgnoreCheck       l0.IgnoreCheck
 	Lease             l1.EffectLease
 	Attempts          *daemon.AttemptCoordinator
 	Runtime           daemon.AttemptReclaimer
@@ -77,7 +78,8 @@ func openExecution(res executionResources) (daemonExecution, error) {
 	executor, err := daemon.NewStepExecutor(daemon.StepExecutorConfig{
 		ExecutionRuntime: rt, Parks: parks, Progress: res.Journal, Approvals: res.Journal,
 		Submissions: res.Journal, Lease: res.Lease,
-		Git: res.Git, Broker: res.Broker, Attempts: res.Attempts, Blueprints: res.Blueprints,
+		Git: res.Git, Broker: res.Broker, IgnoreCheck: res.IgnoreCheck,
+		Attempts: res.Attempts, Blueprints: res.Blueprints,
 		Config: res.Config, ProviderSelection: res.ProviderSelection, Image: res.Image,
 	})
 	if err != nil {

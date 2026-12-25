@@ -1123,12 +1123,18 @@ func TestExportPopulatesGitIgnoreContent(t *testing.T) {
 	if blobErr != nil || ignored.GitOID != blob {
 		t.Fatalf(".gitignore GitOID = %q, %v, want %q", ignored.GitOID, blobErr, blob)
 	}
-	matcher, err := l0.NewGitIgnoreMatcher(exported.Manifest)
+	checker, err := NewIgnoreChecker(hostGitRunner(t))
 	if err != nil {
-		t.Fatalf("NewGitIgnoreMatcher: %v", err)
+		t.Fatalf("NewIgnoreChecker: %v", err)
 	}
-	if !matcher.Match("build/out.txt", false) || matcher.Match("src/a.txt", false) {
-		t.Fatal("exported .gitignore content does not drive the matcher")
+	got, err := checker.Check(t.Context(), []l0.TreeEntry{ignored}, []l0.IgnoreQuery{
+		{Path: "build/out.txt"}, {Path: "src/a.txt"},
+	})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if _, drops := got["build/out.txt"]; !drops || len(got) != 1 {
+		t.Fatalf("ignored = %v, want only build/out.txt from the exported .gitignore content", got)
 	}
 }
 

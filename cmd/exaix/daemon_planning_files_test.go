@@ -201,6 +201,7 @@ type planningSetup struct {
 	seams   *daemon.AttemptSeams
 	owner   uint32
 	config  daemon.PlanningConfigSource
+	portal  *daemonPortalAdapter
 }
 
 func newPlanningSetup(t *testing.T) *planningSetup {
@@ -216,6 +217,7 @@ func newPlanningSetup(t *testing.T) *planningSetup {
 	}
 	s := &planningSetup{
 		root: t.TempDir(), startup: planViewStartup(), journal: store, logger: slog.New(slog.DiscardHandler),
+		portal: testPortalAdapter(t),
 		seams: &daemon.AttemptSeams{
 			Runtime: &daemonWorkerRuntime{}, Assets: daemonAttemptAssets{},
 			Workspaces: daemonAttemptWorkspaces{}, Channels: daemonAttemptChannels{}, NewToken: newAttemptToken,
@@ -236,7 +238,7 @@ func (s *planningSetup) open() (daemonPlanning, error) {
 	return openDaemonPlanningWith(
 		attempts, s.root, s.startup,
 		l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock", ID: "mock"},
-		s.config, s.journal, nil, &daemonPortalAdapter{}, s.owner, s.logger,
+		s.config, s.journal, nil, s.portal, s.owner, s.logger,
 	)
 }
 

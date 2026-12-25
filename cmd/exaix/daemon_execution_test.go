@@ -214,6 +214,9 @@ func (h *executionWiringHarness) resources() executionResources {
 	return executionResources{
 		Journal: h.store, Runs: h.runs, Blueprints: wiringBlueprintSource{},
 		Config: h.config, Git: &wiringGitResolver{git: h.git}, Broker: wiringBroker{},
+		IgnoreCheck: func(context.Context, []l0.TreeEntry, []l0.IgnoreQuery) (map[string]struct{}, error) {
+			return nil, nil
+		},
 		Lease: wiringLease{}, Attempts: h.coord, Runtime: h.reclaim,
 		ProviderSelection: l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock", ID: "mock"},
 		Image:             wiringWorkerImage, Clock: time.Now, NewID: newUUIDv4,

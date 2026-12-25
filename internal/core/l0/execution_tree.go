@@ -65,12 +65,6 @@ const (
 	GitIgnoreBytesCap = 256 << 10
 	// GitIgnoreTotalBytesCap is the maximum total tracked .gitignore content bytes.
 	GitIgnoreTotalBytesCap = 1 << 20
-	// GitIgnoreFileLineCap is the maximum lines in one tracked .gitignore file.
-	GitIgnoreFileLineCap = 4096
-	// GitIgnoreFilePatternCap is the maximum compiled patterns in one .gitignore file.
-	GitIgnoreFilePatternCap = 4096
-	// GitIgnorePatternCap is the maximum compiled patterns across all base .gitignore files.
-	GitIgnorePatternCap = 10_000
 	// SymlinkResolutionStepCap is the maximum aggregate symlink component steps per manifest.
 	SymlinkResolutionStepCap = 1_000_000
 

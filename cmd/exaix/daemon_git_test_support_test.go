@@ -186,3 +186,24 @@ func journalHasAction(t *testing.T, path, action string) (int, bool) {
 	}
 	return len(rows), true
 }
+
+// testPortalAdapter returns a portal adapter whose Git runner is the host git, so planning wiring can build
+// the ignore check that production derives from the same runner.
+func testPortalAdapter(t *testing.T) *daemonPortalAdapter {
+	t.Helper()
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("look up host git: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(gitPath)
+	if err != nil {
+		t.Fatalf("resolve host git: %v", err)
+	}
+	runner, err := hostexec.NewRunner(
+		l1.ProcessPolicy{Approved: []string{"git"}}, map[string]string{"git": resolved},
+	)
+	if err != nil {
+		t.Fatalf("new git runner: %v", err)
+	}
+	return &daemonPortalAdapter{portalRoots: &daemonPortalRoots{gitRunner: runner}}
+}

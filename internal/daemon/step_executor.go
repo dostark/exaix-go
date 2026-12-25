@@ -136,6 +136,7 @@ type StepExecutorConfig struct {
 	Lease             l1.EffectLease
 	Git               PortalGitResolver
 	Broker            BrokerPort
+	IgnoreCheck       l0.IgnoreCheck
 	Attempts          *AttemptCoordinator
 	Blueprints        l1.BlueprintSource
 	Config            PlanningConfigSource
@@ -165,7 +166,7 @@ func supportedExecutionProvider(provider leaf.ProviderType) bool {
 func hasExecutionDependencies(cfg StepExecutorConfig) bool {
 	return cfg.valid(false) && cfg.Progress != nil && cfg.Approvals != nil &&
 		cfg.Submissions != nil && cfg.Lease != nil &&
-		cfg.Git != nil && cfg.Broker != nil && cfg.Attempts != nil &&
+		cfg.Git != nil && cfg.Broker != nil && cfg.IgnoreCheck != nil && cfg.Attempts != nil &&
 		cfg.Blueprints != nil && cfg.Config != nil
 }
 
@@ -764,7 +765,7 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 	if err != nil {
 		return s.failAccepted(ctx, state, parkReasonExportFailed)
 	}
-	kept, dropped, err := l0.FilterIgnoredNew(state.base.Manifest, candidate, changes)
+	kept, dropped, err := l0.FilterIgnoredNew(ctx, state.base.Manifest, candidate, changes, s.cfg.IgnoreCheck)
 	if err != nil {
 		return s.failAccepted(ctx, state, parkReasonExportFailed)
 	}
@@ -907,7 +908,7 @@ func (s *stepExecutor) CommitAcceptedStep(
 		}
 		return CommitStepOutcome{}, err
 	}
-	decision, kept, err := s.recheckCommitScope(outcome, planStep)
+	decision, kept, err := s.recheckCommitScope(ctx, outcome, planStep)
 	if err != nil {
 		return CommitStepOutcome{}, err
 	}
@@ -983,13 +984,13 @@ func (s *stepExecutor) parkCommitBinding(
 }
 
 func (s *stepExecutor) recheckCommitScope(
-	outcome StepOutcome, planStep schemas.PlanStep,
+	ctx context.Context, outcome StepOutcome, planStep schemas.PlanStep,
 ) (l0.ScopeDecision, []l0.TreeChange, error) {
 	changes, err := l0.DiffTrees(outcome.Base.Manifest, outcome.Candidate)
 	if err != nil {
 		return l0.ScopeDecision{}, nil, err
 	}
-	kept, dropped, err := l0.FilterIgnoredNew(outcome.Base.Manifest, outcome.Candidate, changes)
+	kept, dropped, err := l0.FilterIgnoredNew(ctx, outcome.Base.Manifest, outcome.Candidate, changes, s.cfg.IgnoreCheck)
 	if err != nil {
 		return l0.ScopeDecision{}, nil, err
 	}
