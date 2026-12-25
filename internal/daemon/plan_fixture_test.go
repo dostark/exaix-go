@@ -513,7 +513,7 @@ type planFixture struct {
 	clockReads int
 	idFailure  func(call int) (string, error, bool)
 	runsErr    error
-	controller daemon.PlanController
+	controller *daemon.PlanController
 }
 
 func planWithTools(tools ...string) schemas.Plan {
@@ -598,7 +598,7 @@ func (f *planFixture) controllerConfig() daemon.PlanControllerConfig {
 	}
 }
 
-func (f *planFixture) newController(cfg daemon.PlanControllerConfig) daemon.PlanController {
+func (f *planFixture) newController(cfg daemon.PlanControllerConfig) *daemon.PlanController {
 	f.t.Helper()
 	controller, err := daemon.NewPlanController(cfg)
 	if err != nil {

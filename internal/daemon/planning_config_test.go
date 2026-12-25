@@ -154,7 +154,7 @@ type reloadScenario struct {
 func newReloadScenario(
 	t *testing.T, initial, reloaded l1.StartupConfig,
 	loaderErr error, reloadInBroker bool,
-) (*reloadScenario, daemon.PlanningToolSession) {
+) (*reloadScenario, *daemon.PlanningToolSession) {
 	t.Helper()
 	journal := &toolsTestJournal{}
 	fixture := &reloadConfigFixture{next: initial}

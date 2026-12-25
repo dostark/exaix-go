@@ -191,7 +191,6 @@ linters:
             - github.com/dostark/exaix-go/internal/core/l0$
             - github.com/dostark/exaix-go/internal/core/l1$
             - github.com/dostark/exaix-go/internal/broker$
-            - github.com/dostark/exaix-go/internal/broker/readtools$
           deny:
             - pkg: os$
               desc: "internal/broker must not import host packages."

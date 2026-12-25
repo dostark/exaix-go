@@ -53,13 +53,6 @@ type PlanResult struct {
 	Via              string          `json:"via,omitempty"`
 }
 
-// PlanController shows and approves the stored plan of one run for the daemon owner.
-type PlanController interface {
-	OwnerUID() uint32
-	Show(ctx context.Context, req ControlRequest) ControlResponse
-	Approve(ctx context.Context, req ControlRequest) ControlResponse
-}
-
 // PlanControllerConfig carries the trusted plan controller dependencies.
 type PlanControllerConfig struct {
 	Journal     RunJournal
@@ -75,7 +68,8 @@ type PlanControllerConfig struct {
 	Logger      *slog.Logger
 }
 
-type planController struct {
+// PlanController shows and approves the stored plan of one run for the daemon owner.
+type PlanController struct {
 	cfg PlanControllerConfig
 	// approving admits one approval at a time. Grant slot cleanup would otherwise remove the slot that
 	// another approval published and has not committed yet.
@@ -83,20 +77,31 @@ type planController struct {
 }
 
 // NewPlanController requires every dependency and returns ErrInvalidStartup without one.
-func NewPlanController(cfg PlanControllerConfig) (PlanController, error) {
+func NewPlanController(cfg PlanControllerConfig) (*PlanController, error) {
 	if cfg.Journal == nil || cfg.State == nil || cfg.Runs == nil || cfg.Approvals == nil ||
 		cfg.Submissions == nil || cfg.Views == nil || cfg.Config == nil || cfg.Clock == nil ||
 		cfg.NewID == nil || cfg.Logger == nil {
 		return nil, ErrInvalidStartup
 	}
-	return &planController{cfg: cfg, approving: make(chan struct{}, 1)}, nil
+	return &PlanController{cfg: cfg, approving: make(chan struct{}, 1)}, nil
 }
 
 // OwnerUID returns the only peer UID that may show or approve a plan.
-func (c *planController) OwnerUID() uint32 { return c.cfg.OwnerUID }
+func (c *PlanController) OwnerUID() uint32 { return c.cfg.OwnerUID }
+
+// Handle authorizes the owner peer and dispatches plan.show or plan.approve.
+func (c *PlanController) Handle(ctx context.Context, req ControlRequest) ControlResponse {
+	if req.Peer.UID != c.cfg.OwnerUID {
+		return ControlResponse{Version: ControlProtocolVersion, Reason: ControlReasonUnauthorized}
+	}
+	if req.Op == ControlOpPlanShow {
+		return c.Show(ctx, req)
+	}
+	return c.Approve(ctx, req)
+}
 
 // Show returns the stored plan digest, the folded run state and the approval binding of one run.
-func (c *planController) Show(ctx context.Context, req ControlRequest) ControlResponse {
+func (c *PlanController) Show(ctx context.Context, req ControlRequest) ControlResponse {
 	if req.Peer.UID != c.cfg.OwnerUID {
 		return planResponse(PlanResult{}, refusePlan(PlanReasonUnauthorized))
 	}
@@ -119,7 +124,7 @@ func planResponse(result PlanResult, err error) ControlResponse {
 	return ControlResponse{Version: ControlProtocolVersion, Reason: refusal.reason, Message: refusal.message}
 }
 
-func (c *planController) show(ctx context.Context, req ControlRequest) (PlanResult, error) {
+func (c *PlanController) show(ctx context.Context, req ControlRequest) (PlanResult, error) {
 	runID, err := leaf.ParseRunID(string(req.RunID))
 	if err != nil {
 		return PlanResult{}, refusePlan(PlanReasonBadRequest)
@@ -164,7 +169,7 @@ func (c *planController) show(ctx context.Context, req ControlRequest) (PlanResu
 }
 
 // showApproval adds the committed approval. The row and its grant must both match the shown binding.
-func (c *planController) showApproval(
+func (c *PlanController) showApproval(
 	ctx context.Context, stored storedPlan, result *PlanResult, policyRevision string,
 ) error {
 	approval, found, err := c.cfg.Approvals.PlanApprovalByRun(ctx, result.RunID)

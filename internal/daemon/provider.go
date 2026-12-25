@@ -327,34 +327,9 @@ func (b *providerBroker) authorizeRoundOrdinal(call AdmittedRound, ordinal int) 
 	denied.PayloadBytes = &size
 	denied.PayloadDigest = string(chatReq.SHA256)
 	denied.Ordinal = ordinal
-	var allowNet []string
-	if b.cfg.Config.System.HasAllowNet {
-		allowNet = b.cfg.Config.System.AllowNet
-	}
-	permit, decision := broker.AuthorizeEgress(
-		b.cfg.Config.Security.Egress,
-		allowNet,
-		broker.EgressRequest{
-			AttemptID:        call.AttemptID,
-			TraceID:          call.TraceID,
-			ConfigGeneration: b.activeConfigGeneration(),
-			Route:            resolved,
-			Purpose:          leaf.EgressPurposeGeneration,
-			Classification:   classification,
-			Ordinal:          ordinal,
-			Body:             chatReq.Body,
-			BodySHA256:       chatReq.SHA256,
-		},
+	return b.authorizeEgressPermit(
+		call.AttemptID, call.TraceID, classification, ordinal, resolved, chatReq, denied,
 	)
-	denied.DestinationID = decision.DestinationID
-	if !decision.Allowed || !permit.Valid() {
-		reason := decision.Reason
-		if !reason.Valid() {
-			reason = leaf.ProviderScopeDenied
-		}
-		return ordinalOnePlan{denied: denied, reason: reason}, false
-	}
-	return ordinalOnePlan{permit: permit, route: resolved}, true
 }
 
 func mapRoundBuildError(err error) leaf.ProviderReason {
@@ -396,23 +371,7 @@ func (b *providerBroker) commitInitialRoundPermit(
 	ctx context.Context, call AdmittedRound, completion AdmittedCompletion,
 	permit broker.EgressPermit, run providerDispatch,
 ) error {
-	permitInput, err := b.buildPermitInput(completion, permit, run)
-	if err != nil {
-		return b.auditUnavailable(completion, EventEgressAllowed)
-	}
-	startedPayload := l0.BuildCompatibleCallStarted(run.route, call.Request.Prompt, call.TraceID)
-	startedInput, err := b.newJournalInput(call.TraceID, run.route.ProviderID, l0.CompatibleCallStarted, startedPayload)
-	if err != nil {
-		return b.auditUnavailable(completion, l0.CompatibleCallStarted)
-	}
-	inputs := make([]l1.JournalInput, 0, len(call.PendingInputs)+roundStartExtraRows)
-	inputs = append(inputs, slices.Clone(call.PendingInputs)...)
-	inputs = append(inputs, permitInput, startedInput)
-	ack, err := b.cfg.Journal.AppendInputs(ctx, inputs)
-	if err != nil || !validJournalAck(ack, len(inputs)) {
-		return b.auditUnavailable(completion, EventEgressAllowed)
-	}
-	return nil
+	return b.commitInitialPermitRows(ctx, completion, call.Request.Prompt, permit, run, call.PendingInputs)
 }
 
 func (b *providerBroker) executeRoundWithRetries(
@@ -642,7 +601,15 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 	denied.PayloadBytes = &size
 	denied.PayloadDigest = string(chatReq.SHA256)
 	denied.Ordinal = ordinal
+	return b.authorizeEgressPermit(
+		call.AttemptID, call.TraceID, classification, ordinal, resolved, chatReq, denied,
+	)
+}
 
+func (b *providerBroker) authorizeEgressPermit(
+	attemptID, traceID string, classification leaf.DataClassification, ordinal int,
+	resolved l0.CompatibleRoute, chatReq l0.CompatibleChatRequest, denied egressAuditPayload,
+) (ordinalOnePlan, bool) {
 	var allowNet []string
 	if b.cfg.Config.System.HasAllowNet {
 		allowNet = b.cfg.Config.System.AllowNet
@@ -651,8 +618,8 @@ func (b *providerBroker) authorizeOrdinal(call AdmittedCompletion, ordinal int) 
 		b.cfg.Config.Security.Egress,
 		allowNet,
 		broker.EgressRequest{
-			AttemptID:        call.AttemptID,
-			TraceID:          call.TraceID,
+			AttemptID:        attemptID,
+			TraceID:          traceID,
 			ConfigGeneration: b.activeConfigGeneration(),
 			Route:            resolved,
 			Purpose:          leaf.EgressPurposeGeneration,
@@ -701,18 +668,27 @@ func (b *providerBroker) recordDenial(
 func (b *providerBroker) commitInitialPermit(
 	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
 ) error {
-	route := run.route
+	return b.commitInitialPermitRows(ctx, call, call.Prompt, permit, run, nil)
+}
+
+func (b *providerBroker) commitInitialPermitRows(
+	ctx context.Context, call AdmittedCompletion, prompt string,
+	permit broker.EgressPermit, run providerDispatch, pending []l1.JournalInput,
+) error {
 	permitInput, err := b.buildPermitInput(call, permit, run)
 	if err != nil {
 		return b.auditUnavailable(call, EventEgressAllowed)
 	}
-	startedPayload := l0.BuildCompatibleCallStarted(route, call.Prompt, call.TraceID)
-	startedInput, err := b.newJournalInput(call.TraceID, route.ProviderID, l0.CompatibleCallStarted, startedPayload)
+	startedPayload := l0.BuildCompatibleCallStarted(run.route, prompt, call.TraceID)
+	startedInput, err := b.newJournalInput(call.TraceID, run.route.ProviderID, l0.CompatibleCallStarted, startedPayload)
 	if err != nil {
 		return b.auditUnavailable(call, l0.CompatibleCallStarted)
 	}
-	ack, err := b.cfg.Journal.AppendInputs(ctx, []l1.JournalInput{permitInput, startedInput})
-	if err != nil || !validJournalAck(ack, doubleRowAckCount) {
+	inputs := make([]l1.JournalInput, 0, len(pending)+roundStartExtraRows)
+	inputs = append(inputs, slices.Clone(pending)...)
+	inputs = append(inputs, permitInput, startedInput)
+	ack, err := b.cfg.Journal.AppendInputs(ctx, inputs)
+	if err != nil || !validJournalAck(ack, len(inputs)) {
 		return b.auditUnavailable(call, EventEgressAllowed)
 	}
 	return nil

@@ -151,16 +151,11 @@ func runConfigReload(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
 	}
-	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, startup.Config.Paths.Runtime)
+	client, closeClient, err := dialWorkspaceDaemon(ctx, root, startup.Config.Paths.Runtime)
 	if err != nil {
 		return writeLine(stderr, daemonControlErrPrefix+daemonHostReason(err), exitFailure)
 	}
-	defer func() { _ = rtDir.Close() }()
-	client, err := rtDir.Dial(ctx)
-	if err != nil {
-		return writeLine(stderr, daemonControlErrPrefix+daemonHostReason(err), exitFailure)
-	}
-	defer func() { _ = client.Close() }()
+	defer closeClient()
 	resp, err := client.ConfigReload(ctx)
 	if err != nil {
 		return writeLine(stderr, daemonControlErrPrefix+reloadControlReason(err), exitFailure)

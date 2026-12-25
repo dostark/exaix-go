@@ -9,7 +9,6 @@ import (
 
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
-	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 )
 
 const (
@@ -96,16 +95,11 @@ func parseRequestClarifyOptions(args []string) (requestClarifyOptions, bool) {
 func sendRequestClarify(dirs requestDirs, opts requestClarifyOptions) (daemon.ControlResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
 	defer cancel()
-	rtDir, err := daemonhost.OpenExistingRuntimeDir(dirs.root, dirs.runtime)
+	client, closeClient, err := dialWorkspaceDaemon(ctx, dirs.root, dirs.runtime)
 	if err != nil {
 		return daemon.ControlResponse{}, errors.New(requestDaemonUnavailable)
 	}
-	defer func() { _ = rtDir.Close() }()
-	client, err := rtDir.Dial(ctx)
-	if err != nil {
-		return daemon.ControlResponse{}, errors.New(requestDaemonUnavailable)
-	}
-	defer func() { _ = client.Close() }()
+	defer closeClient()
 	resp, err := client.RequestClarify(ctx, daemon.ControlRequest{
 		Op: daemon.ControlOpRequestClarify, RequestID: opts.requestID, Answers: opts.answers,
 	})

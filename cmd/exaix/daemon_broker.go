@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
-	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -129,79 +128,42 @@ func (r daemonPortalRoots) Deactivate(alias string) error {
 	return r.roots.Revoke(r.tenant, portalRootPrefix+alias)
 }
 
-func (r daemonPortalRoots) Reader(alias string, generation uint64) (broker.PortalReader, error) {
+func (r daemonPortalRoots) Hold(
+	ctx context.Context, alias string, generation uint64, fn func(broker.PortalFS) error,
+) error {
 	reader, err := r.roots.Reader(platform.AccessRequest{
 		Tenant: r.tenant, Resource: portalRootPrefix + alias, Generation: generation,
 	})
 	if err != nil {
-		return nil, portalPlatformError(err)
+		return portalPlatformError(err)
 	}
-	return daemonPortalReader{reader: reader}, nil
-}
-
-func (r daemonPortalRoots) Lister(alias string, generation uint64) (broker.PortalLister, error) {
-	lister, err := r.roots.Lister(platform.AccessRequest{
-		Tenant: r.tenant, Resource: portalRootPrefix + alias, Generation: generation,
+	err = reader.HoldTools(ctx, func(read platform.LeasedRead, list platform.LeasedList) error {
+		return fn(daemonPortalFS{read: read, list: list})
 	})
-	if err != nil {
-		return nil, portalPlatformError(err)
-	}
-	return daemonPortalLister{lister: lister}, nil
+	return portalPlatformError(err)
 }
 
-type daemonPortalLister struct{ lister *platform.RootLister }
+type daemonPortalFS struct {
+	read platform.LeasedRead
+	list platform.LeasedList
+}
 
-func (l daemonPortalLister) List(ctx context.Context, dir string) ([]broker.PortalEntry, error) {
+func (f daemonPortalFS) Read(ctx context.Context, name string, limit int) ([]byte, error) {
+	data, err := f.read(ctx, name, limit)
+	return data, portalPlatformError(err)
+}
+
+func (f daemonPortalFS) List(ctx context.Context, dir string) ([]broker.PortalEntry, error) {
 	if dir == "" {
 		dir = "."
 	}
-	entries, err := l.lister.List(ctx, dir)
+	entries, err := f.list(ctx, dir)
 	if err != nil {
 		return nil, portalPlatformError(err)
 	}
 	out := make([]broker.PortalEntry, 0, len(entries))
 	for _, entry := range entries {
 		out = append(out, broker.PortalEntry{Name: entry.Name, IsDir: entry.IsDir})
-	}
-	return out, nil
-}
-
-type daemonPortalReader struct{ reader *platform.RootReader }
-
-func (r daemonPortalReader) Hold(ctx context.Context, fn func(broker.ReadFunc) error) error {
-	err := r.reader.Hold(ctx, func(read platform.LeasedRead) error {
-		return fn(func(ctx context.Context, name string) ([]byte, error) {
-			data, err := read(ctx, name, leaf.MaxPortalReadBytes)
-			return data, portalPlatformError(err)
-		})
-	})
-	return portalPlatformError(err)
-}
-
-func (r daemonPortalReader) HoldTools(ctx context.Context, fn func(readtools.FS) error) error {
-	err := r.reader.HoldTools(ctx, func(read platform.LeasedRead, list platform.LeasedList) error {
-		return fn(portalToolFS{read: read, list: list})
-	})
-	return portalPlatformError(err)
-}
-
-type portalToolFS struct {
-	read platform.LeasedRead
-	list platform.LeasedList
-}
-
-func (f portalToolFS) Read(ctx context.Context, name string, limit int) ([]byte, error) {
-	return f.read(ctx, name, limit)
-}
-
-func (f portalToolFS) List(ctx context.Context, dir string) ([]readtools.Entry, error) {
-	entries, err := f.list(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]readtools.Entry, 0, len(entries))
-	for _, entry := range entries {
-		out = append(out, readtools.Entry{Name: entry.Name, IsDir: entry.IsDir})
 	}
 	return out, nil
 }

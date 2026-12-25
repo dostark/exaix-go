@@ -186,16 +186,11 @@ func runPortalCommand(args []string, op, syntax string, stdout, stderr io.Writer
 func executePortalCommand(
 	ctx context.Context, root, runtimeDir string, opts portalOptions, stdout, stderr io.Writer,
 ) int {
-	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, runtimeDir)
+	client, closeClient, err := dialWorkspaceDaemon(ctx, root, runtimeDir)
 	if err != nil {
 		return writePortalTransportError(stderr, err)
 	}
-	defer func() { _ = rtDir.Close() }()
-	client, err := rtDir.Dial(ctx)
-	if err != nil {
-		return writePortalTransportError(stderr, err)
-	}
-	defer func() { _ = client.Close() }()
+	defer closeClient()
 
 	resp, err := client.Portal(ctx, opts.request)
 	if err != nil {

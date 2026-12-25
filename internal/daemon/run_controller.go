@@ -138,7 +138,7 @@ type RunControllerConfig struct {
 	Journal  RunJournal
 	Runs     RunDirectoryFactory
 	Continue AdmissionContinuation
-	Gate     IntakeGate
+	Gate     *IntakeGate
 	// Replacer replaces a held request file for Clarify; nil refuses every clarify operation.
 	Replacer RequestFileReplacer
 	// OwnerUID is the only peer UID that Clarify serves.

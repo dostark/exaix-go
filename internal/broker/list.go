@@ -33,11 +33,6 @@ type PortalEntry struct {
 	IsDir bool
 }
 
-// PortalLister lists one directory of an activated portal root.
-type PortalLister interface {
-	List(ctx context.Context, dir string) ([]PortalEntry, error)
-}
-
 // ListRequest asks for the relative names below one portal directory.
 type ListRequest struct {
 	Alias   string
@@ -105,6 +100,7 @@ type portalListLease struct {
 	security SecurityContext
 	req      ListRequest
 	grant    Grant
+	fsys     PortalFS
 }
 
 func (lease *portalListLease) Hold(ctx context.Context, fn func() error) error {
@@ -125,24 +121,23 @@ func (lease *portalListLease) Hold(ctx context.Context, fn func() error) error {
 	if grant.Grant != lease.grant {
 		return &ReadError{Reason: ReasonStaleGeneration}
 	}
-	return fn()
+	return b.cfg.Roots.Hold(ctx, lease.req.Alias, grant.Grant.Generation, func(fsys PortalFS) error {
+		lease.fsys = fsys
+		return fn()
+	})
 }
 
 func (lease *portalListLease) list(ctx context.Context, req ListRequest) ([]string, error) {
-	lister, err := lease.broker.cfg.Roots.Lister(req.Alias, lease.grant.Generation)
-	if err != nil {
-		return nil, err
-	}
 	dir := req.Dir
 	if dir == "" {
 		dir = "."
 	}
-	return walkPortalList(ctx, lister, dir, 1)
+	return walkPortalList(ctx, lease.fsys, dir, 1)
 }
 
 //nolint:gocognit // depth and entry caps are one walk contract.
-func walkPortalList(ctx context.Context, lister PortalLister, dir string, depth int) ([]string, error) {
-	entries, err := lister.List(ctx, dir)
+func walkPortalList(ctx context.Context, fsys PortalFS, dir string, depth int) ([]string, error) {
+	entries, err := fsys.List(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +153,7 @@ func walkPortalList(ctx context.Context, lister PortalLister, dir string, depth 
 			return names, nil
 		}
 		if entry.IsDir && depth < MaxPortalListDepth {
-			nested, nestedErr := walkPortalList(ctx, lister, name, depth+1)
+			nested, nestedErr := walkPortalList(ctx, fsys, name, depth+1)
 			if nestedErr != nil {
 				return nil, nestedErr
 			}

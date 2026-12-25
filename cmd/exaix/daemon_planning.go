@@ -15,7 +15,6 @@ import (
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/broker"
-	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -41,16 +40,15 @@ const (
 
 // daemonPlanning is the assembled admission and planning wiring.
 type daemonPlanning struct {
-	controller   daemon.RequestController
-	clarifier    daemon.RequestClarifier
-	coordinator  *daemon.AttemptCoordinator
-	attempts     *daemon.AttemptSeams
-	planAttempts daemon.PlanAttemptRunner
-	submitter    *daemonRequestSubmitter
-	requests     daemonRequestFiles
-	runs         daemon.RunDirectoryFactory
-	planControl  daemon.PlanController
-	close        func()
+	controller  daemon.RequestController
+	clarifier   func(context.Context, daemon.ControlRequest) daemon.ControlResponse
+	coordinator *daemon.AttemptCoordinator
+	attempts    *daemon.AttemptSeams
+	submitter   *daemonRequestSubmitter
+	requests    daemonRequestFiles
+	runs        daemon.RunDirectoryFactory
+	planControl *daemon.PlanController
+	close       func()
 }
 
 // planningResources releases the opened planning resources once, in the reverse order of opening.
@@ -141,7 +139,7 @@ func (p daemonPortalTools) ExecuteReadTools(
 ) ([]l0.ToolCallResult, error) {
 	return p.broker.ExecuteReadTools(ctx, p.uid, broker.ReadToolsRequest{
 		TraceID: req.TraceID, Alias: req.Alias, GrantID: req.GrantID, Generation: req.Generation,
-		Limits: readtools.Limits{
+		Limits: broker.ToolLimits{
 			MaxResultBytes: req.Limits.MaxResultBytes, GrepMaxResults: req.Limits.GrepMaxResults,
 			GrepExcludeDirs: req.Limits.GrepExcludeDirs,
 		},
@@ -264,8 +262,7 @@ func openDaemonPlanningWith(
 		return failed(err)
 	}
 	e.controller = controller
-	e.clarifier = controller
-	e.planAttempts = planAttempts
+	e.clarifier = controller.Clarify
 	return e, nil
 }
 

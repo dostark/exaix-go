@@ -1,4 +1,4 @@
-package readtools
+package broker
 
 import (
 	"bytes"
@@ -40,9 +40,9 @@ type searchTextMatch struct {
 
 type searchWalker struct {
 	ctx         context.Context
-	fsys        FS
+	fsys        PortalFS
 	root        string
-	pattern     string
+	globRe      *regexp.Regexp
 	excludeDirs []string
 	maxResults  int
 	entries     int
@@ -53,29 +53,30 @@ type searchWalker struct {
 
 func executeSearchFiles(
 	ctx context.Context,
-	fsys FS,
+	fsys PortalFS,
 	call l0.ProviderToolCall,
-	limits Limits,
+	limits ToolLimits,
 ) l0.ToolCallResult {
 	rawPattern, ok := callStringParam(call, patternParamKey)
 	if !ok || rawPattern == "" {
-		return failure(call.ID, patternRequiredMessage)
+		return toolFailure(call.ID, patternRequiredMessage)
 	}
 	rawPath, ok := callPath(call, ".")
 	if !ok {
-		return failure(call.ID, PathDeniedMessage)
+		return toolFailure(call.ID, PathDeniedMessage)
 	}
 	root, valid := validToolPath(rawPath)
 	if !valid {
-		return failure(call.ID, PathDeniedMessage)
+		return toolFailure(call.ID, PathDeniedMessage)
 	}
 	if patternEscapes(rawPattern) {
-		return failure(call.ID, PathDeniedMessage)
+		return toolFailure(call.ID, PathDeniedMessage)
 	}
-	if _, err := MatchGlob(rawPattern, ""); err != nil {
-		return failure(call.ID, err.Error())
+	globRe, err := compileGlob(rawPattern)
+	if err != nil {
+		return toolFailure(call.ID, err.Error())
 	}
-	walker := searchWalker{ctx: ctx, fsys: fsys, root: root, pattern: rawPattern}
+	walker := searchWalker{ctx: ctx, fsys: fsys, root: root, globRe: globRe}
 	if err := walker.walkFiles(root, "", 0); err != nil {
 		return searchWalkFailure(call.ID, rawPath, err)
 	}
@@ -102,7 +103,7 @@ func (w *searchWalker) walkFiles(dir, relative string, depth int) error {
 	return nil
 }
 
-func (w *searchWalker) visitFileEntry(dir, relative string, depth int, entry Entry) error {
+func (w *searchWalker) visitFileEntry(dir, relative string, depth int, entry PortalEntry) error {
 	if !validEntryName(entry.Name) {
 		return nil
 	}
@@ -113,17 +114,13 @@ func (w *searchWalker) visitFileEntry(dir, relative string, depth int, entry Ent
 		}
 		return nil
 	}
-	matched, err := MatchGlob(w.pattern, childRelative)
-	if err != nil {
-		return err
-	}
-	if matched {
+	if w.globRe.MatchString(childRelative) {
 		w.files = append(w.files, joinResultPath(w.root, childRelative))
 	}
 	return nil
 }
 
-func (w *searchWalker) list(dir string, depth int) ([]Entry, error) {
+func (w *searchWalker) list(dir string, depth int) ([]PortalEntry, error) {
 	if err := w.ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -137,7 +134,7 @@ func (w *searchWalker) list(dir string, depth int) ([]Entry, error) {
 		}
 		return nil, nil
 	}
-	slices.SortFunc(entries, func(left, right Entry) int {
+	slices.SortFunc(entries, func(left, right PortalEntry) int {
 		return strings.Compare(left.Name, right.Name)
 	})
 	return entries, nil
@@ -201,17 +198,17 @@ func encodeSearchFiles(id string, files []string, maxBytes int) l0.ToolCallResul
 	}
 	encoded, err := marshalData(searchFilesData{Files: files})
 	if err != nil {
-		return failure(id, err.Error())
+		return toolFailure(id, err.Error())
 	}
 	if maxBytes > 0 && len(encoded) > maxBytes {
 		files = truncateSearchFiles(files, maxBytes)
 		encoded, err = marshalData(searchFilesData{Files: files})
 		if err != nil {
-			return failure(id, err.Error())
+			return toolFailure(id, err.Error())
 		}
 	}
 	if maxBytes > 0 && len(encoded) > maxBytes {
-		return failure(id, resultTooLargeMessage)
+		return toolFailure(id, resultTooLargeMessage)
 	}
 	return l0.ToolCallResult{ID: id, Success: true, Data: encoded}
 }
@@ -229,21 +226,21 @@ func truncateSearchFiles(files []string, maxBytes int) []string {
 
 func executeSearchText(
 	ctx context.Context,
-	fsys FS,
+	fsys PortalFS,
 	call l0.ProviderToolCall,
-	limits Limits,
+	limits ToolLimits,
 ) l0.ToolCallResult {
 	rawPattern, ok := callStringParam(call, patternParamKey)
 	if !ok || rawPattern == "" {
-		return failure(call.ID, patternRequiredMessage)
+		return toolFailure(call.ID, patternRequiredMessage)
 	}
 	rawPath, ok := callPath(call, ".")
 	if !ok {
-		return failure(call.ID, PathDeniedMessage)
+		return toolFailure(call.ID, PathDeniedMessage)
 	}
 	root, valid := validToolPath(rawPath)
 	if !valid {
-		return failure(call.ID, PathDeniedMessage)
+		return toolFailure(call.ID, PathDeniedMessage)
 	}
 	pattern := rawPattern
 	if !callBoolParam(call, caseSensitiveParamKey, true) {
@@ -251,7 +248,7 @@ func executeSearchText(
 	}
 	re, err := regexp.Compile(pattern)
 	if err != nil {
-		return failure(call.ID, invalidPatternMessage)
+		return toolFailure(call.ID, invalidPatternMessage)
 	}
 	maxResults := limits.GrepMaxResults
 	if maxResults <= 0 {
@@ -289,7 +286,7 @@ func (w *searchWalker) walkText(dir, relative string, depth int, re *regexp.Rege
 }
 
 func (w *searchWalker) visitTextEntry(
-	dir, relative string, depth int, re *regexp.Regexp, entry Entry,
+	dir, relative string, depth int, re *regexp.Regexp, entry PortalEntry,
 ) error {
 	if !validEntryName(entry.Name) {
 		return nil
@@ -354,17 +351,17 @@ func encodeSearchMatches(id string, matches []searchTextMatch, maxBytes int) l0.
 	}
 	encoded, err := marshalData(matches)
 	if err != nil {
-		return failure(id, err.Error())
+		return toolFailure(id, err.Error())
 	}
 	if maxBytes > 0 && len(encoded) > maxBytes {
 		matches = truncateSearchMatches(matches, maxBytes)
 		encoded, err = marshalData(matches)
 		if err != nil {
-			return failure(id, err.Error())
+			return toolFailure(id, err.Error())
 		}
 	}
 	if maxBytes > 0 && len(encoded) > maxBytes {
-		return failure(id, resultTooLargeMessage)
+		return toolFailure(id, resultTooLargeMessage)
 	}
 	return l0.ToolCallResult{ID: id, Success: true, Data: encoded}
 }
@@ -420,10 +417,10 @@ func searchContextError(ctx context.Context, err error) error {
 
 func searchWalkFailure(id, rawPath string, err error) l0.ToolCallResult {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return failure(id, contextErrorText(err))
+		return toolFailure(id, contextErrorText(err))
 	}
 	if err.Error() == unsupportedGlobSyntax {
-		return failure(id, err.Error())
+		return toolFailure(id, err.Error())
 	}
-	return failure(id, toolErrorText("Directory: "+rawPath, err))
+	return toolFailure(id, toolErrorText("Directory: "+rawPath, err))
 }

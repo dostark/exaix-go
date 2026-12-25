@@ -190,6 +190,15 @@ func runDaemonOwned(
 	sigCtx, cleanupDaemon := daemonSignalContext(configSource, logger)
 	defer cleanupDaemon()
 
+	var handlePlan func(context.Context, daemon.ControlRequest) daemon.ControlResponse
+	if planning.planControl != nil {
+		handlePlan = planning.planControl.Handle
+	}
+	var handleSubmit func(context.Context, daemon.ControlRequest) daemon.ControlResponse
+	if planning.submitter != nil {
+		handleSubmit = planning.submitter.Submit
+	}
+
 	return runDaemonLoop(sigCtx, daemon.Startup{
 		InstanceID:         instanceID,
 		ConfigGeneration:   startup.Generation,
@@ -199,9 +208,9 @@ func runDaemonOwned(
 		JournalSigning:     layer.signing,
 		Control:            endpoint,
 		Portal:             portal,
-		RequestSubmit:      planning.submitter,
+		RequestSubmit:      handleSubmit,
 		RequestClarify:     planning.clarifier,
-		PlanControl:        planning.planControl,
+		PlanControl:        handlePlan,
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),
 		ProviderSelection:  provider.selection,
@@ -210,7 +219,6 @@ func runDaemonOwned(
 		AttemptCoordinator: planning.coordinator,
 		RequestController:  planning.controller,
 		PlanImage:          startup.Config.Planning.Image,
-		PlanAttempts:       planning.planAttempts,
 		Watcher:            &daemonWatcherAdapter{inner: watcher},
 		RequestDirRel:      reqDirRel,
 		IsBusy:             func(err error) bool { return journalstore.KindOf(err) == journalstore.StoreBusy },

@@ -47,11 +47,6 @@ const (
 
 var errIntakeStateChanged = errors.New("request clarification state changed during assessment")
 
-// IntakeGate evaluates one revision before run admission.
-type IntakeGate interface {
-	Evaluate(context.Context, IntakeRequest) (IntakeResult, error)
-}
-
 // IntakeRequest carries the body and the journal identity of one revision.
 type IntakeRequest struct {
 	RequestID  leaf.RequestID
@@ -74,20 +69,22 @@ type IntakeResult struct {
 	Enrichment string
 }
 
-type intakeGate struct {
+// IntakeGate evaluates one revision before run admission.
+type IntakeGate struct {
 	cfg      schemas.QualityGateConfig
 	provider ProviderBroker
 }
 
 // NewIntakeGate builds the configured gate. A disabled gate leaves admission unchanged.
-func NewIntakeGate(cfg schemas.QualityGateConfig, provider ProviderBroker) IntakeGate {
+func NewIntakeGate(cfg schemas.QualityGateConfig, provider ProviderBroker) *IntakeGate {
 	if !cfg.Enabled {
 		return nil
 	}
-	return intakeGate{cfg: cfg, provider: provider}
+	return &IntakeGate{cfg: cfg, provider: provider}
 }
 
-func (g intakeGate) Evaluate(ctx context.Context, in IntakeRequest) (IntakeResult, error) {
+// Evaluate assesses one request revision and returns the pre-admission gate decision.
+func (g *IntakeGate) Evaluate(ctx context.Context, in IntakeRequest) (IntakeResult, error) {
 	switch g.cfg.Mode {
 	case leaf.QualityGateHeuristic:
 		return g.decide(ctx, l0.AssessHeuristic(in.Body, g.cfg.Thresholds), in)
@@ -117,7 +114,7 @@ func (g intakeGate) Evaluate(ctx context.Context, in IntakeRequest) (IntakeResul
 	}
 }
 
-func (g intakeGate) decide(
+func (g *IntakeGate) decide(
 	ctx context.Context, assessment schemas.RequestQualityAssessment, in IntakeRequest,
 ) (IntakeResult, error) {
 	outcome, err := l0.GateDecision(assessment, g.cfg)
@@ -137,7 +134,7 @@ func (g intakeGate) decide(
 	return result, nil
 }
 
-func (g intakeGate) unavailable(in IntakeRequest, cause string) IntakeResult {
+func (g *IntakeGate) unavailable(in IntakeRequest, cause string) IntakeResult {
 	result := IntakeResult{
 		Outcome: l0.GateClarify, Mode: g.cfg.Mode, FailureCause: cause, Unavailable: true,
 	}
@@ -150,7 +147,7 @@ func (g intakeGate) unavailable(in IntakeRequest, cause string) IntakeResult {
 }
 
 // assess makes the admitted quality-assessment call and parses its strict response.
-func (g intakeGate) assess(
+func (g *IntakeGate) assess(
 	ctx context.Context, in IntakeRequest,
 ) (schemas.RequestQualityAssessment, string, bool) {
 	prompt := l0.AssessorPrompt(in.Body)
@@ -180,7 +177,7 @@ func (g intakeGate) assess(
 }
 
 // enrich makes the admitted enrichment call. A refused, empty or oversized result keeps the original request.
-func (g intakeGate) enrich(
+func (g *IntakeGate) enrich(
 	ctx context.Context, in IntakeRequest, assessment schemas.RequestQualityAssessment,
 ) string {
 	prompt := l0.EnricherPrompt(in.Body, assessment.Issues)

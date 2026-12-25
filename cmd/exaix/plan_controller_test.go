@@ -165,7 +165,7 @@ func TestPlanControllerOverDaemonStores(t *testing.T) {
 	requireOneGrantAndView(t, runs, files)
 }
 
-func approveAndShow(t *testing.T, controller daemon.PlanController, digest leaf.Digest) {
+func approveAndShow(t *testing.T, controller *daemon.PlanController, digest leaf.Digest) {
 	t.Helper()
 	req := daemon.ControlRequest{Version: daemon.ControlProtocolVersion, RunID: planControllerRunID}
 	before := controller.Show(t.Context(), req)

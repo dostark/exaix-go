@@ -67,11 +67,6 @@ const (
 	planningToolResultMismatch    = "planning_tool_results_mismatch"
 )
 
-// PlanningToolSession drives one engaged planning claim through provider rounds.
-type PlanningToolSession interface {
-	Run(ctx context.Context, attemptID string) (l0.ProviderRoundResponse, error)
-}
-
 // PortalToolLimits carries per-round read-tool bounds without importing the readtools package.
 type PortalToolLimits struct {
 	MaxResultBytes  int
@@ -127,7 +122,8 @@ type PlanningToolSessionConfig struct {
 	Logger             *slog.Logger
 }
 
-type planningToolSession struct {
+// PlanningToolSession drives one engaged planning claim through provider rounds.
+type PlanningToolSession struct {
 	cfg PlanningToolSessionConfig
 }
 
@@ -180,7 +176,7 @@ type planningSessionError struct {
 func (e *planningSessionError) Error() string { return e.text }
 
 // NewPlanningToolSession validates one session configuration and returns its session.
-func NewPlanningToolSession(cfg PlanningToolSessionConfig) (*planningToolSession, error) {
+func NewPlanningToolSession(cfg PlanningToolSessionConfig) (*PlanningToolSession, error) {
 	if cfg.TraceID == "" || cfg.Role == "" || cfg.ConfigSource == nil || cfg.BindingChecker == nil ||
 		cfg.Provider == nil || cfg.Portal == nil || cfg.Journal == nil || cfg.Clock == nil || cfg.NewID == nil {
 		return nil, errors.New("planning_tool_session_config_invalid")
@@ -188,11 +184,11 @@ func NewPlanningToolSession(cfg PlanningToolSessionConfig) (*planningToolSession
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &planningToolSession{cfg: cfg}, nil
+	return &PlanningToolSession{cfg: cfg}, nil
 }
 
 // Run drives the grouped-round planning loop until a final response or a failure.
-func (s *planningToolSession) Run(ctx context.Context, attemptID string) (l0.ProviderRoundResponse, error) {
+func (s *PlanningToolSession) Run(ctx context.Context, attemptID string) (l0.ProviderRoundResponse, error) {
 	if attemptID == "" {
 		attemptID = s.cfg.AttemptID
 	}
@@ -217,7 +213,7 @@ type planningStepResult struct {
 	done    bool
 }
 
-func (s *planningToolSession) driveLoop(
+func (s *PlanningToolSession) driveLoop(
 	ctx context.Context, loop *l0.PlanningToolLoop, attemptID string,
 ) ([]l1.JournalInput, l0.ProviderRoundResponse, *planningSessionError) {
 	state := planningStepResult{}
@@ -233,7 +229,7 @@ func (s *planningToolSession) driveLoop(
 	}
 }
 
-func (s *planningToolSession) nextRound(
+func (s *PlanningToolSession) nextRound(
 	ctx context.Context, loop *l0.PlanningToolLoop, attemptID string, pending []l1.JournalInput,
 ) (planningStepResult, *planningSessionError) {
 	snapshot := s.cfg.ConfigSource.Current()
@@ -281,7 +277,7 @@ func (s *planningToolSession) nextRound(
 	return planningStepResult{pending: nextPending}, failure
 }
 
-func (s *planningToolSession) prepareRound(
+func (s *PlanningToolSession) prepareRound(
 	ctx context.Context, loop *l0.PlanningToolLoop, snapshot PlanningConfigSnapshot,
 ) *planningSessionError {
 	if failure := s.checkRound(ctx, snapshot); failure != nil {
@@ -290,7 +286,7 @@ func (s *planningToolSession) prepareRound(
 	return s.refreshRoundPolicy(loop, snapshot)
 }
 
-func (s *planningToolSession) finishRound(
+func (s *PlanningToolSession) finishRound(
 	ctx context.Context, loop *l0.PlanningToolLoop, attemptID string,
 	pending []l1.JournalInput, step l0.RoundStep,
 ) (planningStepResult, *planningSessionError) {
@@ -303,7 +299,7 @@ func (s *planningToolSession) finishRound(
 	return planningStepResult{final: step.Final, done: true}, nil
 }
 
-func (s *planningToolSession) refreshRoundPolicy(
+func (s *PlanningToolSession) refreshRoundPolicy(
 	loop *l0.PlanningToolLoop, snapshot PlanningConfigSnapshot,
 ) *planningSessionError {
 	toolsCfg, planningCfg := normalizePlanningConfigs(snapshot.Config)
@@ -315,7 +311,7 @@ func (s *planningToolSession) refreshRoundPolicy(
 	return nil
 }
 
-func (s *planningToolSession) emptyFinalFallback(
+func (s *PlanningToolSession) emptyFinalFallback(
 	ctx context.Context, attemptID string,
 ) (planningStepResult, *planningSessionError) {
 	completion, err := s.cfg.Provider.Complete(ctx, AdmittedCompletion{
@@ -333,7 +329,7 @@ func (s *planningToolSession) emptyFinalFallback(
 	}, nil
 }
 
-func (s *planningToolSession) completeRound(
+func (s *PlanningToolSession) completeRound(
 	ctx context.Context, attemptID string, pending []l1.JournalInput, req l0.ProviderRoundRequest,
 ) (l0.ProviderRoundResponse, *planningSessionError) {
 	resp, err := s.cfg.Provider.CompleteRound(ctx, AdmittedRound{
@@ -347,7 +343,7 @@ func (s *planningToolSession) completeRound(
 	return resp, nil
 }
 
-func (s *planningToolSession) preflightNativeRound(
+func (s *PlanningToolSession) preflightNativeRound(
 	snapshot PlanningConfigSnapshot, req l0.ProviderRoundRequest,
 ) (*l1.JournalInput, *planningSessionError) {
 	if s.cfg.PromptBudget == nil {
@@ -421,7 +417,7 @@ func nativeSectionCounts(
 	return sections
 }
 
-func (s *planningToolSession) acceptResponse(
+func (s *PlanningToolSession) acceptResponse(
 	loop *l0.PlanningToolLoop, response l0.ProviderRoundResponse,
 ) (l0.RoundStep, *planningSessionError) {
 	step, err := loop.AcceptResponse(response)
@@ -433,7 +429,7 @@ func (s *planningToolSession) acceptResponse(
 	return step, nil
 }
 
-func (s *planningToolSession) failureForContext(
+func (s *PlanningToolSession) failureForContext(
 	ctx context.Context, failure *planningSessionError,
 ) *planningSessionError {
 	if ctx.Err() != nil {
@@ -442,7 +438,7 @@ func (s *planningToolSession) failureForContext(
 	return failure
 }
 
-func (s *planningToolSession) executeTools(
+func (s *PlanningToolSession) executeTools(
 	ctx context.Context, loop *l0.PlanningToolLoop, snapshot PlanningConfigSnapshot,
 	dispatch []l0.ProviderToolCall,
 ) ([]l0.PlanningLoopEvent, *planningSessionError) {
@@ -484,7 +480,7 @@ func (s *planningToolSession) executeTools(
 	return append(denials, events...), nil
 }
 
-func (s *planningToolSession) executeMemoryTool(ctx context.Context, call l0.ProviderToolCall) l0.ToolCallResult {
+func (s *PlanningToolSession) executeMemoryTool(ctx context.Context, call l0.ProviderToolCall) l0.ToolCallResult {
 	if s.cfg.MemorySearch == nil {
 		return memoryToolError(call.ID, planningMemoryToolUnavailable)
 	}
@@ -591,7 +587,7 @@ func brokerPathDenialEvents(
 	return events, nil
 }
 
-func (s *planningToolSession) checkRound(
+func (s *PlanningToolSession) checkRound(
 	ctx context.Context, snapshot PlanningConfigSnapshot,
 ) *planningSessionError {
 	if ctx.Err() != nil {
@@ -643,7 +639,7 @@ func sessionProviderReason(reason broker.Reason) leaf.ProviderReason {
 	}
 }
 
-func (s *planningToolSession) complete(
+func (s *PlanningToolSession) complete(
 	ctx context.Context, loop *l0.PlanningToolLoop, pending []l1.JournalInput,
 	stopReason leaf.PlanningToolLoopStopReason,
 ) *planningSessionError {
@@ -667,7 +663,7 @@ func (s *planningToolSession) complete(
 	return nil
 }
 
-func (s *planningToolSession) abort(
+func (s *PlanningToolSession) abort(
 	ctx context.Context, loop *l0.PlanningToolLoop, pending []l1.JournalInput,
 	failure *planningSessionError,
 ) {
@@ -695,7 +691,7 @@ func (s *planningToolSession) abort(
 	}
 }
 
-func (s *planningToolSession) eventInputs(
+func (s *PlanningToolSession) eventInputs(
 	pending []l1.JournalInput, events []l0.PlanningLoopEvent,
 ) ([]l1.JournalInput, *planningSessionError) {
 	for _, event := range events {
@@ -710,7 +706,7 @@ func (s *planningToolSession) eventInputs(
 	return pending, nil
 }
 
-func (s *planningToolSession) newInput(action, target string, body any) (l1.JournalInput, error) {
+func (s *PlanningToolSession) newInput(action, target string, body any) (l1.JournalInput, error) {
 	payload, err := l1.MarshalJournalPayload(body)
 	if err != nil {
 		return l1.JournalInput{}, err
@@ -718,7 +714,7 @@ func (s *planningToolSession) newInput(action, target string, body any) (l1.Jour
 	return s.newRawInput(action, target, payload)
 }
 
-func (s *planningToolSession) newRawInput(action, target string, payload []byte) (l1.JournalInput, error) {
+func (s *PlanningToolSession) newRawInput(action, target string, payload []byte) (l1.JournalInput, error) {
 	rowID, err := s.cfg.NewID()
 	if err != nil || rowID == "" {
 		return l1.JournalInput{}, errors.New("planning_tool_row_id_unavailable")
@@ -734,7 +730,7 @@ func (s *planningToolSession) newRawInput(action, target string, payload []byte)
 	}, nil
 }
 
-func (s *planningToolSession) appendBatch(ctx context.Context, inputs []l1.JournalInput) error {
+func (s *PlanningToolSession) appendBatch(ctx context.Context, inputs []l1.JournalInput) error {
 	if len(inputs) == 0 {
 		return nil
 	}

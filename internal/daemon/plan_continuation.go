@@ -1112,8 +1112,3 @@ func PlanReplyDigest(reply []byte) leaf.Digest {
 	sum := sha256.Sum256(reply)
 	return leaf.Digest(hex.EncodeToString(sum[:]))
 }
-
-// RequestFileReader reads one watched request file.
-type RequestFileReader interface {
-	ReadRequestFile(ctx context.Context, name string) ([]byte, error)
-}

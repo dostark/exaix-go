@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
@@ -83,7 +84,7 @@ func (b *Broker) releaseRead(
 		Record: record, OperationRef: readOperationRef(audit, payload, sc), Lease: lease,
 		Apply: func(ctx context.Context) error {
 			var readErr error
-			content, readErr = lease.read(ctx, req.Path)
+			content, readErr = lease.fsys.Read(ctx, req.Path, leaf.MaxPortalReadBytes)
 			return readErr
 		},
 	}, portalPermitSink{sink: b.cfg.Journal})
@@ -106,7 +107,7 @@ type portalReadLease struct {
 	security SecurityContext
 	req      ReadRequest
 	grant    Grant
-	read     ReadFunc
+	fsys     PortalFS
 }
 
 func (lease *portalReadLease) Hold(ctx context.Context, fn func() error) error {
@@ -126,12 +127,8 @@ func (lease *portalReadLease) Hold(ctx context.Context, fn func() error) error {
 	if grant.Grant != lease.grant {
 		return &ReadError{Reason: ReasonStaleGeneration}
 	}
-	reader, err := b.cfg.Roots.Reader(lease.req.Alias, grant.Grant.Generation)
-	if err != nil {
-		return err
-	}
-	return reader.Hold(ctx, func(read ReadFunc) error {
-		lease.read = read
+	return b.cfg.Roots.Hold(ctx, lease.req.Alias, grant.Grant.Generation, func(fsys PortalFS) error {
+		lease.fsys = fsys
 		return fn()
 	})
 }

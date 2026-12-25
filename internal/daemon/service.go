@@ -152,10 +152,10 @@ type Startup struct {
 	StopDrain func(context.Context) error
 	// JournalSigning reports the journal signing posture as enabled or unavailable.
 	JournalSigning string
-	RequestSubmit  RequestSubmitter
-	RequestClarify RequestClarifier
+	RequestSubmit  func(context.Context, ControlRequest) ControlResponse
+	RequestClarify func(context.Context, ControlRequest) ControlResponse
 	// PlanControl serves plan.show and plan.approve for the owner peer.
-	PlanControl        PlanController
+	PlanControl        func(context.Context, ControlRequest) ControlResponse
 	Provider           ProviderBroker
 	ProviderConfigured bool
 	// PortalTools executes planning read-tool rounds through the portal broker.
@@ -174,7 +174,6 @@ type Startup struct {
 	AttemptCoordinator *AttemptCoordinator
 	RequestController  RequestController
 	PlanImage          string
-	PlanAttempts       PlanAttemptRunner
 	Watcher            Watcher
 	RequestDirRel      string
 	IsBusy             func(error) bool
@@ -679,25 +678,14 @@ func (s *service) handleReadyOp(ctx context.Context, req ControlRequest) Control
 	}
 	switch {
 	case req.Op == ControlOpRequestSubmit && s.startup.RequestSubmit != nil:
-		return s.startup.RequestSubmit.Submit(ctx, req)
+		return s.startup.RequestSubmit(ctx, req)
 	case req.Op == ControlOpRequestClarify && s.startup.RequestClarify != nil:
-		return s.startup.RequestClarify.Clarify(ctx, req)
+		return s.startup.RequestClarify(ctx, req)
 	case IsPlanControlOp(req.Op) && s.startup.PlanControl != nil:
-		return handlePlan(ctx, s.startup.PlanControl, req)
+		return s.startup.PlanControl(ctx, req)
 	default:
 		return ControlResponse{Version: ControlProtocolVersion, Reason: ControlReasonBadRequest}
 	}
-}
-
-// handlePlan dispatches one plan operation. Only the owner peer reaches the controller.
-func handlePlan(ctx context.Context, control PlanController, req ControlRequest) ControlResponse {
-	if req.Peer.UID != control.OwnerUID() {
-		return ControlResponse{Version: ControlProtocolVersion, Reason: ControlReasonUnauthorized}
-	}
-	if req.Op == ControlOpPlanShow {
-		return control.Show(ctx, req)
-	}
-	return control.Approve(ctx, req)
 }
 
 func (s *service) handleConfigReload(ctx context.Context) ControlResponse {

@@ -39,7 +39,7 @@ type approvalBinding struct {
 	policyRevision string
 }
 
-func (c *planController) loadPlan(ctx context.Context, runID leaf.RunID) (storedPlan, error) {
+func (c *PlanController) loadPlan(ctx context.Context, runID leaf.RunID) (storedPlan, error) {
 	directory, err := c.cfg.Runs(runID)
 	if err != nil {
 		return storedPlan{}, err
@@ -123,7 +123,7 @@ func portalRepositoryAlias(repository schemas.RunRepository) (string, bool) {
 }
 
 // bindPortal requires the portal submission of the run and one permission entry for the alias.
-func (c *planController) bindPortal(ctx context.Context, run schemas.Run, alias string) (portalBinding, error) {
+func (c *PlanController) bindPortal(ctx context.Context, run schemas.Run, alias string) (portalBinding, error) {
 	submission, found, err := c.cfg.Submissions.PortalSubmissionByTrace(ctx, string(run.RunID))
 	if err != nil {
 		return portalBinding{}, err

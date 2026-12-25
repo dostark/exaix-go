@@ -80,16 +80,6 @@ type Handler interface {
 // PeerIdentity is the effective UID verified by the endpoint.
 type PeerIdentity struct{ UID uint32 }
 
-// RequestSubmitter binds a portal request, then publishes the request file.
-type RequestSubmitter interface {
-	Submit(ctx context.Context, req ControlRequest) ControlResponse
-}
-
-// RequestClarifier lists or answers the open questions of one held request.
-type RequestClarifier interface {
-	Clarify(ctx context.Context, req ControlRequest) ControlResponse
-}
-
 // ClarifyAnswer is one answer of a request.clarify frame.
 type ClarifyAnswer struct {
 	QuestionID string `json:"question_id"`

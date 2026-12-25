@@ -195,7 +195,7 @@ func TestPureServiceBoundaries(t *testing.T) {
 			"attempt-clock", "time.Now",
 		},
 		{
-			"broker host", "internal/broker/readtools/escape.go", "package readtools\nimport _ \"os\"\n",
+			"broker host", "internal/broker/escape.go", "package broker\nimport _ \"os\"\n",
 			"broker-host", "os",
 		},
 		{

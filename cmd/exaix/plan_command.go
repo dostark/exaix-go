@@ -157,16 +157,11 @@ func sendPlan(opts planOptions, stdout, stderr io.Writer, call planCall) int {
 	if err != nil {
 		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
 	}
-	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, startup.Config.Paths.Runtime)
+	client, closeClient, err := dialWorkspaceDaemon(ctx, root, startup.Config.Paths.Runtime)
 	if err != nil {
 		return writePlanHostError(stderr, err)
 	}
-	defer func() { _ = rtDir.Close() }()
-	client, err := rtDir.Dial(ctx)
-	if err != nil {
-		return writePlanHostError(stderr, err)
-	}
-	defer func() { _ = client.Close() }()
+	defer closeClient()
 	resp, err := call(ctx, client)
 	if err != nil {
 		return writeLine(stderr, daemonhost.ErrControlUnavailable.Error(), exitDaemonUnavailable)

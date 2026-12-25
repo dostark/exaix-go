@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/dostark/exaix-go/internal/broker/readtools"
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -405,10 +405,10 @@ func TestHostilePortalContentStaysData(t *testing.T) {
 		"read_file|path=escape-file", "list_directory|path=escape-dir",
 		"read_file|path=loop-a", "read_file|path=hard-link", "read_file|path=pipe",
 	} {
-		assertHostileResultContains(t, dynamics, key, readtools.PathDeniedMessage)
+		assertHostileResultContains(t, dynamics, key, broker.PathDeniedMessage)
 	}
 	if mounted {
-		assertHostileResultContains(t, dynamics, "read_file|path=mounted/secret.txt", readtools.PathDeniedMessage)
+		assertHostileResultContains(t, dynamics, "read_file|path=mounted/secret.txt", broker.PathDeniedMessage)
 	}
 	assertHostileResultContains(t, dynamics, "git_commit", "Tool 'git_commit' is not in the planning catalog")
 	assertHostileResultContains(t, dynamics, "write_file|path=owned.txt",

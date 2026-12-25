@@ -110,26 +110,35 @@ func runDaemonStatus(args []string, stdout, stderr io.Writer) int {
 	return executeDaemonStatus(ctx, root, startup.Config.Paths.Runtime, opts.output, stdout, stderr)
 }
 
+func dialWorkspaceDaemon(
+	ctx context.Context, root, runtimeDir string,
+) (client *daemonhost.Client, closeClient func(), err error) {
+	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, runtimeDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	client, err = rtDir.Dial(ctx)
+	if err != nil {
+		_ = rtDir.Close()
+		return nil, nil, err
+	}
+	return client, func() {
+		_ = client.Close()
+		_ = rtDir.Close()
+	}, nil
+}
+
 func executeDaemonStatus(
 	ctx context.Context, root, runtimeDir, format string, stdout, stderr io.Writer,
 ) int {
-	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, runtimeDir)
+	client, closeClient, err := dialWorkspaceDaemon(ctx, root, runtimeDir)
 	if err != nil {
 		if errors.Is(err, daemonhost.ErrNotRunning) {
 			return writeDaemonStatus(stdout, format, daemon.StatusSnapshot{Status: daemon.WireStatusStopped})
 		}
 		return writeLine(stderr, daemonControlErrPrefix+daemonHostReason(err), exitFailure)
 	}
-	defer func() { _ = rtDir.Close() }()
-
-	client, err := rtDir.Dial(ctx)
-	if err != nil {
-		if errors.Is(err, daemonhost.ErrNotRunning) {
-			return writeDaemonStatus(stdout, format, daemon.StatusSnapshot{Status: daemon.WireStatusStopped})
-		}
-		return writeLine(stderr, daemonControlErrPrefix+daemonHostReason(err), exitFailure)
-	}
-	defer func() { _ = client.Close() }()
+	defer closeClient()
 
 	resp, err := client.Status(ctx)
 	if err != nil {

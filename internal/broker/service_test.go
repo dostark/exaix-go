@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -169,7 +168,7 @@ type portalRootProbe struct {
 	onHold    func()
 	entries   map[string][]PortalEntry
 	toolRead  func(ctx context.Context, name string, limit int) ([]byte, error)
-	toolList  func(ctx context.Context, dir string) ([]readtools.Entry, error)
+	toolList  func(ctx context.Context, dir string) ([]PortalEntry, error)
 	toolHold  int
 }
 
@@ -186,40 +185,10 @@ func (p *portalRootProbe) Deactivate(alias string) error {
 	return nil
 }
 
-func (p *portalRootProbe) Reader(alias string, generation uint64) (PortalReader, error) {
+func (p *portalRootProbe) Hold(ctx context.Context, alias string, generation uint64, fn func(PortalFS) error) error {
 	if p.active[alias] != generation {
-		return nil, errors.New("wrong root generation")
+		return errors.New("wrong root generation")
 	}
-	return p, nil
-}
-
-func (p *portalRootProbe) Lister(alias string, generation uint64) (PortalLister, error) {
-	if p.active[alias] != generation {
-		return nil, errors.New("wrong root generation")
-	}
-	return p, nil
-}
-
-func (p *portalRootProbe) List(_ context.Context, dir string) ([]PortalEntry, error) {
-	if p.entries == nil {
-		return nil, nil
-	}
-	return p.entries[dir], nil
-}
-
-func (p *portalRootProbe) Hold(ctx context.Context, fn func(ReadFunc) error) error {
-	p.held = true
-	defer func() { p.held = false }()
-	if p.onHold != nil {
-		p.onHold()
-	}
-	return fn(func(context.Context, string) ([]byte, error) {
-		p.reads++
-		return []byte("content"), ctx.Err()
-	})
-}
-
-func (p *portalRootProbe) HoldTools(ctx context.Context, fn func(readtools.FS) error) error {
 	p.held = true
 	p.toolHold++
 	defer func() { p.held = false }()
@@ -245,7 +214,7 @@ func (p *portalToolProbe) Read(ctx context.Context, name string, limit int) ([]b
 	return []byte("content"), p.ctx.Err()
 }
 
-func (p *portalToolProbe) List(ctx context.Context, dir string) ([]readtools.Entry, error) {
+func (p *portalToolProbe) List(ctx context.Context, dir string) ([]PortalEntry, error) {
 	p.probe.listCalls++
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -253,12 +222,7 @@ func (p *portalToolProbe) List(ctx context.Context, dir string) ([]readtools.Ent
 	if p.probe.toolList != nil {
 		return p.probe.toolList(ctx, dir)
 	}
-	entries := p.probe.entries[dir]
-	out := make([]readtools.Entry, 0, len(entries))
-	for _, entry := range entries {
-		out = append(out, readtools.Entry{Name: entry.Name, IsDir: entry.IsDir})
-	}
-	return out, nil
+	return p.probe.entries[dir], nil
 }
 
 type portalJournalProbe struct {

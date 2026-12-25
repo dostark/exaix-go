@@ -461,7 +461,7 @@ func TestBuiltBinaryReplaysApproval(t *testing.T) {
 // operation goes to the controller.
 type planRefusalHandler struct {
 	planCLIServer
-	controller daemon.PlanController
+	controller *daemon.PlanController
 }
 
 func (h *planRefusalHandler) HandleControl(ctx context.Context, req daemon.ControlRequest) daemon.ControlResponse {
@@ -476,7 +476,7 @@ func (h *planRefusalHandler) HandleControl(ctx context.Context, req daemon.Contr
 }
 
 // planController builds the production plan controller over the fixture stores.
-func (f planFixture) planController(t *testing.T, owner uint32) daemon.PlanController {
+func (f planFixture) planController(t *testing.T, owner uint32) *daemon.PlanController {
 	t.Helper()
 	store, err := journalstore.Open(f.journal, journalstore.Options{})
 	if err != nil {

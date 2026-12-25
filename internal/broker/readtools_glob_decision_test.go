@@ -1,10 +1,10 @@
-package readtools_test
+package broker_test
 
 import (
 	"slices"
 	"testing"
 
-	"github.com/dostark/exaix-go/internal/broker/readtools"
+	"github.com/dostark/exaix-go/internal/broker"
 )
 
 func TestGlobDecisionCases(t *testing.T) {
@@ -65,7 +65,7 @@ func checkGlobCase(t *testing.T, pattern string, candidates, want []string, want
 	t.Helper()
 	var got []string
 	for _, candidate := range candidates {
-		matched, err := readtools.MatchGlob(pattern, candidate)
+		matched, err := broker.MatchGlob(pattern, candidate)
 		if err != nil {
 			if wantErr == "" || err.Error() != wantErr {
 				t.Fatalf("MatchGlob(%q, %q) err = %v, want %q", pattern, candidate, err, wantErr)

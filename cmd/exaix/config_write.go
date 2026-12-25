@@ -389,22 +389,14 @@ func appendConfigJournalEvent(
 
 // applyConfigOverride asks a running daemon to reload. An absent daemon leaves the write committed.
 func applyConfigOverride(ctx context.Context, startup l1.StartupConfig, root string) error {
-	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, startup.Config.Paths.Runtime)
+	client, closeClient, err := dialWorkspaceDaemon(ctx, root, startup.Config.Paths.Runtime)
 	if errors.Is(err, daemonhost.ErrNotRunning) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	defer func() { _ = rtDir.Close() }()
-	client, err := rtDir.Dial(ctx)
-	if errors.Is(err, daemonhost.ErrNotRunning) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer func() { _ = client.Close() }()
+	defer closeClient()
 	resp, err := client.ConfigReload(ctx)
 	if err != nil {
 		return err

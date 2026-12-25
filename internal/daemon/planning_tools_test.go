@@ -258,7 +258,7 @@ func testConfigSource(portals []schemas.PortalPermissions) daemon.PlanningConfig
 func toolsSession(
 	t *testing.T, broker daemon.ProviderBroker, portal daemon.PortalToolReader,
 	journal daemon.Journal, checker daemon.PortalBindingChecker,
-) daemon.PlanningToolSession {
+) *daemon.PlanningToolSession {
 	t.Helper()
 	nextID := 0
 	session, err := daemon.NewPlanningToolSession(daemon.PlanningToolSessionConfig{
@@ -493,7 +493,7 @@ func TestSessionRechecksBindingBeforeEachRound(t *testing.T) {
 func nativeToolsSession(
 	t *testing.T, broker daemon.ProviderBroker, portal daemon.PortalToolReader,
 	journal daemon.Journal, checker daemon.PortalBindingChecker, budget *l0.PromptBudget,
-) daemon.PlanningToolSession {
+) *daemon.PlanningToolSession {
 	t.Helper()
 	nextID := 0
 	loop := testLoopConfig(t)
@@ -586,7 +586,7 @@ func selectedNativeToolsSession(
 	t *testing.T, source daemon.PlanningConfigSource, selection l0.ProviderSelection,
 	broker daemon.ProviderBroker, portal daemon.PortalToolReader, journal daemon.Journal,
 	budget *l0.PromptBudget,
-) daemon.PlanningToolSession {
+) *daemon.PlanningToolSession {
 	t.Helper()
 	loop := testLoopConfig(t)
 	loop.Replay = l0.ReplayNativeConversation
@@ -1511,7 +1511,7 @@ func catalogTool(t *testing.T, name string) l0.Tool {
 func memorySession(
 	t *testing.T, broker daemon.ProviderBroker, portal daemon.PortalToolReader,
 	journal daemon.Journal, memory daemon.MemorySearcher, offered []l0.Tool,
-) daemon.PlanningToolSession {
+) *daemon.PlanningToolSession {
 	t.Helper()
 	nextID := 0
 	loop := testLoopConfig(t)

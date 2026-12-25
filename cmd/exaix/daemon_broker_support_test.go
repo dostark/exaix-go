@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
-	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -155,7 +154,7 @@ func brokerToolCall(t *testing.T, id, name, path string) l0.ProviderToolCall {
 }
 
 func (f *toolBrokerFixture) execute(
-	ctx context.Context, limits readtools.Limits, calls ...l0.ProviderToolCall,
+	ctx context.Context, limits broker.ToolLimits, calls ...l0.ProviderToolCall,
 ) ([]l0.ToolCallResult, error) {
 	return f.broker.ExecuteReadTools(ctx, 42, broker.ReadToolsRequest{
 		TraceID: "trace-tools", Alias: "docs", GrantID: f.grantID, Generation: f.generation,

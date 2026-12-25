@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -29,7 +28,7 @@ func toolReadRequest(
 ) ReadToolsRequest {
 	return ReadToolsRequest{
 		TraceID: "trace-tools", Alias: alias, GrantID: grant.GrantID, Generation: generation,
-		Limits: readtools.Limits{MaxResultBytes: 1024, GrepMaxResults: 10, CallDeadline: time.Second},
+		Limits: ToolLimits{MaxResultBytes: 1024, GrepMaxResults: 10, CallDeadline: time.Second},
 		Calls:  calls,
 	}
 }

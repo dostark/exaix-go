@@ -19,7 +19,6 @@ import (
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
-	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -257,16 +256,11 @@ func prepareRequestFile(description string, merged mergedRequest, traceID string
 func submitPreparedRequest(portal string, prepared preparedRequest, traceID string, dirs requestDirs) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
 	defer cancel()
-	rtDir, err := daemonhost.OpenExistingRuntimeDir(dirs.root, dirs.runtime)
+	client, closeClient, err := dialWorkspaceDaemon(ctx, dirs.root, dirs.runtime)
 	if err != nil {
 		return "", errors.New(requestDaemonUnavailable)
 	}
-	defer func() { _ = rtDir.Close() }()
-	client, err := rtDir.Dial(ctx)
-	if err != nil {
-		return "", errors.New(requestDaemonUnavailable)
-	}
-	defer func() { _ = client.Close() }()
+	defer closeClient()
 	sum := sha256.Sum256([]byte(prepared.content))
 	resp, err := client.RequestSubmit(ctx, daemon.ControlRequest{
 		Op: daemon.ControlOpRequestSubmit, Portal: portal, RequestName: prepared.filename,

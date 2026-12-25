@@ -213,16 +213,11 @@ func runConfiguredAttempt(opts attemptRunOptions, stdout, stderr io.Writer) int 
 func executeAttemptRun(
 	ctx context.Context, root, runtimeDir string, opts attemptRunOptions, stdout, stderr io.Writer,
 ) int {
-	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, runtimeDir)
+	client, closeClient, err := dialWorkspaceDaemon(ctx, root, runtimeDir)
 	if err != nil {
 		return writeAttemptTransportError(stderr, err)
 	}
-	defer func() { _ = rtDir.Close() }()
-	client, err := rtDir.Dial(ctx)
-	if err != nil {
-		return writeAttemptTransportError(stderr, err)
-	}
-	defer func() { _ = client.Close() }()
+	defer closeClient()
 
 	resp, err := client.RunAttempt(ctx, opts.request)
 	if err != nil {

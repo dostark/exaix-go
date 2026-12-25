@@ -1,4 +1,4 @@
-package readtools
+package broker
 
 import (
 	"context"
@@ -23,30 +23,24 @@ const (
 	resultTooLargeMessage = "result exceeds byte limit"
 )
 
-// Entry is one directory entry of the leased portal view.
-type Entry struct {
-	Name  string
-	IsDir bool
-}
-
-// FS is the leased read and list view of one activated portal root.
-type FS interface {
+// PortalFS is the leased read and list view of one activated portal root.
+type PortalFS interface {
 	Read(ctx context.Context, name string, limit int) ([]byte, error)
-	List(ctx context.Context, dir string) ([]Entry, error)
+	List(ctx context.Context, dir string) ([]PortalEntry, error)
 }
 
-// Limits bounds one tool call.
-type Limits struct {
+// ToolLimits bounds one tool call.
+type ToolLimits struct {
 	MaxResultBytes  int
 	GrepMaxResults  int
 	GrepExcludeDirs []string
 	CallDeadline    time.Duration
 }
 
-// Execute runs one canonical, confined planning tool call over the leased portal view.
-func Execute(ctx context.Context, fsys FS, call l0.ProviderToolCall, limits Limits) l0.ToolCallResult {
+// ExecuteTool runs one canonical, confined planning tool call over the leased portal view.
+func ExecuteTool(ctx context.Context, fsys PortalFS, call l0.ProviderToolCall, limits ToolLimits) l0.ToolCallResult {
 	if fsys == nil {
-		return failure(call.ID, fsUnavailableMessage)
+		return toolFailure(call.ID, fsUnavailableMessage)
 	}
 	if limits.CallDeadline > 0 {
 		var cancel context.CancelFunc
@@ -54,7 +48,7 @@ func Execute(ctx context.Context, fsys FS, call l0.ProviderToolCall, limits Limi
 		defer cancel()
 	}
 	if err := ctx.Err(); err != nil {
-		return failure(call.ID, contextErrorText(err))
+		return toolFailure(call.ID, contextErrorText(err))
 	}
 	switch call.Name {
 	case string(leaf.ToolReadFile):
@@ -66,11 +60,11 @@ func Execute(ctx context.Context, fsys FS, call l0.ProviderToolCall, limits Limi
 	case string(leaf.ToolGrepSearch):
 		return executeSearchText(ctx, fsys, call, limits)
 	default:
-		return failure(call.ID, fmt.Sprintf(unknownToolFormat, call.Name))
+		return toolFailure(call.ID, fmt.Sprintf(unknownToolFormat, call.Name))
 	}
 }
 
-func failure(id, message string) l0.ToolCallResult {
+func toolFailure(id, message string) l0.ToolCallResult {
 	return l0.ToolCallResult{ID: id, Success: false, Error: &message}
 }
 
@@ -93,6 +87,17 @@ type readKindError interface {
 func toolErrorText(label string, err error) string {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return contextErrorText(err)
+	}
+	if readErr, ok := errors.AsType[*ReadError](err); ok {
+		switch readErr.Reason {
+		case ReasonPathTraversal, ReasonSymlinkRefused, ReasonNotRegular, ReasonUnsupported:
+			return PathDeniedMessage
+		case ReasonFileMissing:
+			return label + " not found"
+		case ReasonFileTooLarge:
+			return label + " too large"
+		default:
+		}
 	}
 	if kindError, ok := errors.AsType[readKindError](err); ok {
 		switch kindError.ReadKind() {

@@ -1,4 +1,4 @@
-package readtools
+package broker
 
 import (
 	"bytes"
@@ -17,8 +17,8 @@ func defaultTestExcludes() []string {
 	return []string{".git", "node_modules", "dist", "coverage"}
 }
 
-func searchLimits() Limits {
-	return Limits{
+func searchLimits() ToolLimits {
+	return ToolLimits{
 		MaxResultBytes: 1 << 20, GrepMaxResults: 50,
 		GrepExcludeDirs: defaultTestExcludes(), CallDeadline: 5 * time.Second,
 	}
@@ -122,7 +122,7 @@ func TestSearchResultsArePortalRelative(t *testing.T) {
 			ID: "read", Name: "read_file",
 			Input: l0.ToolParams{{Key: "path", Value: json.RawMessage(mustJSONString(name))}},
 		}
-		result := Execute(t.Context(), fsys, call, limits)
+		result := ExecuteTool(t.Context(), fsys, call, limits)
 		if !result.Success || result.Error != nil {
 			t.Fatalf("read_file(%q) after search = %+v", name, result)
 		}
@@ -135,14 +135,14 @@ func mustJSONString(value string) []byte {
 }
 
 type symlinkDirFS struct {
-	base FS
+	base PortalFS
 }
 
 func (f symlinkDirFS) Read(ctx context.Context, name string, limit int) ([]byte, error) {
 	return f.base.Read(ctx, name, limit)
 }
 
-func (f symlinkDirFS) List(ctx context.Context, dir string) ([]Entry, error) {
+func (f symlinkDirFS) List(ctx context.Context, dir string) ([]PortalEntry, error) {
 	if dir == "link" {
 		return nil, errors.New("invalid_name: symlink refused")
 	}
@@ -151,13 +151,13 @@ func (f symlinkDirFS) List(ctx context.Context, dir string) ([]Entry, error) {
 		return nil, err
 	}
 	if dir == "." {
-		entries = append(entries, Entry{Name: "link", IsDir: true})
+		entries = append(entries, PortalEntry{Name: "link", IsDir: true})
 	}
 	return entries, nil
 }
 
 type virtualFileFS struct {
-	base  FS
+	base  PortalFS
 	files map[string][]byte
 }
 
@@ -171,7 +171,7 @@ func (f virtualFileFS) Read(ctx context.Context, name string, limit int) ([]byte
 	return f.base.Read(ctx, name, limit)
 }
 
-func (f virtualFileFS) List(ctx context.Context, dir string) ([]Entry, error) {
+func (f virtualFileFS) List(ctx context.Context, dir string) ([]PortalEntry, error) {
 	entries, err := f.base.List(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -181,7 +181,7 @@ func (f virtualFileFS) List(ctx context.Context, dir string) ([]Entry, error) {
 	}
 	for name := range f.files {
 		if !strings.Contains(name, "/") {
-			entries = append(entries, Entry{Name: name})
+			entries = append(entries, PortalEntry{Name: name})
 		}
 	}
 	return entries, nil
@@ -203,25 +203,25 @@ func TestSearchToolsRefuseEscapesAndBound(t *testing.T) {
 	t.Run("patterns and paths stay inside the root", func(t *testing.T) {
 		for _, pattern := range []string{"../*.ts", "/etc/*.ts", "src/../../*", "C:/x/*.ts"} {
 			call := searchCall(t, "s", "search_files", `{"pattern":`+string(mustJSONString(pattern))+`,"path":"."}`)
-			got := Execute(t.Context(), fsys, call, limits)
+			got := ExecuteTool(t.Context(), fsys, call, limits)
 			if got.Success || got.Error == nil || *got.Error != PathDeniedMessage {
 				t.Fatalf("pattern %q result = %+v, want path denial", pattern, got)
 			}
 		}
 		call := searchCall(t, "s", "search_text", `{"pattern":"alpha","path":"../secret"}`)
-		got := Execute(t.Context(), fsys, call, limits)
+		got := ExecuteTool(t.Context(), fsys, call, limits)
 		if got.Success || got.Error == nil || *got.Error != PathDeniedMessage {
 			t.Fatalf("search_text escape = %+v, want path denial", got)
 		}
 		call = searchCall(t, "s", "search_files", `{"pattern":"src/@(alpha|beta).ts","path":"."}`)
-		got = Execute(t.Context(), fsys, call, limits)
+		got = ExecuteTool(t.Context(), fsys, call, limits)
 		if got.Success || got.Error == nil || *got.Error != "unsupported glob syntax" {
 			t.Fatalf("extended glob = %+v, want unsupported glob syntax", got)
 		}
 	})
 	t.Run("symlinked directories are not descended", func(t *testing.T) {
 		call := searchCall(t, "s", "search_files", `{"pattern":"**/*.ts","path":"."}`)
-		got := Execute(t.Context(), symlinkDirFS{base: fsys}, call, limits)
+		got := ExecuteTool(t.Context(), symlinkDirFS{base: fsys}, call, limits)
 		if !got.Success {
 			t.Fatalf("symlink search failed: %+v", got)
 		}
@@ -235,7 +235,7 @@ func TestSearchToolsRefuseEscapesAndBound(t *testing.T) {
 		limited := limits
 		limited.GrepMaxResults = 2
 		call := searchCall(t, "g", "search_text", `{"pattern":"alpha","path":"."}`)
-		got := Execute(t.Context(), fsys, call, limited)
+		got := ExecuteTool(t.Context(), fsys, call, limited)
 		if !got.Success || got.Error != nil {
 			t.Fatalf("bounded search_text failed: %+v", got)
 		}
@@ -251,7 +251,7 @@ func TestSearchToolsRefuseEscapesAndBound(t *testing.T) {
 		limited := limits
 		limited.MaxResultBytes = 60
 		filesCall := searchCall(t, "s", "search_files", `{"pattern":"**/*.ts","path":"."}`)
-		got := Execute(t.Context(), fsys, filesCall, limited)
+		got := ExecuteTool(t.Context(), fsys, filesCall, limited)
 		if !got.Success || len(got.Data) > limited.MaxResultBytes {
 			t.Fatalf("bounded search_files = %+v (%d bytes)", got, len(got.Data))
 		}
@@ -260,7 +260,7 @@ func TestSearchToolsRefuseEscapesAndBound(t *testing.T) {
 		}
 		limited.MaxResultBytes = 80
 		textCall := searchCall(t, "g", "search_text", `{"pattern":"alpha","path":"."}`)
-		got = Execute(t.Context(), fsys, textCall, limited)
+		got = ExecuteTool(t.Context(), fsys, textCall, limited)
 		if !got.Success || len(got.Data) > limited.MaxResultBytes {
 			t.Fatalf("bounded search_text = %+v (%d bytes)", got, len(got.Data))
 		}
@@ -274,7 +274,7 @@ func TestSearchToolsRefuseEscapesAndBound(t *testing.T) {
 	})
 	t.Run("invalid pattern and NUL byte skip", func(t *testing.T) {
 		call := searchCall(t, "g", "search_text", `{"pattern":"[unclosed","path":"."}`)
-		got := Execute(t.Context(), fsys, call, limits)
+		got := ExecuteTool(t.Context(), fsys, call, limits)
 		if got.Success || got.Error == nil || *got.Error != "invalid search pattern" {
 			t.Fatalf("invalid pattern = %+v, want invalid search pattern", got)
 		}
@@ -282,7 +282,7 @@ func TestSearchToolsRefuseEscapesAndBound(t *testing.T) {
 			"binary.txt": []byte("alpha\x00alpha\n"),
 		}}
 		call = searchCall(t, "g", "search_text", `{"pattern":"alpha","path":"."}`)
-		got = Execute(t.Context(), virtual, call, limits)
+		got = ExecuteTool(t.Context(), virtual, call, limits)
 		if !got.Success {
 			t.Fatalf("NUL search failed: %+v", got)
 		}
@@ -298,7 +298,7 @@ func TestSearchToolsRefuseEscapesAndBound(t *testing.T) {
 	})
 	t.Run("case insensitive flag", func(t *testing.T) {
 		call := searchCall(t, "g", "search_text", `{"pattern":"ALPHA","path":"src","case_sensitive":false}`)
-		got := Execute(t.Context(), fsys, call, limits)
+		got := ExecuteTool(t.Context(), fsys, call, limits)
 		if !got.Success {
 			t.Fatalf("case insensitive search failed: %+v", got)
 		}
@@ -321,13 +321,13 @@ func (f manyFilesFS) Read(context.Context, string, int) ([]byte, error) {
 	return []byte("alpha\n"), nil
 }
 
-func (f manyFilesFS) List(_ context.Context, dir string) ([]Entry, error) {
+func (f manyFilesFS) List(_ context.Context, dir string) ([]PortalEntry, error) {
 	if dir != "." {
 		return nil, nil
 	}
-	entries := make([]Entry, 0, f.count)
+	entries := make([]PortalEntry, 0, f.count)
 	for index := range f.count {
-		entries = append(entries, Entry{Name: f.suffix + string(rune('A'+index%26)) + "-" + itoa(index) + ".txt"})
+		entries = append(entries, PortalEntry{Name: f.suffix + string(rune('A'+index%26)) + "-" + itoa(index) + ".txt"})
 	}
 	return entries, nil
 }
@@ -351,7 +351,7 @@ func (slowSearchFS) Read(ctx context.Context, _ string, _ int) ([]byte, error) {
 	return nil, ctx.Err()
 }
 
-func (slowSearchFS) List(ctx context.Context, _ string) ([]Entry, error) {
+func (slowSearchFS) List(ctx context.Context, _ string) ([]PortalEntry, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -362,7 +362,7 @@ func TestSearchToolsStopAtDeadlineAndBudget(t *testing.T) {
 	t.Run("entry limit", func(t *testing.T) {
 		fsys := manyFilesFS{count: MaxWalkEntries + 5, suffix: "f"}
 		call := searchCall(t, "s", "search_files", `{"pattern":"*.txt","path":"."}`)
-		got := Execute(t.Context(), fsys, call, limits)
+		got := ExecuteTool(t.Context(), fsys, call, limits)
 		if !got.Success || got.Error != nil {
 			t.Fatalf("entry bounded search_files = %+v", got)
 		}
@@ -373,7 +373,7 @@ func TestSearchToolsStopAtDeadlineAndBudget(t *testing.T) {
 		high := limits
 		high.GrepMaxResults = MaxWalkEntries + 10
 		textCall := searchCall(t, "g", "search_text", `{"pattern":"alpha","path":"."}`)
-		got = Execute(t.Context(), fsys, textCall, high)
+		got = ExecuteTool(t.Context(), fsys, textCall, high)
 		if !got.Success {
 			t.Fatalf("entry bounded search_text = %+v", got)
 		}
@@ -392,7 +392,7 @@ func TestSearchToolsStopAtDeadlineAndBudget(t *testing.T) {
 			files: map[string][]byte{"big.txt": big},
 		}
 		call := searchCall(t, "g", "search_text", `{"pattern":"alpha","path":"."}`)
-		got := Execute(t.Context(), fsys, call, limits)
+		got := ExecuteTool(t.Context(), fsys, call, limits)
 		if !got.Success {
 			t.Fatalf("file scan bounded search = %+v", got)
 		}
@@ -414,7 +414,7 @@ func TestSearchToolsStopAtDeadlineAndBudget(t *testing.T) {
 			"search_text":  `{"pattern":"alpha","path":"."}`,
 		} {
 			call := searchCall(t, "s", tool, params)
-			got := Execute(t.Context(), slowSearchFS{}, call, short)
+			got := ExecuteTool(t.Context(), slowSearchFS{}, call, short)
 			if got.Success || got.Error == nil || *got.Error != DeadlineExceededMessage {
 				t.Fatalf("%s deadline = %+v, want deadline_exceeded", tool, got)
 			}

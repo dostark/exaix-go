@@ -11,29 +11,20 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
-	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 type slowToolRoots struct{ broker.PortalRoots }
 
-func (s slowToolRoots) Reader(alias string, generation uint64) (broker.PortalReader, error) {
-	reader, err := s.PortalRoots.Reader(alias, generation)
-	if err != nil {
-		return nil, err
-	}
-	return slowToolReader{PortalReader: reader}, nil
-}
-
-type slowToolReader struct{ broker.PortalReader }
-
-func (s slowToolReader) HoldTools(ctx context.Context, fn func(readtools.FS) error) error {
-	return s.PortalReader.HoldTools(ctx, func(fsys readtools.FS) error {
-		return fn(slowToolFS{FS: fsys})
+func (s slowToolRoots) Hold(
+	ctx context.Context, alias string, generation uint64, fn func(broker.PortalFS) error,
+) error {
+	return s.PortalRoots.Hold(ctx, alias, generation, func(fsys broker.PortalFS) error {
+		return fn(slowToolFS{PortalFS: fsys})
 	})
 }
 
-type slowToolFS struct{ readtools.FS }
+type slowToolFS struct{ broker.PortalFS }
 
 func (slowToolFS) Read(ctx context.Context, _ string, _ int) ([]byte, error) {
 	<-ctx.Done()
@@ -56,9 +47,9 @@ func checkToolDeadline(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	results, err := f.execute(ctx, readtools.Limits{MaxResultBytes: 1024},
+	results, err := f.execute(ctx, broker.ToolLimits{MaxResultBytes: 1024},
 		brokerToolCall(t, "slow", string(leaf.ToolReadFile), "guide.md"))
-	if results != nil || err == nil || !strings.Contains(err.Error(), readtools.DeadlineExceededMessage) {
+	if results != nil || err == nil || !strings.Contains(err.Error(), broker.DeadlineExceededMessage) {
 		t.Fatalf("results=%v error=%v, want deadline_exceeded and no results", results, err)
 	}
 	payload := f.journal.lastPayload(t, broker.EventBrokerPortalToolsFailed)
@@ -75,7 +66,7 @@ func checkToolBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newToolBrokerFixture(t, target, nil)
-	results, err := f.execute(t.Context(), readtools.Limits{MaxResultBytes: 64},
+	results, err := f.execute(t.Context(), broker.ToolLimits{MaxResultBytes: 64},
 		brokerToolCall(t, "big", string(leaf.ToolReadFile), "big.md"))
 	if err != nil || len(results) != 1 {
 		t.Fatalf("results=%v error=%v", results, err)
@@ -100,7 +91,7 @@ func TestReadToolsReadCurrentContentEachRound(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newToolBrokerFixture(t, target, nil)
-	first, err := f.execute(t.Context(), readtools.Limits{MaxResultBytes: 1024},
+	first, err := f.execute(t.Context(), broker.ToolLimits{MaxResultBytes: 1024},
 		brokerToolCall(t, "r1", string(leaf.ToolReadFile), "guide.md"))
 	if err != nil || len(first) != 1 || decodeReadContent(t, first[0]) != "first" {
 		t.Fatalf("first round = %v, %v", first, err)
@@ -108,7 +99,7 @@ func TestReadToolsReadCurrentContentEachRound(t *testing.T) {
 	if writeErr := os.WriteFile(path, []byte("second"), 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	second, err := f.execute(t.Context(), readtools.Limits{MaxResultBytes: 1024},
+	second, err := f.execute(t.Context(), broker.ToolLimits{MaxResultBytes: 1024},
 		brokerToolCall(t, "r2", string(leaf.ToolReadFile), "guide.md"))
 	if err != nil || len(second) != 1 || decodeReadContent(t, second[0]) != "second" {
 		t.Fatalf("second round = %v, %v", second, err)
@@ -168,7 +159,7 @@ func checkBrokerMountCrossing(t *testing.T, f *toolBrokerFixture, target string)
 		t.Fatalf("Broker.Read mount = %+v, want not_regular and no content", readReply)
 	}
 	assertToolPathDenied(t, f, "mounted/secret.txt", "mount-read")
-	results, err := f.execute(t.Context(), readtools.Limits{MaxResultBytes: 1024},
+	results, err := f.execute(t.Context(), broker.ToolLimits{MaxResultBytes: 1024},
 		brokerToolCall(t, "list-root", string(leaf.ToolListDirectory), "."))
 	if err != nil || len(results) != 1 || !results[0].Success {
 		t.Fatalf("root listing = %v, %v", results, err)
@@ -176,20 +167,20 @@ func checkBrokerMountCrossing(t *testing.T, f *toolBrokerFixture, target string)
 	if strings.Contains(string(results[0].Data), `"mounted"`) {
 		t.Fatalf("root listing included the mounted directory: %s", results[0].Data)
 	}
-	listed, err := f.execute(t.Context(), readtools.Limits{MaxResultBytes: 1024},
+	listed, err := f.execute(t.Context(), broker.ToolLimits{MaxResultBytes: 1024},
 		brokerToolCall(t, "list-mount", string(leaf.ToolListDirectory), "mounted"))
 	if err != nil || len(listed) != 1 || listed[0].Success || listed[0].Error == nil ||
-		*listed[0].Error != readtools.PathDeniedMessage {
+		*listed[0].Error != broker.PathDeniedMessage {
 		t.Fatalf("mounted listing = %v, %v, want path denied", listed, err)
 	}
 }
 
 func assertToolPathDenied(t *testing.T, f *toolBrokerFixture, path, id string) {
 	t.Helper()
-	results, err := f.execute(t.Context(), readtools.Limits{MaxResultBytes: 1024},
+	results, err := f.execute(t.Context(), broker.ToolLimits{MaxResultBytes: 1024},
 		brokerToolCall(t, id, string(leaf.ToolReadFile), path))
 	if err != nil || len(results) != 1 || results[0].Success || results[0].Error == nil ||
-		*results[0].Error != readtools.PathDeniedMessage {
+		*results[0].Error != broker.PathDeniedMessage {
 		t.Fatalf("read tool %s = %v, %v, want path denied", path, results, err)
 	}
 }

@@ -1,4 +1,4 @@
-package readtools
+package broker
 
 import (
 	"bytes"
@@ -33,56 +33,56 @@ type listDirectoryData struct {
 
 func executeReadFile(
 	ctx context.Context,
-	fsys FS,
+	fsys PortalFS,
 	call l0.ProviderToolCall,
 	maxResultBytes int,
 ) l0.ToolCallResult {
 	rawPath, ok := callPath(call, "")
 	if !ok || rawPath == "" {
-		return failure(call.ID, pathRequiredMessage)
+		return toolFailure(call.ID, pathRequiredMessage)
 	}
 	name, valid := validToolPath(rawPath)
 	if !valid || name == "." {
-		return failure(call.ID, PathDeniedMessage)
+		return toolFailure(call.ID, PathDeniedMessage)
 	}
 	data, err := fsys.Read(ctx, name, maxReadFileBytes)
 	if err != nil {
-		return failure(call.ID, toolErrorText("File: "+rawPath, err))
+		return toolFailure(call.ID, toolErrorText("File: "+rawPath, err))
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return failure(call.ID, contextErrorText(ctxErr))
+		return toolFailure(call.ID, contextErrorText(ctxErr))
 	}
 	content := truncateContent(replaceInvalidUTF8(data), maxResultBytes)
 	encoded, err := marshalData(readFileData{Content: content})
 	if err != nil {
-		return failure(call.ID, err.Error())
+		return toolFailure(call.ID, err.Error())
 	}
 	if maxResultBytes > 0 && len(encoded) > maxResultBytes {
-		return failure(call.ID, resultTooLargeMessage)
+		return toolFailure(call.ID, resultTooLargeMessage)
 	}
 	return l0.ToolCallResult{ID: call.ID, Success: true, Data: encoded}
 }
 
 func executeListDirectory(
 	ctx context.Context,
-	fsys FS,
+	fsys PortalFS,
 	call l0.ProviderToolCall,
 	maxResultBytes int,
 ) l0.ToolCallResult {
 	rawPath, ok := callPath(call, ".")
 	if !ok {
-		return failure(call.ID, PathDeniedMessage)
+		return toolFailure(call.ID, PathDeniedMessage)
 	}
 	dir, valid := validToolPath(rawPath)
 	if !valid {
-		return failure(call.ID, PathDeniedMessage)
+		return toolFailure(call.ID, PathDeniedMessage)
 	}
 	entries, err := fsys.List(ctx, dir)
 	if err != nil {
-		return failure(call.ID, toolErrorText("Directory: "+rawPath, err))
+		return toolFailure(call.ID, toolErrorText("Directory: "+rawPath, err))
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return failure(call.ID, contextErrorText(ctxErr))
+		return toolFailure(call.ID, contextErrorText(ctxErr))
 	}
 	out := make([]listEntryData, 0, len(entries))
 	for _, entry := range entries {
@@ -94,10 +94,10 @@ func executeListDirectory(
 	out = truncateEntries(out, maxResultBytes)
 	encoded, err := marshalData(listDirectoryData{Entries: out})
 	if err != nil {
-		return failure(call.ID, err.Error())
+		return toolFailure(call.ID, err.Error())
 	}
 	if maxResultBytes > 0 && len(encoded) > maxResultBytes {
-		return failure(call.ID, resultTooLargeMessage)
+		return toolFailure(call.ID, resultTooLargeMessage)
 	}
 	return l0.ToolCallResult{ID: call.ID, Success: true, Data: encoded}
 }
@@ -147,13 +147,12 @@ func replaceInvalidUTF8(data []byte) string {
 	var out strings.Builder
 	out.Grow(len(data) + utf8.UTFMax)
 	for len(data) > 0 {
-		runeValue, size := utf8.DecodeRune(data)
-		if runeValue == utf8.RuneError && size == 1 {
+		r, size := utf8.DecodeRune(data)
+		if r == utf8.RuneError && size == 1 {
 			out.WriteRune(utf8.RuneError)
-			data = data[1:]
-			continue
+		} else {
+			out.Write(data[:size])
 		}
-		out.Write(data[:size])
 		data = data[size:]
 	}
 	return out.String()

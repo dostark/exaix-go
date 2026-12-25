@@ -1,4 +1,4 @@
-package readtools
+package broker
 
 import (
 	"errors"
@@ -14,18 +14,26 @@ var errUnsupportedGlobSyntax = errors.New(unsupportedGlobSyntax)
 // It supports *, ?, [...], ** and one level of {a,b} alternatives. Extended globs and nested
 // braces return the unsupported glob syntax error.
 func MatchGlob(pattern, name string) (bool, error) {
-	if hasExtendedGlob(pattern) {
-		return false, errUnsupportedGlobSyntax
-	}
-	fragment, err := globFragment(pattern)
+	re, err := compileGlob(pattern)
 	if err != nil {
 		return false, err
 	}
-	matched, err := regexp.MatchString("^"+fragment+"$", name)
-	if err != nil {
-		return false, errUnsupportedGlobSyntax
+	return re.MatchString(name), nil
+}
+
+func compileGlob(pattern string) (*regexp.Regexp, error) {
+	if hasExtendedGlob(pattern) {
+		return nil, errUnsupportedGlobSyntax
 	}
-	return matched, nil
+	fragment, err := globFragment(pattern)
+	if err != nil {
+		return nil, err
+	}
+	re, err := regexp.Compile("^" + fragment + "$")
+	if err != nil {
+		return nil, errUnsupportedGlobSyntax
+	}
+	return re, nil
 }
 
 func hasExtendedGlob(pattern string) bool {

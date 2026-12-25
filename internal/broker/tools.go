@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -37,7 +36,7 @@ type ReadToolsRequest struct {
 	Alias      string
 	GrantID    leaf.GrantID
 	Generation uint64
-	Limits     readtools.Limits
+	Limits     ToolLimits
 	Calls      []l0.ProviderToolCall
 }
 
@@ -67,7 +66,7 @@ type portalToolLease struct {
 	security   SecurityContext
 	req        ReadToolsRequest
 	grant      Grant
-	fsys       readtools.FS
+	fsys       PortalFS
 	results    []l0.ToolCallResult
 	totalBytes int
 	failure    string
@@ -139,7 +138,7 @@ func (b *Broker) prepareToolRead(req ReadToolsRequest, sc SecurityContext) toolA
 	return toolAuthorization{payload: payload, decision: decision, grant: grant.Grant, portal: portal}
 }
 
-func clampToolLimits(limits readtools.Limits) readtools.Limits {
+func clampToolLimits(limits ToolLimits) ToolLimits {
 	clamped := limits
 	if clamped.MaxResultBytes <= 0 || clamped.MaxResultBytes > maxToolResultBytes {
 		clamped.MaxResultBytes = maxToolResultBytes
@@ -221,17 +220,13 @@ func (lease *portalToolLease) Hold(ctx context.Context, fn func() error) error {
 	if grant.Grant != lease.grant || grant.Grant.Generation != lease.req.Generation {
 		return &ReadError{Reason: ReasonStaleGeneration}
 	}
-	reader, err := b.cfg.Roots.Reader(lease.req.Alias, grant.Grant.Generation)
-	if err != nil {
-		return err
-	}
-	return reader.HoldTools(ctx, func(fsys readtools.FS) error {
+	return b.cfg.Roots.Hold(ctx, lease.req.Alias, grant.Grant.Generation, func(fsys PortalFS) error {
 		lease.fsys = fsys
 		return fn()
 	})
 }
 
-func (lease *portalToolLease) run(ctx context.Context, limits readtools.Limits) {
+func (lease *portalToolLease) run(ctx context.Context, limits ToolLimits) {
 	if lease.fsys == nil {
 		lease.failure = toolFailureIO
 		return
@@ -239,8 +234,8 @@ func (lease *portalToolLease) run(ctx context.Context, limits readtools.Limits) 
 	results := make([]l0.ToolCallResult, 0, len(lease.req.Calls))
 	totalBytes := 0
 	for _, call := range lease.req.Calls {
-		result := readtools.Execute(ctx, lease.fsys, call, limits)
-		if result.Error != nil && *result.Error == readtools.DeadlineExceededMessage {
+		result := ExecuteTool(ctx, lease.fsys, call, limits)
+		if result.Error != nil && *result.Error == DeadlineExceededMessage {
 			lease.failure = toolFailureDeadline
 			return
 		}

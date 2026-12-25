@@ -1,4 +1,4 @@
-package readtools
+package broker
 
 import (
 	"context"
@@ -79,7 +79,7 @@ func (f treeFS) Read(ctx context.Context, name string, limit int) ([]byte, error
 	return data, nil
 }
 
-func (f treeFS) List(ctx context.Context, dir string) ([]Entry, error) {
+func (f treeFS) List(ctx context.Context, dir string) ([]PortalEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -91,15 +91,15 @@ func (f treeFS) List(ctx context.Context, dir string) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]Entry, 0, len(items))
+	entries := make([]PortalEntry, 0, len(items))
 	for _, item := range items {
-		entries = append(entries, Entry{Name: item.Name(), IsDir: item.IsDir()})
+		entries = append(entries, PortalEntry{Name: item.Name(), IsDir: item.IsDir()})
 	}
 	return entries, nil
 }
 
 type overrideFS struct {
-	base  FS
+	base  PortalFS
 	name  string
 	bytes []byte
 }
@@ -114,12 +114,12 @@ func (f overrideFS) Read(ctx context.Context, name string, limit int) ([]byte, e
 	return f.base.Read(ctx, name, limit)
 }
 
-func (f overrideFS) List(ctx context.Context, dir string) ([]Entry, error) {
+func (f overrideFS) List(ctx context.Context, dir string) ([]PortalEntry, error) {
 	return f.base.List(ctx, dir)
 }
 
 func executeFixtureCase(
-	t *testing.T, fsys FS, tc readToolsFixtureCase, limits Limits,
+	t *testing.T, fsys PortalFS, tc readToolsFixtureCase, limits ToolLimits,
 ) l0.ToolCallResult {
 	t.Helper()
 	var params l0.ToolParams
@@ -127,7 +127,7 @@ func executeFixtureCase(
 		t.Fatalf("decode %s params: %v", tc.ID, err)
 	}
 	call := l0.ProviderToolCall{ID: tc.ID, Name: tc.Tool, Input: params}
-	return Execute(t.Context(), fsys, call, limits)
+	return ExecuteTool(t.Context(), fsys, call, limits)
 }
 
 func assertToolResultMatches(t *testing.T, id string, got l0.ToolCallResult, want l0.ToolResult) {
@@ -155,7 +155,7 @@ func assertToolResultMatches(t *testing.T, id string, got l0.ToolCallResult, wan
 func TestReadToolsMatchReference(t *testing.T) {
 	fixture := loadReadToolsFixture(t)
 	fsys := treeFS{source: portalTree(), root: portalTreeRoot}
-	limits := Limits{MaxResultBytes: 1 << 20, CallDeadline: 5 * time.Second}
+	limits := ToolLimits{MaxResultBytes: 1 << 20, CallDeadline: 5 * time.Second}
 	matched := 0
 	for _, tc := range fixture.ToolCalls {
 		if tc.Tool != readFileTool && tc.Tool != listDirTool {
@@ -184,7 +184,7 @@ func TestReadToolsReplaceInvalidUTF8(t *testing.T) {
 		t.Fatal("fixture lacks the read_invalid_utf8 case")
 	}
 	fsys := treeFS{source: portalTree(), root: portalTreeRoot}
-	got := executeFixtureCase(t, fsys, invalid, Limits{MaxResultBytes: 1 << 20})
+	got := executeFixtureCase(t, fsys, invalid, ToolLimits{MaxResultBytes: 1 << 20})
 	assertToolResultMatches(t, invalid.ID, got, invalid.Result)
 	var decoded struct {
 		Content string `json:"content"`
@@ -201,7 +201,7 @@ func TestReadToolsReplaceInvalidUTF8(t *testing.T) {
 	})
 }
 
-func checkOversizedTruncation(t *testing.T, base FS) {
+func checkOversizedTruncation(t *testing.T, base PortalFS) {
 	t.Helper()
 	big := strings.Repeat("a", 500)
 	fsys := overrideFS{base: base, name: "big.txt", bytes: []byte(big)}
@@ -210,7 +210,7 @@ func checkOversizedTruncation(t *testing.T, base FS) {
 		t.Fatal(err)
 	}
 	call := l0.ProviderToolCall{ID: "big", Name: readFileTool, Input: params}
-	result := Execute(t.Context(), fsys, call, Limits{MaxResultBytes: 64})
+	result := ExecuteTool(t.Context(), fsys, call, ToolLimits{MaxResultBytes: 64})
 	if !result.Success || result.Error != nil {
 		t.Fatalf("oversized read failed: %+v", result)
 	}
