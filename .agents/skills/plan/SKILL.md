@@ -472,8 +472,8 @@ A Go module's API and maintenance state drift. Before designing around a package
 - Prefer the documented first-class API. A fork, a code copy or an undocumented flag needs
   a written justification and a test that pins the behavior.
 - Record observed behavior and the date. Keep official and community sources separate.
-- For a parser or format library, record the divergences as cases in
-  [parser_cases.json](../../../port/decisions/parser_cases.json) and replay them with `make parsers`.
+- For a parser or format library, record any intentional divergences as regression tests
+  in `internal/schemas/*_test.go`.
 
 #### G. Codebase grounding — pre-draft
 
@@ -632,8 +632,8 @@ suite or an inventory row?
   module and the exported symbol, and classified keep, redesign, omit or move. `make
   inventory` accepts planned evidence; `make inventory-close` requires verified evidence.
   A new area without a class is a pre-gap.
-- **Parsers** — a parser or format change names its cases in
-  [parser_cases.json](../../../port/decisions/parser_cases.json) and reproduces them with `make parsers`. A D28-pending
+- **Parsers** — a parser or format change adds regression tests in
+  `internal/schemas/*_test.go`. A D28-pending
   divergence records the reference outcome and the owner decision.
 
 ### 4. Derived best practices
@@ -728,9 +728,7 @@ two contracts (template in parent `exaix-dev-docs/planning/README.md`):
    `proof_ratio` is the formal proof ratio or `N/A — <reason>` when the phase has no formal
    proof surface.
 2. **Direction 3 — Committed test-only witness (`*_planwitness_test.go`).** Allowed only in the
-   root module with first-line `//go:build planwitness` or a strict target conjunction over
-   `{linux, darwin, windows, unix, amd64, arm64}`, validated via `make witness` per
-   [docs/tooling.md](../../../docs/tooling.md#witness-gate). Name the finding ID, contract symbol,
+   root module verified with focused `go test` and [docs/tooling.md](../../../docs/tooling.md#gate-tiers). Name the finding ID, contract symbol,
    owning implementation step, and removal/replacement condition in the file header; pair every
    non-compiler obligation with a named behavioral example.
 

@@ -19,7 +19,6 @@ The reserved trees are:
 | `internal/platform/egress` | Sends approved provider requests. It is the only runtime package that may import `net/http`. |
 | `internal/platform/credential` | Reads provider keys from the startup environment and the Linux Secret Service. It is the only package that may import `github.com/godbus/dbus/v5`. |
 | `internal/platform/tokenizer` | Counts `o200k_base` input tokens with an embedded vocabulary. It is the only package that may import `github.com/tiktoken-go/tokenizer`. |
-| `internal/testutil`    | Shared test-only helpers and hostile input corpora. Imports non-I/O standard library packages only and may be imported only by `_test.go` files outside `internal/leaf`. |
 | `cmd/exaix_native`     | The only package tree that may contain `import "C"`.                                        |
 
 ## Why this layout
@@ -182,7 +181,7 @@ already imports the root `internal/platform`; a root-package import of `l1` woul
 `l1` for the row types and the chain hash, and `l1` never imports the subpackage.
 
 `depguard` and `tools/layercheck` allow `modernc.org/sqlite` in the journal, configuration and memory stores,
-in `internal/platform/sqlitefile`, in the qualification tool and in `cmd/exaix` test setup. They refuse it in the root `internal/platform`,
+in `internal/platform/sqlitefile`, and in `cmd/exaix` test setup. They refuse it in the root `internal/platform`,
 `internal/core/l1` and command production code. It owns `Open`, `ChainRows`, `CheckSchema`, `EnsureSchema`,
 `AppendInputs`, `Append` and `WithWriteTx`. `l1` declares `JournalReader`, `JournalAppender`, `JournalTx`,
 `JournalWriter` and `AuditSink`, and the store implements them. A host passes a `*slog.Logger` in the options.
@@ -339,13 +338,11 @@ lowercase SHA-256 `leaf.Digest` of the remaining object in RFC 8785 canonical JS
 
 ## Layer checker
 
-`make layercheck` runs `go run ./tools/layercheck`. The checker walks the root module and
-the nested `editionstub` and `tools/sqlitequal` modules. It parses imports directly, so build
-tags, platform suffixes and cgo files are visible even when they are not active on the host.
+`make layercheck` runs `go run ./tools/layercheck`. The checker walks the root module.
+It parses imports directly, so build tags, platform suffixes and cgo files are visible even when they are not active on the host.
 It evaluates the four supported target contexts: `linux/amd64`, `linux/arm64`,
 `darwin/arm64` and `windows/amd64`. It skips `.build`, `vendor`, VCS directories and
-`testdata`. The optional `-tags` flag accepts comma-separated build tags, such as
-`-tags planwitness`, and adds them to all four target contexts.
+`testdata`.
 
 Each diagnostic names the file, the rule and the offending import. The rules are `leaf`,
 `schemas`, `l0-layer`, `l0-io`, `l0-platform`, `l1-host`, `l1-clock`, `l1-exemption`, `cgo`,

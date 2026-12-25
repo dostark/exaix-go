@@ -41,8 +41,7 @@ archive (see below). A later run reuses the module cache and the lint cache. `ma
 `make ci` also read the `govulncheck` database from `VULN_DB`, which always needs the network.
 
 **Verify.** In a new shell run `go version`, then `make check`. A clean run takes several
-minutes on a warm cache, most of it in the built-binary tests of `cmd/exaix`, and ends with
-`edition stub ok`.
+minutes on a warm cache, most of it in the built-binary tests of `cmd/exaix`.
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
@@ -94,7 +93,7 @@ Every limit below is enforced at zero findings:
 | Function length | `funlen` | 100 lines, comments and blank lines not counted |
 | Parameter count | `revive` `argument-limit` | 7 |
 | Result count | `revive` `function-result-limit` | 3 |
-| Magic literals | `mnd`, `goconst`, `tools/magicvalues` | See [Magic values](#magic-values) |
+| Magic literals | `mnd`, `goconst` | See [Magic values](#magic-values) |
 | Duplicate code | `dupl` | default token threshold |
 | Line width | `lll`, `gofumpt` | 120 columns, tab width 4 |
 | Package documentation | `godoclint`, `revive` `package-comments` | package comment required |
@@ -107,7 +106,7 @@ Every limit below is enforced at zero findings:
 | Import cycles | the Go compiler | not configurable |
 | Dead code | `unused`, `unparam`, `unconvert` | unexported and unused parameters only |
 | Test quality | `thelper`, `tparallel`, `usetesting` | helpers call `t.Helper()` |
-| Logging | `forbidigo`, `sloglint` | no `fmt.Print*`, `print` or `log.Print*` outside `tools/`, `cmd/` and `editionstub/` |
+| Logging | `forbidigo`, `sloglint` | no `fmt.Print*`, `print` or `log.Print*` outside `tools/` and `cmd/` |
 | Security | `gosec`, `noctx`, `bodyclose`, `contextcheck` | defaults |
 
 The set also holds these checks: `errorlint`,
@@ -129,10 +128,8 @@ The `schemas-test` rule also lets an external schema test import the exact schem
 The layer checker verifies the test file and package name for that edge.
 
 Test files exclude `dupl`, `funlen`, `goconst`, `godoclint`, `gosec` and `mnd`, because
-fixtures repeat intentionally and tests use named numeric inputs. Files under `tools/`,
-`cmd/` and `editionstub/` are command-line programs and may print, so they are exempt from
-`forbidigo`. The `editionstub` module replaces this module with its parent directory, so
-`gomoddirectives` allows a local `replace`.
+fixtures repeat intentionally and tests use named numeric inputs. Files under `tools/`
+and `cmd/` are command-line programs and may print, so they are exempt from `forbidigo`.
 Generated, example and third-party directories are excluded when they appear.
 
 The formatters are `gofmt`, `gofumpt` with its extra rules, and `goimports`. `goimports`
@@ -145,13 +142,6 @@ A `gosec` finding uses `// #nosec <rule> -- <reason>` instead.
 ### Magic values
 
 `make lint` runs `mnd` for unnamed numbers and `goconst` for repeated package literals.
-`tools/magicvalues` also checks string uses in expressions throughout the Go tree.
-It reports three uses in one package or four uses across multiple packages.
-The string must start with a letter and have at least four characters.
-Letters, digits, underscores, hyphens and dots are allowed.
-The check excludes constant declarations, import paths, struct tags and `filepath.Join` arguments.
-It scans production Go files, with tests, fixtures, generated files and vendor directories excluded.
-Each finding names the source location and value.
 
 ### Not adopted
 
@@ -173,14 +163,12 @@ These rules need a custom analyzer, so review enforces them:
 - `any` and `map[string]any` in a signature. Nothing blocks them.
 - An exported symbol that no package imports.
 
-The root module and the nested `editionstub` and `tools/sqlitequal` modules run the same linter and
-formatters. The lint wrapper accepts a leading `-C <dir>` to run the pinned linter in another directory.
-`make vet`, `make tidy`, `make vuln` and `make test` also cover `tools/sqlitequal`.
+The root module runs the linter and formatters through `make lint`.
 
 ## Vulnerability scanning
 
 The `govulncheck` tool is pinned by the `tool` directive in `go.mod` and by `go.sum`.
-The accepted pin is `v1.10.0`. `make vuln` runs the scanner against the three modules and prints the scanner
+The accepted pin is `v1.10.0`. `make vuln` runs the scanner against the module and prints the scanner
 version, Go version, database URL and database update time. `VULN_DB` can point the
 scanner at another database. A scanner error or an unreachable database fails the gate.
 `make ci` runs `make vuln`; `make check` does not. Run `make vuln` locally when a step adds or
@@ -198,17 +186,11 @@ hook path.
 
 ## Parser cases
 
-`make parsers` replays the recorded YAML and TOML cases. The library choice, versions,
-licences and rejected alternatives are in [dependencies.md](dependencies.md).
+Retired on 2026-12-23 alongside `tools/parsers` and `port/decisions/`. YAML and TOML parser behavior is tested directly in `internal/schemas/*_test.go`. The library choice, versions, licences and rejected alternatives are in [dependencies.md](dependencies.md).
 
 ## Inventory
 
-`make inventory` validates the committed inventory data. `make inventory-close` also
-requires verified evidence for every entry. A kept domain event value or table needs a Go string literal in
-non-test code under `internal/` or `cmd/`. A version 2 keep entry binds its decoder to the
-frozen identity: the module stem and the exported symbol. A decoder that another identity
-owns fails closure. The schemas evidence index names the test or property check for every
-entry; closure is retired alongside `tools/inventory` and `port/inventory/` (2026-12-23). Standard Go `*_test.go` suites now own schema and behavior verification directly.
+Retired on 2026-12-23 alongside `tools/inventory` and `port/inventory/`. Standard Go `*_test.go` suites own schema and behavior verification directly.
 
 ## Package comments
 
@@ -233,32 +215,7 @@ private document links too.
 
 ## Compatibility replay
 
-`make conformance` replays every published suite under `testdata/conformance`. A directory
-with a `suite.json` is published. A generation that no `suite.json` selects is ignored. The
-reader verifies the generation digest, every case digest, the lockfile, the case set and the
-path rules before it scores a case. The selector, the manifest and the directory must name
-the same suite, and the selector and the manifest must name the same version pair. A case
-file holds one JSON document. It accepts two suite versions. Version 1 holds text
-cases with a list of strings or an error category as the expected result. Version 2 holds
-typed cases.
-
-A version 2 case has an input (`toml`, `yaml`, `json` or `text`), the name of the schema it
-exercises and a `reference` result. A result is one of a value, an ordered list of issues with
-a path and a code, or an error category. A value result names its `value` member, which may be
-null. An issues result names its `issues` list, which may be empty. The reader rejects a result
-that omits the member its kind needs. It compares values as canonical JSON, issues in order and
-error categories by name.
-
-Each suite has exactly one subject in `tools/conformance`, registered under the suite ID. A
-published suite without a subject fails the run. A case whose schema is not ported yet is
-counted as unported, reported in the summary line and not failed.
-
-A case may also carry a `go` result. It records a deliberate divergence: the Go result must
-equal `go`, not `reference`. Approvals live in [d28_approvals.json](../port/decisions/d28_approvals.json), keyed by
-suite and case ID, outside the immutable generation. A divergence without an approval record
-prints a `pending` line. An approval changes that report and never a generation digest.
-
-`go run ./tools/conformance <suite directory>` replays one suite.
+Retired on 2026-12-23 alongside `tools/conformance` and `port/decisions/`. Journal-chain compatibility fixtures under `testdata/conformance/journal-chain/` are verified directly by Go tests in `internal/core/l1/`.
 
 ## Configuration check
 
@@ -962,9 +919,8 @@ Retired on 2026-12-23 (the Dafny `internal/verified/` tree, `tools/formalgate`, 
 | Tier | When | Command | Adds to the tier above |
 | --- | --- | --- | --- |
 | Focused | RED, GREEN and fixes | `go test -run '<Test>' ./<package>` | — |
-| Witness | automatic in `make check-step`, `make check` and `make ci` when witness files exist; explicit anytime | `make witness` | `layercheck -tags planwitness`, tagged `go build`, host and four-target foreign compile-only test binaries in a temp directory, host `vet`, and host `lint` |
 | Step (internal) | once per `internal/`-only (or `internal/` + docs) plan step or repair round, before its commit | `make check-step` | index, parallel static gates (format, agent docs, layers, vet), scoped `golangci-lint` and tests on every changed `internal/` package plus its transitive `internal/` importers, doc-reading tests for any changed docs, and `go build ./...`; falls back to `make check` for `cmd/`, `tools/`, or module changes |
-| Step (full) | `cmd/` steps, cutover steps, or whenever a step changes files outside `internal/` | `make check` | full host test suite including `cmd/exaix` built-binary tests, `linux/amd64` release build, and the edition stub |
+| Step (full) | `cmd/` steps, cutover steps, or whenever a step changes files outside `internal/` | `make check` | full host test suite including `cmd/exaix` built-binary tests and `linux/amd64` release build |
 | Close | once, to close a phase or before a merge | `GOFLAGS=-count=1 make check RACE=1` | the race detector; `-count=1` makes every test run fresh instead of reusing a cached pass |
 | CI | every pull request | `make ci` | the vulnerability scan and every release target (`make build-all`) |
 
@@ -1035,71 +991,17 @@ The `cmd/exaix` tests run the compiled command, and they take most of the `test`
 ## Targets
 
 ```bash
-make check        # index, format, agent docs, layers, inventory reference, conformance, vet, tidy, lint, tests, linux/amd64 build and stub
+make check        # index, format, agent docs, layers, vet, tidy, lint, tests, and linux/amd64 build
+make check-step   # fast internal-only static gates, affected tests, and compile check
 make check RACE=1 # the same list with the race detector, before a merge
 make ci           # the CI list: the vulnerability scan, then check with RACE=1 and every release target
 make build-all    # build every release target: linux/amd64, linux/arm64, darwin/arm64 and windows/amd64
 make lint         # pinned golangci-lint plus formatter checks
 make lint-version # verified linter version
-make conformance  # replay every published compatibility suite
-make inventory    # validate the committed inventory data
-make inventory-close # require verified inventory evidence
-make parsers      # replay the YAML and TOML cases
 make hooks        # install the pre-commit and commit-msg hooks through the Git hook path
-make pkgdoc       # check the purpose and boundary of every package comment
-make witness      # check root-module *_planwitness_test.go files under -tags planwitness
 make scenarios    # run the standalone scenario pack end to end
+make audit-bloat  # manual-only overengineering and design-drag health check
 ```
-
-### Witness gate
-
-`make witness` validates committed root-module caller witnesses named `*_planwitness_test.go`.
-Each witness file must sit in the root module (`editionstub` and `tools/sqlitequal` reject witness
-files with `planwitness-module`) and start on line 1 with either `//go:build planwitness` or a
-strict conjunction `//go:build planwitness && <target-expr>` using distinct tokens from
-`{linux, darwin, windows, unix, amd64, arm64}` that match at least one declared target
-(`linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64`). Non-test or misnamed files fail
-`planwitness-form`; missing, line-2+, logical OR, negated, duplicate, non-target, legacy `+build`,
-extra, or vacuous constraints fail `planwitness-constraint`; `//layercheck:host-test` fails
-`planwitness-exemption`. Witness files are checked under production import policy without test
-exemptions.
-
-The target prints `witness gate: <name>` before each step and `witness gate rejected: <name>` on
-failure, stopping before later gates and removing its temporary binary directory on exit:
-
-1. `GOWORK=off go run ./tools/layercheck -tags planwitness` (four targets, `CGO_ENABLED=1` file policy)
-2. `GOWORK=off CGO_ENABLED=0 go build -tags planwitness ./...`
-3. Host compile-only test binaries (`CGO_ENABLED=1 go test -tags planwitness -c`) into a temporary
-   directory for every root package with tests, never executing `init` or `TestMain`
-4. Per-target foreign compile-only test binaries (`CGO_ENABLED=0 GOOS=<os> GOARCH=<arch>`) for root
-   packages whose per-target `go list -tags planwitness` output selects a `*_planwitness_test.go`,
-   never executing them
-5. `GOWORK=off go vet -tags planwitness ./...` (host target only)
-6. `GOWORK=off go run ./tools/lint run --build-tags=planwitness ./...` (host target only)
-
-`go vet` and `tools/lint` evaluate only the host platform context; four-target import policy is
-checked by `tools/layercheck` and four-target witness compilation by step 4. When running
-`make witness` standalone, pair it with the companion style checks `make fmt`, `make tidy`,
-`make lint`, `make pkgdoc`, `make inventory` and `make agentsdoc`.
-
-**Activation and caching.** `WITNESS_FILES` scans non-excluded Go files (excluding `.git`,
-`.build`, `vendor` and `testdata`, including nested modules) for `*_planwitness*.go` or any
-pre-`package` `//go:build` or `// +build` line referencing `planwitness`. When `WITNESS_FILES`
-is empty, `CHECK_TARGETS` omits `witness`, and explicit `make witness` prints
-`witness: no planwitness files selected` and exits 0 without running tagged gates. When
-`WITNESS_FILES` is nonempty, `make check`, `make check-cached` (on code changes) and `make ci`
-run `witness` automatically. Because `CHECK_KEY` hashes the staged index tree, Go version and
-untracked files, adding, editing, renaming or deleting a witness invalidates the stamp; a failed
-gate or a docs-only precommit run writes no stamp, so retries always rerun until green.
-
-**Release isolation and source scanners.** `make build`, `make build-all` and `make stub` run a
-preflight before creating temporary build outputs: they reject any `GOFLAGS` `-tags` or `--tags`
-token equal to `planwitness` with `release build refuses GOFLAGS tag planwitness` (preserving
-unrelated flags such as `-buildvcs=false`), run `tools/layercheck`, and verify that release file
-selection contains no witness files. `tools/magicvalues`, `tools/pkgdoc` and `tools/inventory`
-ignore `*_planwitness_test.go` and planwitness-constrained files without any tag flag, so
-witness code never supplies repeated-literal findings, duplicate package comments, kept
-declarations or ordinary test evidence while production and platform checks stay active.
 
 `make scenarios` builds `exaix` and `exactl` with the test-only `exaix_fakeoci` tag, puts fake `podman` and
 `run-plan-agent` programs beside them and runs `tools/scenariorun` on `testdata/scenarios`. `make test`, and

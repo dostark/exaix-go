@@ -329,7 +329,7 @@ If the change introduces or modifies:
 - A reserved tree, import rule, gate target or pinned tool → [docs/layout.md](../../../docs/layout.md)
   or [docs/tooling.md](../../../docs/tooling.md) in the same commit.
 - A dependency or a parser behavior → [docs/dependencies.md](../../../docs/dependencies.md)
-  and, for a parser, [port/decisions/parser_cases.json](../../../port/decisions/parser_cases.json).
+  and regression tests in `internal/schemas/*_test.go`.
 - A user-facing command behavior → the owning Go guide or command help.
 - A new pattern or convention → [docs/style.md](../../../docs/style.md).
 - A phase step → the parent plan records the step evidence and the commit message passes

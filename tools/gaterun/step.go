@@ -155,10 +155,6 @@ func scopedLintSteps(goCommand string, affected []string) []step {
 	lintFmtArgs := append([]string{goRunSubcommand, "./tools/lint", "fmt", "--diff"}, affected...)
 	return []step{
 		{
-			name: "magicvalues",
-			run:  func() error { return run(baseEnv, goCommand, goRunSubcommand, "./tools/magicvalues") },
-		},
-		{
 			name: "lint-affected",
 			run: func() error {
 				if err := run(baseEnv, goCommand, lintRunArgs...); err != nil {

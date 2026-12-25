@@ -35,7 +35,7 @@ type parserDecisionDoc struct {
 
 func TestParserDecisionCases(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "port", "decisions", "parser_cases.json"))
+	raw, err := os.ReadFile(filepath.Join("testdata", "parser_cases.json"))
 	if err != nil {
 		t.Fatalf("read parser_cases.json: %v", err)
 	}

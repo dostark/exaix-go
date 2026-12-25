@@ -232,14 +232,9 @@ func runLogCommand(args []string, stdout, stderr io.Writer) (int, bool) {
 	}
 }
 
-// runRole dispatches one runtime role and returns the exit status.
+// runRole reports an unknown runtime role on stderr and returns the failure status.
 func runRole(role string, stderr io.Writer) int {
-	switch role {
-	case daemonWord, controllerProgram, agentWord:
-		return exitOK
-	default:
-		return writeLine(stderr, fmt.Sprintf("unknown role %q", role), exitFailure)
-	}
+	return writeLine(stderr, fmt.Sprintf("unknown role %q", role), exitFailure)
 }
 
 // writeLine prints one line and returns the status, or the failure status when the write fails.
