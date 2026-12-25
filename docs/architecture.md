@@ -46,7 +46,7 @@ The worker never sees `daemon.sock` or `journal.db`. Its only path back to the d
 
 The peer UID check cannot tell apart processes of the same user. Any process of the workspace owner can use `daemon.sock`, including another AI coding agent or editor extension that runs as that user. Such a process can issue portal grants, read granted files, approve plans, start attempts and spend provider budget within the configured rate limits.
 
-The attempt worker is the only process that runs untrusted code, and it gets no path to `daemon.sock`. Its container user maps to a subordinate UID of the workspace owner, not to the workspace owner, so a process that escapes the container runs as that subordinate UID with the Landlock ruleset and the Exaix seccomp allowlist; the host kernel and rootless runtime stay trusted.
+The attempt worker is the only process that runs untrusted code, and it gets no path to `daemon.sock`. Its container user maps to a subordinate UID of the workspace owner, not to the workspace owner, so a process that escapes the container runs as that subordinate UID with the Exaix seccomp allowlist; the host kernel and rootless runtime stay trusted.
 
 ## Request-to-plan path
 

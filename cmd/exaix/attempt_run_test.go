@@ -34,8 +34,12 @@ const (
 	fakeHangSwitch    = "hang"
 	cgoEnabled        = "1"
 	attemptRowsPrefix = "attempt."
-	daemonStopTimeout = 10 * time.Second
 	processExitProbe  = 250 * time.Millisecond
+
+	// The stop timeout is above the longest drain that the daemon allows while an attempt runs.
+	daemonStopMargin  = 5 * time.Second
+	daemonStopTimeout = daemonDrainLimit + attempt.DefaultCleanupTimeout +
+		daemon.ProviderTerminalAuditBudget + daemonStopMargin
 )
 
 // fakePodmanScript passes every qualification probe by matching the probe script text.
@@ -250,13 +254,14 @@ func startAttemptDaemonConfigSince(
 		binary: binary, config: cfg, journal: journal, startup: startup, logs: logs,
 		proc: proc, drained: drained,
 		stop: func() {
-			stopOnce.Do(func() { stopAttemptDaemon(proc, drained) })
+			stopOnce.Do(func() { stopAttemptDaemon(t, proc, drained) })
 		},
 	}
 }
 
 // stopAttemptDaemon asks the daemon to stop, then bounds both the exit wait and the log drain.
-func stopAttemptDaemon(proc *exec.Cmd, drained <-chan struct{}) {
+func stopAttemptDaemon(t *testing.T, proc *exec.Cmd, drained <-chan struct{}) {
+	t.Helper()
 	if proc.Process == nil {
 		return
 	}
@@ -267,11 +272,12 @@ func stopAttemptDaemon(proc *exec.Cmd, drained <-chan struct{}) {
 		close(waited)
 	}()
 	if !waitForClose(waited) {
+		t.Errorf("daemon did not stop within %s", daemonStopTimeout)
 		_ = proc.Process.Kill()
 		_ = waitForClose(waited)
 	}
-	if drained != nil {
-		_ = waitForClose(drained)
+	if drained != nil && !waitForClose(drained) {
+		t.Errorf("daemon log did not close within %s", daemonStopTimeout)
 	}
 }
 
@@ -479,10 +485,7 @@ func TestKillVerifiedProcessRejectsDifferentStartTime(t *testing.T) {
 	}()
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
-		select {
-		case <-waited:
-		default:
-		}
+		<-waited
 	})
 	stat, ok := readProcStat(cmd.Process.Pid)
 	if !ok || stat.start == 0 {

@@ -176,7 +176,7 @@ delete_file
 patch_file
 ```
 
-The approval gate accepts these eleven names. The core execution offer is the five tools
+The approval gate accepts these ten names. The core execution offer is the five tools
 `read_file`, `write_file`, `list_directory`, `create_directory` and `delete_file`. A plan that names
 any of the five deferred tools `search_files`, `search_text`, `move_file`, `copy_file` or
 `patch_file` is approved by `plan.approve`, then refused at the approved-run handoff with

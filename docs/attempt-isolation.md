@@ -13,8 +13,8 @@ Two commands use the backend. `exactl attempt qualify` checks the host and an im
 | Linux rootful Podman or Docker | `linux_rootful_oci` | `podman` or `docker` | Supported | Refused with `unsupported_profile` |
 | macOS, Windows, or Linux without a qualified OCI runtime | `unsupported_profile` | none | Unsupported (fail-closed) | Unsupported (fail-closed) |
 
-Worker runs need rootless Podman. The accepted worker host profile is Linux with rootless Podman
-and Landlock ABI 3 or later. The worker container runs as `65532:65532`. Rootless
+Worker runs need rootless Podman. The accepted worker host profile is Linux with rootless
+Podman. The worker container runs as `65532:65532`. Rootless
 Podman maps that container UID to a subordinate UID of the daemon user, not to the daemon
 user itself. The daemon creates the attempt root and its `ipc` directory with mode `0711`,
 asset directories with mode `0555`, asset files with mode `0444`, `staging` with mode `0700`,
@@ -320,8 +320,7 @@ the expected mount set of `/` and `/assets` with read-only options) and `/proc/n
 (accepting only `lo` without opening a netlink socket). A read error, malformed line, or
 mismatched mount set fails closed. Container isolation relies on the rootless OCI runtime
 boundary (`--read-only`, `--network=none`, `--cap-drop=ALL`, `no-new-privileges`, and the
-worker seccomp allowlist); redundant in-container Landlock self-confinement was retired on
-2026-12-23.
+worker seccomp allowlist). Exaix applies no Landlock ruleset.
 
 ### Seccomp allowlist
 
@@ -329,7 +328,8 @@ Every worker container loads the embedded `../internal/platform/seccomp_worker.j
 `<attempt>/seccomp.json`, written with mode `0444` for the attempt and removed with its
 directory. The profile is an allowlist for `SCMP_ARCH_X86_64` and `SCMP_ARCH_AARCH64` with
 `defaultAction: SCMP_ACT_ERRNO` and `defaultErrnoRet: 1` (`EPERM`). It allows the syscalls
-that the static Go worker, container init and Landlock setup need. It allows `socket` only
+that the static Go worker and container init need. It also allows the three `landlock_*`
+syscalls, which Exaix does not call. It allows `socket` only
 when the domain argument is `AF_UNIX`; it does not allow `AF_INET`, `ptrace`, `bpf`,
 `mount`, `keyctl` or `unshare`. Qualification containers keep the runtime default profile.
 The worker profile is for Exaix-binary tasks. Repository-executing tasks use their separate
