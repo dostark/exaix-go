@@ -1078,6 +1078,7 @@ func TestInProcessFallbackTLSFixture(t *testing.T) {
 // and mount namespaces. There the provider names resolve to local TLS servers on public addresses.
 // The binary has the exaix_fakeoci build tag, which changes only the directory of the podman program.
 func TestBuiltBinaryDaemonFallbackCutover(t *testing.T) {
+	failRequiredCutoverSkip(t)
 	if os.Getenv(cutoverChildEnv) == "" {
 		t.Parallel()
 		runCutoverInNamespace(t)

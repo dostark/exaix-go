@@ -31,5 +31,25 @@ jobs:
             range="${{ github.event.before }}..${{ github.event.after }}"
           fi
           go run ./tools/commitmsg -range "$range"
+      # TestBuiltBinaryDaemonFallbackCutover needs user, network and mount namespaces and the ip command.
+      - name: Enable unprivileged user namespaces
+        run: |
+          set -eu
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1
+          fi
+          if ! unshare --user --map-root-user --mount --net true; then
+            echo "::error::The runner refuses unprivileged user, mount or network namespaces."
+            exit 1
+          fi
+          if ! command -v ip; then
+            echo "::error::The runner has no ip command (iproute2)."
+            exit 1
+          fi
       - name: Run the shared Go gates
+        env:
+          EXAIX_REQUIRE_CUTOVER: "1"
         run: make ci

@@ -1033,7 +1033,15 @@ The `cmd/exaix` tests run the compiled command, and they take most of the `test`
   test seam in the program. It runs itself again in private user, network and mount namespaces,
   where the provider names resolve to public addresses on the loopback device. It needs the `ip`
   command of `iproute2`. On a host that refuses unprivileged user namespaces it reports a skip,
-  and a skip is not a pass.
+  and a skip is not a pass. `go test` prints the skip only with `-v`. With
+  `EXAIX_REQUIRE_CUTOVER=1` a skip of the test or of one of its cases is a failure. The
+  [workflow](../.github/workflows/go.yml) sets the variable for `make ci`. Before that, it sets
+  `kernel.apparmor_restrict_unprivileged_userns=0` and `kernel.unprivileged_userns_clone=1` on the
+  runner when the keys exist, and it stops when the runner still refuses the namespaces or has no
+  `ip` command. The result on the runner is pending until a workflow run with these settings
+  completes; a local pass does not prove it. The variable cannot detect a test that did not run,
+  for example after a rename or with a `-run` filter. To require the test on your host, run:
+  `EXAIX_REQUIRE_CUTOVER=1 go test ./cmd/exaix -run '^TestBuiltBinaryDaemonFallbackCutover$' -count=1 -v`.
 - A parallel test keeps its subtests in order and states it with
   `//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.`
 

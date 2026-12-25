@@ -29,7 +29,10 @@ import (
 )
 
 const (
-	cutoverChildEnv    = "EXAIX_TEST_CUTOVER_NAMESPACE_CHILD"
+	cutoverChildEnv = "EXAIX_TEST_CUTOVER_NAMESPACE_CHILD"
+	// CI sets this variable to cutoverRequired, so that a skipped cutover test fails the run.
+	cutoverRequireEnv  = "EXAIX_REQUIRE_CUTOVER"
+	cutoverRequired    = "1"
 	cutoverReadyMarker = "cutover network namespace is ready"
 	cutoverHostsFile   = "/etc/hosts"
 	cutoverCertFileEnv = "SSL_CERT_FILE"
@@ -39,6 +42,47 @@ const (
 	// The cutover config names no attempt limit, so the default global budget applies.
 	cutoverAttempts = schemas.DefaultAIRetryMaxAttempts
 )
+
+// cutoverSkipFails reports whether a skipped cutover test is a failure. The require parameter holds
+// the value of cutoverRequireEnv.
+func cutoverSkipFails(skipped bool, require string) bool {
+	return skipped && require == cutoverRequired
+}
+
+// failRequiredCutoverSkip makes a skip of t a failure when cutoverRequireEnv requires the test. It
+// covers each later skip of t. The namespace child inherits the variable and applies the same rule.
+func failRequiredCutoverSkip(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() {
+		if cutoverSkipFails(t.Skipped(), os.Getenv(cutoverRequireEnv)) {
+			t.Errorf("the cutover test was skipped, but %s=%s requires it", cutoverRequireEnv, cutoverRequired)
+		}
+	})
+}
+
+func TestCutoverSkipPolicy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		skipped bool
+		require string
+		want    bool
+	}{
+		{name: "required skip fails", skipped: true, require: "1", want: true},
+		{name: "skip with no variable stays a skip", skipped: true, require: ""},
+		{name: "skip with 0 stays a skip", skipped: true, require: "0"},
+		{name: "skip with another value stays a skip", skipped: true, require: "true"},
+		{name: "required pass stays a pass", skipped: false, require: "1"},
+		{name: "pass with no variable stays a pass", skipped: false, require: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := cutoverSkipFails(tc.skipped, tc.require); got != tc.want {
+				t.Errorf("cutoverSkipFails(%t, %q) = %t, want %t", tc.skipped, tc.require, got, tc.want)
+			}
+		})
+	}
+}
 
 // runCutoverInNamespace runs the current test again in private namespaces and requires that it passed.
 func runCutoverInNamespace(t *testing.T) {
