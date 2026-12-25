@@ -946,3 +946,72 @@ func TestDailyUsageFailsClosedOnCorruptPermitsAndEmptySettlementCallID(t *testin
 		})
 	}
 }
+
+// appendToJournal opens the journal at path, appends inputs and closes it.
+func appendToJournal(t *testing.T, path string, create bool, inputs []l1.JournalInput) {
+	t.Helper()
+	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL, Create: create})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if create {
+		if err = store.EnsureSchema(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = store.AppendInputs(t.Context(), inputs); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// reopenedUsage folds the usage day through a new store on path, as a restarted daemon does.
+func reopenedUsage(t *testing.T, path string, from, to time.Time) l0.DailyUsage {
+	t.Helper()
+	store, err := Open(path, Options{JournalMode: leaf.SqliteJournalWAL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	usage, err := store.DailyUsage(t.Context(), usageDay, from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return usage
+}
+
+// TestDailyUsageIgnoresNoDuplicateRowsOnRestart checks the fold of a reopened journal: every charged
+// call counts once with its destination, a repeated settlement fails closed and a row that is not a
+// ledger row adds nothing.
+func TestDailyUsageIgnoresNoDuplicateRowsOnRestart(t *testing.T) {
+	from, to := localDayBounds(t)
+	rows := &usageRows{t: t}
+	charged := func(id, destination, source string, cost int, at time.Time) {
+		rows.reserveDestination(id, "openrouter", usageDay, destination, at)
+		rows.add(daemon.EventProviderCallSettled, at.Add(time.Minute), map[string]any{
+			"call_id": id, "budget_day": usageDay, "outcome": l0.SettlementCharged,
+			"cost_nusd": cost, "reserved_nusd": cost, "cost_status": source, "cost_source": source,
+		})
+	}
+	charged("partial", "openrouter", l0.UsageCostSourcePartial, 500, from.Add(time.Hour))
+	charged("unknown", "deepseek", l0.UsageCostSourceUnknown, 300, from.Add(2*time.Hour))
+	// A cost record of a call is not a ledger row, so it must not add spend.
+	rows.add("provider.cost", from.Add(3*time.Hour), map[string]any{
+		"call_id": "partial", "budget_day": usageDay, "outcome": l0.SettlementCharged, "cost_nusd": 9000,
+	})
+	path := filepath.Join(t.TempDir(), "journal.db")
+	appendToJournal(t, path, true, rows.inputs)
+	got := reopenedUsage(t, path, from, to)
+	if got.ChargedNUSD != 800 || got.UnknownCalls != 0 || len(got.Unresolved) != 0 ||
+		got.ByDestination["openrouter"].ChargedNUSD != 500 || got.ByDestination["deepseek"].ChargedNUSD != 300 {
+		t.Fatalf("DailyUsage after restart = %+v, want 500 and 300 charged once", got)
+	}
+	first := len(rows.inputs)
+	rows.settle("partial", usageDay, l0.SettlementCharged, 500, from.Add(4*time.Hour))
+	appendToJournal(t, path, false, rows.inputs[first:])
+	got = reopenedUsage(t, path, from, to)
+	if got.ChargedNUSD != 300 || got.ByDestination["openrouter"].UnknownCalls != 1 ||
+		got.ByDestination["openrouter"].ChargedNUSD != 0 {
+		t.Fatalf("DailyUsage with a repeated settlement = %+v, want one unknown openrouter call", got)
+	}
+}

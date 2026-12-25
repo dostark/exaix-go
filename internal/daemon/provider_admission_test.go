@@ -25,6 +25,8 @@ const (
 	tokensExceeded   = leaf.ProviderTokensPerHourExceeded
 	priceUnavailable = leaf.ProviderPricingUnavailable
 	budgetExceeded   = leaf.ProviderBudgetExceeded
+
+	nanoUSDPerUSD = int64(1_000_000_000)
 )
 
 func admissionSettings(t *testing.T, block string) schemas.RateLimitingConfig {
@@ -641,4 +643,364 @@ func TestUnresolvedReservationRefusesNextPaidCall(t *testing.T) {
 		t.Fatalf("unresolved reservation after restart wrote extra permits: %+v", after)
 	}
 	assertAdmissionRefusal(t, journal, priceUnavailable, "local-fixture")
+}
+
+// parkedSend is one send that waits in the transport until the test ends it.
+type parkedSend struct {
+	permit broker.EgressPermit
+	end    chan error
+}
+
+func (p parkedSend) succeed() { p.end <- nil }
+
+// parkingSender parks every send that fails does not reject. A rejected send ends before it parks.
+func parkingSender(parked chan parkedSend, fails func(broker.EgressPermit) bool) *fakeProviderSender {
+	return &fakeProviderSender{onSend: func(
+		ctx context.Context, permit broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		if fails != nil && fails(permit) {
+			return daemon.ProviderHTTPResult{}, preSendDialError()
+		}
+		send := parkedSend{permit: permit, end: make(chan error, 1)}
+		parked <- send
+		select {
+		case err := <-send.end:
+			if err != nil {
+				return daemon.ProviderHTTPResult{}, err
+			}
+			return successHTTPForPermit(permit, "parked ok"), nil
+		case <-ctx.Done():
+			return daemon.ProviderHTTPResult{}, ctx.Err()
+		}
+	}}
+}
+
+func startCall(
+	ctx context.Context, provider daemon.ProviderBroker, call daemon.AdmittedCompletion,
+) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := provider.Complete(ctx, call)
+		done <- err
+	}()
+	return done
+}
+
+func await[T any](ctx context.Context, t *testing.T, from <-chan T) T {
+	t.Helper()
+	select {
+	case value := <-from:
+		return value
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+		panic("unreachable")
+	}
+}
+
+func usdOfNUSD(nanoUSD int64) float64 { return float64(nanoUSD) / 1e9 }
+
+// chainCapConfig caps the DeepSeek to OpenRouter chain. A zero destination cap leaves that destination uncapped.
+func chainCapConfig(t *testing.T, global, deepSeek, openRouter int64) schemas.Config {
+	t.Helper()
+	// The attempts budget is shared by the primary and the hop.
+	raw := deepSeekOpenRouterConfigRaw(3, "[ai_retry.providers.openai-chat]\nmax_attempts = 1\nbackoff_base_ms = 100\n")
+	raw = strings.Replace(raw, "max_cost_per_day = 1000",
+		fmt.Sprintf("max_cost_per_day = %.9f", usdOfNUSD(global)), 1)
+	for id, capNUSD := range map[string]int64{"deepseek": deepSeek, "openrouter": openRouter} {
+		if capNUSD != 0 {
+			line := fmt.Sprintf("id = %q\n", id)
+			raw = strings.Replace(raw, line, line+fmt.Sprintf("max_cost_per_day = %.9f\n", usdOfNUSD(capNUSD)), 1)
+		}
+	}
+	return decodeFallbackConfig(t, raw)
+}
+
+// chainEstimates returns the DeepSeek and OpenRouter reservations of one call that falls back.
+func chainEstimates(t *testing.T) (deepSeek, openRouter int64) {
+	t.Helper()
+	h := newFallbackHarness(t, chainCapConfig(t, nanoUSDPerUSD, 0, 0), dialFailingPrimarySender())
+	_, _ = h.broker.Complete(t.Context(), fallbackCall(1))
+	estimates := ledgerEstimate(t, h.journal, fallbackCall(1).AttemptID)
+	if len(estimates) != 2 || estimates[0] <= 0 || estimates[1] <= 0 {
+		t.Fatalf("chain estimates = %v, want two positive reservations", estimates)
+	}
+	return estimates[0], estimates[1]
+}
+
+// assertOneSettlementPerCall checks unique paid call IDs and one settlement row for each of them.
+func assertOneSettlementPerCall(t *testing.T, journal *providerTestJournal, wantCalls int) {
+	t.Helper()
+	reserved := map[string]int{}
+	for _, permit := range journal.ledgerRows(t, daemon.EventEgressAllowed) {
+		if permit.Billing == l0.PaidBilling {
+			reserved[permit.CallID]++
+		}
+	}
+	settled := map[string]int{}
+	for _, row := range journal.ledgerRows(t, daemon.EventProviderCallSettled) {
+		settled[row.CallID]++
+	}
+	if len(reserved) != wantCalls || len(settled) != wantCalls {
+		t.Fatalf("reserved calls = %d, settled calls = %d, want %d", len(reserved), len(settled), wantCalls)
+	}
+	for id, count := range reserved {
+		if id == "" || count != 1 || settled[id] != 1 {
+			t.Fatalf("call %q reserved %d times and settled %d times, want once each", id, count, settled[id])
+		}
+	}
+}
+
+func refusalRows(t *testing.T, journal *providerTestJournal, want leaf.ProviderReason) int {
+	t.Helper()
+	rows := journalPayloadsFor(t, journal, admissionRefused)
+	for _, row := range rows {
+		if !strings.Contains(row, fmt.Sprintf("%q:%q", "reason", want)) {
+			t.Fatalf("refusal row = %s, want reason %s", row, want)
+		}
+	}
+	return len(rows)
+}
+
+func TestConcurrentRoutesShareCap(t *testing.T) {
+	t.Parallel()
+	deepSeek, openRouter := chainEstimates(t)
+	t.Run("global cap", func(t *testing.T) {
+		t.Parallel()
+		assertRoutesShareGlobalCap(t, deepSeek, openRouter)
+	})
+	t.Run("destination caps", func(t *testing.T) {
+		t.Parallel()
+		assertRoutesKeepDestinationCaps(t, deepSeek, openRouter)
+	})
+}
+
+// assertRoutesShareGlobalCap holds an OpenRouter hop and refuses a DeepSeek call that no longer fits.
+func assertRoutesShareGlobalCap(t *testing.T, deepSeek, openRouter int64) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	parked := make(chan parkedSend, 8)
+	sender := parkingSender(parked, func(permit broker.EgressPermit) bool {
+		return permit.DestinationID() == "deepseek"
+	})
+	h := newFallbackHarness(t, chainCapConfig(t, deepSeek+openRouter-1, 0, 0), sender)
+	held := startCall(ctx, h.broker, fallbackCall(1))
+	hop := await(ctx, t, parked)
+	_, err := h.broker.Complete(ctx, fallbackCall(2))
+	assertProviderReason(t, err, budgetExceeded)
+	if hop.permit.DestinationID() != "openrouter" || sender.count() != 2 ||
+		refusalRows(t, h.journal, budgetExceeded) != 1 {
+		t.Fatalf("hop = %s, sends = %d, want one held OpenRouter hop and one refusal", hop.permit.DestinationID(),
+			sender.count())
+	}
+	hop.succeed()
+	if err = await(ctx, t, held); err != nil {
+		t.Fatal(err)
+	}
+	// No open entry stays in the day: the same chain fits again after the small settled charge.
+	next := startCall(ctx, h.broker, fallbackCall(3))
+	await(ctx, t, parked).succeed()
+	if err = await(ctx, t, next); err != nil {
+		t.Fatalf("a finished call kept its reservation: %v", err)
+	}
+	assertOneSettlementPerCall(t, h.journal, 4)
+}
+
+// assertRoutesKeepDestinationCaps holds an OpenRouter hop: the DeepSeek destination stays free and a
+// second hop to OpenRouter does not fit.
+func assertRoutesKeepDestinationCaps(t *testing.T, deepSeek, openRouter int64) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	parked := make(chan parkedSend, 8)
+	direct := fallbackCall(2)
+	sender := parkingSender(parked, func(permit broker.EgressPermit) bool {
+		return permit.DestinationID() == "deepseek" && permit.AttemptID() != direct.AttemptID
+	})
+	h := newFallbackHarness(t, chainCapConfig(t, nanoUSDPerUSD, 2*deepSeek, 2*openRouter-1), sender)
+	held := startCall(ctx, h.broker, fallbackCall(1))
+	hop := await(ctx, t, parked)
+	other := startCall(ctx, h.broker, direct)
+	await(ctx, t, parked).succeed()
+	if err := await(ctx, t, other); err != nil {
+		t.Fatalf("an OpenRouter reservation consumed the DeepSeek destination cap: %v", err)
+	}
+	_, err := h.broker.Complete(ctx, fallbackCall(3))
+	assertProviderReason(t, err, leaf.ProviderFallbackBudget)
+	hop.succeed()
+	if err = await(ctx, t, held); err != nil {
+		t.Fatal(err)
+	}
+	assertOneSettlementPerCall(t, h.journal, 4)
+}
+
+// admitOrRefuse collects one outcome per started call: a parked send or a budget refusal.
+func admitOrRefuse(
+	ctx context.Context, t *testing.T, calls int, parked <-chan parkedSend, results <-chan error,
+) (admitted []parkedSend, refused int) {
+	t.Helper()
+	for range calls {
+		select {
+		case send := <-parked:
+			admitted = append(admitted, send)
+		case err := <-results:
+			assertProviderReason(t, err, budgetExceeded)
+			refused++
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	return admitted, refused
+}
+
+func TestConcurrentReservationsUnderRace(t *testing.T) {
+	t.Parallel()
+	const hops, directs, directFits = 4, 12, 4
+	deepSeek, openRouter := chainEstimates(t)
+	capNUSD := hops*openRouter + directFits*deepSeek + deepSeek - 1
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	parked := make(chan parkedSend, hops+directs)
+	hopping := map[string]bool{}
+	for number := range hops {
+		hopping[fallbackCall(number).AttemptID] = true
+	}
+	h := newFallbackHarness(t, chainCapConfig(t, capNUSD, 0, 0), parkingSender(parked,
+		func(permit broker.EgressPermit) bool {
+			return hopping[permit.AttemptID()] && permit.DestinationID() == "deepseek"
+		}))
+	results := make(chan error, hops+directs)
+	start := func(from, count int) {
+		for number := from; number < from+count; number++ {
+			go func() {
+				_, err := h.broker.Complete(ctx, fallbackCall(number))
+				results <- err
+			}()
+		}
+	}
+	start(0, hops)
+	held, _ := admitOrRefuse(ctx, t, hops, parked, results)
+	start(hops, directs)
+	admitted, refused := admitOrRefuse(ctx, t, directs, parked, results)
+	held = append(held, admitted...)
+	if len(held) != hops+directFits || refused != directs-directFits {
+		t.Fatalf("admitted = %d, refused = %d, want %d and %d", len(held), refused,
+			hops+directFits, directs-directFits)
+	}
+	for _, send := range held {
+		send.succeed()
+	}
+	for range held {
+		if err := await(ctx, t, results); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := refusalRows(t, h.journal, budgetExceeded); got != refused {
+		t.Fatalf("refusal rows = %d, want %d", got, refused)
+	}
+	// Each hop call reserves twice: the released primary and the hop.
+	assertOneSettlementPerCall(t, h.journal, 2*hops+directFits)
+	usage, err := h.journal.DailyUsage(ctx, h.clock.Now().Format(time.DateOnly), time.Time{}, time.Time{})
+	if err != nil || usage.ChargedNUSD > capNUSD || len(usage.Unresolved) != 0 || usage.UnknownCalls != 0 {
+		t.Fatalf("usage = %+v (%v), want resolved spend within %d", usage, err, capNUSD)
+	}
+}
+
+func TestConcurrentReleaseAndHeldReservation(t *testing.T) {
+	t.Parallel()
+	named := func(name string) daemon.AdmittedCompletion {
+		call := sampleAdmittedCall()
+		call.AttemptID += name
+		call.TraceID += name
+		return call
+	}
+	config := func(journal *providerTestJournal, sender *fakeProviderSender, capNUSD int64) daemon.ProviderConfig {
+		cfg := admissionProviderConfig(journal, sender, &logBuffer{},
+			admissionSettings(t, fmt.Sprintf("max_cost_per_day = %.9f\n", usdOfNUSD(capNUSD))))
+		cfg.Config.AIRetry.MaxAttempts = 1
+		return cfg
+	}
+	probe := &providerTestJournal{}
+	if _, err := admittedProvider(t, config(probe, admissionSender("deepseek-flash"), nanoUSDPerUSD)).
+		Complete(t.Context(), named("-probe")); err != nil {
+		t.Fatal(err)
+	}
+	estimate := openRouterReservationNUSD(t, probe)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	journal := &providerTestJournal{}
+	parked := make(chan parkedSend, 8)
+	sender := parkingSender(parked, nil)
+	provider := admittedProvider(t, config(journal, sender, 2*estimate))
+	held := startCall(ctx, provider, named("-held"))
+	heldSend := await(ctx, t, parked)
+	released := startCall(ctx, provider, named("-released"))
+	releasedSend := await(ctx, t, parked)
+	_, err := provider.Complete(ctx, named("-full"))
+	assertProviderReason(t, err, budgetExceeded)
+	releasedSend.end <- preSendDialError()
+	assertProviderReason(t, await(ctx, t, released), leaf.ProviderErrorReason)
+	reused := startCall(ctx, provider, named("-reused"))
+	reusedSend := await(ctx, t, parked)
+	_, err = provider.Complete(ctx, named("-still-held"))
+	assertProviderReason(t, err, budgetExceeded)
+	heldSend.succeed()
+	reusedSend.succeed()
+	for _, done := range []<-chan error{held, reused} {
+		if err = await(ctx, t, done); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := startCall(ctx, provider, named("-after"))
+	await(ctx, t, parked).succeed()
+	if err = await(ctx, t, after); err != nil {
+		t.Fatalf("a finished call kept a stale reservation: %v", err)
+	}
+	assertOneSettlementPerCall(t, journal, 4)
+}
+
+func TestOpenRouterDestinationCapAndGlobalCapTogether(t *testing.T) {
+	t.Parallel()
+	// The output bound keeps every cap above the configuration minimum of 0.01 USD.
+	const maxOutput = 50_000
+	probe := &providerTestJournal{}
+	reply := openRouterReplySender(openRouterCostReply("openai/gpt-4o-mini", 10, 5, nil))
+	if _, err := openRouterBudgetBroker(t, openRouterBudgetConfig(t, 10, maxOutput), probe, reply).
+		Complete(t.Context(), sampleAdmittedCall()); err != nil {
+		t.Fatal(err)
+	}
+	estimate := openRouterReservationNUSD(t, probe)
+	cases := []struct {
+		name                string
+		global, destination int64
+		want                leaf.ProviderReason
+	}{
+		{"global cap below the estimate", estimate - 1, estimate, budgetExceeded},
+		{"destination cap below the estimate", estimate, estimate - 1, leaf.ProviderDestinationBudgetExceeded},
+		{"within both caps", estimate, estimate, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := openRouterBudgetConfig(t, usdOfNUSD(tc.global), maxOutput)
+			capUSD := usdOfNUSD(tc.destination)
+			cfg.Security.Egress.Destinations[0].MaxCostPerDay = &capUSD
+			journal := &providerTestJournal{}
+			sender := openRouterReplySender(openRouterCostReply("openai/gpt-4o-mini", 10, 5, nil))
+			_, callErr := openRouterBudgetBroker(t, cfg, journal, sender).Complete(t.Context(), sampleAdmittedCall())
+			permits := journal.ledgerRows(t, daemon.EventEgressAllowed)
+			if tc.want == "" {
+				if callErr != nil || sender.count() != 1 || len(permits) != 1 {
+					t.Fatalf("within both caps: err = %v, sends = %d, permits = %d", callErr, sender.count(),
+						len(permits))
+				}
+				return
+			}
+			assertProviderReason(t, callErr, tc.want)
+			assertAdmissionRefusal(t, journal, tc.want, "openrouter")
+			if sender.count() != 0 || len(permits) != 0 {
+				t.Fatalf("refusal sent %d times with permits %+v", sender.count(), permits)
+			}
+		})
+	}
 }

@@ -1565,3 +1565,315 @@ func TestPaidCompatibleZeroUsageSettlesReservedBound(t *testing.T) {
 		})
 	}
 }
+
+func byokReportedCost() *l0.ReportedCost {
+	return &l0.ReportedCost{CreditsUSD: new(0.0002), IsBYOK: true, UpstreamInferenceCostUSD: new(0.00021)}
+}
+
+// byokChain answers both OpenRouter models of the two-hop chain with an own-key receipt. The call of
+// secondModel does not reach the primary model, so it reserves and settles on the second model.
+func byokChain(parked chan parkedSend, secondModel daemon.AdmittedCompletion) *fakeProviderSender {
+	sender := parkingSender(parked, func(permit broker.EgressPermit) bool {
+		return permit.AttemptID() == secondModel.AttemptID && permit.Route().Model == "openai/gpt-4o-mini"
+	})
+	send := sender.onSend
+	sender.onSend = func(ctx context.Context, permit broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+		result, err := send(ctx, permit)
+		if err == nil {
+			result.ReportedCost = byokReportedCost()
+		}
+		return result, err
+	}
+	return sender
+}
+
+// byokBroker builds a broker over journal with a global cap and an optional OpenRouter destination cap.
+func byokBroker(
+	t *testing.T, journal *providerTestJournal, sender *fakeProviderSender, idPrefix string,
+	global, destination int64,
+) daemon.ProviderBroker {
+	t.Helper()
+	// The attempts budget is shared by the primary and the hop. A large output bound keeps the caps
+	// above the configuration minimum.
+	twoHop := openRouterTwoHopConfigRaw(3, "[ai_retry.providers.openrouter]\nmax_attempts = 1\nbackoff_base_ms = 100\n")
+	twoHop = strings.ReplaceAll(twoHop, "max_tokens = 1000", "max_tokens = 50000")
+	raw := strings.Replace(twoHop, "max_cost_per_day = 1000",
+		fmt.Sprintf("max_cost_per_day = %.9f", usdOfNUSD(global)), 1)
+	if destination != 0 {
+		raw = strings.Replace(raw, "id = \"openrouter\"\n",
+			fmt.Sprintf("id = \"openrouter\"\nmax_cost_per_day = %.9f\n", usdOfNUSD(destination)), 1)
+	}
+	cfg := fallbackBrokerConfig(t, decodeFallbackConfig(t, raw), journal, sender, &logBuffer{},
+		newCircuitFakeClock(circuitEpoch()))
+	var ids atomic.Int64
+	cfg.NewID = func() (string, error) { return fmt.Sprintf("%s-%d", idPrefix, ids.Add(1)), nil }
+	return admittedProvider(t, cfg)
+}
+
+// byokEstimates returns the upper-bound reservations of the two models of the chain.
+func byokEstimates(t *testing.T) (first, second int64) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	journal := &providerTestJournal{}
+	parked := make(chan parkedSend, 1)
+	call := fallbackCall(2)
+	provider := byokBroker(t, journal, byokChain(parked, call), "probe", nanoUSDPerUSD, 0)
+	done := startCall(ctx, provider, call)
+	await(ctx, t, parked).succeed()
+	if err := await(ctx, t, done); err != nil {
+		t.Fatal(err)
+	}
+	estimates := ledgerEstimate(t, journal, call.AttemptID)
+	if len(estimates) != 2 || estimates[0] <= 0 || estimates[1] <= 0 || estimates[0] == estimates[1] {
+		t.Fatalf("estimates = %v, want two different positive upper bounds", estimates)
+	}
+	return estimates[0], estimates[1]
+}
+
+// runConcurrentBYOKPair holds one own-key call per model and then completes both.
+func runConcurrentBYOKPair(
+	ctx context.Context, t *testing.T, provider daemon.ProviderBroker, parked chan parkedSend,
+) {
+	t.Helper()
+	first := startCall(ctx, provider, fallbackCall(1))
+	firstSend := await(ctx, t, parked)
+	second := startCall(ctx, provider, fallbackCall(2))
+	secondSend := await(ctx, t, parked)
+	if firstSend.permit.Route().Model == secondSend.permit.Route().Model {
+		t.Fatalf("both calls used model %s", firstSend.permit.Route().Model)
+	}
+	firstSend.succeed()
+	secondSend.succeed()
+	for _, done := range []<-chan error{first, second} {
+		if err := await(ctx, t, done); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// assertBYOKPartialRows checks that every charged settlement is partial at its reservation and that
+// usage rows keep the reported credits and the upstream cost apart from the unknown charged cost.
+func assertBYOKPartialRows(t *testing.T, journal *providerTestJournal, wantCharged int64) {
+	t.Helper()
+	var charged int64
+	count := 0
+	for _, row := range journal.ledgerRows(t, daemon.EventProviderCallSettled) {
+		if row.Outcome == l0.SettlementReleased {
+			continue
+		}
+		if row.CostSource != l0.UsageCostSourcePartial || row.CostStatus != l0.UsageCostSourcePartial ||
+			row.CostNUSD == nil || row.ReservedNUSD == nil || *row.CostNUSD != *row.ReservedNUSD {
+			t.Fatalf("own-key settlement = %+v, want partial at the reserved bound", row)
+		}
+		charged += *row.CostNUSD
+		count++
+	}
+	usageRows := decodeOpenRouterRows[openRouterCostUsageRow](t, journal, l0.CompatibleUsageRecorded)
+	if count != 2 || len(usageRows) != 2 || charged != wantCharged {
+		t.Fatalf("charged settlements = %d, usage rows = %d, charged = %d, want 2, 2 and %d",
+			count, len(usageRows), charged, wantCharged)
+	}
+	for _, row := range usageRows {
+		if row.CostUSD != nil || row.CostSource != l0.UsageCostSourcePartial {
+			t.Fatalf("own-key usage = %+v, want partial without an exact cost", row)
+		}
+		assertOptionalCostFloat(t, "reported credits", row.ReportedCreditsUSD, new(0.0002))
+		assertOptionalCostFloat(t, "upstream", row.UpstreamInferenceCostUSD, new(0.00021))
+	}
+}
+
+func TestBYOKPartialReservationUpperBound(t *testing.T) {
+	t.Parallel()
+	first, second := byokEstimates(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	journal := &providerTestJournal{}
+	parked := make(chan parkedSend, 4)
+	sender := byokChain(parked, fallbackCall(2))
+	// The third call would fit only if the two settled calls had charged less than their upper bounds.
+	provider := byokBroker(t, journal, sender, "byok", 2*first+second-1, 0)
+	runConcurrentBYOKPair(ctx, t, provider, parked)
+	sends := sender.count()
+	_, err := provider.Complete(ctx, fallbackCall(3))
+	assertProviderReason(t, err, budgetExceeded)
+	if sender.count() != sends {
+		t.Fatalf("refused call reached the transport: %d sends, want %d", sender.count(), sends)
+	}
+	assertBYOKPartialRows(t, journal, first+second)
+}
+
+func TestBYOKReceiptStaysPartialAcrossRestart(t *testing.T) {
+	t.Parallel()
+	first, second := byokEstimates(t)
+	cases := []struct {
+		name                string
+		global, destination int64
+		want                leaf.ProviderReason
+	}{
+		{"global cap", 2*first + second, 0, budgetExceeded},
+		{"destination cap", nanoUSDPerUSD, 2*first + second, leaf.ProviderDestinationBudgetExceeded},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			journal := &providerTestJournal{}
+			parked := make(chan parkedSend, 4)
+			before := byokBroker(t, journal, byokChain(parked, fallbackCall(2)), "before", tc.global, tc.destination)
+			runConcurrentBYOKPair(ctx, t, before, parked)
+			assertBYOKPartialRows(t, journal, first+second)
+
+			sender := byokChain(parked, fallbackCall(2))
+			restarted := byokBroker(t, journal, sender, "after", tc.global, tc.destination)
+			// Exactly one more primary upper bound fits above the charged total.
+			fits := startCall(ctx, restarted, fallbackCall(3))
+			await(ctx, t, parked).succeed()
+			if err := await(ctx, t, fits); err != nil {
+				t.Fatalf("a call within the cap after restart: %v", err)
+			}
+			_, err := restarted.Complete(ctx, fallbackCall(4))
+			assertProviderReason(t, err, tc.want)
+			day := journal.ledgerRows(t, daemon.EventEgressAllowed)[0].BudgetDay
+			usage, usageErr := journal.DailyUsage(ctx, day, time.Time{}, time.Time{})
+			if usageErr != nil || sender.count() != 1 || usage.ChargedNUSD != 2*first+second ||
+				usage.ByDestination["openrouter"].ChargedNUSD != 2*first+second {
+				t.Fatalf("usage = %+v (%v), sends = %d, want charged %d", usage, usageErr, sender.count(),
+					2*first+second)
+			}
+		})
+	}
+}
+
+func TestReleaseRetainFailureClassTable(t *testing.T) {
+	t.Parallel()
+	answer := func(code int) func() (daemon.ProviderHTTPResult, error) {
+		return func() (daemon.ProviderHTTPResult, error) {
+			return daemon.ProviderHTTPResult{StatusCode: code, Stage: daemon.ProviderSendStagePostWrite}, nil
+		}
+	}
+	fail := func(reason leaf.ProviderReason, stage daemon.ProviderSendStage) func() (daemon.ProviderHTTPResult, error) {
+		return func() (daemon.ProviderHTTPResult, error) {
+			return daemon.ProviderHTTPResult{}, &daemon.ProviderSendError{
+				Reason: reason, Stage: stage, WriteMayHaveBegun: stage == daemon.ProviderSendStagePostWrite,
+			}
+		}
+	}
+	const post = daemon.ProviderSendStagePostWrite
+	cases := []struct {
+		name     string
+		send     func() (daemon.ProviderHTTPResult, error)
+		want     leaf.ProviderReason
+		released bool
+	}{
+		{
+			"pre-send policy", fail(leaf.ProviderCredentialMissing, daemon.ProviderSendStagePolicy),
+			leaf.ProviderCredentialMissing, true,
+		},
+		{
+			"pre-send dial", fail(leaf.ProviderErrorReason, daemon.ProviderSendStageDial),
+			leaf.ProviderErrorReason, true,
+		},
+		{
+			"cancel before send", fail(leaf.ProviderCancelled, daemon.ProviderSendStageDial),
+			leaf.ProviderCancelled, true,
+		},
+		{"post-send 400", answer(statusBadRequest), leaf.ProviderErrorReason, false},
+		{"post-send 429", answer(statusTooManyRequests), leaf.ProviderErrorReason, false},
+		{"post-send unknown", fail(leaf.ProviderOutcomeUnknown, post), leaf.ProviderOutcomeUnknown, false},
+		{"post-send invalid", fail(leaf.ProviderResponseInvalid, post), leaf.ProviderResponseInvalid, false},
+		{"post-send too large", fail(leaf.ProviderResponseTooLarge, post), leaf.ProviderResponseTooLarge, false},
+		// A cancellation after the write leaves the outcome unknown.
+		{"cancel after send", fail(leaf.ProviderCancelled, post), leaf.ProviderOutcomeUnknown, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			journal := &providerTestJournal{}
+			cfg := admissionProviderConfig(journal, sequenceSender(tc.send), &logBuffer{},
+				admissionSettings(t, "max_cost_per_day = 0.08\n"))
+			cfg.Config.AIRetry.MaxAttempts = 1
+			_, err := admittedProvider(t, cfg).Complete(t.Context(), sampleAdmittedCall())
+			assertProviderReason(t, err, tc.want)
+			reserved := openRouterReservationNUSD(t, journal)
+			want := reserved
+			if tc.released {
+				want = 0
+				settled := journal.ledgerRows(t, daemon.EventProviderCallSettled)
+				if len(settled) != 1 || settled[0].Outcome != l0.SettlementReleased ||
+					settled[0].CostNUSD == nil || *settled[0].CostNUSD != 0 {
+					t.Fatalf("settlement = %+v, want one released row with cost 0", settled)
+				}
+			} else {
+				assertReservedChargedSettlement(t, journal, reserved)
+			}
+			usage, usageErr := journal.DailyUsage(t.Context(), budgetDay, time.Time{}, time.Time{})
+			if usageErr != nil || usage.ChargedNUSD != want || usage.UnknownCalls != 0 || len(usage.Unresolved) != 0 {
+				t.Fatalf("usage = %+v (%v), want charged %d", usage, usageErr, want)
+			}
+		})
+	}
+}
+
+func TestEstimateOverflowAndNegativeRejected(t *testing.T) {
+	t.Parallel()
+	priced := func(input, output float64) l0.OpenRouterCapability {
+		return l0.OpenRouterCapability{InputPerMtok: &input, OutputPerMtok: &output}
+	}
+	cases := []struct {
+		name              string
+		capability        l0.OpenRouterCapability
+		tokens, maxOutput int64
+	}{
+		{"negative input tokens", priced(1, 1), -1, 10},
+		{"negative output tokens", priced(1, 1), 10, -1},
+		{"overflowing input tokens", priced(1e6, 1), math.MaxInt64, 10},
+		{"overflowing output tokens", priced(1, 1e6), 10, math.MaxInt64},
+		{"negative price", priced(-1, 1), 10, 10},
+		{"NaN price", priced(math.NaN(), 1), 10, 10},
+		{"infinite price", priced(1, math.Inf(1)), 10, 10},
+		{"missing price", l0.OpenRouterCapability{}, 10, 10},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			nano, ok := l0.EstimateOpenRouterCostForCapability("openai/x", tc.capability, tc.tokens, tc.maxOutput)
+			if ok || nano != 0 {
+				t.Fatalf("estimate = (%d, %v), want unpriced", nano, ok)
+			}
+		})
+	}
+	t.Run("zero input reserves the output bound", func(t *testing.T) {
+		t.Parallel()
+		nano, ok := l0.EstimateOpenRouterCostForCapability("openai/x", priced(3, 15), 0, 1000)
+		if !ok || nano != 15_000_000 {
+			t.Fatalf("estimate = (%d, %v), want 15000000", nano, ok)
+		}
+	})
+	t.Run("nano conversion rejects out of range costs", assertNanoConversionRejects)
+	t.Run("overflowing estimate is refused before any permit", assertOverflowRefusedBeforePermit)
+}
+
+func assertNanoConversionRejects(t *testing.T) {
+	t.Parallel()
+	for _, cost := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1), 1e19} {
+		if nano, ok := daemon.ToNanoUSD(cost); ok || nano != 0 {
+			t.Fatalf("ToNanoUSD(%v) = (%d, %v), want refused", cost, nano, ok)
+		}
+	}
+}
+
+func assertOverflowRefusedBeforePermit(t *testing.T) {
+	t.Parallel()
+	journal := &providerTestJournal{}
+	sender := &fakeProviderSender{}
+	call := sampleAdmittedCall()
+	call.MaxTokens = new(int64(9e18))
+	_, err := openRouterBudgetBroker(t, openRouterBudgetConfig(t, 10, 100), journal, sender).
+		Complete(t.Context(), call)
+	assertProviderReason(t, err, priceUnavailable)
+	if sender.count() != 0 || len(journal.ledgerRows(t, daemon.EventEgressAllowed)) != 0 {
+		t.Fatalf("overflowing estimate reached a permit or the transport: %v", journal.actions())
+	}
+}

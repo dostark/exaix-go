@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -151,4 +152,9 @@ func BrokerCircuits(broker ProviderBroker) *CircuitRegistryProbe {
 		return nil
 	}
 	return &CircuitRegistryProbe{registry: b.circuits}
+}
+
+// ToNanoUSD exposes the reservation cost conversion, rounded up, to external daemon tests.
+func ToNanoUSD(cost float64) (int64, bool) {
+	return toNanoUSD(cost, math.Ceil)
 }

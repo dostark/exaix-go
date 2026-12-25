@@ -2992,3 +2992,42 @@ func TestOpenRouterPrivacyForbiddenOperatorConflicts(t *testing.T) {
 		}
 	}
 }
+
+// TestClaude47TokenizerFactor checks the exact input headroom of Claude 4.7 and later models.
+func TestClaude47TokenizerFactor(t *testing.T) {
+	t.Parallel()
+	// A price of one USD per token keeps every expected cost exact.
+	const (
+		perTokenPerMtok = float64(1_000_000)
+		tokens          = int64(1001)
+		maxOutput       = int64(100)
+	)
+	capability := OpenRouterCapability{
+		InputPerMtok: new(perTokenPerMtok), OutputPerMtok: new(perTokenPerMtok),
+	}
+	cases := []struct {
+		model string
+		input int64
+	}{
+		{"claude-sonnet-4-7", 1302},
+		{"claude-opus-4-8", 1302},
+		{"claude-sonnet-5", 1302},
+		{"anthropic/claude-sonnet-5-5", 1302},
+		{"claude-sonnet-4-6", tokens},
+		{"openai/gpt-4o-mini", tokens},
+	}
+	for _, tc := range cases {
+		want := (tc.input + maxOutput) * nanoUSDPerUSD
+		got, priced := EstimateOpenRouterCostForCapability(tc.model, capability, tokens, maxOutput)
+		if !priced || got != want {
+			t.Errorf("%s estimate = (%d, %v), want %d", tc.model, got, priced, want)
+		}
+	}
+	for name, unpriced := range map[string]OpenRouterCapability{
+		"absent capability": {}, "no output price": {InputPerMtok: new(perTokenPerMtok)},
+	} {
+		if got, priced := EstimateOpenRouterCostForCapability("claude-sonnet-5", unpriced, tokens, maxOutput); priced {
+			t.Errorf("%s estimate = %d, want unpriced", name, got)
+		}
+	}
+}
