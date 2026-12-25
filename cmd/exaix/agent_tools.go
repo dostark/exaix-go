@@ -28,6 +28,8 @@ const (
 	coreToolWriteTempBytes  = 8
 	coreToolDirMode         = 0o755
 	coreToolFileMode        = 0o644
+	coreToolExecFileMode    = 0o755
+	coreToolExecBits        = 0o111
 	coreToolTempMode        = 0o600
 	coreToolUnsupportedFmt  = "Tool '%s' is not offered in execute-step"
 	coreToolHITLDeniedFmt   = "Tool '%s' call denied: confirmation_required"
@@ -519,13 +521,35 @@ func (e *coreToolExecutor) ensureWorkDirectories(ctx context.Context, parts []st
 	return nil
 }
 
+// replacementFileMode returns the mode for a write to path. It keeps only the executable state of an
+// existing regular file, never its other mode bits, and refuses every other kind of existing entry.
+func (e *coreToolExecutor) replacementFileMode(path string) (fs.FileMode, error) {
+	info, err := e.root.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return coreToolFileMode, nil
+	case err != nil:
+		return 0, err
+	case !info.Mode().IsRegular():
+		return 0, fs.ErrInvalid
+	case info.Mode()&coreToolExecBits != 0:
+		return coreToolExecFileMode, nil
+	default:
+		return coreToolFileMode, nil
+	}
+}
+
 func (e *coreToolExecutor) writeFileAtomic(ctx context.Context, path string, data []byte) error {
 	parts := strings.Split(path, "/")
 	if err := e.ensureWorkDirectories(ctx, parts[:len(parts)-1]); err != nil {
 		return err
 	}
+	mode, err := e.replacementFileMode(path)
+	if err != nil {
+		return err
+	}
 	suffix := make([]byte, coreToolWriteTempBytes)
-	if _, err := rand.Read(suffix); err != nil {
+	if _, err = rand.Read(suffix); err != nil {
 		return err
 	}
 	tempName := coreToolWriteTempPrefix + hex.EncodeToString(suffix)
@@ -556,7 +580,7 @@ func (e *coreToolExecutor) writeFileAtomic(ctx context.Context, path string, dat
 		_ = e.root.Remove(tempName)
 		return err
 	}
-	if err = e.root.Chmod(tempName, coreToolFileMode); err != nil {
+	if err = e.root.Chmod(tempName, mode); err != nil {
 		_ = e.root.Remove(tempName)
 		return err
 	}

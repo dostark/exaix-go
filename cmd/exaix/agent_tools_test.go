@@ -15,6 +15,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/platform"
 )
 
 func toolWorkRoot(t *testing.T) (root *os.Root, dir string) {
@@ -423,4 +424,111 @@ func TestCoreWriteToolsRefuseWrongKindTargets(t *testing.T) {
 	if err != nil || string(kept) != "kept" {
 		t.Fatalf("file.txt = %q, %v, want kept", kept, err)
 	}
+}
+
+func TestCoreWriteFileKeepsExecutableBit(t *testing.T) {
+	// A strict umask proves that write_file sets each mode explicitly.
+	previous := syscall.Umask(0o077)
+	defer syscall.Umask(previous)
+
+	t.Run("candidate tree", assertCoreWriteKeepsTreeModes)
+
+	const special = os.ModeSetuid | os.ModeSetgid | os.ModeSticky
+	cases := []struct {
+		name string
+		old  os.FileMode
+		want os.FileMode
+	}{
+		{"owner bit only", 0o700, 0o755},
+		{"group bit only", 0o654, 0o755},
+		{"other bit only", 0o645, 0o755},
+		{"no bit and private", 0o600, 0o644},
+		{"group and other write", 0o666, 0o644},
+		{"setuid executable", os.ModeSetuid | 0o755, 0o755},
+		{"setgid executable", os.ModeSetgid | 0o755, 0o755},
+		{"sticky executable", os.ModeSticky | 0o755, 0o755},
+		{"special bits without an executable bit", special | 0o644, 0o644},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root, dir := toolWorkRoot(t)
+			writeCoreModeFile(t, dir, "file.sh", tc.old)
+			requireToolSuccess(t, runTool(t, root, toolCallObject(t, "write_file", map[string]any{
+				"path": "file.sh", "content": "new",
+			})))
+			info, err := os.Lstat(filepath.Join(dir, "file.sh"))
+			requireNoError(t, err)
+			if info.Mode() != tc.want {
+				t.Fatalf("mode after rewrite = %v, want %v", info.Mode(), tc.want)
+			}
+		})
+	}
+}
+
+// assertCoreWriteKeepsTreeModes compares the trees that the daemon walks before and after the writes.
+func assertCoreWriteKeepsTreeModes(t *testing.T) {
+	root, dir := toolWorkRoot(t)
+	writeCoreModeFile(t, dir, "run.sh", 0o755)
+	writeCoreModeFile(t, dir, "plain.txt", 0o644)
+	base, err := platform.WalkWorkTree(t.Context(), root, l0.GitObjectFormatSHA1)
+	requireNoError(t, err)
+
+	paths := []string{"bin/new.sh", "plain.txt", "run.sh"}
+	for _, path := range paths {
+		requireToolSuccess(t, runTool(t, root, toolCallObject(t, "write_file", map[string]any{
+			"path": path, "content": "#!/bin/sh\nexit 1\n",
+		})))
+	}
+
+	after, err := platform.WalkWorkTree(t.Context(), root, l0.GitObjectFormatSHA1)
+	requireNoError(t, err)
+	changes, err := l0.DiffTrees(base, after)
+	requireNoError(t, err)
+	want := []l0.TreeChange{
+		{Path: "bin/new.sh", Op: l0.TreeChangeCreate, Mode: 0o100644},
+		{Path: "plain.txt", Op: l0.TreeChangeModify, Mode: 0o100644, OldMode: 0o100644},
+		{Path: "run.sh", Op: l0.TreeChangeModify, Mode: 0o100755, OldMode: 0o100755},
+	}
+	if !slices.Equal(changes, want) {
+		t.Errorf("tree changes = %+v, want %+v", changes, want)
+	}
+	decision := l0.CheckStepScope(l0.StepScope{Paths: paths}, changes)
+	if len(decision.ExecutableChanges) != 0 || len(decision.Outside) != 0 {
+		t.Errorf("scope decision = %+v, want no executable or outside change", decision)
+	}
+}
+
+func writeCoreModeFile(t *testing.T, dir, name string, mode os.FileMode) {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	requireNoError(t, os.WriteFile(path, []byte("#!/bin/sh\n"), 0o600))
+	requireNoError(t, os.Chmod(path, mode))
+	info, err := os.Lstat(path)
+	requireNoError(t, err)
+	if info.Mode() != mode {
+		t.Fatalf("fixture mode = %v, want %v", info.Mode(), mode)
+	}
+}
+
+// TestCoreWriteFileRefusesTargetSwap covers a target that changes after the first check of the path.
+func TestCoreWriteFileRefusesTargetSwap(t *testing.T) {
+	root, dir := toolWorkRoot(t)
+	outsideFile := setupCoreWriteTargets(t, dir)
+	requireNoError(t, os.Chmod(outsideFile, 0o700))
+	requireNoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700))
+	executor := newCoreToolExecutor(root)
+	for _, name := range []string{"link-out", "link-in", "pipe", "sub"} {
+		before, err := root.Lstat(name)
+		requireNoError(t, err)
+		if err = executor.writeFileAtomic(t.Context(), name, []byte("x")); err == nil {
+			t.Errorf("writeFileAtomic(%q) succeeded, want refusal", name)
+		}
+		after, err := root.Lstat(name)
+		requireNoError(t, err)
+		if !os.SameFile(before, after) {
+			t.Errorf("%s was replaced", name)
+		}
+	}
+	assertCoreFilesUnchanged(t, dir, outsideFile)
+	assertNoCoreTempFiles(t, dir)
 }

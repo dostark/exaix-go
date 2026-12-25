@@ -384,7 +384,9 @@ symlink escapes, over-cap content and paths over the platform path bound are ref
 returns bounded text content as `data.content`; `list_directory` returns sorted
 `data.entries` objects `{name, isDirectory}`; `write_file`, `create_directory` and `delete_file`
 return `data.path` on success. Write tools use a temporary file in the destination directory or
-explicit directory creation and never follow a symlink. The fixed `8 MiB` file bound applies to
+explicit directory creation and never follow a symlink. `write_file` gives a new file mode `0644`.
+When it replaces a file that has any executable bit, the new content gets mode `0755`; otherwise it
+gets `0644`. It never keeps a setuid, setgid or sticky bit. The fixed `8 MiB` file bound applies to
 `write_file`. A call to a tool outside the offer returns `Tool '<tool>' is not offered in
 execute-step`. Path refusals use `Access denied: path is outside the allowed directories` or
 `Access denied: Path traversal detected`.
