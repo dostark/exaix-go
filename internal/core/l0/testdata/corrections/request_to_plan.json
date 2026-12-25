@@ -19,6 +19,112 @@
       "reference": "---\ntrace_id: 12345678-1234-4123-8123-1234567890ab\nrequest_id: request-1\nstatus: review\ncreated_at: '2026-12-08T10:30:00.000Z'\nagent_role: coder\nsubject: Keep the request subject\n---\n\n\n## Reasoning\n\nReasoning.\n\n# Security Audit\n\nAudit of the authentication system\n\n## Execution Steps\n\n## Step 1: Initial Scan\n\nScan all entry points\n\n## Security Analysis\n\n### Executive Summary\n\nFound one critical vulnerability.\n\n### Critical Findings\n\n#### Hardcoded Credentials [CRITICAL]\n- **Location:** src/auth.ts:45\n- **Impact:** Full system compromise.\n- **Remediation:** Use environment variables.\n\nAdmin password is hardcoded.\n\n```typescript\nconst pass = 'admin123';\n```\n\n### Security Recommendations\n\n- Rotate all passwords\n\n### Compliance Notes\n\n- SOC2 Section 4.5\n\n\n## Context References\n\nThis plan was based on the following context:\n\n- [[main.go]]\n\n## Next Steps\n\n1. Review this plan for correctness and completeness\n2. If approved, move to `Workspace/Active/request-1.md`\n3. Agent will execute changes on a separate git branch\n4. Review the pull request before merging to main\n",
       "go": "---\ntrace_id: 12345678-1234-4123-8123-1234567890ab\nrequest_id: request-1\nstatus: review\ncreated_at: '2026-12-08T10:30:00.000Z'\nagent_role: coder\nsubject: Keep the request subject\n---\n\n\n## Reasoning\n\nReasoning.\n\n# Security Audit\n\nAudit of the authentication system\n\n## Execution Steps\n\n## Step 1: Initial Scan\n\nScan all entry points\n\n## Security Analysis\n\n### Executive Summary\n\nFound one critical vulnerability.\n\n### Critical Findings\n\n#### Hardcoded Credentials [CRITICAL]\n- **Location:** src/auth.ts:45\n- **Impact:** Full system compromise.\n- **Remediation:** Use environment variables.\n\nAdmin password is hardcoded.\n\n```typescript\nconst pass = 'admin123';\n```\n\n### Security Recommendations\n\n- Rotate all passwords\n\n### Compliance Notes\n\n- SOC2 Section 4.5\n\n\n## Context References\n\nThis plan was based on the following context:\n\n- [[main.go]]\n\n## Next Steps\n\n1. Review this plan for correctness and completeness\n2. The run waits in `awaiting_plan_approval`; the plan is stored for approval with `exactl plan approve`, and this release does not execute the plan\n",
       "reason": "The review view states that plan approval uses `exactl plan approve` and this release does not execute the plan."
+    },
+    {
+      "file": "request_analysis.json",
+      "group": "heuristic",
+      "index": 13,
+      "field": "expected",
+      "reference": {
+        "complexity": "medium",
+        "task_type": "unknown",
+        "referenced_files": [
+          "src/services/foo.ts",
+          "@exaix/schemas/bar.ts"
+        ],
+        "ambiguities": [],
+        "tags": [
+          "update",
+          "services",
+          "schemas"
+        ],
+        "constraints": [],
+        "actionability_score": 70
+      },
+      "go": {
+        "complexity": "medium",
+        "task_type": "unknown",
+        "referenced_files": [
+          "src/services/foo.ts",
+          "src/schemas/bar.ts"
+        ],
+        "ambiguities": [],
+        "tags": [
+          "update",
+          "services",
+          "schemas"
+        ],
+        "constraints": [],
+        "actionability_score": 70
+      },
+      "reason": "Go keeps referenced file paths verbatim instead of rewriting TypeScript monorepo src/schemas/ prefixes to @exaix/schemas/."
+    },
+    {
+      "file": "request_analysis.json",
+      "group": "file_references",
+      "index": 4,
+      "field": "expected",
+      "reference": [
+        "@exaix/schemas/a.ts",
+        "@exaix/schemas/b.ts",
+        "other/c.ts"
+      ],
+      "go": [
+        "src/shared/schemas/a.ts",
+        "src/schemas/b.ts",
+        "other/c.ts"
+      ],
+      "reason": "Go keeps referenced file paths verbatim instead of rewriting TypeScript monorepo schema prefixes to @exaix/schemas/."
+    },
+    {
+      "file": "func_helpers.json",
+      "group": "estimate_tokens",
+      "index": 5,
+      "field": "tokens",
+      "reference": 2,
+      "go": 1,
+      "reason": "Go counts Unicode runes (3 runes -> 1 token) instead of JavaScript UTF-16 code units."
+    },
+    {
+      "file": "request_quality.json",
+      "group": "heuristic",
+      "index": 21,
+      "field": "result",
+      "reference": {
+        "score": 35,
+        "level": "poor",
+        "issues": [
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "needs-clarification",
+        "mode": "heuristic"
+      },
+      "go": {
+        "score": 0,
+        "level": "unactionable",
+        "issues": [
+          {
+            "type": "vague",
+            "description": "Request body is too short (13 characters)",
+            "severity": "major",
+            "suggestion": "Provide a more detailed description with specific requirements"
+          },
+          {
+            "type": "missing_context",
+            "description": "Request lacks specific file names, component names, or technical terms",
+            "severity": "minor",
+            "suggestion": "Reference specific files, components, APIs, or technologies involved"
+          }
+        ],
+        "recommendation": "reject",
+        "mode": "heuristic"
+      },
+      "reason": "Go counts 13 Unicode runes instead of 22 JavaScript UTF-16 code units, properly flagging the short body."
     }
   ]
 }

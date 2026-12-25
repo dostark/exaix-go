@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -47,8 +46,6 @@ const (
 	keyRequestTags                 = "tags"
 	keyRequestFlow                 = "flow"
 	subjectLeaderMarks             = "#-*>."
-	utf16HighSurrogateFirst        = 0xD800
-	utf16HighSurrogateLast         = 0xDBFF
 	jsonTrueLiteral                = "true"
 	jsonFalseLiteral               = "false"
 	jsonNullLiteral                = "null"
@@ -128,9 +125,8 @@ func ResolveSubject(explicit, description string) string {
 	return extractFallbackSubject(description, defaultSubjectMaxLength)
 }
 
-// extractFallbackSubject ports the frozen TypeScript helper. The maxLength argument counts UTF-16 code units,
-// as the JavaScript string length does. A cut inside a surrogate pair drops the high surrogate, because JavaScript
-// would keep a lone surrogate and Go keeps the subject valid UTF-8 (D-261-12).
+// extractFallbackSubject derives a bounded fallback subject from the first non-empty line,
+// counting Unicode runes so multi-byte characters are never split.
 func extractFallbackSubject(text string, maxLength int) string {
 	if text == "" {
 		return ""
@@ -143,15 +139,11 @@ func extractFallbackSubject(text string, maxLength int) string {
 		}
 	}
 	cleaned := jsTrim(strings.TrimLeftFunc(firstLine, isSubjectLeader))
-	units := utf16.Encode([]rune(cleaned))
-	if len(units) <= maxLength {
+	runes := []rune(cleaned)
+	if len(runes) <= maxLength {
 		return cleaned
 	}
-	head := units[:maxLength]
-	if last := rune(head[len(head)-1]); last >= utf16HighSurrogateFirst && last <= utf16HighSurrogateLast {
-		head = head[:len(head)-1]
-	}
-	return trimTrailingWord(string(utf16.Decode(head))) + "…"
+	return trimTrailingWord(string(runes[:maxLength])) + "…"
 }
 
 // isSubjectLeader matches the characters that the frozen helper strips from the start of a subject.

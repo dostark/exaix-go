@@ -15,7 +15,7 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
-// yamlAmbiguousPattern matches the YAML 1.1 null, bool, merge, int and float forms that @std/yaml quotes.
+// yamlAmbiguousPattern matches YAML 1.1 null, bool, merge, int and float forms that require quoting.
 var yamlAmbiguousPattern = regexp.MustCompile(`^(?:` +
 	`[yYnN~]|yes|Yes|YES|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF|null|Null|NULL|<<|` +
 	`[-+]?(?:0b[01_]+|0x[0-9a-fA-F_]+|0[0-7_]+|0|[1-9][0-9_]*)|` +
@@ -25,7 +25,7 @@ var yamlAmbiguousPattern = regexp.MustCompile(`^(?:` +
 	`)$`)
 
 const (
-	// The characters below make @std/yaml quote a frontmatter string.
+	// Characters that require quoting in YAML frontmatter strings.
 	yamlPlainFirstRefused = "-?:,[]{}#&*!|>'\"%@` \t"
 	yamlPlainRefused      = ",[]{}:#"
 	asciiDelete           = 0x7f
@@ -305,10 +305,9 @@ func tomlJSONForm(value any) string {
 	return strings.ReplaceAll(encoded, string(rune(asciiDelete)), `\u007f`)
 }
 
-// planViewScalar writes one frontmatter string as the frozen @std/yaml stringify chooses: plain when that is
-// safe, single-quoted when a plain form would read differently, and double-quoted when the value has a
-// character that needs an escape. A line break gives a double-quoted scalar where @std/yaml writes a block
-// literal; both decode to the same string.
+// planViewScalar writes one frontmatter string in canonical YAML form: plain when safe,
+// single-quoted when a plain form would read differently, and double-quoted when the value has a
+// character that needs an escape (including line breaks, which decode identically to block literals).
 func planViewScalar(value string) string {
 	if strings.ContainsFunc(value, yamlNeedsEscape) {
 		return yamlDoubleQuoted(value)

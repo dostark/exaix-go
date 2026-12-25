@@ -247,7 +247,7 @@ func decodeOrderedIntegerText(raw string) (OrderedYAMLValue, error) {
 		base = hexRadix
 		cleaned = cleaned[2:]
 	case strings.HasPrefix(cleaned, "0o") || strings.HasPrefix(cleaned, "0O"):
-		// YAML 1.1 / @std/yaml treats 0o-prefixed tokens as plain strings.
+		// YAML 1.1 treats 0o-prefixed tokens as plain strings.
 		return OrderedYAMLValue{Kind: OrderedYAMLKindString, Scalar: raw}, nil
 	case strings.HasPrefix(cleaned, "0b") || strings.HasPrefix(cleaned, "0B"):
 		base = binaryRadix

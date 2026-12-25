@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -529,7 +530,7 @@ func refusalEvents(resp ProviderRoundResponse, round int) ([]PlanningLoopEvent, 
 	}
 	payload, err := json.Marshal(responseRefusedPayload{
 		Model: resp.Model, Round: round, StopReason: resp.StopReason,
-		ResponseLength: utf16Length(resp.Content),
+		ResponseLength: utf8.RuneCountInString(resp.Content),
 	})
 	if err != nil {
 		return nil, err
@@ -819,7 +820,7 @@ func (l *PlanningToolLoop) dynamicToolCallEvent(
 	content string,
 ) (PlanningLoopEvent, error) {
 	payload, err := json.Marshal(dynamicToolCallPayload{
-		Tool: tool, Args: args, ResultSummary: utf16Prefix(content, leaf.ReactToolResultSummaryMax),
+		Tool: tool, Args: args, ResultSummary: truncateRunes(content, leaf.ReactToolResultSummaryMax),
 		Iteration: round, Phase: planningLogPhase,
 	})
 	if err != nil {

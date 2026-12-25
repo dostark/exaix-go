@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -303,11 +303,11 @@ func TestAnalyzerModesMatchReference(t *testing.T) {
 				payload.TaskType != string(expected.TaskType) ||
 				payload.ActionabilityScore != expected.ActionabilityScore ||
 				payload.DurationMs != expected.Metadata.DurationMs ||
-				payload.RequestLength != len(utf16.Encode([]rune(text))) {
+				payload.RequestLength != utf8.RuneCountInString(text) {
 				t.Fatalf("request.analyzed payload = %+v, want mode=%s complexity=%s taskType=%s "+
 					"score=%d duration=%v length=%d",
 					payload, expected.Metadata.Mode, expected.Complexity, expected.TaskType,
-					expected.ActionabilityScore, expected.Metadata.DurationMs, len(utf16.Encode([]rune(text))))
+					expected.ActionabilityScore, expected.Metadata.DurationMs, utf8.RuneCountInString(text))
 			}
 		})
 	}

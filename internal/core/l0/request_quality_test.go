@@ -183,9 +183,19 @@ func recordedIssues(issues []schemas.RequestQualityIssue) []recordedQualityIssue
 
 func TestHeuristicMatchesKeptCases(t *testing.T) {
 	reference := loadRequestQualityReference(t)
-	for _, test := range reference.Heuristic {
+	for index, test := range reference.Heuristic {
 		t.Run(test.ID, func(t *testing.T) {
-			assertKeptAssessment(t, AssessHeuristic(test.Body, defaultQualityThresholds()), test.Result)
+			want := test.Result
+			rawWant, err := json.Marshal(want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(
+				correctedRaw(t, "request_quality.json", "heuristic", index, "result", rawWant), &want,
+			); err != nil {
+				t.Fatal(err)
+			}
+			assertKeptAssessment(t, AssessHeuristic(test.Body, defaultQualityThresholds()), want)
 		})
 	}
 	// Without a provider every kept mode assesses with the heuristic, so score and issues agree under any thresholds.

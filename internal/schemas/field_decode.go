@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"unicode/utf8"
 )
 
 // optionalDecoded decodes an optional nested value with decode. A present value that fails
@@ -67,13 +68,13 @@ func optionalPatternList(
 	return Set(out), issues
 }
 
-// boundedString checks the UTF-16 length of a string value against minLen and maxLen.
+// boundedString checks the Unicode rune length of a string value against minLen and maxLen.
 // A maxLen of zero means no upper bound.
 func boundedString(v Value, p Path, minLen, maxLen int, issues []Issue) (string, []Issue) {
 	if v.Kind != KindString {
 		return "", append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedString})
 	}
-	n := utf16Length(v.Text)
+	n := utf8.RuneCountInString(v.Text)
 	if n < minLen {
 		issues = append(
 			issues, Issue{Path: p, Code: IssueTooSmall, Message: fmt.Sprintf("must have at least %d chars", minLen)},

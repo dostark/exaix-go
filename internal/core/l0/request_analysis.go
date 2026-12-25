@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -25,9 +26,6 @@ const (
 	analysisHedgingDescription    = `Hedging language detected: "`
 	analysisVagueDescription      = `Vague pronoun references: "`
 	analysisTimestampLayout       = "2006-01-02T15:04:05.000Z"
-	analysisSharedSchemaPrefix    = "src/shared/schemas/"
-	analysisSchemaPrefix          = "src/schemas/"
-	analysisExaixSchemaPrefix     = "@exaix/schemas/"
 	analysisSharedDomain          = "shared"
 	analysisVerbCreate            = "create"
 	analysisVerbBuild             = "build"
@@ -45,6 +43,13 @@ const (
 
 // ErrAnalysisResponse reports an analysis response outside the documented result shape.
 var ErrAnalysisResponse = errors.New("request analysis response invalid")
+
+var (
+	analysisFileRefPattern = regexp.MustCompile(
+		"(?m)(?:^|[\\s\\x60'\"])(@?[a-zA-Z][a-zA-Z0-9_@/-]*\\/[a-zA-Z0-9_/.-]+\\.[a-z]{1,4})",
+	)
+	analysisBulletPattern = regexp.MustCompile(`(?m)^\s*[-*+]\s+|^\s*\d+\.\s+`)
+)
 
 const analysisPromptTemplate = `You are a request intent analyzer for an AI orchestration system.
 Analyze the following request and extract structured information.
@@ -150,12 +155,9 @@ func heuristicActionabilityScore(complexity leaf.TaskComplexity, ambiguities []s
 }
 
 func scanFileReferences(text string) []string {
-	pattern := regexp.MustCompile(
-		"(?m)(?:^|[\\s\\x60'\"])(@?[a-zA-Z][a-zA-Z0-9_@/-]*\\/[a-zA-Z0-9_/.-]+\\.[a-z]{1,4})",
-	)
 	found := make([]string, 0)
 	seen := map[string]struct{}{}
-	for _, match := range pattern.FindAllStringSubmatchIndex(text, -1) {
+	for _, match := range analysisFileRefPattern.FindAllStringSubmatchIndex(text, -1) {
 		if len(match) < analysisFileRefMatchWidth {
 			continue
 		}
@@ -163,12 +165,12 @@ func scanFileReferences(text string) []string {
 		if !validFileReferenceTail(text[end:]) {
 			continue
 		}
-		normalized := normalizeSchemaFileReference(text[start:end])
-		if _, duplicate := seen[normalized]; duplicate {
+		ref := text[start:end]
+		if _, duplicate := seen[ref]; duplicate {
 			continue
 		}
-		seen[normalized] = struct{}{}
-		found = append(found, normalized)
+		seen[ref] = struct{}{}
+		found = append(found, ref)
 	}
 	return found
 }
@@ -185,19 +187,8 @@ func validFileReferenceTail(tail string) bool {
 	return unicode.IsSpace(next)
 }
 
-func normalizeSchemaFileReference(path string) string {
-	if rest, ok := strings.CutPrefix(path, analysisSharedSchemaPrefix); ok {
-		return analysisExaixSchemaPrefix + rest
-	}
-	if rest, ok := strings.CutPrefix(path, analysisSchemaPrefix); ok {
-		return analysisExaixSchemaPrefix + rest
-	}
-	return path
-}
-
 func countAnalysisBullets(text string) int {
-	pattern := regexp.MustCompile(`(?m)^\s*[-*+]\s+|^\s*\d+\.\s+`)
-	return len(pattern.FindAllString(text, -1))
+	return len(analysisBulletPattern.FindAllString(text, -1))
 }
 
 func classifyHeuristicComplexity(text string, fileCount, bulletCount int) leaf.TaskComplexity {
@@ -209,10 +200,11 @@ func classifyHeuristicComplexity(text string, fileCount, bulletCount int) leaf.T
 	}
 	if bulletCount > leaf.AnalysisComplexBulletThreshold ||
 		fileCount > leaf.AnalysisComplexFileThreshold ||
-		utf16Length(text) > leaf.AnalysisComplexCharThreshold {
+		utf8.RuneCountInString(text) > leaf.AnalysisComplexCharThreshold {
 		return leaf.TaskComplexityComplex
 	}
-	if utf16Length(strings.TrimSpace(text)) <= leaf.AnalysisSimpleMaxChars && bulletCount <= 2 && fileCount <= 1 {
+	if utf8.RuneCountInString(strings.TrimSpace(text)) <= leaf.AnalysisSimpleMaxChars &&
+		bulletCount <= 2 && fileCount <= 1 {
 		return leaf.TaskComplexitySimple
 	}
 	return leaf.TaskComplexityMedium
@@ -275,60 +267,50 @@ type analysisTaskTypeVerb struct {
 	kind leaf.TaskType
 }
 
+// orderedAnalysisTaskTypeVerbs lists verbs sorted by descending length, preserving tie order.
 func orderedAnalysisTaskTypeVerbs() []analysisTaskTypeVerb {
 	return []analysisTaskTypeVerb{
-		{"fix", leaf.TaskTypeBugfix},
-		{"bug", leaf.TaskTypeBugfix},
-		{"repair", leaf.TaskTypeBugfix},
+		{"documentation", leaf.TaskTypeDocs},
+		{"restructure", leaf.TaskTypeRefactor},
+		{"write tests", leaf.TaskTypeTest},
+		{"update docs", leaf.TaskTypeDocs},
+		{"investigate", leaf.TaskTypeAnalysis},
+		{"reorganize", leaf.TaskTypeRefactor},
+		{"write test", leaf.TaskTypeTest},
+		{"update doc", leaf.TaskTypeDocs},
+		{"add tests", leaf.TaskTypeTest},
+		{"implement", leaf.TaskTypeFeature},
+		{"introduce", leaf.TaskTypeFeature},
+		{"refactor", leaf.TaskTypeRefactor},
+		{"clean up", leaf.TaskTypeRefactor},
+		{"add test", leaf.TaskTypeTest},
+		{"document", leaf.TaskTypeDocs},
+		{"research", leaf.TaskTypeAnalysis},
 		{"correct", leaf.TaskTypeBugfix},
 		{"resolve", leaf.TaskTypeBugfix},
-		{"refactor", leaf.TaskTypeRefactor},
-		{"restructure", leaf.TaskTypeRefactor},
-		{"reorganize", leaf.TaskTypeRefactor},
 		{"rewrite", leaf.TaskTypeRefactor},
 		{analysisVerbCleanup, leaf.TaskTypeRefactor},
-		{"clean up", leaf.TaskTypeRefactor},
-		{analysisVerbTest, leaf.TaskTypeTest},
-		{"add test", leaf.TaskTypeTest},
-		{"add tests", leaf.TaskTypeTest},
-		{"write test", leaf.TaskTypeTest},
-		{"write tests", leaf.TaskTypeTest},
-		{"spec", leaf.TaskTypeTest},
-		{"document", leaf.TaskTypeDocs},
-		{"documentation", leaf.TaskTypeDocs},
-		{"update doc", leaf.TaskTypeDocs},
-		{"update docs", leaf.TaskTypeDocs},
 		{"add doc", leaf.TaskTypeDocs},
-		{"readme", leaf.TaskTypeDocs},
 		{"analyze", leaf.TaskTypeAnalysis},
 		{"analyse", leaf.TaskTypeAnalysis},
-		{"investigate", leaf.TaskTypeAnalysis},
-		{"research", leaf.TaskTypeAnalysis},
-		{"audit", leaf.TaskTypeAnalysis},
-		{"implement", leaf.TaskTypeFeature},
-		{"add", leaf.TaskTypeFeature},
+		{"repair", leaf.TaskTypeBugfix},
+		{"readme", leaf.TaskTypeDocs},
 		{analysisVerbCreate, leaf.TaskTypeFeature},
-		{analysisVerbBuild, leaf.TaskTypeFeature},
-		{"introduce", leaf.TaskTypeFeature},
-		{"new", leaf.TaskTypeFeature},
 		{"commit", leaf.TaskTypeCommit},
+		{"audit", leaf.TaskTypeAnalysis},
+		{analysisVerbBuild, leaf.TaskTypeFeature},
+		{analysisVerbTest, leaf.TaskTypeTest},
+		{"spec", leaf.TaskTypeTest},
+		{"fix", leaf.TaskTypeBugfix},
+		{"bug", leaf.TaskTypeBugfix},
+		{"add", leaf.TaskTypeFeature},
+		{"new", leaf.TaskTypeFeature},
 	}
 }
 
 func classifyHeuristicTaskType(text string) leaf.TaskType {
 	lower := strings.ToLower(text)
-	entries := orderedAnalysisTaskTypeVerbs()
-	slices.SortStableFunc(entries, func(left, right analysisTaskTypeVerb) int {
-		switch {
-		case len(left.verb) > len(right.verb):
-			return -1
-		case len(left.verb) < len(right.verb):
-			return 1
-		default:
-			return 0
-		}
-	})
-	for _, entry := range entries {
+	for _, entry := range orderedAnalysisTaskTypeVerbs() {
 		if strings.Contains(lower, entry.verb) {
 			return entry.kind
 		}
@@ -425,7 +407,7 @@ func ParseAnalysisResponse(content string) (schemas.RequestAnalysisCore, error) 
 // AnalysisLLMFallback returns the kept empty LLM fallback result.
 func AnalysisLLMFallback(text string, now time.Time) schemas.RequestAnalysis {
 	complexity := leaf.TaskComplexityMedium
-	if utf16Length(strings.TrimSpace(text)) <= leaf.AnalysisSimpleMaxChars {
+	if utf8.RuneCountInString(strings.TrimSpace(text)) <= leaf.AnalysisSimpleMaxChars {
 		complexity = leaf.TaskComplexitySimple
 	}
 	return schemas.RequestAnalysis{
@@ -477,7 +459,7 @@ func CompleteAnalysis(
 	complexity := partial.Complexity
 	if complexity == "" {
 		complexity = leaf.TaskComplexityMedium
-		if utf16Length(strings.TrimSpace(text)) <= leaf.AnalysisSimpleMaxChars {
+		if utf8.RuneCountInString(strings.TrimSpace(text)) <= leaf.AnalysisSimpleMaxChars {
 			complexity = leaf.TaskComplexitySimple
 		}
 	}

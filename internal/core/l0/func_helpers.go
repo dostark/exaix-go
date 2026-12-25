@@ -2,6 +2,7 @@ package l0
 
 import (
 	"slices"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -27,7 +28,7 @@ func IsReadOnlyAgentCapabilities(capabilities, permittedTools []string) bool {
 
 // EstimateTokens estimates the tokens of text from its length and the character ratio.
 func EstimateTokens(text string) int {
-	length := utf16Length(text)
+	length := utf8.RuneCountInString(text)
 	return (length + leaf.TokenEstimationCharsPerToken - 1) / leaf.TokenEstimationCharsPerToken
 }
 

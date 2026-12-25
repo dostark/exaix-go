@@ -17,8 +17,8 @@ const (
 
 	defaultMockResponse = "Default mock response"
 
-	// A strict miss quotes the first strictPreviewUnits UTF-16 units of the prompt.
-	strictPreviewUnits = 120
+	// A strict miss quotes the first strictPreviewRunes runes of the prompt.
+	strictPreviewRunes = 120
 	lookupPromptHash   = "prompt hash "
 	lookupCallSite     = "call site "
 )
@@ -242,7 +242,7 @@ func (m *MockProvider) replayMiss(prompt, where string) (MockReply, error) {
 	return MockReply{}, &MockRefusalError{
 		Reason: MockReasonNoRecording,
 		Message: "No recording for " + where + " and strict recordings are enabled.\nPreview: \"" +
-			utf16Prefix(prompt, strictPreviewUnits) + "...\"\n" +
+			truncateRunes(prompt, strictPreviewRunes) + "...\"\n" +
 			"Capture this response or run without strict mode to fall back to patterns.",
 	}
 }

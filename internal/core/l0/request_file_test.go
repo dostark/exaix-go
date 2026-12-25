@@ -255,11 +255,9 @@ func assertRequestJSON(t *testing.T, value any, want json.RawMessage) {
 	}
 }
 
-// TestResolveSubjectFollowsJavaScriptLength checks fallback subjects against values produced by the frozen
-// TypeScript extractFallbackSubject. The length limit counts UTF-16 code units. The last case is the
-// D-261-12 correction: JavaScript keeps a lone high surrogate before the ellipsis, and Go drops it so the
-// subject stays valid UTF-8.
-func TestResolveSubjectFollowsJavaScriptLength(t *testing.T) {
+// TestResolveSubjectTruncatesCleanly checks fallback subjects with Unicode rune truncation and
+// leader stripping, ensuring multi-byte runes are never split.
+func TestResolveSubjectTruncatesCleanly(t *testing.T) {
 	cases := []struct{ description, want string }{
 		{
 			"Überprüfe die Anmeldung für München und Köln, danach prüfe alle Fälle sorgfältig",
@@ -282,7 +280,8 @@ func TestResolveSubjectFollowsJavaScriptLength(t *testing.T) {
 			"Deploy the new release candidate to staging and verify ab🚀 more",
 			"Deploy the new release candidate to staging and verify ab🚀…",
 		},
-		{strings.Repeat("a", 59) + "🚀tail", strings.Repeat("a", 59) + "…"},
+		{strings.Repeat("a", 59) + "🚀tail", strings.Repeat("a", 59) + "🚀…"},
+		{strings.Repeat("a", 60) + "🚀tail", strings.Repeat("a", 60) + "…"},
 		{"\ufeffFix the bug", "Fix the bug"},
 		{"\u0085Fix the bug", "\u0085Fix the bug"},
 		{"Fix the bug\ufeff", "Fix the bug"},

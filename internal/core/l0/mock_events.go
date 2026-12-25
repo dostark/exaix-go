@@ -2,6 +2,7 @@ package l0
 
 import (
 	"time"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -55,9 +56,11 @@ type MockCallCompletedPayload struct {
 	TraceID             string  `json:"trace_id"`
 }
 
-// BuildMockCallStarted reports the prompt length in UTF-16 code units under the mock provider id.
+// BuildMockCallStarted reports the prompt length in Unicode runes under the mock provider id.
 func BuildMockCallStarted(providerID, prompt, traceID string) CompatibleCallStartedPayload {
-	return CompatibleCallStartedPayload{PromptLength: utf16Length(prompt), Model: providerID, TraceID: traceID}
+	return CompatibleCallStartedPayload{
+		PromptLength: utf8.RuneCountInString(prompt), Model: providerID, TraceID: traceID,
+	}
 }
 
 // BuildMockCallCompleted reports the fixed mock usage and the recorded cost under the mock provider id.

@@ -179,19 +179,29 @@ func ambiguityFixtures(ambiguities []schemas.Ambiguity) []fixtureAmbiguity {
 }
 
 func TestAnalyzeHeuristicMatchesReference(t *testing.T) {
-	for _, tc := range loadRequestAnalysisReference(t).Heuristic {
+	for index, tc := range loadRequestAnalysisReference(t).Heuristic {
 		t.Run(tc.ID, func(t *testing.T) {
-			got := AnalyzeHeuristic(tc.Text, AnalysisContext{})
-			if string(got.Complexity) != tc.Expected.Complexity ||
-				string(got.TaskType) != tc.Expected.TaskType ||
-				got.ActionabilityScore != tc.Expected.ActionabilityScore {
-				t.Fatalf("heuristic = %+v, want %+v", got, tc.Expected)
+			want := tc.Expected
+			rawWant, err := json.Marshal(want)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if !slices.Equal(got.ReferencedFiles, tc.Expected.ReferencedFiles) ||
-				!slices.Equal(got.Tags, tc.Expected.Tags) ||
-				!slices.Equal(got.Constraints, tc.Expected.Constraints) ||
-				!reflect.DeepEqual(ambiguityFixtures(got.Ambiguities), tc.Expected.Ambiguities) {
-				t.Fatalf("heuristic slices = %+v, want %+v", got, tc.Expected)
+			if err := json.Unmarshal(
+				correctedRaw(t, "request_analysis.json", "heuristic", index, "expected", rawWant), &want,
+			); err != nil {
+				t.Fatal(err)
+			}
+			got := AnalyzeHeuristic(tc.Text, AnalysisContext{})
+			if string(got.Complexity) != want.Complexity ||
+				string(got.TaskType) != want.TaskType ||
+				got.ActionabilityScore != want.ActionabilityScore {
+				t.Fatalf("heuristic = %+v, want %+v", got, want)
+			}
+			if !slices.Equal(got.ReferencedFiles, want.ReferencedFiles) ||
+				!slices.Equal(got.Tags, want.Tags) ||
+				!slices.Equal(got.Constraints, want.Constraints) ||
+				!reflect.DeepEqual(ambiguityFixtures(got.Ambiguities), want.Ambiguities) {
+				t.Fatalf("heuristic slices = %+v, want %+v", got, want)
 			}
 		})
 	}
@@ -207,10 +217,20 @@ func TestAnalysisVerbTiesKeepKeptOrder(t *testing.T) {
 }
 
 func TestFileReferenceScanMatchesReference(t *testing.T) {
-	for _, tc := range loadRequestAnalysisReference(t).FileReferences {
+	for index, tc := range loadRequestAnalysisReference(t).FileReferences {
 		t.Run(tc.ID, func(t *testing.T) {
-			if got := scanFileReferences(tc.Text); !slices.Equal(got, tc.Expected) {
-				t.Fatalf("scanFileReferences(%q) = %v, want %v", tc.Text, got, tc.Expected)
+			rawWant, err := json.Marshal(tc.Expected)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if err := json.Unmarshal(
+				correctedRaw(t, "request_analysis.json", "file_references", index, "expected", rawWant), &want,
+			); err != nil {
+				t.Fatal(err)
+			}
+			if got := scanFileReferences(tc.Text); !slices.Equal(got, want) {
+				t.Fatalf("scanFileReferences(%q) = %v, want %v", tc.Text, got, want)
 			}
 		})
 	}

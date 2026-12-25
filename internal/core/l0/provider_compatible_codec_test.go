@@ -361,8 +361,8 @@ func assertCompatibleTracePayloads(
 	events := ref.Traces.Success.Events
 	failed := ref.Traces.Failure.Events
 	started := BuildCompatibleCallStarted(route, ref.Requests[0].Prompt, fixtureTraceID)
-	if got := BuildCompatibleCallStarted(route, "a🙂", fixtureTraceID).PromptLength; got != 3 {
-		t.Fatalf("UTF-16 prompt length = %d, want 3", got)
+	if got := BuildCompatibleCallStarted(route, "a🙂", fixtureTraceID).PromptLength; got != 2 {
+		t.Fatalf("rune prompt length = %d, want 2", got)
 	}
 	assertJSONValues(t, started, replaceTraceModel(t, events[0].Payload, expected.ProviderID))
 	assertJSONValues(t, started, replaceTraceModel(t, failed[0].Payload, expected.ProviderID))

@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"time"
-	"unicode/utf16"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -500,14 +499,6 @@ func validatePatternString(val Value, pattern string, path Path) (string, []Issu
 		return "", []Issue{{Path: path, Code: IssueInvalidString, Message: msgInvalidPattern}}
 	}
 	return val.Text, nil
-}
-
-func utf16Length(s string) int {
-	n := 0
-	for _, r := range s {
-		n += utf16.RuneLen(r)
-	}
-	return n
 }
 
 func optionalPatternField(

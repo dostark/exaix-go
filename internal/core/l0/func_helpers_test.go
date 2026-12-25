@@ -1,6 +1,7 @@
 package l0
 
 import (
+	"encoding/json"
 	"reflect"
 	"slices"
 	"testing"
@@ -84,9 +85,19 @@ func TestKeptFuncHelpersMatchReference(t *testing.T) {
 	ref := loadFuncHelpers(t)
 	t.Run("git tracking", func(t *testing.T) { checkGitTracking(t, ref.GitTracking) })
 	t.Run("estimate tokens", func(t *testing.T) {
-		for _, tc := range ref.EstimateTokens {
-			if got := EstimateTokens(tc.Text); got != tc.Tokens {
-				t.Errorf("EstimateTokens(%q): got %d, want %d", tc.Text, got, tc.Tokens)
+		for index, tc := range ref.EstimateTokens {
+			rawWant, err := json.Marshal(tc.Tokens)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want int
+			if err := json.Unmarshal(
+				correctedRaw(t, "func_helpers.json", "estimate_tokens", index, "tokens", rawWant), &want,
+			); err != nil {
+				t.Fatal(err)
+			}
+			if got := EstimateTokens(tc.Text); got != want {
+				t.Errorf("EstimateTokens(%q): got %d, want %d", tc.Text, got, want)
 			}
 		}
 	})
