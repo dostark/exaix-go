@@ -555,7 +555,7 @@ planning rows remain best-effort.
 
 | Reason | Gate check | Setting or action that changes it |
 | --- | --- | --- |
-| `provider_unsupported` | 2: route replay capability | Select the `mock` grouped-round route or the `openai-chat` native-conversation route. |
+| `provider_unsupported` | 2: route replay capability | Select the `mock` grouped-round route, the `openai-chat` native-conversation route or a tool-capable `openrouter` route. |
 | `no_portal` | 3: request portal | Add `portal: <alias>` to the request and configure a matching `[[portals]]` entry. |
 | `portal_read_denied` | 4: run binding and portal read authority | Activate the portal and obtain a live binding; allow the agent role in portal `agents_allowed` (or `"*"`) and include `read` in `operations`. A missing or revoked binding still parks the run in `planContext`. |
 | `guardrail_unported` | 5: guardrail | Remove `[guardrail]` or set `enabled = false`. An enabled guardrail keeps tool results away from the model until a guardrail port exists. |

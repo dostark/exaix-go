@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -27,7 +29,11 @@ const (
 	providerRetryCauseField = "cause"
 )
 
-var guideTOMLBlock = regexp.MustCompile("(?s)```toml\n(.*?)```")
+var (
+	guideTOMLBlock   = regexp.MustCompile("(?s)```toml\n(.*?)```")
+	guideDecisionRef = regexp.MustCompile(`\bD-\d+`)
+	guideSecretValue = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{8,}`)
+)
 
 // TestProviderEgressGuideExamples runs the guide examples through the real decoder and checks its stated contract.
 func TestProviderEgressGuideExamples(t *testing.T) {
@@ -69,10 +75,31 @@ func TestProviderEgressGuideExamples(t *testing.T) {
 			t.Errorf("documented priced model %q is missing from PricingOverlay", key)
 		}
 	}
-	for _, forbidden := range []string{"Phase ", "D-259", "D-260", "TypeScript", "/home/"} {
+	for _, forbidden := range []string{"Phase ", "TypeScript", "/home/", "exaix-dev-docs"} {
 		if strings.Contains(guide, forbidden) {
 			t.Errorf("guide must not mention %q", forbidden)
 		}
+	}
+	if ref := guideDecisionRef.FindString(guide); ref != "" {
+		t.Errorf("guide must not mention decision reference %q", ref)
+	}
+	assertGuideTextSafe(t, guide)
+}
+
+// assertGuideTextSafe checks that the guide is valid UTF-8 without control characters or secret values.
+func assertGuideTextSafe(t *testing.T, guide string) {
+	t.Helper()
+	if !utf8.ValidString(guide) {
+		t.Error("guide is not valid UTF-8")
+	}
+	for _, r := range guide {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			t.Errorf("guide contains control character %U", r)
+			break
+		}
+	}
+	if secret := guideSecretValue.FindString(guide); secret != "" {
+		t.Errorf("guide contains a secret value %q", secret)
 	}
 }
 
@@ -80,6 +107,7 @@ func TestProviderEgressGuideExamples(t *testing.T) {
 func assertGuideExamplesDecode(t *testing.T, guide string) {
 	t.Helper()
 	profiles := map[schemas.CompatibleChatProfile]bool{}
+	openRouter := false
 	for _, match := range guideTOMLBlock.FindAllStringSubmatch(guide, -1) {
 		cfg, err := schemas.DecodeConfig([]byte(match[1]), schemas.DefaultLimits())
 		if err != nil {
@@ -89,7 +117,7 @@ func assertGuideExamplesDecode(t *testing.T, guide string) {
 			assertGuideMockExample(t, cfg, match[1])
 			continue
 		}
-		profiles[assertGuideRemoteExample(t, cfg, match[1])] = true
+		openRouter = assertGuideRemoteExample(t, cfg, match[1], profiles) || openRouter
 	}
 	for _, want := range []schemas.CompatibleChatProfile{
 		schemas.CompatibleProfileLocalTest, schemas.CompatibleProfileDeepSeek,
@@ -98,23 +126,66 @@ func assertGuideExamplesDecode(t *testing.T, guide string) {
 			t.Errorf("guide has no decoding example for profile %s", want)
 		}
 	}
+	if !openRouter {
+		t.Error("guide has no OpenRouter route example")
+	}
 }
 
-// assertGuideRemoteExample checks that a remote example registers and allows its origin, and returns its profile.
-func assertGuideRemoteExample(t *testing.T, cfg schemas.Config, example string) schemas.CompatibleChatProfile {
+// assertGuideRemoteExample resolves each planned route, checks its origin, and reports an OpenRouter route.
+func assertGuideRemoteExample(
+	t *testing.T, cfg schemas.Config, example string, profiles map[schemas.CompatibleChatProfile]bool,
+) bool {
 	t.Helper()
-	route, err := l0.ResolveCompatibleRoute(cfg.AI)
+	env := l0.NewSelectionEnv(func(string) (string, bool) { return "", false })
+	plan, err := l0.ResolveProviderRoutePlan(cfg, env)
 	if err != nil {
-		t.Fatalf("guide example has no route: %v\n%s", err, example)
+		t.Fatalf("guide example has no route plan: %v\n%s", err, example)
+	}
+	selection := l0.PrimarySelection(plan, cfg.AI, env)
+	if primary, primaryErr := l0.ResolveRouteForSelection(cfg, plan, selection); primaryErr != nil {
+		t.Fatalf("guide example has no primary route: %v\n%s", primaryErr, example)
+	} else {
+		assertGuideRouteAllowed(t, cfg, primary, example)
+	}
+	coveredOpenRouter := false
+	for _, routeID := range plan.Chain {
+		routeSelection := selection
+		routeSelection.Provider = routeID.Provider
+		routeSelection.Model = routeID.Model
+		routeSelection.RouteID = routeID
+		route, resolveErr := l0.ResolveRouteForSelection(cfg, plan, routeSelection)
+		if resolveErr != nil {
+			t.Fatalf("guide example has no route %s: %v\n%s", routeID.Key(), resolveErr, example)
+		}
+		assertGuideRouteAllowed(t, cfg, route, example)
+		if route.Kind == l0.RouteKindOpenRouter {
+			coveredOpenRouter = true
+			continue
+		}
+		profiles[route.Profile] = true
+	}
+	return coveredOpenRouter
+}
+
+// assertGuideRouteAllowed checks that one route origin is registered and allowed by allow_net.
+func assertGuideRouteAllowed(
+	t *testing.T, cfg schemas.Config, route l0.CompatibleRoute, example string,
+) {
+	t.Helper()
+	origin, err := leaf.ParseCanonicalEgressOrigin(route.Origin)
+	if err != nil {
+		t.Fatalf("guide example route origin %q is invalid: %v\n%s", route.Origin, err, example)
 	}
 	registered := false
 	for _, destination := range cfg.Security.Egress.Destinations {
 		registered = registered || destination.Origin == route.Origin
 	}
-	if !registered || len(cfg.System.AllowNet) == 0 {
+	if !registered || !origin.AllowedByNet(cfg.System.AllowNet) {
 		t.Errorf("guide example for %s does not register and allow its origin %s", route.Profile, route.Origin)
 	}
-	return route.Profile
+	if route.Kind == l0.RouteKindOpenRouter && route.Origin != l0.OpenRouterOrigin {
+		t.Errorf("guide OpenRouter example origin = %q, want %q", route.Origin, l0.OpenRouterOrigin)
+	}
 }
 
 // assertGuideMockExample checks that a mock example selects the recorded mock and opens no egress.

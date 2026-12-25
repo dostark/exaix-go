@@ -73,7 +73,8 @@ func documentedConfigExamples() []string {
 		"`leaf.ActorTypeSystem`", "`leaf.ActorTypeAgent`", "`config store error: actor_refused`",
 		"`config_overrides`", "`config_mcp_blocklist`", "`config_locked_keys`",
 		"`llm.usage`", "`provider.call.settled`", "`request.portal.bound`",
-		"`estimate`", "`released`", "`unknown`",
+		"`estimate`", "`released`", "`unknown`", "`estimated`",
+		"`partial`", "`provider_reported`", "`cost_source`",
 	}
 }
 
