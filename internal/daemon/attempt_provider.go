@@ -13,9 +13,10 @@ import (
 var errAttemptAck = errors.New("attempt_journal_ack_invalid")
 
 type workerResult struct {
-	report  *attempt.WorkerReport
-	digest  string
-	refusal leaf.ProviderReason
+	report         *attempt.WorkerReport
+	reportRejected bool
+	digest         string
+	refusal        leaf.ProviderReason
 }
 
 // Complete answers the single completion of an admitted attempt.

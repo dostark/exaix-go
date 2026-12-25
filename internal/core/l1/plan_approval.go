@@ -221,6 +221,10 @@ type StepProgress struct {
 	TerminalAttemptID     string
 	TerminalAttemptAction string
 	TerminalAttemptReason string
+	HeldAttemptID         string
+	HeldAttemptReason     string
+	HeldAttemptStep       int
+	HeldAttemptRound      int
 	PendingStep           int
 	PendingRound          int
 }

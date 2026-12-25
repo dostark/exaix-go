@@ -298,7 +298,7 @@ func (s *stepExecutor) exportAndExecute(
 	}
 	response := s.cfg.Attempts.RunPrepared(ctx, prepared)
 	return s.finishExecution(ctx, stepAttemptState{
-		runID: runID, step: step, round: runCtx.round, grant: grant,
+		runID: runID, step: step, round: runCtx.round, grant: grant, stepPlan: runCtx.binding.step,
 		prepared: prepared, base: base, format: runCtx.format, response: response,
 	})
 }
@@ -637,6 +637,7 @@ type stepAttemptState struct {
 	step     int
 	round    int
 	grant    schemas.ApprovalGrant
+	stepPlan schemas.PlanStep
 	prepared *PreparedAttempt
 	base     l0.BaseExport
 	format   l0.GitObjectFormat
@@ -710,14 +711,32 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 	if err != nil {
 		return s.failAccepted(ctx, state, parkReasonExportFailed)
 	}
-	return StepOutcome{
-		Base: state.base, Candidate: candidate, Changes: changes,
+	kept, dropped, err := l0.FilterIgnoredNew(state.base.Manifest, candidate, changes)
+	if err != nil {
+		return s.failAccepted(ctx, state, parkReasonExportFailed)
+	}
+	scope, err := l0.StepScopeOf(state.stepPlan)
+	if err != nil {
+		return s.failAccepted(ctx, state, parkReasonExportFailed)
+	}
+	decision := l0.CheckStepScope(scope, kept)
+	decision.IgnoredDropped = dropped
+	outcome := StepOutcome{
+		Base: state.base, Candidate: candidate, ScopeDecision: decision, Changes: kept,
 		AdvisoryFiles: append([]string(nil), result.Files...),
 		Iterations:    result.Iterations, ToolCalls: result.ToolCalls, Outcome: result.Outcome,
 		AttemptID: state.prepared.AttemptID(), Round: state.round, Result: result,
 		RefusedCalls: append([]attempt.RefusedCall(nil), report.RefusedCalls...),
 		Workspace:    state.prepared.Workspace(), Proof: state.prepared.Proof(),
-	}, nil
+	}
+	if len(decision.Outside) > 0 {
+		return s.quarantineHeld(ctx, state.runID, state.step, state.round, state.grant, outcome)
+	}
+	if err := s.recordScopeFlags(ctx, state.runID, state.step, decision); err != nil {
+		_ = state.prepared.releaseWorkspace()
+		return StepOutcome{}, err
+	}
+	return outcome, nil
 }
 
 func (s *stepExecutor) failPrepared(

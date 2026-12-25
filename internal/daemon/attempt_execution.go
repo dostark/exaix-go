@@ -5,12 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
+)
+
+// Execute-step HITL journal actions.
+const (
+	// EventHitlCoveredByPlan records the approved tool coverage summary of one step.
+	EventHitlCoveredByPlan = "hitl.covered_by_plan"
+	// EventHitlWriteRefused records one uncovered write call refused by worker HITL.
+	EventHitlWriteRefused = "hitl.write_refused"
 )
 
 // ExecuteStepSpec binds one execute-step attempt to its approved step and task.
@@ -25,6 +34,20 @@ type attemptParseErrorPayload struct {
 	AttemptID string `json:"attempt_id"`
 	Iteration int    `json:"iteration"`
 	Error     string `json:"error"`
+}
+
+type hitlWriteRefusedPayload struct {
+	RunID leaf.RunID `json:"run_id"`
+	Step  int        `json:"step"`
+	Tool  string     `json:"tool"`
+	Path  string     `json:"path"`
+}
+
+type hitlCoveredByPlanPayload struct {
+	RunID   leaf.RunID `json:"run_id"`
+	Step    int        `json:"step"`
+	Tools   []string   `json:"tools"`
+	Refused int        `json:"refused"`
 }
 
 type executeStepJudgement struct {
@@ -254,4 +277,70 @@ func (c *AttemptCoordinator) journalTerminalParseErrors(
 		}
 	}
 	return nil
+}
+
+func (c *AttemptCoordinator) journalHitlEvents(
+	ctx context.Context, run *attemptRun, result workerResult, reportValid bool,
+) error {
+	if run == nil || run.req.ExecuteStep == nil {
+		return nil
+	}
+	if result.reportRejected || (result.report != nil && !reportValid) {
+		return nil
+	}
+	refused, err := c.journalHitlRefusals(ctx, run, result.report, reportValid)
+	if err != nil {
+		return err
+	}
+	payload := hitlCoveredByPlanPayload{
+		RunID:   run.req.RunID,
+		Step:    run.req.Step,
+		Tools:   approvedStepToolNames(run.req.ExecuteStep.Task.Actions),
+		Refused: refused,
+	}
+	return c.appendRow(ctx, run, EventHitlCoveredByPlan, payload)
+}
+
+func (c *AttemptCoordinator) journalHitlRefusals(
+	ctx context.Context, run *attemptRun, report *attempt.WorkerReport, reportValid bool,
+) (int, error) {
+	if !reportValid || report == nil {
+		return 0, nil
+	}
+	refused := 0
+	for _, call := range report.RefusedCalls {
+		canonicalPath, ok := l0.CanonicalWorkPath(call.Path)
+		if !ok || len(canonicalPath) > attempt.MaxRefusedPathBytes {
+			continue
+		}
+		payload := hitlWriteRefusedPayload{
+			RunID: run.req.RunID,
+			Step:  run.req.Step,
+			Tool:  l0.CanonicalizeToolName(call.Tool),
+			Path:  canonicalPath,
+		}
+		if err := c.appendRow(ctx, run, EventHitlWriteRefused, payload); err != nil {
+			return 0, err
+		}
+		refused++
+	}
+	return refused, nil
+}
+
+func approvedStepToolNames(actions []attempt.ExecutionAction) []string {
+	seen := make(map[string]struct{}, len(actions))
+	tools := make([]string, 0, len(actions))
+	for _, action := range actions {
+		name := l0.CanonicalizeToolName(action.Tool)
+		if name == "" {
+			continue
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		tools = append(tools, name)
+	}
+	slices.Sort(tools)
+	return tools
 }

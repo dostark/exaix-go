@@ -30,6 +30,7 @@ const (
 	coreToolFileMode        = 0o644
 	coreToolTempMode        = 0o600
 	coreToolUnsupportedFmt  = "Tool '%s' is not offered in execute-step"
+	coreToolHITLDeniedFmt   = "Tool '%s' call denied: confirmation_required"
 	coreToolTooLargeFmt     = "File: %s too large"
 	coreToolNotFoundFmt     = "File: %s not found"
 	coreToolCanceledText    = "canceled"
@@ -190,15 +191,88 @@ type coreToolCall struct {
 
 // coreToolExecutor runs the five core execution tools over one work root.
 type coreToolExecutor struct {
-	root         *os.Root
-	fsys         workFS
-	maxFileBytes int64
+	root           *os.Root
+	fsys           workFS
+	maxFileBytes   int64
+	enforceHITL    bool
+	approvedWrites map[string]struct{}
+	refusedCalls   []attempt.RefusedCall
+	refusedSeen    map[string]struct{}
 }
 
 func newCoreToolExecutor(root *os.Root) *coreToolExecutor {
 	return &coreToolExecutor{
 		root: root, fsys: workFS{root: root}, maxFileBytes: attempt.DefaultExecutionMaxFileBytes,
 	}
+}
+
+func newCoreToolExecutorWithActions(root *os.Root, actions []attempt.ExecutionAction) *coreToolExecutor {
+	executor := newCoreToolExecutor(root)
+	executor.enforceHITL = true
+	executor.approvedWrites = approvedWriteSet(actions)
+	executor.refusedSeen = map[string]struct{}{}
+	return executor
+}
+
+func approvedWriteSet(actions []attempt.ExecutionAction) map[string]struct{} {
+	approved := make(map[string]struct{}, len(actions))
+	for _, action := range actions {
+		var params l0.ToolParams
+		if json.Unmarshal(action.Params, &params) != nil {
+			continue
+		}
+		canonical, err := l0.CanonicalizeCoreExecutionCall(action.Tool, params)
+		if err != nil || !isHITLWriteTool(canonical.Name) {
+			continue
+		}
+		rawPath, ok := coreToolStringParam(canonical.Params, coreToolPathParam)
+		if !ok {
+			continue
+		}
+		path, ok := l0.CanonicalWorkPath(rawPath)
+		if !ok {
+			continue
+		}
+		approved[canonical.Name+"\x00"+path] = struct{}{}
+	}
+	return approved
+}
+
+func isHITLWriteTool(tool string) bool {
+	return tool == string(leaf.ToolWriteFile) ||
+		tool == string(leaf.ToolCreateDirectory) ||
+		tool == string(leaf.ToolDeleteFile)
+}
+
+func (e *coreToolExecutor) RefusedCalls() []attempt.RefusedCall {
+	return slices.Clone(e.refusedCalls)
+}
+
+func (e *coreToolExecutor) checkWriteHITL(tool, canonicalPath string) string {
+	if !e.enforceHITL {
+		return ""
+	}
+	key := tool + "\x00" + canonicalPath
+	if _, ok := e.approvedWrites[key]; ok {
+		return ""
+	}
+	e.recordRefusedCall(tool, canonicalPath)
+	return fmt.Sprintf(coreToolHITLDeniedFmt, tool)
+}
+
+func (e *coreToolExecutor) recordRefusedCall(tool, canonicalPath string) {
+	if len(canonicalPath) > attempt.MaxRefusedPathBytes || len(e.refusedCalls) >= attempt.MaxRefusedCalls {
+		return
+	}
+	key := tool + "\x00" + canonicalPath
+	if e.refusedSeen == nil {
+		e.refusedSeen = map[string]struct{}{}
+	}
+	if _, dup := e.refusedSeen[key]; dup {
+		return
+	}
+	e.refusedSeen[key] = struct{}{}
+	e.refusedCalls = append(e.refusedCalls, attempt.RefusedCall{Tool: tool, Path: canonicalPath})
 }
 
 func canonicalizeCoreToolCall(call l0.ProviderToolCall) (canonicalCore coreToolCall, refusal string) {
@@ -317,6 +391,9 @@ func executeCoreWriteFile(ctx context.Context, executor *coreToolExecutor, canon
 	if !ok {
 		return coreToolFailure(l0.ExecutionPathTraversalMessage)
 	}
+	if denied := executor.checkWriteHITL(canonical.Tool, canonicalPath); denied != "" {
+		return coreToolFailure(denied)
+	}
 	if int64(len(content)) > executor.maxFileBytes {
 		return coreToolFailure(fmt.Sprintf(coreToolTooLargeFmt, canonicalPath))
 	}
@@ -338,6 +415,9 @@ func executeCoreCreateDirectory(ctx context.Context, executor *coreToolExecutor,
 	if !ok {
 		return coreToolFailure(l0.ExecutionPathTraversalMessage)
 	}
+	if denied := executor.checkWriteHITL(canonical.Tool, canonicalPath); denied != "" {
+		return coreToolFailure(denied)
+	}
 	if failure := executor.prepareDirectoryTarget(canonicalPath); failure != "" {
 		return coreToolFailure(failure)
 	}
@@ -355,6 +435,9 @@ func executeCoreDeleteFile(ctx context.Context, executor *coreToolExecutor, cano
 	canonicalPath, ok := l0.CanonicalWorkPath(path)
 	if !ok {
 		return coreToolFailure(l0.ExecutionPathTraversalMessage)
+	}
+	if denied := executor.checkWriteHITL(canonical.Tool, canonicalPath); denied != "" {
+		return coreToolFailure(denied)
 	}
 	if failure := executor.prepareDeleteTarget(canonicalPath); failure != "" {
 		return coreToolFailure(failure)

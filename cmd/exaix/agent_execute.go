@@ -94,7 +94,7 @@ func executeStepAndStage(
 		return attempt.StepResult{}, agentExecuteWorkInvalid
 	}
 	defer func() { _ = workRoot.Close() }()
-	executor := newCoreToolExecutor(workRoot)
+	executor := newCoreToolExecutorWithActions(workRoot, task.Actions)
 	executor.maxFileBytes = task.MaxFileBytes
 	result, parseErrors := runReactLoop(ctx, paths.socket, token, task, executor)
 	data, err := attempt.EncodeStepResult(result)
@@ -109,6 +109,7 @@ func executeStepAndStage(
 		Assets: digests, AssetsReadOnly: true,
 		SeccompProfileSHA256: workerSeccompProfileSHA256(),
 		StepResultSHA256:     leaf.Digest(hex.EncodeToString(digest[:])),
+		RefusedCalls:         executor.RefusedCalls(),
 		ParseErrors:          parseErrors,
 	}
 	resp, err := workeripc.Send(ctx, paths.socket, workeripc.Request{

@@ -273,8 +273,12 @@ type fakeWorkspace struct {
 	identity       daemon.AttemptIdentity
 	report         attempt.StagingReport
 	releaseErr     error
+	releaseKeepErr error
+	keptDir        string
+	releaseHook    func(keep bool)
 	inspects       int
 	released       []bool
+	closed         bool
 	tokenRemoved   int
 	removeTokenErr error
 	removeHook     func()
@@ -282,6 +286,7 @@ type fakeWorkspace struct {
 	stepResult     attempt.StepResult
 	walkErr        error
 	walkManifest   l0.TreeManifest
+	treeFiles      map[string]string
 	sink           *fakeBaseTreeSink
 }
 
@@ -342,8 +347,19 @@ func (w *fakeWorkspace) WalkWorkTree(_ context.Context, format l0.GitObjectForma
 }
 
 func (w *fakeWorkspace) OpenTreeFile(
-	context.Context, attempt.RemovalProof, l0.TreeEntry,
+	_ context.Context, proof attempt.RemovalProof, entry l0.TreeEntry,
 ) (io.ReadCloser, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return nil, errors.New("workspace_closed")
+	}
+	if !proof.Valid() || proof.AttemptID() != w.identity.AttemptID {
+		return nil, attempt.ErrRemovalUnverified
+	}
+	if content, ok := w.treeFiles[entry.Path]; ok {
+		return io.NopCloser(strings.NewReader(content)), nil
+	}
 	return io.NopCloser(strings.NewReader("")), nil
 }
 
@@ -382,9 +398,22 @@ func (w *fakeWorkspace) Inspect(
 
 func (w *fakeWorkspace) Release(keep bool) (string, error) {
 	w.mu.Lock()
+	hook := w.releaseHook
+	w.mu.Unlock()
+	if hook != nil {
+		hook(keep)
+	}
+	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.released = append(w.released, keep)
+	w.closed = true
 	if keep {
+		if w.releaseKeepErr != nil {
+			return "", w.releaseKeepErr
+		}
+		if w.keptDir != "" {
+			return w.keptDir, nil
+		}
 		return keptDir, nil
 	}
 	return "", w.releaseErr

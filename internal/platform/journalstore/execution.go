@@ -17,16 +17,18 @@ import (
 )
 
 const (
-	gitCommitCreatedAction = "git.commit.created"
-	executionStartedAction = "execution.step.started"
-	attemptFinishedAction  = "attempt.finished"
-	attemptQuarantinedAct  = "attempt.quarantined"
+	gitCommitCreatedAction     = "git.commit.created"
+	executionStartedAction     = "execution.step.started"
+	executionQuarantinedAction = "execution.step.quarantined"
+	attemptFinishedAction      = "attempt.finished"
+	attemptQuarantinedAct      = "attempt.quarantined"
 
 	executionRunsQuery = "SELECT trace_id, payload FROM activity WHERE action_type = ? ORDER BY rowid"
 	executionTraceRows = "SELECT payload FROM activity WHERE trace_id = ? AND action_type = ? ORDER BY rowid"
 	executionTermQuery = "SELECT rowid, action_type, payload FROM activity WHERE trace_id = ? " +
 		"AND action_type IN (?, ?) ORDER BY rowid"
-	progressReasonMaxBytes = 128
+	progressReasonMaxBytes   = 128
+	maxQuarantinePayloadPath = 20
 )
 
 type commitCreatedPayload struct {
@@ -60,6 +62,15 @@ type attemptQuarantinedPayload struct {
 	Reason     string   `json:"reason"`
 	Violations []string `json:"violations"`
 	IPCDenied  int      `json:"ipc_denied"`
+}
+
+type executionQuarantinedPayload struct {
+	RunID     string   `json:"run_id"`
+	Step      int      `json:"step"`
+	Round     int      `json:"round"`
+	AttemptID string   `json:"attempt_id"`
+	Reason    string   `json:"reason"`
+	Paths     []string `json:"paths"`
 }
 
 // ExecutingRuns returns the runs whose latest factory run state is Executing, sorted by run ID.
@@ -207,6 +218,9 @@ func (s *Store) RunStepProgress(ctx context.Context, runID leaf.RunID) (l1.StepP
 		return l1.StepProgress{}, err
 	}
 	if err := s.readAttemptProgress(ctx, runID, &progress); err != nil {
+		return l1.StepProgress{}, err
+	}
+	if err := s.readHeldProgress(ctx, runID, &progress); err != nil {
 		return l1.StepProgress{}, err
 	}
 	if progress.AttemptID != "" {
@@ -413,6 +427,51 @@ func decodeTerminalAttempt(rowID int64, action, raw string) (terminalAttempt, er
 	default:
 		return terminalAttempt{}, errors.New("unknown terminal action")
 	}
+}
+
+func (s *Store) readHeldProgress(ctx context.Context, runID leaf.RunID, progress *l1.StepProgress) error {
+	rows, err := s.db.QueryContext(ctx, executionTraceRows, string(runID), executionQuarantinedAction)
+	if err != nil {
+		return failure(ctx, err, StoreNotJournal)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var raw string
+		if err = rows.Scan(&raw); err != nil {
+			return failure(ctx, err, StoreNotJournal)
+		}
+		var payload executionQuarantinedPayload
+		if decodeErr := schemas.DecodeJSONStruct(
+			[]byte(raw), &payload, schemas.DefaultLimits(), true,
+		); decodeErr != nil {
+			return failure(ctx, decodeErr, StoreNotJournal)
+		}
+		if validateErr := validateExecutionQuarantined(payload, runID); validateErr != nil {
+			return failure(ctx, validateErr, StoreNotJournal)
+		}
+		progress.HeldAttemptID = payload.AttemptID
+		progress.HeldAttemptReason = payload.Reason
+		progress.HeldAttemptStep = payload.Step
+		progress.HeldAttemptRound = payload.Round
+	}
+	if err = rows.Err(); err != nil {
+		return failure(ctx, err, StoreNotJournal)
+	}
+	return nil
+}
+
+func validateExecutionQuarantined(payload executionQuarantinedPayload, runID leaf.RunID) error {
+	if payload.RunID != string(runID) || payload.Step < 1 || payload.Round < 1 ||
+		attempt.ValidateUUIDv4(payload.AttemptID) != nil || !validProgressReason(payload.Reason) ||
+		payload.Paths == nil || len(payload.Paths) > maxQuarantinePayloadPath {
+		return errors.New("invalid execution.step.quarantined payload")
+	}
+	for _, path := range payload.Paths {
+		if _, ok := l0.CanonicalWorkPath(path); !ok {
+			return errors.New("invalid execution.step.quarantined path")
+		}
+	}
+	return nil
 }
 
 func validProgressReason(reason string) bool {

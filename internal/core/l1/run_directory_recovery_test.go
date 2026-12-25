@@ -643,3 +643,33 @@ func TestRunRecoveryExcludesGrantSlotsFromJournalCompleteness(t *testing.T) {
 		t.Error("recovery kept the grant publish temporary")
 	}
 }
+
+func TestRunRecoveryExcludesHeldChangeSlotsFromJournalCompleteness(t *testing.T) {
+	const validItem = "11111111-1111-4111-8111-111111111111"
+	const malformedItem = "22222222-2222-4222-8222-222222222222"
+	directory, store := newRecoveryDirectory(t)
+	published := publishRunSlot(t, directory, l1.RunSlotHeldChange, validItem, "held descriptor bytes")
+	store.files["runs/run-1/slots/held-change/.publish-deadbeefdeadbeef"] = []byte("partial")
+	store.files["runs/run-1/slots/held-change/not-a-uuid"] = []byte("{}")
+	store.files["runs/run-1/slots/held-change/"+malformedItem] = []byte("not json")
+	result, err := directory.RecoverRunContent(t.Context(), recoveryJournal{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(result.RemovedTemps, []string{"slots/held-change/.publish-deadbeefdeadbeef"}) {
+		t.Errorf("removed temps = %v, want held-change publish temp", result.RemovedTemps)
+	}
+	wantIncomplete := []string{"slots/held-change/" + malformedItem, "slots/held-change/not-a-uuid"}
+	if !slices.Equal(result.Incomplete, wantIncomplete) {
+		t.Errorf("incomplete = %v, want %v", result.Incomplete, wantIncomplete)
+	}
+	if len(result.IncompleteJournal) != 0 {
+		t.Errorf("incomplete journal = %v, want no held-change journal failure", result.IncompleteJournal)
+	}
+	if len(result.Orphans) != 0 {
+		t.Errorf("orphans = %v, want no orphan for held-change object", result.Orphans)
+	}
+	if _, found := store.files["runs/run-1/objects/"+published.Digest]; !found {
+		t.Error("recovery removed the referenced held-change object")
+	}
+}

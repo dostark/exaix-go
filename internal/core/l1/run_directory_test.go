@@ -587,9 +587,17 @@ func assertRemovalErrors(t *testing.T, run *l1.RunDirectory, dir string) {
 }
 
 func TestRunDirectoryListRemoveRefusesOtherKinds(t *testing.T) {
-	run, err := l1.NewRunDirectory(runTestID, fakeRunStore{})
+	dir := t.TempDir()
+	run := newRunDirectory(t, dir)
+	heldSlot, err := l1.NewRunSlot(l1.RunSlotHeldChange, "123e4567-e89b-42d3-a456-426614174000")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err = run.ListRunContent(t.Context(), l1.RunSlotHeldChange); err != nil {
+		t.Fatalf("ListRunContent(held-change) = %v, want nil", err)
+	}
+	if err = run.RemoveRunContent(t.Context(), heldSlot); err != nil {
+		t.Fatalf("RemoveRunContent(held-change) = %v, want nil", err)
 	}
 	for _, slot := range []l1.RunSlot{
 		{Kind: l1.RunSlotPlan, Item: "plan-1"},
@@ -604,6 +612,82 @@ func TestRunDirectoryListRemoveRefusesOtherKinds(t *testing.T) {
 		if err = run.RemoveRunContent(t.Context(), slot); !isRunCategory(err, l1.RunErrorInvalidSlot) {
 			t.Errorf("RemoveRunContent(%q) = %v, want invalid_slot", slot.Kind, err)
 		}
+	}
+}
+
+func TestHeldChangeSlotLifecycleAndRecovery(t *testing.T) {
+	const attemptID = "123e4567-e89b-42d3-a456-426614174000"
+	slot := assertHeldChangeSlotValidation(t, attemptID)
+	dir := t.TempDir()
+	run := newRunDirectory(t, dir)
+	content := []byte(`{"schema_version":1}`)
+	first := assertHeldChangePublishAndRead(t, run, slot, content)
+	assertHeldChangeRecoveryAndRemove(t, dir, run, slot, first.Digest)
+}
+
+func assertHeldChangeSlotValidation(t *testing.T, attemptID string) l1.RunSlot {
+	t.Helper()
+	slot, err := l1.NewRunSlot(l1.RunSlotHeldChange, attemptID)
+	if err != nil || slot.Kind != l1.RunSlotHeldChange || slot.Item != attemptID {
+		t.Fatalf("NewRunSlot(held-change, valid) = %+v, %v", slot, err)
+	}
+	for _, bad := range []string{
+		"", "not-a-uuid", "123E4567-e89b-42d3-a456-426614174000",
+		"grant-123e4567-e89b-42d3-a456-426614174000", "../escape",
+	} {
+		if _, err = l1.NewRunSlot(l1.RunSlotHeldChange, bad); !isRunCategory(err, l1.RunErrorInvalidSlot) {
+			t.Errorf("NewRunSlot(held-change, %q) = %v, want invalid_slot", bad, err)
+		}
+	}
+	return slot
+}
+
+func assertHeldChangePublishAndRead(
+	t *testing.T, run *l1.RunDirectory, slot l1.RunSlot, content []byte,
+) l1.RunPublishResult {
+	t.Helper()
+	first, err := run.PublishRunContent(t.Context(), slot, content)
+	if err != nil || first.Outcome != l1.RunPublishCreated {
+		t.Fatalf("publish held-change = %+v, %v", first, err)
+	}
+	repeat, err := run.PublishRunContent(t.Context(), slot, content)
+	if err != nil || repeat.Outcome != l1.RunPublishUnchanged {
+		t.Fatalf("repeat held-change = %+v, %v", repeat, err)
+	}
+	_, conflictErr := run.PublishRunContent(t.Context(), slot, []byte(`{"schema_version":2}`))
+	if !isRunCategory(conflictErr, l1.RunErrorConflict) {
+		t.Fatalf("conflict held-change = %v, want conflict", conflictErr)
+	}
+	read, err := run.ReadRunContent(t.Context(), slot)
+	if err != nil || string(read) != string(content) {
+		t.Fatalf("read held-change = %q, %v", read, err)
+	}
+	return first
+}
+
+func assertHeldChangeRecoveryAndRemove(
+	t *testing.T, dir string, run *l1.RunDirectory, slot l1.RunSlot, digest string,
+) {
+	t.Helper()
+	listed, err := run.ListRunContent(t.Context(), l1.RunSlotHeldChange)
+	if err != nil || !slices.Equal(listed, []l1.RunSlot{slot}) {
+		t.Fatalf("list held-change = %+v, %v", listed, err)
+	}
+	recovered, err := run.RecoverRunContent(t.Context(), recoveryJournal{})
+	if err != nil || len(recovered.Orphans) != 0 || len(recovered.Incomplete) != 0 ||
+		len(recovered.IncompleteJournal) != 0 {
+		t.Fatalf("recovery with held-change slot = %+v, %v", recovered, err)
+	}
+	if err = run.RemoveRunContent(t.Context(), slot); err != nil {
+		t.Fatalf("RemoveRunContent(held-change) = %v", err)
+	}
+	remaining, err := run.ListRunContent(t.Context(), l1.RunSlotHeldChange)
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("remaining held-change = %+v, %v", remaining, err)
+	}
+	object := filepath.Join(dir, "runs", runTestID, "objects", digest)
+	if _, err = os.Stat(object); err != nil {
+		t.Fatalf("held-change object was removed: %v", err)
 	}
 }
 

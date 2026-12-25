@@ -308,6 +308,12 @@ func TestExecuteStepAgentRejectsTamperedAssets(t *testing.T) {
 func TestReactLoopRunsToolsAndFinishes(t *testing.T) {
 	task := execTestTask()
 	task.MaxIterations = 5
+	task.Actions = []attempt.ExecutionAction{
+		{Tool: "write_file", Params: json.RawMessage(`{"path":"a.txt","content":"one"}`)},
+		{Tool: "create_directory", Params: json.RawMessage(`{"path":"dir"}`)},
+		{Tool: "write_file", Params: json.RawMessage(`{"path":"dir/b.txt","content":"two"}`)},
+		{Tool: "delete_file", Params: json.RawMessage(`{"path":"a.txt"}`)},
+	}
 	handler := &execTestHandler{replies: []string{
 		"THOUGHT: write files\n```toml\n" +
 			"[[actions]]\ntool = \"write_file\"\n[actions.params]\npath = \"a.txt\"\ncontent = \"one\"\n\n" +
@@ -485,6 +491,10 @@ func TestMalformedTurnJournalsParseErrorAndFails(t *testing.T) {
 
 func TestPartialMalformedTurnExecutesValidActions(t *testing.T) {
 	task := execTestTask()
+	task.Actions = []attempt.ExecutionAction{{
+		Tool:   "write_file",
+		Params: json.RawMessage(`{"path":"a.txt","content":"one"}`),
+	}}
 	handler := &execTestHandler{replies: []string{
 		"THOUGHT: partial\n```toml\n[[actions]]\ntool = \"write_file\"\n" +
 			"[actions.params]\npath = \"a.txt\"\ncontent = \"one\"\n```\n" +
@@ -920,6 +930,12 @@ func (j *execTestJournal) actions() []string {
 	return out
 }
 
+func (j *execTestJournal) snapshot() []l1.JournalInput {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return slices.Clone(j.rows)
+}
+
 type execTestProvider struct {
 	mu  sync.Mutex
 	err error
@@ -1221,5 +1237,265 @@ func execTestReport(
 		},
 		AssetsReadOnly:   true,
 		StepResultSHA256: leaf.Digest(resultDigest),
+	}
+}
+
+func TestUnnamedWriteCallNeedsConfirmation(t *testing.T) {
+	task := execTestTask()
+	task.MaxIterations = 5
+	handler := &execTestHandler{replies: []string{
+		"THOUGHT: try uncovered writes\n```toml\n" +
+			"[[actions]]\ntool = \"write_file\"\n[actions.params]\npath = \"unapproved.txt\"\ncontent = \"nope\"\n\n" +
+			"[[actions]]\ntool = \"create_directory\"\n[actions.params]\npath = \"unapproved_dir\"\n\n" +
+			"[[actions]]\ntool = \"delete_file\"\n[actions.params]\npath = \"keep.txt\"\n```",
+		"THOUGHT: now perform approved write\n```toml\n" +
+			"[[actions]]\ntool = \"write_file\"\n[actions.params]\npath = \"src/a.txt\"\ncontent = \"ok\"\n```",
+		"THOUGHT: done\nSTATUS: COMPLETE\nSUMMARY: wrote approved file",
+	}}
+	fixture := newExecTestFixture(t, execTestTaskFiles(t, task), handler)
+	if err := os.WriteFile(filepath.Join(fixture.work, "keep.txt"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := fixture.run()
+	if run.code != exitOK || !run.hasResult || run.result.Outcome != "completed" {
+		t.Fatalf("code=%d result=%+v stderr=%q", run.code, run.result, fixture.stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(fixture.work, "unapproved.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("uncovered write_file created file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(fixture.work, "unapproved_dir")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("uncovered create_directory created dir: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(fixture.work, "keep.txt")); err != nil || string(data) != "keep" {
+		t.Fatalf("uncovered delete_file altered keep.txt: %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(fixture.work, "src", "a.txt")); err != nil || string(data) != "ok" {
+		t.Fatalf("approved write_file failed: %q, %v", data, err)
+	}
+	wantRefused := []attempt.RefusedCall{
+		{Tool: "write_file", Path: "unapproved.txt"},
+		{Tool: "create_directory", Path: "unapproved_dir"},
+		{Tool: "delete_file", Path: "keep.txt"},
+	}
+	if !slices.Equal(run.report.RefusedCalls, wantRefused) {
+		t.Fatalf("RefusedCalls = %+v, want %+v", run.report.RefusedCalls, wantRefused)
+	}
+	turns := handler.turnsSnapshot()
+	for _, want := range []string{
+		"Tool 'write_file' call denied: confirmation_required",
+		"Tool 'create_directory' call denied: confirmation_required",
+		"Tool 'delete_file' call denied: confirmation_required",
+	} {
+		if len(turns) < 2 || !strings.Contains(turns[1].call.Prompt, want) {
+			t.Fatalf("turn 2 prompt missing %q:\n%s", want, turns[1].call.Prompt)
+		}
+	}
+}
+
+func TestPlanActionMatchUsesCanonicalParams(t *testing.T) {
+	task := execTestTask()
+	task.MaxIterations = 5
+	task.Actions = []attempt.ExecutionAction{{
+		Tool:   "write_file",
+		Params: json.RawMessage(`{"file_path":"src/alias.txt","content":"v1"}`),
+	}}
+	// First turn: alias call matching the canonical approved action succeeds, plus 20 distinct uncovered writes
+	// and a tool mismatch on the same path; refused list must cap at 16 with no duplicates.
+	var actions strings.Builder
+	actions.WriteString("THOUGHT: test canonical match and refusal cap\n```toml\n")
+	actions.WriteString("[[actions]]\ntool = \"write_file\"\n[actions.params]\n" +
+		"filepath = \"src/alias.txt\"\ncontent = \"matched\"\n\n")
+	actions.WriteString("[[actions]]\ntool = \"delete_file\"\n[actions.params]\npath = \"src/alias.txt\"\n\n")
+	for index := range 20 {
+		fmt.Fprintf(&actions,
+			"[[actions]]\ntool = \"write_file\"\n[actions.params]\npath = \"extra/f%02d.txt\"\ncontent = \"x\"\n\n",
+			index)
+	}
+	actions.WriteString("[[actions]]\ntool = \"write_file\"\n[actions.params]\n" +
+		"path = \"extra/f00.txt\"\ncontent = \"dup\"\n```")
+	handler := &execTestHandler{replies: []string{
+		actions.String(),
+		"THOUGHT: done\nSTATUS: COMPLETE\nSUMMARY: done",
+	}}
+	fixture := newExecTestFixture(t, execTestTaskFiles(t, task), handler)
+	run := fixture.run()
+	if run.code != exitOK || !run.hasResult || run.result.Outcome != "completed" {
+		t.Fatalf("code=%d result=%+v stderr=%q", run.code, run.result, fixture.stderr.String())
+	}
+	aliasPath := filepath.Join(fixture.work, "src", "alias.txt")
+	if data, err := os.ReadFile(aliasPath); err != nil || string(data) != "matched" {
+		t.Fatalf("alias-matched write_file failed: %q, %v", data, err)
+	}
+	if len(run.report.RefusedCalls) != attempt.MaxRefusedCalls {
+		t.Fatalf("RefusedCalls len = %d, want %d (%+v)",
+			len(run.report.RefusedCalls), attempt.MaxRefusedCalls, run.report.RefusedCalls)
+	}
+	if run.report.RefusedCalls[0] != (attempt.RefusedCall{Tool: "delete_file", Path: "src/alias.txt"}) {
+		t.Fatalf("first refusal = %+v, want delete_file src/alias.txt", run.report.RefusedCalls[0])
+	}
+}
+
+func runCompletedHitlAttempt(
+	t *testing.T, task attempt.ExecutionTask, refused []attempt.RefusedCall,
+) []l1.JournalInput {
+	t.Helper()
+	prompt := execTestPrompt(t, task)
+	h := newExecTestHarness(t, &execTestProvider{})
+	h.runtime.outcome = attempt.AttemptOutcome{Category: attempt.OutcomeOK, CleanedUp: true}
+	resultBytes, err := attempt.EncodeStepResult(attempt.StepResult{
+		SchemaVersion: 1, Answer: "done", Iterations: 1, ToolCalls: 1,
+		Files: []string{}, Outcome: "completed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultDigest := execTestDigest(resultBytes)
+	report := execTestReport(t, task, prompt, resultDigest)
+	report.RefusedCalls = refused
+	h.workspace.report = attempt.StagingReport{
+		OK: true,
+		Entries: []attempt.StagingEntry{{
+			RelPath: attempt.StepResultFilename, Kind: attempt.EntryKindRegular,
+			Size: int64(len(resultBytes)), Links: 1, SHA256: resultDigest,
+		}},
+	}
+	h.scriptChannels.script = func(ctx context.Context, handler daemon.WorkerHandler) {
+		if reportErr := handler.ReportResult(ctx, report); reportErr != nil {
+			t.Errorf("ReportResult: %v", reportErr)
+		}
+	}
+	resp := h.run(t, task, prompt)
+	if resp.Category != daemon.AttemptCategoryCompleted {
+		t.Fatalf("run = %+v, want completed", resp)
+	}
+	return h.journal.snapshot()
+}
+
+func actionRowIndices(rows []l1.JournalInput, action string) []int {
+	indices := make([]int, 0)
+	for index, row := range rows {
+		if row.ActionType == action {
+			indices = append(indices, index)
+		}
+	}
+	return indices
+}
+
+func TestHitlCoveredByPlanJournal(t *testing.T) {
+	task := execTestTask()
+	task.Actions = []attempt.ExecutionAction{
+		{Tool: "write_file", Params: json.RawMessage(`{"path":"src/b.txt","content":"b"}`)},
+		{Tool: "create_directory", Params: json.RawMessage(`{"path":"src"}`)},
+		{Tool: "write_file", Params: json.RawMessage(`{"path":"src/a.txt","content":"a"}`)},
+	}
+	rows := runCompletedHitlAttempt(t, task, []attempt.RefusedCall{{Tool: "delete_file", Path: "src/other.txt"}})
+	covered := actionRowIndices(rows, daemon.EventHitlCoveredByPlan)
+	finished := actionRowIndices(rows, daemon.EventAttemptFinished)
+	if len(covered) != 1 || len(finished) != 1 || covered[0] > finished[0] {
+		t.Fatalf("covered=%v finished=%v", covered, finished)
+	}
+	var payload struct {
+		RunID   leaf.RunID `json:"run_id"`
+		Step    int        `json:"step"`
+		Tools   []string   `json:"tools"`
+		Refused int        `json:"refused"`
+	}
+	if err := json.Unmarshal(rows[covered[0]].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.RunID != task.RunID || payload.Step != task.Step ||
+		!slices.Equal(payload.Tools, []string{"create_directory", "write_file"}) || payload.Refused != 1 {
+		t.Fatalf("covered payload = %+v", payload)
+	}
+	if strings.Contains(string(rows[covered[0]].Payload), "src/a.txt") {
+		t.Fatalf("covered row leaked file content/path: %s", rows[covered[0]].Payload)
+	}
+}
+
+func TestHitlWriteRefusedJournaled(t *testing.T) {
+	t.Run("reported refusals journal before attempt.finished", func(t *testing.T) {
+		assertReportedRefusalsJournaled(t)
+	})
+	t.Run("hostile reported paths refuse report with no HITL rows", func(t *testing.T) {
+		for _, hostile := range []string{
+			"/etc/passwd", "../escape", `dir\file`, "a\x00b", "a\nb", ".git/config",
+		} {
+			t.Run(hostile, func(t *testing.T) {
+				assertHostileRefusedPathRejected(t, hostile)
+			})
+		}
+	})
+	t.Run("worker death journals covered_by_plan with zero refusals and no fabricated paths", func(t *testing.T) {
+		assertWorkerDeathHitlRows(t)
+	})
+}
+
+func assertReportedRefusalsJournaled(t *testing.T) {
+	t.Helper()
+	task := execTestTask()
+	rows := runCompletedHitlAttempt(t, task, []attempt.RefusedCall{
+		{Tool: "write_file", Path: "outside/one.txt"},
+		{Tool: "delete_file", Path: "outside/two.txt"},
+	})
+	refused := actionRowIndices(rows, daemon.EventHitlWriteRefused)
+	finished := actionRowIndices(rows, daemon.EventAttemptFinished)
+	if len(refused) != 2 || len(finished) != 1 || refused[1] >= finished[0] {
+		t.Fatalf("refused=%v finished=%v", refused, finished)
+	}
+	var first map[string]any
+	if err := json.Unmarshal(rows[refused[0]].Payload, &first); err != nil {
+		t.Fatal(err)
+	}
+	if first["run_id"] != string(task.RunID) || first["step"] != float64(task.Step) ||
+		first["tool"] != "write_file" || first["path"] != "outside/one.txt" {
+		t.Fatalf("first hitl.write_refused = %+v", first)
+	}
+}
+
+func assertHostileRefusedPathRejected(t *testing.T, hostile string) {
+	t.Helper()
+	task := execTestTask()
+	prompt := execTestPrompt(t, task)
+	h := newExecTestHarness(t, &execTestProvider{})
+	report := execTestReport(t, task, prompt, "")
+	report.RefusedCalls = []attempt.RefusedCall{{Tool: "write_file", Path: hostile}}
+	var reportErr error
+	h.scriptChannels.script = func(ctx context.Context, handler daemon.WorkerHandler) {
+		reportErr = handler.ReportResult(ctx, report)
+	}
+	_ = h.run(t, task, prompt)
+	if reportErr == nil {
+		t.Fatalf("ReportResult accepted hostile path %q", hostile)
+	}
+	for _, row := range h.journal.snapshot() {
+		if row.ActionType == daemon.EventHitlWriteRefused ||
+			row.ActionType == daemon.EventHitlCoveredByPlan {
+			t.Fatalf("hostile report wrote HITL row %s: %s", row.ActionType, row.Payload)
+		}
+	}
+}
+
+func assertWorkerDeathHitlRows(t *testing.T) {
+	t.Helper()
+	task := execTestTask()
+	prompt := execTestPrompt(t, task)
+	h := newExecTestHarness(t, &execTestProvider{})
+	h.runtime.outcome = attempt.AttemptOutcome{Category: attempt.OutcomeFailed, ExitCode: 137, CleanedUp: true}
+	h.scriptChannels.script = func(context.Context, daemon.WorkerHandler) {}
+	_ = h.run(t, task, prompt)
+	rows := h.journal.snapshot()
+	if len(actionRowIndices(rows, daemon.EventHitlWriteRefused)) != 0 {
+		t.Fatal("worker death fabricated hitl.write_refused")
+	}
+	covered := actionRowIndices(rows, daemon.EventHitlCoveredByPlan)
+	if len(covered) != 1 {
+		t.Fatalf("covered rows = %d, want 1", len(covered))
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rows[covered[0]].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["refused"] != float64(0) {
+		t.Fatalf("worker death refused count = %v, want 0", payload["refused"])
 	}
 }

@@ -23,7 +23,8 @@ const (
 	resumeReasonStaleAttemptReclaimed = "stale_attempt_reclaimed"
 	resumeReasonExecutingRun          = "executing_run"
 	resumeReasonReclaimFailed         = "reclaim_failed"
-	actionAttemptQuarantined          = "attempt.quarantined"
+	actionAttemptFinished             = EventAttemptFinished
+	actionAttemptQuarantined          = EventAttemptQuarantined
 	fieldOperation                    = "operation"
 	fieldTimeoutMS                    = "timeout_ms"
 	fieldStep                         = "step"
@@ -244,8 +245,9 @@ func (s *StepScheduler) reconcileRun(ctx context.Context, runID leaf.RunID) erro
 	if err != nil {
 		return err
 	}
-	if progress.TerminalAttemptAction == actionAttemptQuarantined {
-		return s.reconcileQuarantinedRun(ctx, runID, grant, progress, state)
+	handled, err := s.handleHeldOrQuarantined(ctx, runID, grant, progress, state)
+	if err != nil || handled {
+		return err
 	}
 	if state != leaf.RunStateExecuting {
 		s.removePending(runID)
@@ -278,21 +280,81 @@ func (s *StepScheduler) progressAndState(
 	return progress, state, nil
 }
 
-func (s *StepScheduler) reconcileQuarantinedRun(
+func (s *StepScheduler) handleHeldOrQuarantined(
 	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
 	progress l1.StepProgress, state leaf.RunState,
-) error {
+) (bool, error) {
+	heldSlots, err := s.listHeldChangeSlots(ctx, runID)
+	if err != nil {
+		return false, err
+	}
+	reason, missingDescriptor, held := heldOrQuarantinedReason(progress, heldSlots)
+	if !held {
+		return false, nil
+	}
 	if state == leaf.RunStateExecuting {
-		reason := progress.TerminalAttemptReason
-		if reason == "" {
-			reason = AttemptReasonAttemptFailed
+		if missingDescriptor {
+			s.cfg.Logger.Warn(RecordExecutionHeldChangeFailed,
+				fieldRunID, string(runID), fieldStep, progress.HeldAttemptStep,
+				fieldAttemptID, progress.HeldAttemptID, fieldReason, heldChangeReasonMissing)
 		}
-		if err := s.cfg.Parks.ParkStepRun(ctx, runID, reason, grant, nil); err != nil {
-			return err
+		if parkErr := s.cfg.Parks.ParkStepRun(ctx, runID, reason, grant, nil); parkErr != nil {
+			return false, parkErr
 		}
 	}
 	s.removePending(runID)
-	return nil
+	return true, nil
+}
+
+func heldOrQuarantinedReason(
+	progress l1.StepProgress, heldSlots []l1.RunSlot,
+) (reason string, missingDescriptor, held bool) {
+	switch {
+	case progress.HeldAttemptID != "":
+		reason = progress.HeldAttemptReason
+		if reason == "" {
+			reason = parkReasonOutOfScopeChange
+		}
+		return reason, !hasHeldSlot(heldSlots, progress.HeldAttemptID), true
+	case progress.TerminalAttemptAction == actionAttemptFinished &&
+		hasHeldSlot(heldSlots, progress.TerminalAttemptID):
+		return parkReasonOutOfScopeChange, false, true
+	case progress.TerminalAttemptAction == actionAttemptQuarantined:
+		reason = progress.TerminalAttemptReason
+		if reason == "" {
+			reason = AttemptReasonAttemptFailed
+		}
+		return reason, false, true
+	default:
+		return "", false, false
+	}
+}
+
+func (s *StepScheduler) listHeldChangeSlots(ctx context.Context, runID leaf.RunID) ([]l1.RunSlot, error) {
+	directory, err := s.cfg.Runs(runID)
+	if err != nil {
+		return nil, err
+	}
+	slots, err := directory.ListRunContent(ctx, l1.RunSlotHeldChange)
+	if err != nil {
+		if slotListRefusal(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return slots, nil
+}
+
+func hasHeldSlot(slots []l1.RunSlot, attemptID string) bool {
+	if attemptID == "" {
+		return false
+	}
+	for _, slot := range slots {
+		if slot.Item == attemptID {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *StepScheduler) reclaimStaleAttempt(
@@ -416,14 +478,8 @@ func (s *StepScheduler) runStep(ctx context.Context, runID leaf.RunID) {
 		s.removePending(runID)
 		return
 	}
-	if progress.TerminalAttemptAction == actionAttemptQuarantined {
-		if state == leaf.RunStateExecuting {
-			reason := progress.TerminalAttemptReason
-			if reason == "" {
-				reason = AttemptReasonAttemptFailed
-			}
-			_ = s.cfg.Parks.ParkStepRun(ctx, runID, reason, grant, nil)
-		}
+	handled, err := s.handleHeldOrQuarantined(ctx, runID, grant, progress, state)
+	if err != nil || handled {
 		s.removePending(runID)
 		return
 	}

@@ -717,3 +717,66 @@ func TestRunStepProgressReportsPendingAttempt(t *testing.T) {
 		})
 	}
 }
+
+//nolint:gocyclo // The test checks terminal, held and malformed quarantine rows.
+func TestRunStepProgressReportsTerminalAndHeldAttempt(t *testing.T) {
+	store := createdJournal(t)
+	appendExecutionStarted(t, store, "started-held-1", execTestAttemptA, 1)
+	appendAttemptTerminal(t, store, "finished-held-1", "attempt.finished", execTestAttemptA, "")
+	appendRawPayloadRow(t, store, "quarantined-scope-1", "execution.step.quarantined", map[string]any{
+		"run_id": execTestRunID, "step": 1, "round": 1, "attempt_id": execTestAttemptA,
+		"reason": "out_of_scope_change", "paths": []string{"outside/extra.txt"},
+	})
+	progress, err := store.RunStepProgress(t.Context(), execTestRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.AttemptID != "" || progress.TerminalAttemptID != execTestAttemptA ||
+		progress.TerminalAttemptAction != "attempt.finished" || progress.TerminalAttemptReason != "" ||
+		progress.HeldAttemptID != execTestAttemptA || progress.HeldAttemptReason != "out_of_scope_change" ||
+		progress.HeldAttemptStep != 1 || progress.HeldAttemptRound != 1 {
+		t.Fatalf("held progress = %+v", progress)
+	}
+
+	quarantined := createdJournal(t)
+	appendExecutionStarted(t, quarantined, "started-q-1", execTestAttemptB, 1)
+	appendAttemptTerminal(
+		t, quarantined, "quarantined-q-1", "attempt.quarantined", execTestAttemptB, "step_result_mismatch",
+	)
+	progress, err = quarantined.RunStepProgress(t.Context(), execTestRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.AttemptID != "" || progress.TerminalAttemptID != execTestAttemptB ||
+		progress.TerminalAttemptAction != "attempt.quarantined" ||
+		progress.TerminalAttemptReason != "step_result_mismatch" ||
+		progress.HeldAttemptID != "" || progress.HeldAttemptStep != 0 || progress.HeldAttemptRound != 0 {
+		t.Fatalf("attempt quarantined progress = %+v", progress)
+	}
+
+	for name, payload := range map[string]string{
+		"malformed json": "{",
+		"wrong run": `{"run_id":"other","step":1,"round":1,"attempt_id":"` + execTestAttemptA +
+			`","reason":"out_of_scope_change","paths":["a.txt"]}`,
+		"bad step": `{"run_id":"` + execTestRunID + `","step":0,"round":1,"attempt_id":"` + execTestAttemptA +
+			`","reason":"out_of_scope_change","paths":["a.txt"]}`,
+		"bad round": `{"run_id":"` + execTestRunID + `","step":1,"round":0,"attempt_id":"` + execTestAttemptA +
+			`","reason":"out_of_scope_change","paths":["a.txt"]}`,
+		"bad attempt id": `{"run_id":"` + execTestRunID + `","step":1,"round":1,"attempt_id":"bad",` +
+			`"reason":"out_of_scope_change","paths":["a.txt"]}`,
+		"empty reason": `{"run_id":"` + execTestRunID + `","step":1,"round":1,"attempt_id":"` + execTestAttemptA +
+			`","reason":"","paths":["a.txt"]}`,
+		"hostile path": `{"run_id":"` + execTestRunID + `","step":1,"round":1,"attempt_id":"` + execTestAttemptA +
+			`","reason":"out_of_scope_change","paths":["/etc/passwd"]}`,
+		"unknown field": `{"run_id":"` + execTestRunID + `","step":1,"round":1,"attempt_id":"` + execTestAttemptA +
+			`","reason":"out_of_scope_change","paths":["a.txt"],"extra":1}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := createdJournal(t)
+			insertRawJournalRow(t, bad, "bad-held", execTestRunID, "execution.step.quarantined", payload)
+			if _, err := bad.RunStepProgress(t.Context(), execTestRunID); KindOf(err) != StoreNotJournal {
+				t.Fatalf("malformed quarantine row error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
+			}
+		})
+	}
+}

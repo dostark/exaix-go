@@ -1154,6 +1154,10 @@ func (c *AttemptCoordinator) judgeExecuteStep(
 	if err := ws.RemoveToken(); err != nil {
 		return c.quarantine(ctx, run, ws, AttemptReasonCleanupFailed, nil)
 	}
+	if err := c.journalHitlEvents(ctx, run, result, reportValid); err != nil {
+		c.release(run, ws)
+		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
+	}
 	resp := run.response(category, reason)
 	for _, entry := range staging.Entries {
 		resp.StagedFiles++
@@ -1308,6 +1312,7 @@ type attemptHandler struct {
 	run              *attemptRun
 	mu               sync.Mutex
 	report           *attempt.WorkerReport
+	reportRejected   bool
 	claimed          bool
 	completionDigest string
 	providerRefusal  leaf.ProviderReason
@@ -1320,6 +1325,9 @@ func (h *attemptHandler) Ping(context.Context) error { return nil }
 func (h *attemptHandler) ReportResult(_ context.Context, r attempt.WorkerReport) error {
 	if h.run != nil && h.run.req.Task == AttemptTaskExecuteStep {
 		if err := validateExecuteStepReport(r, executeStepMaxIterations(h.run.req)); err != nil {
+			h.mu.Lock()
+			h.reportRejected = true
+			h.mu.Unlock()
 			return err
 		}
 	}
@@ -1355,5 +1363,8 @@ func (h *attemptHandler) deniedCount() int {
 func (h *attemptHandler) result() workerResult {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return workerResult{report: h.report, digest: h.completionDigest, refusal: h.providerRefusal}
+	return workerResult{
+		report: h.report, reportRejected: h.reportRejected,
+		digest: h.completionDigest, refusal: h.providerRefusal,
+	}
 }
