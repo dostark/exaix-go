@@ -1328,9 +1328,19 @@ func assertOpenRouterPrivacyConflicts(t *testing.T, pin *schemas.OpenRouterRouti
 	t.Helper()
 	conflicts := map[string]schemas.AIOpenRouterConfig{
 		"missing pin": {Routing: &schemas.OpenRouterRoutingConfig{}},
-		"both pins": {Routing: &schemas.OpenRouterRoutingConfig{
+		"both pins differ": {Routing: &schemas.OpenRouterRoutingConfig{
 			Provider: &schemas.OpenRouterProviderRouting{
-				Only: []string{"a"}, Order: []string{"a"},
+				Only: []string{"a"}, Order: []string{"b"},
+			},
+		}},
+		"both pins multi only": {Routing: &schemas.OpenRouterRoutingConfig{
+			Provider: &schemas.OpenRouterProviderRouting{
+				Only: []string{"a", "b"}, Order: []string{"a"},
+			},
+		}},
+		"both pins multi entry": {Routing: &schemas.OpenRouterRoutingConfig{
+			Provider: &schemas.OpenRouterProviderRouting{
+				Only: []string{"a", "b"}, Order: []string{"a", "b"},
 			},
 		}},
 		"zdr conflict": {Routing: &schemas.OpenRouterRoutingConfig{
@@ -1673,8 +1683,13 @@ func TestOpenRouterPrivacyForcedAtConfidentialAndRestricted(t *testing.T) {
 			t.Parallel()
 			refusals := map[string]*schemas.OpenRouterRoutingConfig{
 				"missing pin": {},
-				"both pins": {
-					Provider: &schemas.OpenRouterProviderRouting{Only: []string{"a"}, Order: []string{"a"}},
+				"both pins differ": {
+					Provider: &schemas.OpenRouterProviderRouting{Only: []string{"a"}, Order: []string{"b"}},
+				},
+				"both pins multi entry": {
+					Provider: &schemas.OpenRouterProviderRouting{
+						Only: []string{"a"}, Order: []string{"a", "b"},
+					},
 				},
 				"zdr conflict": {
 					Provider: &schemas.OpenRouterProviderRouting{Only: []string{"a"}}, ZDR: schemas.Set(false),
@@ -2918,7 +2933,28 @@ func TestManagedOpenRouterHopPinsOneUpstream(t *testing.T) {
 	if _, err := encodeManagedRouting(t, managedPins(pin, nil), leaf.DataClassificationRestricted, false); err != nil {
 		t.Fatalf("direct only pin: %v", err)
 	}
-	assertPrivacyRefused(t, "only and order", managedPins(pin, pin), leaf.DataClassificationRestricted, false)
+	for _, class := range []leaf.DataClassification{
+		leaf.DataClassificationConfidential, leaf.DataClassificationRestricted,
+	} {
+		assertEqualPinDirectCall(t, class)
+	}
+}
+
+// assertEqualPinDirectCall checks that a direct call accepts the pin block a managed hop needs.
+func assertEqualPinDirectCall(t *testing.T, class leaf.DataClassification) {
+	t.Helper()
+	pin := []string{"openai"}
+	provider, err := encodeManagedRouting(t, managedPins(pin, pin), class, false)
+	if err != nil {
+		t.Fatalf("%s direct equal pin: %v", class, err)
+	}
+	want := map[string]any{
+		"only": []any{"openai"}, "order": []any{"openai"}, "allow_fallbacks": false,
+		"zdr": true, "data_collection": "deny",
+	}
+	if !reflect.DeepEqual(provider, want) {
+		t.Fatalf("%s direct provider = %+v", class, provider)
+	}
 }
 
 func TestOpenRouterPrivacyForbiddenOperatorConflicts(t *testing.T) {

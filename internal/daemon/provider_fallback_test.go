@@ -641,6 +641,63 @@ func TestFallbackReturnsFirstSkipReasonForAllSkippedCandidates(t *testing.T) {
 	}
 }
 
+func TestFallbackSkippedHopUsesNoAttemptOrOrdinal(t *testing.T) {
+	t.Parallel()
+	raw := strings.Replace(mixedSkipConfigRaw(), "[ai_retry]\nmax_attempts = 3", "[ai_retry]\nmax_attempts = 2", 1)
+	sender := &fakeProviderSender{onSend: func(
+		_ context.Context, permit broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		if permit.Route().Model == fallbackPrimaryModel {
+			return daemon.ProviderHTTPResult{}, preSendDialError()
+		}
+		return successHTTPForPermit(permit, "third target ok"), nil
+	}}
+	h := newFallbackHarness(t, decodeFallbackConfig(t, raw), sender)
+	result, err := h.broker.Complete(t.Context(), fallbackCall(1))
+	if err != nil || result.Content != "third target ok" || sender.count() != 2 {
+		t.Fatalf("third target = %+v, %v, sends=%d", result, err, sender.count())
+	}
+	if !slices.Equal(allowedOrdinals(t, h.journal), []int{1, 2}) {
+		t.Fatalf("ordinals = %v", allowedOrdinals(t, h.journal))
+	}
+	skipped := readFallbackRows(t, h.journal, daemon.EventProviderFallbackSkipped)
+	if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderFallbackUnsupported {
+		t.Fatalf("skipped rows = %+v", skipped)
+	}
+}
+
+// One singleton pin block serves the OpenRouter primary and its managed OpenRouter hop.
+func TestFallbackOnePinBlockServesPrimaryAndHopAtRestricted(t *testing.T) {
+	t.Parallel()
+	cfg := decodeFallbackConfig(t, openRouterTwoHopConfigRaw(2,
+		"[ai_retry.providers.openrouter]\nmax_attempts = 1\nbackoff_base_ms = 100\n"))
+	sender := &fakeProviderSender{onSend: func(
+		_ context.Context, permit broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		if permit.Route().Model == "openai/gpt-4o-mini" {
+			return daemon.ProviderHTTPResult{}, preSendDialError()
+		}
+		return successHTTPForPermit(permit, "pinned hop ok"), nil
+	}}
+	h := newFallbackHarness(t, cfg, sender)
+	call := fallbackCall(1)
+	call.Classification = leaf.DataClassificationRestricted
+	result, err := h.broker.Complete(t.Context(), call)
+	if err != nil || result.Content != "pinned hop ok" || sender.count() != 2 {
+		t.Fatalf("restricted chain = %+v, %v, sends=%d", result, err, sender.count())
+	}
+	for _, permit := range sender.permits {
+		assertPinnedHopBody(t, permit)
+	}
+	refused := fallbackCall(2)
+	refused.Classification = leaf.DataClassificationConfidential
+	_, err = h.broker.Complete(t.Context(), refused)
+	assertProviderReason(t, err, leaf.ProviderScopeDenied)
+	if sender.count() != 2 {
+		t.Fatalf("confidential call sent %d requests", sender.count()-2)
+	}
+}
+
 //nolint:gocognit,gocyclo // The tool round test checks CompleteRound and the empty-final completion together.
 func TestToolRoundsNeverFallBack(t *testing.T) {
 	t.Parallel()
@@ -1479,6 +1536,40 @@ func TestFallbackHopCredentialMissingSkip(t *testing.T) {
 	}
 }
 
+// cancellingCredentialSender cancels the call during the hop credential lookup.
+type cancellingCredentialSender struct {
+	*fakeProviderSender
+	cancel context.CancelFunc
+}
+
+func (s cancellingCredentialSender) CredentialAvailable(context.Context, string) bool {
+	s.cancel()
+	return false
+}
+
+func TestFallbackHopCancelledCredentialLookupIsTerminal(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	journal, logs := &providerTestJournal{}, &logBuffer{}
+	sender := dialFailingPrimarySender()
+	cfg := fallbackBrokerConfig(t, defaultDeepSeekOpenRouterConfig(t), journal, sender, logs,
+		newCircuitFakeClock(circuitEpoch()))
+	cfg.Sender = cancellingCredentialSender{fakeProviderSender: sender, cancel: cancel}
+	provider, err := daemon.NewProviderBroker(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = provider.Complete(ctx, fallbackCall(1))
+	assertProviderReason(t, err, leaf.ProviderCancelled)
+	if rows := readFallbackRows(t, journal, daemon.EventProviderFallbackSkipped); len(rows) != 0 {
+		t.Fatalf("cancelled lookup journalled a skip: %+v", rows)
+	}
+	if sender.count() != 1 || !slices.Equal(allowedOrdinals(t, journal), []int{1}) {
+		t.Fatalf("cancelled lookup sends=%d ordinals=%v", sender.count(), allowedOrdinals(t, journal))
+	}
+}
+
 // destinationCappedConfig caps one destination of the DeepSeek to OpenRouter chain.
 func destinationCappedConfig(t *testing.T, destinationCap string) schemas.Config {
 	t.Helper()
@@ -1606,6 +1697,23 @@ func TestFallbackHealthCheckUsesLocalValidationWithoutEgress(t *testing.T) {
 			if other.sender.count() != 1 || !slices.Equal(allowedOrdinals(t, other.journal), []int{1}) {
 				t.Fatalf("unpriced hop sends=%d", other.sender.count())
 			}
+
+			keyless := dialFailingPrimarySender()
+			keyless.missingKeys = []string{"OPENROUTER_API_KEY"}
+			missing := newFallbackHarness(t, decodeFallbackConfig(t, raw), keyless)
+			_, err = missing.broker.Complete(t.Context(), fallbackCall(3))
+			assertProviderReason(t, err, leaf.ProviderFallbackCredentialMissing)
+			assertSkippedHop(t, missing, leaf.ProviderFallbackCredentialMissing)
+
+			cfg := decodeFallbackConfig(t, raw)
+			cfg.Security.Egress.Destinations = cfg.Security.Egress.Destinations[:1]
+			// The sender is also keyless: the destination refusal must come before the credential lookup.
+			both := dialFailingPrimarySender()
+			both.missingKeys = []string{"OPENROUTER_API_KEY"}
+			unregistered := newFallbackHarness(t, cfg, both)
+			_, err = unregistered.broker.Complete(t.Context(), fallbackCall(4))
+			assertProviderReason(t, err, leaf.ProviderFallbackDestinationUnregistered)
+			assertSkippedHop(t, unregistered, leaf.ProviderFallbackDestinationUnregistered)
 		})
 	}
 }

@@ -384,7 +384,8 @@ func hasOpenRouterExplicitCache(model string) bool {
 
 // OpenRouterPrivacyPlan applies the forced privacy fields and upstream pin rules.
 // A classification of confidential or restricted forces zdr, deny collection and no fallbacks;
-// a managed hop always pins one upstream provider.
+// a managed hop always pins one upstream provider. A direct call at those classifications
+// sets only or order, or both as that same one-provider pin.
 func OpenRouterPrivacyPlan(
 	cfg schemas.AIOpenRouterConfig, classification leaf.DataClassification, managedHop bool,
 ) (schemas.OpenRouterRoutingConfig, error) {
@@ -441,9 +442,7 @@ func forceOpenRouterPrivacyProvider(
 		return ErrOpenRouterPrivacyUnenforceable
 	}
 	if managedHop {
-		if len(provider.Only) != 1 || len(provider.Order) != 1 ||
-			strings.TrimSpace(provider.Only[0]) == "" || strings.TrimSpace(provider.Order[0]) == "" ||
-			provider.Only[0] != provider.Order[0] || len(provider.Ignore) > 0 {
+		if !openRouterPinsOneProvider(provider) || len(provider.Ignore) > 0 {
 			return ErrOpenRouterPrivacyUnenforceable
 		}
 		return nil
@@ -451,11 +450,17 @@ func forceOpenRouterPrivacyProvider(
 	if highPrivacy {
 		onlyPinned := len(provider.Only) > 0
 		orderPinned := len(provider.Order) > 0
-		if onlyPinned == orderPinned {
+		if onlyPinned == orderPinned && !openRouterPinsOneProvider(provider) {
 			return ErrOpenRouterPrivacyUnenforceable
 		}
 	}
 	return nil
+}
+
+// openRouterPinsOneProvider reports whether only and order are singletons naming one non-blank provider.
+func openRouterPinsOneProvider(provider *schemas.OpenRouterProviderRouting) bool {
+	return len(provider.Only) == 1 && len(provider.Order) == 1 &&
+		strings.TrimSpace(provider.Only[0]) != "" && provider.Only[0] == provider.Order[0]
 }
 
 func forceOpenRouterFieldBool(field *schemas.Field[bool], value bool) bool {

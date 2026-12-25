@@ -1369,8 +1369,8 @@ func TestBuildRouteRequestContract(t *testing.T) {
 			t.Fatalf("managed pins = %#v", provider)
 		}
 		_, err = daemon.BuildRouteRequest(cfg, managedPlan, managedID, managedRoute, managedReq, false)
-		if !errors.Is(err, l0.ErrOpenRouterPrivacyUnenforceable) {
-			t.Fatalf("managed pins on direct call = %v, want privacy refusal", err)
+		if err != nil {
+			t.Fatalf("equal singleton pins on direct call: %v", err)
 		}
 		_, err = daemon.BuildRouteRequest(cfg, plan, routeID, route, managedReq, true)
 		if !errors.Is(err, l0.ErrOpenRouterPrivacyUnenforceable) {
