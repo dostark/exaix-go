@@ -711,7 +711,9 @@ A `native_finish_reason: "refusal"` response remains a successful result with `f
 ai_retry.retry_after_max_ms)`, capped at 3,600,000 ms, and waits at least that delay; an absent
 or invalid `Retry-After` uses the 1,000 ms backoff and the 60 s default cooldown. For an
 OpenRouter target, timeout precedence is the route target `TimeoutMs` (`[models.<name>].timeout_ms`),
-then `[ai].timeout_ms`, then `[ai_timeout.providers] openrouter`, then 60,000 ms.
+then `[ai].timeout_ms`, then `[ai_timeout.providers] openrouter`, then 60,000 ms. A compatible
+target uses the smallest limit, and its `[models.<name>].timeout_ms` takes the place of
+`[ai].timeout_ms`.
 
 The daemon log records each status or pre-send retry as `provider.retry` with `ordinal`,
 `delay_ms` and `cause`. The `cause` is `status_429` for an HTTP `429` answer, `status_503` for a

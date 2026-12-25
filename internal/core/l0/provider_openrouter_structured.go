@@ -66,7 +66,7 @@ func ApplyJSONModeInstruction(prompt, instruction string) (string, error) {
 
 // CompleteOpenRouterStructuredOutput checks that a structured reply is valid JSON and compacts it.
 func CompleteOpenRouterStructuredOutput(
-	result OpenRouterResult, schema json.RawMessage, _ OpenRouterStructuredPlan,
+	result OpenRouterResult, schema json.RawMessage,
 ) (OpenRouterResult, error) {
 	if len(result.ToolCalls) > 0 {
 		return result, nil

@@ -805,12 +805,12 @@ func TestOpenRouterStructuredOutputRetryAndValidation(t *testing.T) {
 	strict := json.RawMessage(`{"type":"object","properties":{"files":{"type":"array",` +
 		`"items":{"type":"string"}},"count":{"type":"integer"}},"required":["files","count"],` +
 		`"additionalProperties":false}`)
-	plan := assertOpenRouterSimplePlans(t, strict)
-	assertOpenRouterSimpleCompletion(t, strict, plan)
+	assertOpenRouterSimplePlans(t, strict)
+	assertOpenRouterSimpleCompletion(t, strict)
 	assertOpenRouterSimpleRequest(t, strict)
 }
 
-func assertOpenRouterSimplePlans(t *testing.T, strict json.RawMessage) OpenRouterStructuredPlan {
+func assertOpenRouterSimplePlans(t *testing.T, strict json.RawMessage) {
 	t.Helper()
 	plan, err := PlanOpenRouterOutput(strict)
 	if err != nil || plan.Mode != "json_schema" || !strings.Contains(string(plan.ResponseFormat), `"strict":true`) {
@@ -827,24 +827,23 @@ func assertOpenRouterSimplePlans(t *testing.T, strict json.RawMessage) OpenRoute
 	if _, err = PlanOpenRouterOutput(json.RawMessage(`[]`)); !errors.Is(err, ErrCompatibleResponseInvalid) {
 		t.Fatalf("non-object schema error = %v", err)
 	}
-	return plan
 }
 
-func assertOpenRouterSimpleCompletion(t *testing.T, strict json.RawMessage, plan OpenRouterStructuredPlan) {
+func assertOpenRouterSimpleCompletion(t *testing.T, strict json.RawMessage) {
 	t.Helper()
 	result, err := CompleteOpenRouterStructuredOutput(
-		OpenRouterResult{Content: `{ "files" : ["a.txt"], "count" : 1 }`, FinishReason: "stop"}, strict, plan)
+		OpenRouterResult{Content: `{ "files" : ["a.txt"], "count" : 1 }`, FinishReason: "stop"}, strict)
 	if err != nil || result.Content != `{"files":["a.txt"],"count":1}` {
 		t.Fatalf("valid structured output = %+v, %v", result, err)
 	}
 	if _, err = CompleteOpenRouterStructuredOutput(
-		OpenRouterResult{Content: `{"files":["a`, FinishReason: "length"}, strict, plan,
+		OpenRouterResult{Content: `{"files":["a`, FinishReason: "length"}, strict,
 	); !errors.Is(err, ErrCompatibleResponseInvalid) {
 		t.Fatalf("truncated structured output error = %v", err)
 	}
 	toolResult, err := CompleteOpenRouterStructuredOutput(
 		OpenRouterResult{Content: "", FinishReason: "tool_calls", ToolCalls: []ProviderToolCall{{ID: "c1"}}},
-		strict, plan)
+		strict)
 	if err != nil || len(toolResult.ToolCalls) != 1 {
 		t.Fatalf("tool structured output = %+v, %v", toolResult, err)
 	}
@@ -2519,13 +2518,13 @@ func TestOpenRouterStructuredOutputMapping(t *testing.T) {
 	}
 	valid, err := CompleteOpenRouterStructuredOutput(OpenRouterResult{
 		Content: `{"files":["a.txt"],"count":1}`, FinishReason: "stop",
-	}, strict, plan)
+	}, strict)
 	if err != nil || valid.Content != `{"files":["a.txt"],"count":1}` {
 		t.Fatalf("valid structured output = %+v, %v", valid, err)
 	}
 	if _, err = CompleteOpenRouterStructuredOutput(OpenRouterResult{
 		Content: `{"files":["a`, FinishReason: "length",
-	}, strict, plan); !errors.Is(err, ErrCompatibleResponseInvalid) {
+	}, strict); !errors.Is(err, ErrCompatibleResponseInvalid) {
 		t.Fatalf("truncated structured output error = %v", err)
 	}
 }

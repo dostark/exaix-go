@@ -78,7 +78,7 @@ func resolveProviderRetrySettingsFor(
 		maxAttempts:    maxAttempts,
 		policy:         policy,
 		retryAfterCap:  time.Duration(int64(retryAfterMs)) * time.Millisecond,
-		requestTimeout: resolveProviderRequestTimeout(cfg),
+		requestTimeout: resolveCompatibleRequestTimeout(cfg, l0.RouteTarget{}),
 	}
 }
 
@@ -86,7 +86,7 @@ func resolveProviderRequestTimeoutFor(
 	cfg schemas.Config, target l0.RouteTarget, provider leaf.ProviderType,
 ) time.Duration {
 	if provider != leaf.ProviderOpenRouter {
-		return resolveProviderRequestTimeout(cfg)
+		return resolveCompatibleRequestTimeout(cfg, target)
 	}
 	if wait, ok := optionalTimeoutMillis(target.TimeoutMs); ok {
 		return wait
@@ -122,7 +122,9 @@ func timeoutMillisDuration(raw float64) (time.Duration, bool) {
 	return time.Duration(int64(floored)) * time.Millisecond, true
 }
 
-func resolveProviderRequestTimeout(cfg schemas.Config) time.Duration {
+// resolveCompatibleRequestTimeout returns the smallest limit of one compatible send. A valid target
+// value takes the place of [ai].timeout_ms and never raises the ai_retry and ai_timeout limits.
+func resolveCompatibleRequestTimeout(cfg schemas.Config, target l0.RouteTarget) time.Duration {
 	perReqMs := clampOptionalTimeoutMs(
 		cfg.AIRetry.TimeoutPerRequestMs, schemas.MaxAIRetryTimeoutPerReqMs, schemas.DefaultAIRetryTimeoutPerReqMs,
 	)
@@ -132,16 +134,15 @@ func resolveProviderRequestTimeout(cfg schemas.Config) time.Duration {
 	if specific, ok := cfg.AITimeout.Providers[string(leaf.ProviderOpenAIChat)]; ok && specific > 0 {
 		providerTimeoutMs = clampOptionalTimeoutMs(specific, schemas.MaxAITimeoutMs, providerTimeoutMs)
 	}
-	bestMs := math.Min(perReqMs, providerTimeoutMs)
-	if cfg.AI != nil && cfg.AI.TimeoutMs.IsSet() && cfg.AI.TimeoutMs.Value > 0 &&
-		!math.IsNaN(cfg.AI.TimeoutMs.Value) && !math.IsInf(cfg.AI.TimeoutMs.Value, 0) {
-		clamped := math.Min(cfg.AI.TimeoutMs.Value, schemas.MaxAITimeoutMs)
-		floored := math.Floor(clamped)
-		if floored >= minWholeMilliseconds && floored < bestMs {
-			bestMs = floored
-		}
+	limit := time.Duration(int64(math.Min(perReqMs, providerTimeoutMs))) * time.Millisecond
+	configured, ok := optionalTimeoutMillis(target.TimeoutMs)
+	if !ok && cfg.AI != nil {
+		configured, ok = optionalTimeoutMillis(cfg.AI.TimeoutMs)
 	}
-	return time.Duration(int64(bestMs)) * time.Millisecond
+	if ok {
+		limit = min(limit, configured)
+	}
+	return limit
 }
 
 func clampOptionalTimeoutMs(raw, maxMs, fallback float64) float64 {
@@ -227,7 +228,7 @@ func compatibleStatusRetryDecision(status int, retryAfter time.Duration) retryDe
 	if status >= httpStatusOKMin && status < httpStatusRedirectMin {
 		return retryDecision{}
 	}
-	wait, cause, retryable := retryableFailure(status, retryAfter, nil)
+	wait, cause, retryable := retryableFailure(status, retryAfter)
 	failure := l0.OpenRouterFailure{
 		Retryable: retryable, RetryAfter: retryAfter,
 	}
@@ -287,16 +288,9 @@ func transportRetryDecision(retryAfter time.Duration, sendErr error) retryDecisi
 	return retryDecision{Retryable: retryable, Cause: cause, Failure: failure}
 }
 
-func retryableFailure(statusCode int, retryAfter time.Duration, sendErr error) (time.Duration, string, bool) {
-	if sendErr == nil {
-		if statusCode == httpStatusTooManyRequests {
-			return retryAfter, retryCauseStatusPrefix + strconv.Itoa(statusCode), true
-		}
-		return 0, "", false
-	}
-	if sErr, ok := errors.AsType[*ProviderSendError](sendErr); ok &&
-		!sErr.WriteMayHaveBegun && sErr.Stage == ProviderSendStageDial {
-		return 0, string(ProviderSendStageDial), true
+func retryableFailure(statusCode int, retryAfter time.Duration) (time.Duration, string, bool) {
+	if statusCode == httpStatusTooManyRequests {
+		return retryAfter, retryCauseStatusPrefix + strconv.Itoa(statusCode), true
 	}
 	return 0, "", false
 }

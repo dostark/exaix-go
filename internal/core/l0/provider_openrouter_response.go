@@ -59,7 +59,6 @@ type openRouterChoiceWire struct {
 type openRouterMessageWire struct {
 	Role             json.RawMessage `json:"role"`
 	Content          json.RawMessage `json:"content"`
-	Refusal          json.RawMessage `json:"refusal"`
 	ReasoningContent json.RawMessage `json:"reasoning_content"`
 	ReasoningDetails json.RawMessage `json:"reasoning_details"`
 	ToolCalls        json.RawMessage `json:"tool_calls"`

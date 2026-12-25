@@ -1426,7 +1426,7 @@ func TestFallbackAttemptBudgetShared(t *testing.T) {
 		}
 	})
 
-	t.Run("budget exhaustion stops at hop boundary", func(t *testing.T) {
+	t.Run("hop uses the reserved last send", func(t *testing.T) {
 		t.Parallel()
 		cfg := decodeFallbackConfig(t, deepSeekOpenRouterConfigRaw(2,
 			"[ai_retry.providers.openai-chat]\nmax_attempts = 2\nbackoff_base_ms = 100\n"))
@@ -1479,6 +1479,8 @@ type attemptBudgetCase struct {
 	restriction leaf.RouteRestriction
 	// wantRoutes lists the model of every physical send in order. Every send fails.
 	wantRoutes []string
+	// wantSkip is the reason of the only skipped hop and of the call.
+	wantSkip leaf.ProviderReason
 }
 
 // assertAttemptBudget runs one call whose sends all fail and checks permits, ordinals and routes.
@@ -1512,6 +1514,13 @@ func assertAttemptBudget(t *testing.T, tc attemptBudgetCase) {
 	attempted := readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted)
 	if (len(attempted) > 0) != wantHop {
 		t.Fatalf("attempted hop rows = %+v, want a dispatched hop: %t", attempted, wantHop)
+	}
+	if tc.wantSkip != "" {
+		assertProviderReason(t, err, tc.wantSkip)
+		skipped := readFallbackRows(t, h.journal, daemon.EventProviderFallbackSkipped)
+		if len(skipped) != 1 || skipped[0].Reason != tc.wantSkip {
+			t.Fatalf("skipped rows = %+v, want one %s", skipped, tc.wantSkip)
+		}
 	}
 }
 
@@ -1621,7 +1630,7 @@ func TestFallbackPrimaryReservesLastSend(t *testing.T) {
 		},
 		{
 			name: "skipped hop does not return the reserved send", raw: skippedHop, failure: dialFailure,
-			wantRoutes: []string{primary, primary},
+			wantRoutes: []string{primary, primary}, wantSkip: leaf.ProviderFallbackDestinationUnregistered,
 		},
 	}
 	for _, tc := range cases {
@@ -2453,8 +2462,9 @@ func assertRoundHopPayload(t *testing.T) {
 		t.Fatalf("round hop admission = %s", reason)
 	}
 	body, provider := openRouterPermitBody(t, admission.Permit)
-	if admission.Permit.Ordinal() != 2 || admission.DestinationID != "openrouter" || admission.Reservation == nil ||
-		body["tools"] == nil || !reflect.DeepEqual(body["parallel_tool_calls"], false) ||
+	if admission.Permit.Ordinal() != 2 || admission.Permit.DestinationID() != "openrouter" ||
+		admission.Reservation == nil || body["tools"] == nil ||
+		!reflect.DeepEqual(body["parallel_tool_calls"], false) ||
 		!reflect.DeepEqual(provider["zdr"], true) || !reflect.DeepEqual(provider["allow_fallbacks"], false) {
 		t.Fatalf("round hop body = %s", admission.Permit.Body())
 	}

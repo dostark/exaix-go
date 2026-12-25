@@ -51,11 +51,10 @@ type fallbackSkippedPayload struct {
 
 // RouteAdmission carries one admitted fallback hop and its bound permit and reservation.
 type RouteAdmission struct {
-	Route         l0.CompatibleRoute
-	Permit        broker.EgressPermit
-	Reservation   *providerReservation
-	DestinationID string
-	circuit       circuitAttempt
+	Route       l0.CompatibleRoute
+	Permit      broker.EgressPermit
+	Reservation *providerReservation
+	circuit     circuitAttempt
 }
 
 type logicalAttemptBudget struct {
@@ -365,7 +364,7 @@ func (b *providerBroker) executeFallbackCompletionHop(
 		reservation: admission.Reservation, decision: &retryDecision{}, circuit: admission.circuit,
 		budget: state.budget, ordinals: state.ordinals, managedHop: true,
 	}
-	if err := b.commitFallbackPermit(ctx, state.call, admission.Permit, run); err != nil {
+	if err := b.commitInitialPermit(ctx, state.call, admission.Permit, run); err != nil {
 		admission.Reservation.release()
 		b.abortCircuit(admission.circuit, providerReasonOf(err))
 		return completionAttemptResult{}, err
@@ -464,27 +463,6 @@ func (b *providerBroker) logFallback(
 	b.cfg.Logger.Info(recordProviderFallback, args...)
 }
 
-func (b *providerBroker) commitFallbackPermit(
-	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
-) error {
-	permitInput, err := b.buildPermitInput(call, permit, run, true)
-	if err != nil {
-		return b.auditUnavailable(call, EventEgressAllowed)
-	}
-	startedPayload := l0.BuildCompatibleCallStarted(run.route, call.Prompt, call.TraceID)
-	startedInput, err := b.newJournalInput(
-		call.TraceID, run.route.ProviderID, l0.CompatibleCallStarted, startedPayload,
-	)
-	if err != nil {
-		return b.auditUnavailable(call, l0.CompatibleCallStarted)
-	}
-	ack, err := b.cfg.Journal.AppendInputs(ctx, []l1.JournalInput{permitInput, startedInput})
-	if err != nil || !validJournalAck(ack, doubleRowAckCount) {
-		return b.auditUnavailable(call, EventEgressAllowed)
-	}
-	return nil
-}
-
 func fallbackTargetSupported(route l0.RouteID, plan l0.ProviderRoutePlan) bool {
 	provider := route.Provider
 	if target, ok := plan.Targets[route]; ok && target.Provider != "" {
@@ -576,7 +554,7 @@ func (b *providerBroker) admitFallbackHop(
 	b.logAdmission(ctx, target, reservation.estimate, admissionAllowed)
 	return RouteAdmission{
 		Route: resolved, Permit: permit, Reservation: reservation,
-		DestinationID: egressDecision.DestinationID, circuit: circuit,
+		circuit: circuit,
 	}, ""
 }
 

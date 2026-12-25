@@ -349,11 +349,6 @@ type completionAttemptResult struct {
 	eligible   bool
 }
 
-type roundAttemptResult struct {
-	response l0.ProviderRoundResponse
-	eligible bool
-}
-
 // CompleteRound authorizes and executes one admitted remote planning tool round.
 func (b *providerBroker) CompleteRound(
 	ctx context.Context, call AdmittedRound,
@@ -389,7 +384,7 @@ func (b *providerBroker) CompleteRound(
 	ordinals := &attemptOrdinalCounter{next: initialPermitOrdinal + 1}
 	result, err := b.dispatchAdmittedRound(ctx, call, completion, plan, budget, ordinals)
 	if err == nil {
-		return result.response, nil
+		return result, nil
 	}
 	return b.finishRoundFallback(ctx, req, chain, failedRoute, err)
 }
@@ -567,10 +562,10 @@ func mapRoundBuildError(err error) leaf.ProviderReason {
 func (b *providerBroker) dispatchAdmittedRound(
 	ctx context.Context, call AdmittedRound, completion AdmittedCompletion, plan ordinalOnePlan,
 	budget *logicalAttemptBudget, ordinals *attemptOrdinalCounter,
-) (roundAttemptResult, error) {
+) (l0.ProviderRoundResponse, error) {
 	circuit, err := b.enterCircuit(ctx, completion, plan)
 	if err != nil {
-		return roundAttemptResult{}, err
+		return l0.ProviderRoundResponse{}, err
 	}
 	target := admissionTarget{
 		provider: plan.route.ProviderID, model: plan.route.Model, profile: plan.route.Profile,
@@ -578,14 +573,14 @@ func (b *providerBroker) dispatchAdmittedRound(
 	}
 	if err = b.checkCallLimit(ctx, completion, target); err != nil {
 		b.abortCircuit(circuit, providerReasonOf(err))
-		return roundAttemptResult{}, err
+		return l0.ProviderRoundResponse{}, err
 	}
 	measure := b.measureRemoteInput(measureModelForRoute(plan.route), call.Request.Prompt, plan.permit.Body())
 	b.logInputMeasure(ctx, completion, plan.route.ProviderID, plan.route.Model, measure)
 	reservation, err := b.admit(ctx, completion, target, measure.Tokens, plan.route.MaxCompletionTokens)
 	if err != nil {
 		b.abortCircuit(circuit, providerReasonOf(err))
-		return roundAttemptResult{}, err
+		return l0.ProviderRoundResponse{}, err
 	}
 	defer reservation.release()
 	run := providerDispatch{
@@ -596,7 +591,7 @@ func (b *providerBroker) dispatchAdmittedRound(
 	}
 	if err := b.commitInitialRoundPermit(ctx, call, completion, plan.permit, run); err != nil {
 		b.abortCircuit(circuit, providerReasonOf(err))
-		return roundAttemptResult{}, err
+		return l0.ProviderRoundResponse{}, err
 	}
 	return b.executeRoundWithRetries(ctx, call, completion, plan.permit, run)
 }
@@ -624,11 +619,11 @@ func (b *providerBroker) commitInitialRoundPermit(
 	return nil
 }
 
-//nolint:gocognit,gocyclo // The round retry state machine keeps alternate retries and the shared budget together.
+//nolint:gocognit // The round retry state machine keeps alternate retries and the shared budget together.
 func (b *providerBroker) executeRoundWithRetries(
 	ctx context.Context, call AdmittedRound, completion AdmittedCompletion,
 	permit broker.EgressPermit, run providerDispatch,
-) (roundAttemptResult, error) {
+) (l0.ProviderRoundResponse, error) {
 	provider := providerTypeForRoute(run.route)
 	settings := resolveProviderRetrySettingsFor(b.cfg.Config, provider)
 	settings.requestTimeout = resolveProviderRequestTimeoutFor(
@@ -645,12 +640,12 @@ func (b *providerBroker) executeRoundWithRetries(
 	for {
 		if ctx.Err() != nil {
 			b.abortCircuit(run.circuit, leaf.ProviderCancelled)
-			return roundAttemptResult{}, b.recordTerminalFailure(
+			return l0.ProviderRoundResponse{}, b.recordTerminalFailure(
 				ctx, completion, current, run, leaf.ProviderCancelled,
 			)
 		}
 		if !run.budget.take() {
-			return roundAttemptResult{}, providerReasonErr(leaf.ProviderErrorReason)
+			return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderErrorReason)
 		}
 		sendCtx, sendCancel := context.WithTimeout(ctx, settings.requestTimeout)
 		httpRes, sendErr := b.cfg.Sender.SendRound(sendCtx, current)
@@ -670,7 +665,7 @@ func (b *providerBroker) executeRoundWithRetries(
 			)
 			if permitErr != nil {
 				b.abortCircuit(run.circuit, providerReasonOf(permitErr))
-				return roundAttemptResult{}, permitErr
+				return l0.ProviderRoundResponse{}, permitErr
 			}
 			current = nextPermit
 			continue
@@ -680,14 +675,14 @@ func (b *providerBroker) executeRoundWithRetries(
 				ctx, completion, current, run, decision, attempts, settings,
 			); err != nil {
 				b.abortCircuit(run.circuit, providerReasonOf(err))
-				return roundAttemptResult{}, err
+				return l0.ProviderRoundResponse{}, err
 			}
 			nextPermit, permitErr := b.prepareRoundRetryOrdinal(
 				ctx, call, completion, current, run, run.ordinals.take(), currentRequest,
 			)
 			if permitErr != nil {
 				b.abortCircuit(run.circuit, providerReasonOf(permitErr))
-				return roundAttemptResult{}, permitErr
+				return l0.ProviderRoundResponse{}, permitErr
 			}
 			current = nextPermit
 			continue
@@ -695,14 +690,7 @@ func (b *providerBroker) executeRoundWithRetries(
 		if run.decision != nil {
 			*run.decision = decision
 		}
-		eligible := fallbackEligible(decision, sendErr)
-		result, err := b.finishRoundSend(ctx, call, completion, current, run, httpRes, decision)
-		if err == nil {
-			return roundAttemptResult{response: result}, nil
-		}
-		eligible = eligible && decision.Failure.Reason != "" &&
-			providerReasonOf(err) == decision.Failure.Reason
-		return roundAttemptResult{response: result, eligible: eligible}, err
+		return b.finishRoundSend(ctx, call, completion, current, run, httpRes, decision)
 	}
 }
 
@@ -774,10 +762,6 @@ func (b *providerBroker) finishRoundSend(
 func validateOpenRouterRoundOutput(
 	schema json.RawMessage, result l0.CompatibleChatToolRoundResult,
 ) (l0.CompatibleChatToolRoundResult, error) {
-	plan, err := l0.PlanOpenRouterOutput(schema)
-	if err != nil {
-		return result, err
-	}
 	content := ""
 	if result.Content != nil {
 		content = *result.Content
@@ -786,7 +770,7 @@ func validateOpenRouterRoundOutput(
 		Model: result.Model, Content: content, FinishReason: result.FinishReason,
 		ReasoningContent: result.ReasoningContent, ReasoningDetails: slices.Clone(result.ReasoningDetails),
 		RawToolCalls: slices.Clone(result.RawToolCalls), ToolCalls: slices.Clone(result.ToolCalls),
-	}, schema, plan)
+	}, schema)
 	if err != nil {
 		return result, err
 	}

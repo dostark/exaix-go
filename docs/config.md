@@ -125,7 +125,9 @@ routing refusals; neither route retries HTTP `408` or another `5xx`. A failure a
 write may have begun with no valid answer stops with `outcome_unknown`. Each send uses the
 smallest positive timeout among `ai_retry.timeout_per_request_ms`, `[ai_timeout]`
 (`providers.openai-chat` or `default_ms`), `[ai].timeout_ms` (capped at 300,000 ms) and the
-remaining attempt budget. For an OpenRouter target, timeout precedence is the route target
+remaining attempt budget. A `[models.<name>].timeout_ms` of the route target takes the place of
+`[ai].timeout_ms` in this rule, so it can be larger than `[ai].timeout_ms` but never raises the
+other limits. For an OpenRouter target, timeout precedence is the route target
 `timeout_ms`, then `[ai].timeout_ms`, then `[ai_timeout.providers] openrouter`, then 60,000 ms.
 The [provider egress guide](provider-egress.md#retries-and-unknown-outcomes) lists the full
 status mapping.
