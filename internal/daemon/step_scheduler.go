@@ -675,7 +675,7 @@ func (s *StepScheduler) finishSelectedStep(
 	)
 	if err != nil {
 		var settled bool
-		commitOutcome, settled = s.settleCommitError(ctx, runID, grant, selection, err)
+		commitOutcome, settled = s.settleCommitError(ctx, runID, grant, selection, outcome.Base.Commit, err)
 		if !settled {
 			return
 		}
@@ -708,10 +708,11 @@ func (s *StepScheduler) finishSelectedStep(
 }
 
 // settleCommitError returns the durable commit when the step committed despite the error.
-// Otherwise it parks the run and returns false.
+// Otherwise it parks the run and returns false. A failed round also advances the progress round, so a
+// head that is still the base of the step proves that the step did not commit.
 func (s *StepScheduler) settleCommitError(
 	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
-	selection stepSelection, commitErr error,
+	selection stepSelection, base l0.GitOID, commitErr error,
 ) (CommitStepOutcome, bool) {
 	s.cfg.Logger.Warn(RecordExecutionStepCommitFailed,
 		fieldRunID, string(runID), fieldStep, selection.step,
@@ -720,7 +721,8 @@ func (s *StepScheduler) settleCommitError(
 	if !ok {
 		return CommitStepOutcome{}, false
 	}
-	if progress.Committed != selection.step || progress.Round != selection.round {
+	if progress.Committed != selection.step || progress.Round != selection.round ||
+		progress.Head == string(base) {
 		s.parkFailure(ctx, runID, grant, commitErr, executionFailureReason(progress, commitErr))
 		return CommitStepOutcome{}, false
 	}

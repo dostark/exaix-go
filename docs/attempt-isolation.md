@@ -534,11 +534,12 @@ attempt run error: quarantined: cleanup_failed
 
 ### Cleaning up after a daemon crash
 
-A daemon that stops normally removes every attempt directory. When a removal fails, the daemon logs `attempt.release.failed` with the attempt and trace IDs. A daemon that crashed or was killed during an attempt can leave an `exaix-attempt-*` directory in the system temporary directory, and a container.
+A daemon that stops normally removes every attempt directory that it does not keep. When a removal fails, the daemon logs `attempt.release.failed` with the attempt and trace IDs. A daemon that crashed or was killed during an attempt can leave an `exaix-attempt-*` directory in the system temporary directory, and a container. The next start removes the container of a stale execute-step attempt, but it never removes a directory. The directory of an execute-step attempt can hold a full copy of the repository files in `work`, so remove it when you do not need it.
 
 1. Confirm that no daemon runs: `exactl daemon status` prints `Status: Stopped`. A running daemon owns the attempt directories that exist.
 1. Remove the left containers with the [Quarantine recovery](#quarantine-recovery) commands.
-1. List the left attempt directories, give the owner write access, then remove them:
+1. Find the directories that you must keep. The commands in the next step select every attempt directory, also the kept directory of a quarantined attempt and of a held change. The `Kept: ` line of the attempt or the `kept_dir` value of the `runs/<run-id>/slots/held-change/<attempt-id>` descriptor names it. A log record `execution.held_change_failed` means that a held change has no descriptor, so inspect the directories first. Add `! -path '<kept_dir>'` after the `-name` test of each command for each directory to keep.
+1. List the left attempt directories, give the owner write access, then remove them. If a worker user still owns `staging` or `work`, first run `podman unshare chown -R -h -P 0:0` on that directory:
 
    ```bash
    find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*'

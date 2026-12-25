@@ -78,14 +78,13 @@ func (s *stepExecutor) IssueEffectIntent(
 	if err != nil {
 		return EffectIntentState{}, err
 	}
-	binding, reason, err := s.loadIssueBinding(ctx, directory, runID, grant)
+	approval, reason, err := s.loadIssueApproval(ctx, directory, runID, grant)
 	if err != nil {
 		return EffectIntentState{}, err
 	}
 	if reason != "" {
 		return s.parkIssueBinding(ctx, runID, grant, progress, reason)
 	}
-	approval := binding.approval
 	approvedAt, parseErr := time.Parse(time.RFC3339Nano, approval.ApprovedAt)
 	if parseErr != nil {
 		return s.parkIssueBinding(ctx, runID, grant, progress, PlanReasonApprovalBindingMissing)
@@ -153,45 +152,41 @@ func (s *stepExecutor) IssueEffectIntent(
 	return state, nil
 }
 
-type issueBinding struct {
-	approval l1.PlanApprovalState
-}
-
 //nolint:gocyclo // Binding resolution checks every refusal branch.
-func (s *stepExecutor) loadIssueBinding(
+func (s *stepExecutor) loadIssueApproval(
 	ctx context.Context, directory *l1.RunDirectory, runID leaf.RunID,
 	grant schemas.ApprovalGrant,
-) (issueBinding, string, error) {
+) (l1.PlanApprovalState, string, error) {
 	run, alias, err := loadRunAndAlias(ctx, directory, runID)
 	if err != nil {
 		if _, ok := errors.AsType[*executionBindingError](err); ok {
-			return issueBinding{}, PlanReasonApprovalBindingMissing, nil
+			return l1.PlanApprovalState{}, PlanReasonApprovalBindingMissing, nil
 		}
-		return issueBinding{}, "", err
+		return l1.PlanApprovalState{}, "", err
 	}
 	approval, found, err := s.cfg.Approvals.PlanApprovalByRun(ctx, runID)
 	if err != nil {
-		return issueBinding{}, "", err
+		return l1.PlanApprovalState{}, "", err
 	}
 	if !found || approval.RunID != runID || approval.Outcome != planApprovalOutcome ||
 		approval.RequestID != run.RequestID ||
 		!approvalMatchesBinding(approval, run, grant, runID) ||
 		!grantHasCoreScope(grant, run, runID) {
-		return issueBinding{}, PlanReasonApprovalBindingMissing, nil
+		return l1.PlanApprovalState{}, PlanReasonApprovalBindingMissing, nil
 	}
 	submission, subFound, err := s.cfg.Submissions.PortalSubmissionByTrace(ctx, string(runID))
 	if err != nil {
-		return issueBinding{}, "", err
+		return l1.PlanApprovalState{}, "", err
 	}
 	if !subFound || submission.RequestID != string(run.RequestID) ||
 		submission.Alias != alias || submission.TraceID != string(runID) {
-		return issueBinding{}, PlanReasonApprovalBindingMissing, nil
+		return l1.PlanApprovalState{}, PlanReasonApprovalBindingMissing, nil
 	}
 	if _, parseErr := leaf.ParseGrantID(string(grant.GrantID)); parseErr != nil {
 		//nolint:nilerr // Binding refusal returns a park reason instead of an error.
-		return issueBinding{}, PlanReasonApprovalBindingMissing, nil
+		return l1.PlanApprovalState{}, PlanReasonApprovalBindingMissing, nil
 	}
-	return issueBinding{approval: approval}, "", nil
+	return approval, "", nil
 }
 
 func (s *stepExecutor) parkIssueBinding(
@@ -408,7 +403,6 @@ type reconcileBinding struct {
 	alias          string
 	approval       l1.PlanApprovalState
 	grant          schemas.ApprovalGrant
-	submission     l1.PortalSubmissionState
 	portalRef      broker.PortalRef
 	decisionRef    leaf.DecisionID
 	policyRevision string
@@ -594,7 +588,7 @@ func (s *stepExecutor) reconcileSucceededEffect(
 		)
 	}
 	candidateValue := values[effectCandidateTreeName]
-	if effectCommitRowPresent(progress, step, candidateValue) {
+	if effectCommitRowPresent(progress, step, candidateValue, values[effectExpectedOldRefName]) {
 		return ReconcileOutcome{Status: leaf.EffectStatusSucceeded, Progress: progress}, nil
 	}
 	validation, grant, parkReason, err := s.validateReconcileEffect(
@@ -607,7 +601,8 @@ func (s *stepExecutor) reconcileSucceededEffect(
 		return s.parkReconcile(ctx, runID, parkReason, grant, leaf.EffectStatusSucceeded)
 	}
 	refCommit, found, refTree, readErr := s.readReconcileRef(ctx, validation)
-	if readErr == nil && found && refTree == validation.candidateTree {
+	if readErr == nil && found && refTree == validation.candidateTree &&
+		!matchesExpectedOld(validation.expectedOld, validation.format, refCommit, found) {
 		if err := s.appendRow(ctx, runID, EventGitCommitCreated, gitCommitCreatedPayload{
 			RunID: runID, Step: validation.step, Round: validation.round,
 			Commit: string(refCommit), Tree: string(validation.candidateTree),
@@ -635,10 +630,12 @@ func (s *stepExecutor) reconcileActiveEffect(
 		return s.parkReconcile(ctx, runID, parkReason, grant, progress.EffectStatus)
 	}
 	refCommit, found, refTree, readErr := s.readReconcileRef(ctx, validation)
-	candidateMatch := readErr == nil && found && refTree == validation.candidateTree
 	expectedMatch := readErr == nil && matchesExpectedOld(
 		validation.expectedOld, validation.format, refCommit, found,
 	)
+	// A step with no net change has the tree of its parent, so an unmoved ref never proves a commit.
+	candidateMatch := readErr == nil && found && !expectedMatch &&
+		refTree == validation.candidateTree
 	if progress.EffectStatus == leaf.EffectStatusIntended {
 		return s.reconcileIntendedEffect(
 			ctx, runID, validation, grant, progress, refCommit,
@@ -715,7 +712,7 @@ func (s *stepExecutor) recordIntendedSuccess(
 		if err := s.appendFactoryEventTx(tx, runID, event); err != nil {
 			return err
 		}
-		if effectCommitRowPresent(progress, validation.step, string(validation.candidateTree)) {
+		if validation.commitRowPresent(progress) {
 			return nil
 		}
 		return s.appendRowTx(tx, runID, EventGitCommitCreated, gitCommitCreatedPayload{
@@ -816,7 +813,7 @@ func (s *stepExecutor) reconcileUnknownSuccess(
 		if err := s.appendSecurityTx(tx, runID, security); err != nil {
 			return err
 		}
-		if effectCommitRowPresent(progress, validation.step, string(validation.candidateTree)) {
+		if validation.commitRowPresent(progress) {
 			return nil
 		}
 		return s.appendRowTx(tx, runID, EventGitCommitCreated, gitCommitCreatedPayload{
@@ -1031,7 +1028,6 @@ func (s *stepExecutor) loadReconcileBinding(
 		submission.TraceID != string(runID) || submission.Alias != alias {
 		return binding, PlanReasonApprovalBindingMissing, nil
 	}
-	binding.submission = submission
 	binding.portalRef = broker.PortalRef{
 		Alias: alias, Generation: approval.PortalGeneration, RepositoryID: approval.RepositoryID,
 	}
@@ -1099,11 +1095,19 @@ func matchesExpectedOld(
 	return found && refCommit == expectedOld
 }
 
-func effectCommitRowPresent(progress l1.StepProgress, step int, candidateTree string) bool {
+func (v effectValidation) commitRowPresent(progress l1.StepProgress) bool {
+	return effectCommitRowPresent(progress, v.step, string(v.candidateTree), string(v.expectedOld))
+}
+
+// effectCommitRowPresent reports whether the journal has the commit of the effect. A head that is still
+// the expected old commit belongs to an earlier round, also when both trees are equal.
+func effectCommitRowPresent(
+	progress l1.StepProgress, step int, candidateTree, expectedOld string,
+) bool {
 	if progress.Committed > step {
 		return true
 	}
-	return progress.Committed == step && progress.Tree == candidateTree
+	return progress.Committed == step && progress.Tree == candidateTree && progress.Head != expectedOld
 }
 
 func (s *stepExecutor) appendFactoryEventTx(

@@ -247,8 +247,14 @@ func newReconcileTestState(
 	t *testing.T, status leaf.EffectStatus, round int,
 ) *reconcileTestState {
 	t.Helper()
+	return newReconcileStepState(t, status, 1, round)
+}
+
+func newReconcileStepState(
+	t *testing.T, status leaf.EffectStatus, step, round int,
+) *reconcileTestState {
+	t.Helper()
 	f := newExecutorFixture(t)
-	step := 1
 	format := f.opts.format
 	hexLen := hexLengthForFormat(format)
 	candidate := effectTestManifest(format,
@@ -276,10 +282,13 @@ func newReconcileTestState(
 		PendingStep: step, PendingRound: round,
 		EffectIntent: &intent.intent, EffectStatus: status,
 	}
-	if step == 1 && round == 1 {
-		progress.Committed, progress.Round = 0, 0
-	} else {
-		progress.Committed, progress.Round = 1, round
+	switch {
+	case round > 1:
+		progress.Committed, progress.Round = step, round
+	case step > 1:
+		progress.Committed, progress.Round = step-1, 1
+	}
+	if progress.Committed > 0 {
 		progress.Head = string(previous)
 		progress.Tree = strings.Repeat("3", hexLen)
 	}

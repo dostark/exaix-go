@@ -193,27 +193,32 @@ func insertGitTreeEntry(root *treeBuildNode, entry l0.GitTreeEntry) error {
 	return errGitOperation
 }
 
+// buildTreeNode creates the tree of node and verifies each subtree OID against the Go-computed OID.
+// The caller verifies the returned OID.
 func (p *Port) buildTreeNode(
 	ctx context.Context, format l0.GitObjectFormat, node *treeBuildNode,
 ) (l0.GitOID, error) {
 	var input bytes.Buffer
-	subLeaves := make([]l0.GitTreeEntry, 0)
 	for _, name := range orderedMktreeChildren(node) {
 		child := node.children[name]
 		if child.entry != nil {
 			writeMktreeRecord(&input, child.entry.Mode, gitTreeObjectType(child.entry.Kind),
 				child.entry.GitOID, name)
-			subLeaves = append(subLeaves, l0.GitTreeEntry{
-				Path: name, Kind: child.entry.Kind, Mode: child.entry.Mode, GitOID: child.entry.GitOID,
-			})
 			continue
 		}
 		childOID, err := p.buildTreeNode(ctx, format, child)
 		if err != nil {
 			return "", err
 		}
+		leaves := relativeGitLeaves(child, "")
+		slices.SortFunc(leaves, func(left, right l0.GitTreeEntry) int {
+			return strings.Compare(left.Path, right.Path)
+		})
+		expected, err := l0.GitEntriesTreeOID(format, leaves)
+		if err != nil || childOID != expected {
+			return "", errGitOperation
+		}
 		writeMktreeRecord(&input, gitModeDir, gitTreeKind, childOID, name)
-		subLeaves = append(subLeaves, relativeGitLeaves(child, name)...)
 	}
 	stdout := make([]byte, 0, MaxVersionOutputBytes)
 	raw, runErr := p.runner.RunStream(ctx, hostexec.StreamRequest{
@@ -232,13 +237,6 @@ func (p *Port) buildTreeNode(
 	}
 	treeOID, parseErr := l0.ParseGitOID(format, strings.TrimSpace(string(stdout)))
 	if parseErr != nil || treeOID == l0.ZeroGitOID(format) {
-		return "", errGitOperation
-	}
-	slices.SortFunc(subLeaves, func(left, right l0.GitTreeEntry) int {
-		return strings.Compare(left.Path, right.Path)
-	})
-	expected, oidErr := l0.GitEntriesTreeOID(format, subLeaves)
-	if oidErr != nil || expected != treeOID {
 		return "", errGitOperation
 	}
 	return treeOID, nil

@@ -669,12 +669,15 @@ The outcome rules are exact:
   non-terminal unknown effect selected for reconciliation. The journal then has the effect security
   row plus the park `result.Security` row with outcome `outcome_unknown`, no `effect_ref` and cause
   `run parked for an unknown effect outcome`.
-- A pending `intended` effect at startup reconciles without a new dispatch: a matching candidate
-  ref tree appends `factory.effect.finished` with status `succeeded` and `git.commit.created` if
+- Reconciliation compares the ref commit before the tree. A step with no net change has the same
+  tree as the expected old commit, so a ref that still holds that commit is always an unchanged ref
+  and never a success.
+- A pending `intended` effect at startup reconciles without a new dispatch: a moved ref with the
+  candidate tree appends `factory.effect.finished` with status `succeeded` and `git.commit.created` if
   absent in one transaction; an unchanged expected old ref appends the failed finished row and its
   `effect_failed` park in one transaction; any other ref value or read failure records
   `outcome_unknown`, its security row and the reconciliation park.
-- From `outcome_unknown`, `l0.ReconcileEffect` is the only exit. A matching candidate tree appends
+- From `outcome_unknown`, `l0.ReconcileEffect` is the only exit. A moved ref with the candidate tree appends
   `factory.effect.reconciled` plus its approved security row and appends `git.commit.created` if
   absent in one transaction. An unchanged expected old ref appends `factory.effect.reconciled` with
   failed status, the single denied caller security row (`outcome=denied`, cause `reconciliation
@@ -683,8 +686,8 @@ The outcome rules are exact:
   event.
 - A terminal `failed` effect always has its `effect_failed` park and returns the recorded result
   without a broker call or a new row. A terminal `succeeded` effect with no `git.commit.created` row
-  reconciles: a matching ref tree appends the missing commit row and leaves the effect terminal,
-  otherwise the run parks with `effect_reconciliation_required`.
+  reconciles: a moved ref with the candidate tree appends the missing commit row and leaves the effect
+  terminal, otherwise the run parks with `effect_reconciliation_required`.
 
 `ParkWriter.ParkStepRun` is the single durable park writer, constructed once and injected into
 both the scheduler and the executor. It derives a deterministic escalation ID from the run ID and

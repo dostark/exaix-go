@@ -263,6 +263,10 @@ func TestGitEntriesTreeOIDRefusesInvalidEntries(t *testing.T) {
 	file := func(path string) GitTreeEntry {
 		return GitTreeEntry{Path: path, Kind: TreeEntryKindFile, Mode: 0o100644, GitOID: testSHA1OID}
 	}
+	overCap := make([]GitTreeEntry, TreeEntryCap+1)
+	for i := range overCap {
+		overCap[i] = file(fmt.Sprintf("f%06d", i))
+	}
 	refused := map[string][]GitTreeEntry{
 		"unsorted":            {file("b"), file("a")},
 		"duplicate":           {file("a"), file("a")},
@@ -274,7 +278,7 @@ func TestGitEntriesTreeOIDRefusesInvalidEntries(t *testing.T) {
 		}},
 		"gitlink mode": {{Path: "a", Kind: TreeEntryKindFile, Mode: 0o160000, GitOID: testSHA1OID}},
 		"unknown kind": {{Path: "a", Kind: "other", Mode: 0o100644, GitOID: testSHA1OID}},
-		"over the cap": make([]GitTreeEntry, TreeEntryCap+1),
+		"over the cap": overCap,
 	}
 	for name, entries := range refused {
 		if got, err := GitEntriesTreeOID(GitObjectFormatSHA1, entries); err == nil || got != "" {

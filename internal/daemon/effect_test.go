@@ -1198,6 +1198,99 @@ func TestRepairRoundIntentCrashReconcilesOnRestart(t *testing.T) {
 	})
 }
 
+// equalTreeRounds are the rounds whose candidate tree can equal the tree of the expected old commit.
+func equalTreeRounds() map[string][2]int {
+	return map[string][2]int{"next step": {2, 1}, "repair round": {1, 2}}
+}
+
+func pendingEffectStatuses() []leaf.EffectStatus {
+	return []leaf.EffectStatus{leaf.EffectStatusIntended, leaf.EffectStatusOutcomeUnknown}
+}
+
+// newEqualTreeState makes the candidate tree equal to the tree of the expected old commit.
+func newEqualTreeState(t *testing.T, status leaf.EffectStatus, step, round int) *reconcileTestState {
+	t.Helper()
+	state := newReconcileStepState(t, status, step, round)
+	state.fixture.prog.progress.Tree = string(state.candidateTree)
+	return state
+}
+
+func settledEffectEvents(state *reconcileTestState) []schemas.FactoryEvent {
+	journal := state.fixture.f.journal
+	return append(journal.eventsOf(schemas.FactoryEventEffectFinished),
+		journal.eventsOf(schemas.FactoryEventEffectReconciled)...)
+}
+
+//nolint:gocognit // The test checks each round and pending status with exact rows.
+func TestReconcileUnmovedRefWithEqualTreeFails(t *testing.T) {
+	for name, round := range equalTreeRounds() {
+		for _, status := range pendingEffectStatuses() {
+			t.Run(name+" "+string(status), func(t *testing.T) {
+				state := newEqualTreeState(t, status, round[0], round[1])
+				setReconcileRef(state.fixture, state.previous, true, state.candidateTree, nil)
+				outcome, err := state.fixture.exec.ReconcilePendingEffect(t.Context(), planRunIDValue)
+				if err != nil {
+					t.Fatalf("ReconcilePendingEffect: %v", err)
+				}
+				if outcome.Status != leaf.EffectStatusFailed || !outcome.Parked ||
+					outcome.Reason != "effect_failed" {
+					t.Fatalf("outcome = %+v, want a failed effect and its park", outcome)
+				}
+				settled := settledEffectEvents(state)
+				if len(settled) != 1 || settled[0].EffectStatus.Value != leaf.EffectStatusFailed ||
+					settled[0].ObservedResult.Value != string(state.previous) {
+					t.Fatalf("settled events = %+v, want one failure", settled)
+				}
+				if rows := state.fixture.f.journal.rowsOf(daemon.EventGitCommitCreated); len(rows) != 0 {
+					t.Fatalf("commit rows = %d, want none", len(rows))
+				}
+				if lastParkRunState(state.fixture.f) != leaf.RunStateParked {
+					t.Fatalf("run state = %q, want parked", lastParkRunState(state.fixture.f))
+				}
+			})
+		}
+	}
+}
+
+//nolint:gocognit // The test checks each round and pending status with exact rows.
+func TestReconcileMovedRefWithEqualTreeSucceeds(t *testing.T) {
+	commit := testHexOID(l0.GitObjectFormatSHA1, '6')
+	for name, round := range equalTreeRounds() {
+		for _, status := range pendingEffectStatuses() {
+			t.Run(name+" "+string(status), func(t *testing.T) {
+				state := newEqualTreeState(t, status, round[0], round[1])
+				setReconcileRef(state.fixture, commit, true, state.candidateTree, nil)
+				outcome, err := state.fixture.exec.ReconcilePendingEffect(t.Context(), planRunIDValue)
+				if err != nil {
+					t.Fatalf("ReconcilePendingEffect: %v", err)
+				}
+				if outcome.Status != leaf.EffectStatusSucceeded || outcome.Parked {
+					t.Fatalf("outcome = %+v, want success", outcome)
+				}
+				settled := settledEffectEvents(state)
+				if len(settled) != 1 || settled[0].EffectStatus.Value != leaf.EffectStatusSucceeded ||
+					settled[0].ObservedResult.Value != string(commit) {
+					t.Fatalf("settled events = %+v, want one success", settled)
+				}
+				assertOneCommitRow(t, state, round, commit)
+			})
+		}
+	}
+}
+
+func assertOneCommitRow(t *testing.T, state *reconcileTestState, round [2]int, commit l0.GitOID) {
+	t.Helper()
+	rows := state.fixture.f.journal.rowsOf(daemon.EventGitCommitCreated)
+	if len(rows) != 1 {
+		t.Fatalf("commit rows = %d, want 1", len(rows))
+	}
+	payload := decodeRowPayload(t, rows[0])
+	if payload["commit"] != string(commit) || payload["tree"] != string(state.candidateTree) ||
+		payload["step"] != float64(round[0]) || payload["round"] != float64(round[1]) {
+		t.Fatalf("commit payload = %v, want commit %s for step and round %v", payload, commit, round)
+	}
+}
+
 func TestReconcileOutcomeUnknownSucceeded(t *testing.T) {
 	state := newReconcileTestState(t, leaf.EffectStatusOutcomeUnknown, 1)
 	commit := l0.GitOID(strings.Repeat("4", 40))
@@ -1563,7 +1656,7 @@ func mustTreeOID(t *testing.T, manifest l0.TreeManifest) l0.GitOID {
 	return oid
 }
 
-//nolint:gocognit // The test checks missing commit row and mismatch parking together.
+//nolint:gocognit,gocyclo // The test checks missing commit row and mismatch parking together.
 func TestSucceededEffectWithoutCommitRowReconciles(t *testing.T) {
 	t.Run("matching ref appends missing commit row once", func(t *testing.T) {
 		state := newReconcileTestState(t, leaf.EffectStatusSucceeded, 1)
@@ -1594,6 +1687,29 @@ func TestSucceededEffectWithoutCommitRowReconciles(t *testing.T) {
 		}
 		if len(state.fixture.f.journal.rowsOf(daemon.EventGitCommitCreated)) != 1 {
 			t.Fatal("missing commit row was appended twice")
+		}
+	})
+
+	t.Run("repair round with an equal tree appends its own commit row", func(t *testing.T) {
+		state := newEqualTreeState(t, leaf.EffectStatusSucceeded, 1, 2)
+		commit := testHexOID(l0.GitObjectFormatSHA1, '8')
+		setReconcileRef(state.fixture, commit, true, state.candidateTree, nil)
+		outcome, err := state.fixture.exec.ReconcilePendingEffect(t.Context(), planRunIDValue)
+		if err != nil || outcome.Status != leaf.EffectStatusSucceeded || outcome.Parked {
+			t.Fatalf("outcome = %+v, %v, want success", outcome, err)
+		}
+		assertOneCommitRow(t, state, [2]int{1, 2}, commit)
+	})
+
+	t.Run("unmoved ref with an equal tree parks effect reconciliation", func(t *testing.T) {
+		state := newEqualTreeState(t, leaf.EffectStatusSucceeded, 2, 1)
+		setReconcileRef(state.fixture, state.previous, true, state.candidateTree, nil)
+		outcome, err := state.fixture.exec.ReconcilePendingEffect(t.Context(), planRunIDValue)
+		if err != nil || !outcome.Parked || outcome.Reason != "effect_reconciliation_required" {
+			t.Fatalf("outcome = %+v, %v, want an effect reconciliation park", outcome, err)
+		}
+		if len(state.fixture.f.journal.rowsOf(daemon.EventGitCommitCreated)) != 0 {
+			t.Fatal("an unmoved ref appended a commit row")
 		}
 	})
 

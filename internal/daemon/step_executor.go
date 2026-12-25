@@ -171,14 +171,13 @@ func hasExecutionDependencies(cfg StepExecutorConfig) bool {
 }
 
 type executionBinding struct {
-	run        schemas.Run
-	plan       schemas.Plan
-	step       schemas.PlanStep
-	grant      schemas.ApprovalGrant
-	blueprint  l1.LoadedBlueprint
-	objective  string
-	alias      string
-	planDigest leaf.Digest
+	run       schemas.Run
+	plan      schemas.Plan
+	step      schemas.PlanStep
+	grant     schemas.ApprovalGrant
+	blueprint l1.LoadedBlueprint
+	objective string
+	alias     string
 }
 
 type executionBindingError struct{ reason string }
@@ -410,7 +409,7 @@ func (s *stepExecutor) loadBinding(
 	}
 	return executionBinding{
 		run: run, plan: plan, step: stepPlan, grant: stored, blueprint: blueprint,
-		objective: objective, alias: alias, planDigest: grant.PlanDigest,
+		objective: objective, alias: alias,
 	}, nil
 }
 

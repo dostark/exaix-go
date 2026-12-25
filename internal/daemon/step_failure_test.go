@@ -72,7 +72,25 @@ func (d *durableRun) RunStepProgress(ctx context.Context, runID leaf.RunID) (l1.
 		progress.Head, progress.Tree = commit.Commit, commit.Tree
 		progress.PendingStep = commit.Step + 1
 	}
+	d.extendRounds(&progress)
 	return d.withEffect(ctx, runID, progress)
+}
+
+// extendRounds selects a pending repair effect of the committed step, as the journal store does.
+func (d *durableRun) extendRounds(progress *l1.StepProgress) {
+	events := d.f.journal.effectEvents()
+	for _, event := range events {
+		_, step, round, err := l1.ParseEffectID(leaf.EffectID(event.RecordID))
+		if err != nil || progress.Committed == 0 || step != progress.Committed {
+			continue
+		}
+		progress.Round = max(progress.Round, round)
+		state, err := l0.FoldEffectState(leaf.EffectID(event.RecordID), events)
+		if err == nil && (state.Status == leaf.EffectStatusIntended ||
+			state.Status == leaf.EffectStatusOutcomeUnknown) {
+			progress.PendingStep, progress.PendingRound = step, round
+		}
+	}
 }
 
 func (d *durableRun) withEffect(
@@ -586,6 +604,117 @@ func TestStepSchedulerCommitErrorSettlesPendingEffect(t *testing.T) {
 			}
 		})
 	})
+}
+
+// TestStepSchedulerSettlesUnchangedTreeByCommit repairs a committed step with no net change, so the
+// candidate tree equals the tree of the expected old commit.
+//
+//nolint:gocognit // The table holds every commit error and its settled result.
+func TestStepSchedulerSettlesUnchangedTreeByCommit(t *testing.T) {
+	cases := map[string]struct {
+		moved bool
+		fault func(*failureFixture)
+	}{
+		"journal error before the ref update": {
+			fault: func(f *failureFixture) { f.setFailAppend(string(schemas.FactoryEventEffectFinished)) },
+		},
+		"progress error after the recorded failure": {
+			fault: func(f *failureFixture) {
+				failed := false
+				f.run.progressErr = func() error {
+					if failed || len(f.f.journal.eventsOf(schemas.FactoryEventEffectFinished)) == 0 {
+						return nil
+					}
+					failed = true
+					return errors.New("progress down")
+				}
+			},
+		},
+		"journal error after the ref update": {
+			moved: true,
+			fault: func(f *failureFixture) { f.setFailAppend(daemon.EventGitCommitCreated) },
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFailureFixture(t)
+				format := f.opts.format
+				unchanged := candidateForAction(t, format, "hello")
+				configureScopeAttempt(t, f.executorFixture, unchanged, unchanged, nil, nil)
+				first := testHexOID(format, 'c')
+				appendCommitRowForTest(t, f.f, 1, 1, first, f.tree)
+				f.broker.commitFn = func(context.Context, broker.CommitRequest) (broker.CommitResult, error) {
+					if !tc.moved {
+						return broker.CommitResult{}, broker.ErrCommitFailed
+					}
+					f.refMoved = true
+					return broker.CommitResult{Commit: f.commit, TreeOID: f.tree}, nil
+				}
+				f.broker.readRefFn = func(context.Context, broker.PortalRef, string) (l0.GitOID, bool, error) {
+					f.setFailAppend("")
+					if !f.refMoved {
+						return first, true, nil
+					}
+					return f.commit, true, nil
+				}
+				tc.fault(f)
+				f.scheduler.RequestRepair(planRunIDValue)
+				f.start(t.Context(), t)
+				if len(f.broker.commitReqs) != 1 {
+					t.Fatalf("dispatches = %d, want 1", len(f.broker.commitReqs))
+				}
+				commits := f.f.journal.rowsOf(daemon.EventGitCommitCreated)
+				finished := f.f.journal.rowsOf(daemon.EventExecutionStepFinished)
+				if !tc.moved {
+					f.assertParkedOnce(t, "effect_failed")
+					if len(commits) != 1 || len(finished) != 0 {
+						t.Fatalf("commit rows = %d and finished rows = %d, want only the first commit",
+							len(commits), len(finished))
+					}
+					f.assertRestartIdle(t)
+					return
+				}
+				f.assertParkedOnce(t, "verification_unported")
+				if len(commits) != 2 || len(finished) != 1 {
+					t.Fatalf("commit rows = %d and finished rows = %d, want 2 and 1", len(commits), len(finished))
+				}
+				for _, row := range []l1.JournalInput{commits[1], finished[0]} {
+					payload := decodeRowPayload(t, row)
+					if payload["commit"] != string(f.commit) || payload["round"] != float64(2) {
+						t.Fatalf("payload = %v, want the repair commit %s", payload, f.commit)
+					}
+				}
+				f.assertRestartIdle(t)
+			})
+		})
+	}
+}
+
+func appendCommitRowForTest(
+	t *testing.T, f *planFixture, step, round int, commit, tree l0.GitOID,
+) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"run_id": planRunIDValue, "step": step, "round": round,
+		"commit": string(commit), "tree": string(tree),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := f.newID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.journal.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
+		return tx.AppendInputs([]l1.JournalInput{{
+			ID: id, TraceID: planRunIDValue, Actor: "system", ActionType: daemon.EventGitCommitCreated,
+			Payload: raw, Timestamp: planClockValue(),
+		}})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestStepExecutorRefusesInvalidTreeWithoutIgnoredPaths(t *testing.T) {

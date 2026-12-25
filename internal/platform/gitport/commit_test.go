@@ -2,6 +2,7 @@ package gitport
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"maps"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/platform/hostexec"
 )
 
 func treeEntryForTest(
@@ -106,6 +109,74 @@ func TestMktreeMatchesGoTreeOID(t *testing.T) {
 			}
 		}
 	})
+}
+
+// wrongMktreeRunner runs real Git and replaces the output of the numbered mktree calls.
+// Git creates subtrees before the root tree.
+type wrongMktreeRunner struct {
+	gitRunner
+	replies map[int]l0.GitOID
+	calls   int
+}
+
+func (r *wrongMktreeRunner) RunStream(
+	ctx context.Context, req hostexec.StreamRequest,
+) (l1.RawProcessOutput, error) {
+	if !slices.Contains(req.Args, "mktree") {
+		return r.gitRunner.RunStream(ctx, req)
+	}
+	r.calls++
+	reply, replaced := r.replies[r.calls]
+	if !replaced {
+		return r.gitRunner.RunStream(ctx, req)
+	}
+	return l1.RawProcessOutput{}, req.OnStdout([]byte(string(reply) + "\n"))
+}
+
+//nolint:gocognit // The test checks the control, subtree and root replies in both object formats.
+func TestWriteTreeRefusesWrongMktreeOID(t *testing.T) {
+	t.Parallel()
+	for _, format := range []l0.GitObjectFormat{l0.GitObjectFormatSHA1, l0.GitObjectFormatSHA256} {
+		t.Run(string(format), func(t *testing.T) {
+			t.Parallel()
+			repo := newRealRepo(t, format)
+			blob := mustBlob(t, repo, "x")
+			entries := []l0.GitTreeEntry{
+				treeEntryForTest(t, "a.txt", l0.TreeEntryKindFile, 0o100644, blob),
+				treeEntryForTest(t, "dir/b.txt", l0.TreeEntryKindFile, 0o100644, blob),
+			}
+			root, err := l0.GitEntriesTreeOID(format, entries)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrong, err := l0.GitEntriesTreeOID(format, entries[:1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			write := func(replies map[int]l0.GitOID) (l0.GitOID, error) {
+				port := realPort(t, repo)
+				runner := &wrongMktreeRunner{gitRunner: port.runner, replies: replies}
+				port.runner = runner
+				got, writeErr := port.WriteTree(t.Context(), entries)
+				if len(replies) == 0 && runner.calls != 2 {
+					t.Fatalf("mktree calls = %d, want the subtree and the root", runner.calls)
+				}
+				return got, writeErr
+			}
+			if got, err := write(nil); err != nil || got != root {
+				t.Fatalf("WriteTree = %q, %v, want %q", got, err, root)
+			}
+			// The second reply hides the wrong subtree from the root check.
+			for name, replies := range map[string]map[int]l0.GitOID{
+				"subtree": {1: wrong, 2: root},
+				"root":    {2: wrong},
+			} {
+				if got, err := write(replies); !errors.Is(err, errGitOperation) || got != "" {
+					t.Errorf("wrong %s: WriteTree = %q, %v, want a refusal", name, got, err)
+				}
+			}
+		})
+	}
 }
 
 func TestFixWriteTreeAcceptsTrackedGitIgnore(t *testing.T) {
