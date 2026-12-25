@@ -390,22 +390,22 @@ func TestProtectedEffectAppliesOneRealScopedFile(t *testing.T) {
 	t.Cleanup(func() { _ = roots.Close() })
 	grant := platform.RootGrant{
 		Tenant: "tenant-1", Resource: "repo/main", RootID: "root-1",
-		Operations: []platform.Operation{platform.OperationRead, platform.OperationWrite},
+		Operations: []platform.Operation{platform.OperationRead, platform.OperationPublish},
 		Generation: 3, Profile: platform.QualifiedProfile("private-fixture"),
 	}
 	if err := roots.Activate(grant, dir); err != nil {
 		t.Fatal(err)
 	}
-	writer, err := roots.Writer(platform.AccessRequest{
+	publisher, err := roots.Publisher(platform.AccessRequest{
 		Tenant: "tenant-1", Resource: "repo/main", Generation: 3,
-	}, "released.txt")
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	order := []string{}
 	effect := l1.ProtectedEffect{
 		Operation: releaseOperation, Identity: "effect-1", Lease: &recordingLease{order: &order},
-		Apply: func(ctx context.Context) error { return writer.Replace(ctx, []byte("released")) },
+		Apply: func(ctx context.Context) error { return publisher.Write(ctx, "released.txt", []byte("released")) },
 	}
 	if _, err := adapter.ReleaseAfterAudit(
 		t.Context(), releaseTime(), effect, &recordingAuditSink{order: &order},

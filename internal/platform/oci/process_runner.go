@@ -1,4 +1,4 @@
-package hostexec
+package oci
 
 import (
 	"bytes"
@@ -20,26 +20,26 @@ const (
 	waitDelayDuration = 2 * time.Second
 )
 
-// Runner implements l1.ProcessRecorder with explicit env, bounded pipes, and process-group teardown.
-type Runner struct {
+// ProcessRunner implements l1.ProcessRecorder with explicit env, bounded pipes, and process-group teardown.
+type ProcessRunner struct {
 	approved      []string
 	resolvedPaths map[string]string
 }
 
-var _ l1.ProcessRecorder = (*Runner)(nil)
+var _ l1.ProcessRecorder = (*ProcessRunner)(nil)
 
-// NewRunner returns a Runner restricted to policy.Approved executables and their resolved absolute paths.
-func NewRunner(policy l1.ProcessPolicy, resolvedPaths map[string]string) (*Runner, error) {
+// NewProcessRunner returns a Runner restricted to policy.Approved executables and their resolved absolute paths.
+func NewProcessRunner(policy l1.ProcessPolicy, resolvedPaths map[string]string) (*ProcessRunner, error) {
 	clonedPaths := make(map[string]string, len(resolvedPaths))
 	maps.Copy(clonedPaths, resolvedPaths)
-	return &Runner{
+	return &ProcessRunner{
 		approved:      slices.Clone(policy.Approved),
 		resolvedPaths: clonedPaths,
 	}, nil
 }
 
 // Run executes one approved host process and returns bounded stdout/stderr and exit status.
-func (r *Runner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+func (r *ProcessRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
 	execPath, err := r.resolveExecutable(req.Executable)
 	if err != nil {
 		return l1.RawProcessOutput{}, err
@@ -83,7 +83,7 @@ func (r *Runner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessO
 	return classifyProcessResult(runCtx, raw, runErr)
 }
 
-func (r *Runner) resolveExecutable(name string) (string, error) {
+func (r *ProcessRunner) resolveExecutable(name string) (string, error) {
 	if name == "" || !slices.Contains(r.approved, name) {
 		return "", l1.ErrUnknownExecutable
 	}

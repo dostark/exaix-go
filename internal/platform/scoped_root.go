@@ -22,7 +22,6 @@ const (
 	OperationRead    Operation = "read"
 	OperationList    Operation = "list"
 	OperationPublish Operation = "publish"
-	OperationWrite   Operation = "write"
 )
 
 // DenialReason names why a scoped root refused an access.
@@ -48,7 +47,6 @@ const (
 	publishFileMode   = 0o600
 	directoryMode     = 0o700
 	currentDirectory  = "."
-	outcomeDenied     = "denied"
 )
 
 var (
@@ -108,27 +106,6 @@ type AccessDecision struct {
 	Generation     uint64
 	Attempt        string
 	PolicyRevision string
-}
-
-// SecurityProjection is the redacted record of a decision for the security event.
-// It holds identifiers only: no host path, no file name and no file content.
-type SecurityProjection struct {
-	Tenant         string
-	Resource       string
-	Operation      Operation
-	Generation     uint64
-	Attempt        string
-	PolicyRevision string
-	Outcome        string
-	Cause          string
-}
-
-// Projection returns the redacted record of the decision.
-func (d AccessDecision) Projection() SecurityProjection {
-	return SecurityProjection{
-		Tenant: d.Tenant, Resource: d.Resource, Operation: d.Operation, Generation: d.Generation,
-		Attempt: d.Attempt, PolicyRevision: d.PolicyRevision, Outcome: outcomeDenied, Cause: string(d.Reason),
-	}
 }
 
 // AccessDeniedError reports a refused access. The caller that owns the operation records the decision.
@@ -251,8 +228,7 @@ func validateGrant(grant RootGrant) error {
 		return fmt.Errorf("%w: no operation granted", ErrInvalidGrant)
 	}
 	for _, operation := range grant.Operations {
-		if operation != OperationRead && operation != OperationList &&
-			operation != OperationPublish && operation != OperationWrite {
+		if operation != OperationRead && operation != OperationList && operation != OperationPublish {
 			return fmt.Errorf("%w: unknown operation", ErrInvalidGrant)
 		}
 	}
@@ -349,7 +325,7 @@ func (s *ScopedRoots) entryFor(request AccessRequest, operation Operation) (*sco
 		return nil, deny(request, operation, DenialStaleGeneration)
 	case !entry.grants(operation):
 		return nil, deny(request, operation, DenialOperationNotGranted)
-	case (operation == OperationPublish || operation == OperationWrite) && !entry.grant.Profile.qualified:
+	case operation == OperationPublish && !entry.grant.Profile.qualified:
 		return nil, deny(request, operation, DenialUnqualifiedProfile)
 	}
 	return entry, nil
@@ -373,22 +349,9 @@ type RootPublisher struct {
 	request AccessRequest
 }
 
-// RootWriter reads and atomically replaces one bound regular file below a managed root.
-type RootWriter struct {
-	entry   *scopedEntry
-	request AccessRequest
-	name    string
-	parts   []string
-}
-
 // ReaderMatchesScope reports whether the reader was issued for this tenant and generation.
 func ReaderMatchesScope(r *RootReader, tenant string, generation uint64) bool {
 	return r != nil && r.request.Tenant == tenant && r.request.Generation == generation
-}
-
-// WriterMatchesScope reports whether the writer was issued for this tenant and generation.
-func WriterMatchesScope(w *RootWriter, tenant string, generation uint64) bool {
-	return w != nil && w.request.Tenant == tenant && w.request.Generation == generation
 }
 
 // Reader returns a read capability when the request matches the active grant.
@@ -419,86 +382,20 @@ func (s *ScopedRoots) Publisher(request AccessRequest) (*RootPublisher, error) {
 	return &RootPublisher{entry: entry, request: request}, nil
 }
 
-// Writer returns a capability for one regular file when the request matches the active grant,
-// the grant allows the write operation and the host qualified the filesystem profile.
-func (s *ScopedRoots) Writer(request AccessRequest, name string) (*RootWriter, error) {
-	entry, err := s.entryFor(request, OperationWrite)
-	if err != nil {
-		return nil, err
-	}
-	parts, err := publicationParts(name)
-	if err != nil {
-		return nil, err
-	}
-	return &RootWriter{entry: entry, request: request, name: name, parts: parts}, nil
-}
-
-// Read returns the bytes of the bound file. A symlink at any path component is rejected.
-func (w *RootWriter) Read(ctx context.Context) ([]byte, error) {
-	var data []byte
-	err := w.entry.withLease(w.request, OperationWrite, func() error {
-		var readErr error
-		data, _, readErr = w.entry.files.readFile(ctx, w.name, MaxScopedFileBytes)
-		return readErr
-	})
-	return data, err
-}
-
-// Replace atomically replaces the bound file with content. It holds the writer operation lock
-// and the generation lease through the path checks and the rename.
-func (w *RootWriter) Replace(ctx context.Context, content []byte) error {
-	if len(content) > MaxScopedFileBytes {
-		return ErrWriteTooLarge
-	}
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("write: %w", err)
-	}
-	if hook := w.entry.hooks.beforeWriter; hook != nil {
-		hook()
-	}
-	if err := w.entry.writerLock.lockContext(ctx); err != nil {
-		return fmt.Errorf("write: %w", err)
-	}
-	defer w.entry.writerLock.Unlock()
-	return w.entry.withLease(w.request, OperationWrite, func() error {
-		return w.entry.files.writeNew(ctx, w.name, w.parts, content)
-	})
-}
-
 // Read returns the bytes of one regular file. A symlink at any path component is rejected.
 func (r *RootReader) Read(ctx context.Context, name string) ([]byte, error) {
 	var data []byte
 	err := r.entry.withLease(r.request, OperationRead, func() error {
 		var readErr error
-		data, _, readErr = r.entry.files.readFile(ctx, name, MaxScopedFileBytes)
+		data, readErr = r.entry.files.readFile(ctx, name, MaxScopedFileBytes)
 		return readErr
 	})
 	return data, err
 }
 
 // LeasedRead reads one regular file during a held activation lease.
-// The byte limit is capped at MaxScopedFileBytes. The call expires when Hold returns.
+// The byte limit is capped at MaxScopedFileBytes. The call expires when HoldTools returns.
 type LeasedRead func(ctx context.Context, name string, limit int) ([]byte, error)
-
-// Hold keeps the activation current while fn runs. Use the supplied read inside fn.
-// Calling Read or Hold on the same activation from fn can deadlock with retirement.
-func (r *RootReader) Hold(ctx context.Context, fn func(read LeasedRead) error) error {
-	if r == nil || r.entry == nil {
-		return &FileReadError{Kind: FileReadClosed}
-	}
-	if fn == nil {
-		return errMissingReadCallback
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return r.entry.withLease(r.request, OperationRead, func() error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		return r.withLeasedRead(ctx, fn)
-	})
-}
 
 // LeasedList lists one directory during a held activation lease.
 // The call expires when HoldTools returns.
@@ -571,7 +468,7 @@ func (r *RootReader) leasedToolRead(ctx context.Context, gate *leaseGate) Leased
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			content, _, readErr := r.entry.files.readFile(readCtx, name, min(limit, MaxScopedFileBytes))
+			content, readErr := r.entry.files.readFile(readCtx, name, min(limit, MaxScopedFileBytes))
 			if readErr != nil {
 				return readErr
 			}
@@ -610,40 +507,6 @@ func (r *RootReader) leasedToolList(ctx context.Context, gate *leaseGate) Leased
 		})
 		return listed, err
 	}
-}
-
-func (r *RootReader) withLeasedRead(ctx context.Context, fn func(LeasedRead) error) error {
-	var gate sync.RWMutex
-	active := true
-	defer func() {
-		gate.Lock()
-		active = false
-		gate.Unlock()
-	}()
-	return fn(func(readCtx context.Context, name string, limit int) ([]byte, error) {
-		gate.RLock()
-		defer gate.RUnlock()
-		if !active {
-			return nil, &FileReadError{Kind: FileReadClosed}
-		}
-		if limit < 0 {
-			return nil, errInvalidReadLimit
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		data, _, err := r.entry.files.readFile(readCtx, name, min(limit, MaxScopedFileBytes))
-		if err != nil {
-			return nil, err
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if err := readCtx.Err(); err != nil {
-			return nil, err
-		}
-		return data, nil
-	})
 }
 
 // ListedEntry is one entry of a directory listing.

@@ -24,7 +24,7 @@ func OpenConfigFileSource(dir string) (*ConfigFileSource, error) {
 // ReadConfigFile returns the bytes of one regular file in the root.
 // It rejects a name with a separator, a symlink, a file of another kind and a file over the decoder limit.
 func (s *ConfigFileSource) ReadConfigFile(ctx context.Context, name string) ([]byte, error) {
-	data, _, err := s.files.readFile(ctx, name, schemas.MaxDocumentBytes)
+	data, err := s.files.readFile(ctx, name, schemas.MaxDocumentBytes)
 	return data, err
 }
 

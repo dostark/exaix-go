@@ -338,19 +338,17 @@ func TestScopedRootCapabilitiesAreSeparateAndIssuedOnlyForGrantedOperations(t *t
 	for name, issue := range map[string]func() error{
 		"lister":    func() error { _, issueErr := roots.Lister(testRequest(1)); return issueErr },
 		"publisher": func() error { _, issueErr := roots.Publisher(testRequest(1)); return issueErr },
-		"writer":    func() error { _, issueErr := roots.Writer(testRequest(1), "a.txt"); return issueErr },
 	} {
 		if issueErr := issue(); denialReason(issueErr) != DenialOperationNotGranted {
 			t.Errorf("%s: %v, want an operation not granted denial", name, issueErr)
 		}
 	}
 	wantMethods := map[reflect.Type][]string{
-		reflect.TypeFor[*RootReader](): {"Hold", "HoldTools", "Read"},
+		reflect.TypeFor[*RootReader](): {"HoldTools", "Read"},
 		reflect.TypeFor[*RootLister](): {"List"},
 		reflect.TypeFor[*RootPublisher](): {
 			"EnsureDir", "Publish", "RemoveTemp", "WithWriterLock", "Write",
 		},
-		reflect.TypeFor[*RootWriter](): {"Read", "Replace"},
 	}
 	for kind, want := range wantMethods {
 		methods, fields := exportedNames(kind)
@@ -395,7 +393,7 @@ func TestScopedRootDeniesWrongScopesAndUnqualifiedPublication(t *testing.T) {
 	}
 }
 
-func TestScopedRootDenialsCarryARedactedProjection(t *testing.T) {
+func TestScopedRootDenialsCarryNoHostPaths(t *testing.T) {
 	dir := fixtureTree(t, map[string]string{"secret-name.txt": "x"})
 	roots := newRoots(t)
 	activate(t, roots, testGrant(1, OperationRead), dir)
@@ -406,22 +404,11 @@ func TestScopedRootDenialsCarryARedactedProjection(t *testing.T) {
 	if !ok || !errors.Is(err, ErrAccessDenied) {
 		t.Fatalf("error = %v, want an access denial", err)
 	}
-	projection := denied.Decision.Projection()
-	want := SecurityProjection{
-		Tenant: testTenant, Resource: testResource, Operation: OperationRead, Generation: 9,
-		Attempt: "attempt-7", PolicyRevision: "rev-3", Outcome: "denied", Cause: string(DenialStaleGeneration),
+	if denied.Decision.Reason != DenialStaleGeneration || denied.Decision.Generation != 9 {
+		t.Errorf("decision = %+v", denied.Decision)
 	}
-	if projection != want {
-		t.Errorf("projection = %+v, want %+v", projection, want)
-	}
-	for _, text := range []string{denied.Error(), projection.Cause} {
-		if strings.Contains(text, dir) || strings.Contains(text, "secret-name") {
-			t.Errorf("%q carries a host path or a file name", text)
-		}
-	}
-	bare := AccessDecision{Reason: DenialRevoked, Tenant: "t", Resource: "r", Operation: OperationList, Generation: 1}
-	if bare.Projection().Attempt != "" || bare.Projection().PolicyRevision != "" {
-		t.Error("an absent attempt or policy revision must stay empty")
+	if strings.Contains(denied.Error(), dir) || strings.Contains(denied.Error(), "secret-name") {
+		t.Errorf("%q carries a host path or a file name", denied.Error())
 	}
 }
 
@@ -540,114 +527,6 @@ func TestScopedRootWriterLockHoldsGenerationLease(t *testing.T) {
 	}))
 }
 
-func TestScopedRootWriterRequiresTheWriteOperation(t *testing.T) {
-	t.Run("read-only grant", checkWriterReadOnly)
-	t.Run("unqualified profile", checkWriterUnqualified)
-	t.Run("stale generation", checkWriterStale)
-}
-
-func checkWriterReadOnly(t *testing.T) {
-	dir := fixtureTree(t, map[string]string{writerFileName: "old"})
-	roots := newRoots(t)
-	must(t, roots.Activate(testGrant(1, OperationRead), dir))
-	if _, err := roots.Writer(testRequest(1), writerFileName); denialReason(err) != DenialOperationNotGranted {
-		t.Fatalf("got %v, want an operation denial", err)
-	}
-	if got := readText(t, filepath.Join(dir, writerFileName)); got != "old" {
-		t.Errorf("got %q, want the original bytes", got)
-	}
-}
-
-func checkWriterUnqualified(t *testing.T) {
-	dir := fixtureTree(t, map[string]string{writerFileName: "old"})
-	roots := newRoots(t)
-	grant := testGrant(1, OperationRead, OperationWrite)
-	grant.Profile = FilesystemProfile{}
-	must(t, roots.Activate(grant, dir))
-	if _, err := roots.Writer(testRequest(1), writerFileName); denialReason(err) != DenialUnqualifiedProfile {
-		t.Fatalf("got %v, want a profile denial", err)
-	}
-}
-
-func checkWriterStale(t *testing.T) {
-	dir := fixtureTree(t, map[string]string{writerFileName: "old"})
-	roots := newRoots(t)
-	must(t, roots.Activate(testGrant(2, OperationRead, OperationWrite), dir))
-	if _, err := roots.Writer(testRequest(1), writerFileName); denialReason(err) != DenialStaleGeneration {
-		t.Fatalf("got %v, want a stale generation denial", err)
-	}
-}
-
-func TestScopedRootWriterReplacesAtomically(t *testing.T) {
-	t.Run("safe replacement", checkWriterReplacement)
-	t.Run("oversized content", checkWriterOversized)
-	t.Run("symlink leaf", checkWriterSymlink)
-}
-
-func checkWriterReplacement(t *testing.T) {
-	dir := fixtureTree(t, map[string]string{writerFileName: "old"})
-	roots := newRoots(t)
-	must(t, roots.Activate(testGrant(1, OperationRead, OperationWrite), dir))
-	writer, err := roots.Writer(testRequest(1), writerFileName)
-	must(t, err)
-	got, err := writer.Read(t.Context())
-	must(t, err)
-	if string(got) != "old" {
-		t.Fatalf("got %q, want the original bytes", got)
-	}
-	must(t, writer.Replace(t.Context(), []byte("new")))
-	if got := readText(t, filepath.Join(dir, writerFileName)); got != "new" {
-		t.Errorf("got %q, want the replacement", got)
-	}
-	entries, err := os.ReadDir(dir)
-	must(t, err)
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), publishTempPrefix) {
-			t.Errorf("a temporary file %q was left behind", entry.Name())
-		}
-	}
-}
-
-func checkWriterOversized(t *testing.T) {
-	dir := fixtureTree(t, map[string]string{writerFileName: "old"})
-	roots := newRoots(t)
-	must(t, roots.Activate(testGrant(1, OperationRead, OperationWrite), dir))
-	writer, err := roots.Writer(testRequest(1), writerFileName)
-	must(t, err)
-	if err := writer.Replace(t.Context(), make([]byte, MaxScopedFileBytes+1)); !errors.Is(err, ErrWriteTooLarge) {
-		t.Fatalf("got %v, want the byte limit error", err)
-	}
-	if got := readText(t, filepath.Join(dir, writerFileName)); got != "old" {
-		t.Errorf("got %q, want the original bytes", got)
-	}
-}
-
-func checkWriterSymlink(t *testing.T) {
-	dir := fixtureTree(t, map[string]string{"target.txt": "old"})
-	must(t, os.Symlink(filepath.Join(dir, "target.txt"), filepath.Join(dir, writerFileName)))
-	roots := newRoots(t)
-	must(t, roots.Activate(testGrant(1, OperationRead, OperationWrite), dir))
-	writer, err := roots.Writer(testRequest(1), writerFileName)
-	must(t, err)
-	if err := writer.Replace(t.Context(), []byte("new")); err == nil {
-		t.Fatal("a symlink leaf was replaced")
-	}
-	if got := readText(t, filepath.Join(dir, "target.txt")); got != "old" {
-		t.Errorf("got %q, want the link target unchanged", got)
-	}
-}
-
-func TestScopedRootWriterRejectsUnsafeNames(t *testing.T) {
-	dir := t.TempDir()
-	roots := newRoots(t)
-	must(t, roots.Activate(testGrant(1, OperationRead, OperationWrite), dir))
-	for _, name := range []string{"../escape", "/tmp/escape", "", ".publish-x", `a\b`} {
-		if _, err := roots.Writer(testRequest(1), name); err == nil {
-			t.Errorf("name %q was accepted", name)
-		}
-	}
-}
-
 func TestRunWriteRejectsUnqualifiedBackend(t *testing.T) {
 	dir := fixtureTree(t, map[string]string{"keep.txt": "old"})
 	roots := newRoots(t)
@@ -670,11 +549,9 @@ func TestRunWriteRejectsUnqualifiedBackend(t *testing.T) {
 func TestScopedRootWriteHonorsContextCancellation(t *testing.T) {
 	dir := fixtureTree(t, map[string]string{"target.txt": "old"})
 	roots := newRoots(t)
-	grant := testGrant(1, OperationRead, OperationWrite, OperationPublish)
+	grant := testGrant(1, OperationRead, OperationPublish)
 	must(t, roots.Activate(grant, dir))
 	publisher, err := roots.Publisher(testRequest(1))
-	must(t, err)
-	writer, err := roots.Writer(testRequest(1), "target.txt")
 	must(t, err)
 	locked := make(chan struct{})
 	release := make(chan struct{})
@@ -701,15 +578,12 @@ func TestScopedRootWriteHonorsContextCancellation(t *testing.T) {
 	if dirErr := publisher.EnsureDir(canceled, "sub"); !errors.Is(dirErr, context.Canceled) {
 		t.Errorf("Publisher.EnsureDir(canceled) = %v; want context.Canceled", dirErr)
 	}
-	if repErr := writer.Replace(canceled, []byte("new")); !errors.Is(repErr, context.Canceled) {
-		t.Errorf("Writer.Replace(canceled) = %v; want context.Canceled", repErr)
-	}
 }
 
 func TestScopedRootsCleansUpWritersMap(t *testing.T) {
 	dir := t.TempDir()
 	roots := NewScopedRoots()
-	grant := testGrant(1, OperationRead, OperationWrite)
+	grant := testGrant(1, OperationRead, OperationPublish)
 	must(t, roots.Activate(grant, dir))
 	if len(roots.writers) != 1 {
 		t.Fatalf("writers len = %d; want 1", len(roots.writers))
@@ -755,16 +629,6 @@ func TestScopeMatchersReturnFalseForNilHandles(t *testing.T) {
 	if ReaderMatchesScope(nil, testTenant, 1) {
 		t.Error("ReaderMatchesScope(nil, testTenant, 1) = true; want false")
 	}
-	if WriterMatchesScope(nil, testTenant, 1) {
-		t.Error("WriterMatchesScope(nil, testTenant, 1) = true; want false")
-	}
-	nilWriter := NewConfigFileWriter(nil)
-	if _, err := nilWriter.ReadConfigFile(t.Context()); err == nil {
-		t.Error("NewConfigFileWriter(nil).ReadConfigFile() succeeded; want error")
-	}
-	if err := nilWriter.ReplaceConfigFile(t.Context(), []byte("x")); err == nil {
-		t.Error("NewConfigFileWriter(nil).ReplaceConfigFile() succeeded; want error")
-	}
 }
 
 func TestPortalRootEnforcesGenerationAndRegularFiles(t *testing.T) {
@@ -775,16 +639,16 @@ func TestPortalRootEnforcesGenerationAndRegularFiles(t *testing.T) {
 	must(t, os.Truncate(filepath.Join(dir, "large"), MaxScopedFileBytes+1))
 
 	roots := newRoots(t)
-	activate(t, roots, testGrant(1, OperationRead), dir)
+	activate(t, roots, testGrant(1, OperationRead, OperationList), dir)
 	stale, err := roots.Reader(testRequest(1))
 	must(t, err)
-	activate(t, roots, testGrant(2, OperationRead), dir)
+	activate(t, roots, testGrant(2, OperationRead, OperationList), dir)
 	current, err := roots.Reader(testRequest(2))
 	must(t, err)
 
 	t.Run("stale capability", func(t *testing.T) {
 		stale.entry.files.beforeReadOpen = func() { t.Error("a stale read reached open") }
-		err := stale.Hold(t.Context(), func(LeasedRead) error {
+		err := stale.HoldTools(t.Context(), func(LeasedRead, LeasedList) error {
 			t.Error("a stale read entered the callback")
 			return nil
 		})
@@ -795,7 +659,7 @@ func TestPortalRootEnforcesGenerationAndRegularFiles(t *testing.T) {
 
 	t.Run("current capability", func(t *testing.T) {
 		var retained LeasedRead
-		must(t, current.Hold(t.Context(), func(read LeasedRead) error {
+		must(t, current.HoldTools(t.Context(), func(read LeasedRead, _ LeasedList) error {
 			retained = read
 			data, err := read(t.Context(), "nested/file", len("content"))
 			if err != nil || string(data) != "content" {
@@ -823,7 +687,7 @@ func TestPortalRootEnforcesGenerationAndRegularFiles(t *testing.T) {
 		{"platform byte limit", "large", MaxScopedFileBytes + 1, FileReadTooLarge},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			must(t, current.Hold(t.Context(), func(read LeasedRead) error {
+			must(t, current.HoldTools(t.Context(), func(read LeasedRead, _ LeasedList) error {
 				data, err := read(t.Context(), tc.path, tc.limit)
 				assertLeasedReadRefused(t, data, err, tc.kind)
 				return nil
@@ -842,7 +706,8 @@ func assertLeasedReadRefused(t *testing.T, data []byte, err error, kind FileRead
 
 func TestRootReaderHoldBlocksRetirement(t *testing.T) {
 	roots := newRoots(t)
-	activate(t, roots, testGrant(1, OperationRead), fixtureTree(t, map[string]string{"file": "current"}))
+	activate(t, roots, testGrant(1, OperationRead, OperationList),
+		fixtureTree(t, map[string]string{"file": "current"}))
 	reader, err := roots.Reader(testRequest(1))
 	must(t, err)
 
@@ -850,7 +715,7 @@ func TestRootReaderHoldBlocksRetirement(t *testing.T) {
 	roots.hooks.beforeExclusive = func() { close(revokeReached) }
 	held, retired := make(chan error, 1), make(chan error, 1)
 	go func() {
-		held <- reader.Hold(t.Context(), func(read LeasedRead) error {
+		held <- reader.HoldTools(t.Context(), func(read LeasedRead, _ LeasedList) error {
 			close(entered)
 			<-resume
 			data, readErr := read(t.Context(), "file", MaxScopedFileBytes)
@@ -870,7 +735,7 @@ func TestRootReaderHoldBlocksRetirement(t *testing.T) {
 	close(resume)
 	must(t, <-held)
 	must(t, <-retired)
-	err = reader.Hold(t.Context(), func(LeasedRead) error {
+	err = reader.HoldTools(t.Context(), func(LeasedRead, LeasedList) error {
 		t.Error("the revoked capability entered its callback")
 		return nil
 	})

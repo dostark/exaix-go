@@ -1,6 +1,6 @@
 //go:build linux
 
-package hostexec
+package oci
 
 import (
 	"errors"

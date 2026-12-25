@@ -18,7 +18,6 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 	"github.com/dostark/exaix-go/internal/platform/workeripc"
 )
@@ -83,7 +82,7 @@ func openDaemonAttemptSeams(
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, attemptReasonNoBackend)
 		return nil
 	}
-	runner, err := hostexec.NewRunner(
+	runner, err := oci.NewProcessRunner(
 		l1.ProcessPolicy{Approved: []string{string(attempt.BackendPodman), string(attempt.BackendDocker)}},
 		resolved,
 	)

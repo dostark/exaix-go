@@ -14,7 +14,6 @@ import (
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
@@ -495,7 +494,7 @@ func newLivePodmanHarness(t *testing.T) *livePodmanHarness {
 	if !ok {
 		t.Fatal("no trusted chown binary found")
 	}
-	inner, err := hostexec.NewRunner(
+	inner, err := oci.NewProcessRunner(
 		l1.ProcessPolicy{Approved: []string{string(attempt.BackendPodman)}},
 		map[string]string{string(attempt.BackendPodman): podmanPath},
 	)

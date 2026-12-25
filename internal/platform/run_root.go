@@ -145,7 +145,7 @@ func (s *runRecoveryScope) ReadRunFile(ctx context.Context, name string) ([]byte
 	if mapErr != nil {
 		return nil, mapErr
 	}
-	data, _, err := s.files.readFile(ctx, mapped, MaxScopedFileBytes)
+	data, err := s.files.readFile(ctx, mapped, MaxScopedFileBytes)
 	return data, err
 }
 

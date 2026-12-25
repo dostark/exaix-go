@@ -54,7 +54,7 @@ func ReadBoundedInputFile(path string, limit int) ([]byte, error) {
 // ReadBoundedRequestFile reads one regular file from a verified request directory.
 func ReadBoundedRequestFile(ctx context.Context, root *os.Root, name string, limit int) ([]byte, error) {
 	files := rootFiles{root: root}
-	data, _, err := files.readFile(ctx, name, limit)
+	data, err := files.readFile(ctx, name, limit)
 	return data, err
 }
 

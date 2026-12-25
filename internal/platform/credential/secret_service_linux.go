@@ -77,60 +77,35 @@ func newKeychainSourceWithTimeout(
 }
 
 func (s keychainSource) Lookup(ctx context.Context, name string) (LookupResult, error) {
-	res := LookupResult{Source: SourceKeychain}
 	if err := ctx.Err(); err != nil {
-		return res, err
+		return LookupResult{Source: SourceKeychain}, err
 	}
 	if !ValidKeychainCredentialName(name) {
-		return res, ErrUnavailable
+		return LookupResult{Source: SourceKeychain}, ErrUnavailable
 	}
-	socketPath, ok := parseUnixSessionBusPath(s.boot)
-	if !ok {
-		return res, ErrUnavailable
+	attrs := map[string]string{
+		secretAttrService:  KeychainServiceName,
+		secretAttrUsername: name,
 	}
-	lookupCtx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
-
-	secret, err := s.fetchSecret(lookupCtx, socketPath, name)
-	if err != nil {
-		if ctx.Err() != nil {
-			return res, ctx.Err()
-		}
-		if errors.Is(err, ErrNotFound) {
-			return res, ErrNotFound
-		}
-		return res, ErrUnavailable
-	}
-	res.Secret = secret
-	return res, nil
-}
-
-func (s keychainSource) fetchSecret(
-	ctx context.Context, socketPath, name string,
-) (Secret, error) {
-	busConn, err := s.openPrivateConn(ctx, socketPath)
-	if err != nil {
-		return Secret{}, ErrUnavailable
-	}
-	defer func() { _ = busConn.Close() }()
-
-	itemPath, err := findUnlockedDefaultItem(ctx, busConn, name)
-	if err != nil {
-		return Secret{}, err
-	}
-	return readItemSecret(ctx, busConn, itemPath)
+	return s.lookupByAttrs(ctx, attrs, false)
 }
 
 // LookupAttributes reads the journal signing item selected by the exact attributes.
 // It trims CR/LF around the returned value before validation and keeps named Lookup unchanged.
 func (s keychainSource) LookupAttributes(ctx context.Context, query AttributeQuery) (LookupResult, error) {
-	res := LookupResult{Source: SourceKeychain}
 	if err := ctx.Err(); err != nil {
-		return res, err
+		return LookupResult{Source: SourceKeychain}, err
 	}
 	if !validAttributeQuery(query) {
-		return res, ErrUnavailable
+		return LookupResult{Source: SourceKeychain}, ErrUnavailable
 	}
+	return s.lookupByAttrs(ctx, attributeMap(query), true)
+}
+
+func (s keychainSource) lookupByAttrs(
+	ctx context.Context, attrs map[string]string, trim bool,
+) (LookupResult, error) {
+	res := LookupResult{Source: SourceKeychain}
 	socketPath, ok := parseUnixSessionBusPath(s.boot)
 	if !ok {
 		return res, ErrUnavailable
@@ -138,34 +113,40 @@ func (s keychainSource) LookupAttributes(ctx context.Context, query AttributeQue
 	lookupCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 
-	secret, err := s.fetchAttributeSecret(lookupCtx, socketPath, query)
+	busConn, err := s.openPrivateConn(lookupCtx, socketPath)
 	if err != nil {
 		if ctx.Err() != nil {
 			return res, ctx.Err()
 		}
-		if errors.Is(err, ErrNotFound) {
-			return res, ErrNotFound
-		}
 		return res, ErrUnavailable
+	}
+	defer func() { _ = busConn.Close() }()
+
+	itemPath, err := findUnlockedItem(lookupCtx, busConn, attrs)
+	if err != nil {
+		return classifyKeychainErr(ctx, res, err)
+	}
+	var secret Secret
+	if trim {
+		secret, err = readItemSecretTrimmed(lookupCtx, busConn, itemPath)
+	} else {
+		secret, err = readItemSecret(lookupCtx, busConn, itemPath)
+	}
+	if err != nil {
+		return classifyKeychainErr(ctx, res, err)
 	}
 	res.Secret = secret
 	return res, nil
 }
 
-func (s keychainSource) fetchAttributeSecret(
-	ctx context.Context, socketPath string, query AttributeQuery,
-) (Secret, error) {
-	busConn, err := s.openPrivateConn(ctx, socketPath)
-	if err != nil {
-		return Secret{}, ErrUnavailable
+func classifyKeychainErr(ctx context.Context, res LookupResult, err error) (LookupResult, error) {
+	if ctx.Err() != nil {
+		return res, ctx.Err()
 	}
-	defer func() { _ = busConn.Close() }()
-
-	itemPath, err := findUnlockedItem(ctx, busConn, attributeMap(query))
-	if err != nil {
-		return Secret{}, err
+	if errors.Is(err, ErrNotFound) {
+		return res, ErrNotFound
 	}
-	return readItemSecretTrimmed(ctx, busConn, itemPath)
+	return res, ErrUnavailable
 }
 
 func attributeMap(query AttributeQuery) map[string]string {
@@ -208,16 +189,6 @@ func (s keychainSource) openPrivateConn(ctx context.Context, socketPath string) 
 		return nil, ErrUnavailable
 	}
 	return busConn, nil
-}
-
-func findUnlockedDefaultItem(
-	ctx context.Context, busConn *dbus.Conn, name string,
-) (dbus.ObjectPath, error) {
-	attrs := map[string]string{
-		secretAttrService:  KeychainServiceName,
-		secretAttrUsername: name,
-	}
-	return findUnlockedItem(ctx, busConn, attrs)
 }
 
 func findUnlockedItem(

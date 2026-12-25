@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 )
 
 // FileReadKind names the category of a failed file read.
@@ -124,29 +123,25 @@ func (r *rootFiles) checkFileIdentity(relative string, info fs.FileInfo) error {
 	return nil
 }
 
-// readFile returns the bytes and the modification time of one regular file. A file over limit is rejected.
-func (r *rootFiles) readFile(ctx context.Context, relative string, limit int) ([]byte, time.Time, error) {
+// readFile returns the bytes of one regular file. A file over limit is rejected.
+func (r *rootFiles) readFile(ctx context.Context, relative string, limit int) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, time.Time{}, fmt.Errorf("read file: %w", err)
+		return nil, fmt.Errorf("read file: %w", err)
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.root == nil {
-		return nil, time.Time{}, &FileReadError{Name: relative, Kind: FileReadClosed}
+		return nil, &FileReadError{Name: relative, Kind: FileReadClosed}
 	}
 	components, ok := r.components(relative)
 	if !ok {
-		return nil, time.Time{}, &FileReadError{Kind: FileReadInvalidName}
+		return nil, &FileReadError{Kind: FileReadInvalidName}
 	}
 	info, err := r.checkPath(relative, components, limit)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
-	data, err := r.readRegular(relative, info, limit)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	return data, info.ModTime(), nil
+	return r.readRegular(relative, info, limit)
 }
 
 // components splits a valid name into its parts.

@@ -28,7 +28,7 @@ func TestReadIdentityUnavailableRefuses(t *testing.T) {
 		t.Fatalf("list = (%v, %v), want FileReadUnsupported", entries, listErr)
 	}
 	var holdReadErr error
-	must(t, reader.Hold(t.Context(), func(read LeasedRead) error {
+	must(t, reader.HoldTools(t.Context(), func(read LeasedRead, _ LeasedList) error {
 		_, holdReadErr = read(t.Context(), "file", MaxScopedFileBytes)
 		return nil
 	}))

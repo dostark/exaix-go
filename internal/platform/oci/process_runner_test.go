@@ -1,6 +1,6 @@
 //go:build linux
 
-package hostexec_test
+package oci_test
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 func shPath(t *testing.T) string {
@@ -27,9 +27,9 @@ func shPath(t *testing.T) string {
 	return path
 }
 
-func newShRunner(t *testing.T) *hostexec.Runner {
+func newShRunner(t *testing.T) *oci.ProcessRunner {
 	t.Helper()
-	runner, err := hostexec.NewRunner(
+	runner, err := oci.NewProcessRunner(
 		l1.ProcessPolicy{Approved: []string{"sh"}},
 		map[string]string{"sh": shPath(t)},
 	)
@@ -56,7 +56,7 @@ func TestRunnerEnforcesAllowlistAndExplicitEnv(t *testing.T) {
 	})
 
 	t.Run("approved but unresolved executable rejected", func(t *testing.T) {
-		r, err := hostexec.NewRunner(l1.ProcessPolicy{Approved: []string{"podman"}}, map[string]string{})
+		r, err := oci.NewProcessRunner(l1.ProcessPolicy{Approved: []string{"podman"}}, map[string]string{})
 		if err != nil {
 			t.Fatalf("NewRunner: %v", err)
 		}
