@@ -5,6 +5,12 @@ import (
 )
 
 const (
+	keyContentSHA256 = "content_sha256"
+	keyRootKind      = "root_kind"
+	keySourcePath    = "source_path"
+)
+
+const (
 	keyRequired = "required"
 )
 
@@ -40,11 +46,6 @@ type SkillPin struct {
 	Required         bool
 	RenderMode       leaf.SkillRenderOutcome
 	ContentIncluded  bool
-}
-
-func registerSkillPinDecoders(registry map[string]Decoder) {
-	registry["skill_pin.SkillPinSchema"] = structuredDecoder(decodeSkillPinValue)
-	registry["skill_pin.SkillPinVectorSchema"] = structuredDecoder(decodeSkillPinVectorValue)
 }
 
 func decodeSkillPinValue(val Value, base Path) (SkillPin, error) {

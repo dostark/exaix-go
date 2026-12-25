@@ -31,11 +31,6 @@ type Request struct {
 	PlanContextRef Field[string]
 }
 
-func registerRequestDecoders(registry map[string]Decoder) {
-	registry["request.RequestSchema"] = yamlStructuredDecoder(decodeRequestValue)
-	registry["request.PlanContextRefSchema"] = patternDecoder(planContextRefPattern)
-}
-
 func decodeRequestValue(val Value, base Path) (Request, error) {
 	known := []string{
 		keyTraceID, keyAgentRole, keyRunnerKind, keyStatus, keyPriority, keyCreatedAt, keyTags, keySkills,

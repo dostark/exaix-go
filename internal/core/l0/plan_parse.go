@@ -160,19 +160,7 @@ func parsePurePlan(content string) (schemas.Plan, error) {
 }
 
 func decodePlan(content string) (schemas.Plan, error) {
-	decoder := schemas.Decoders()["plan_schema.PlanSchema"]
-	if decoder == nil {
-		return schemas.Plan{}, errors.New("plan decoder is unavailable")
-	}
-	decoded, err := decoder([]byte(content), schemas.DefaultLimits())
-	if err != nil {
-		return schemas.Plan{}, err
-	}
-	plan, ok := decoded.(schemas.Plan)
-	if !ok {
-		return schemas.Plan{}, errors.New("plan decoder returned another type")
-	}
-	return plan, nil
+	return schemas.DecodePlan([]byte(content), schemas.DefaultLimits())
 }
 
 // TryParseXMLPlan parses one <plan> span into a validated plan.

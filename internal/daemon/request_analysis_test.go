@@ -194,17 +194,9 @@ func readAnalysisSlot(t *testing.T, store *memoryRunStore) ([]byte, error) {
 
 func decodeAnalysisFixtureJSON(t *testing.T, raw string) schemas.RequestAnalysis {
 	t.Helper()
-	decoder, ok := schemas.Decoders()["request_analysis.RequestAnalysisSchema"]
-	if !ok {
-		t.Fatal("request analysis schema decoder is not registered")
-	}
-	value, err := decoder([]byte(raw), schemas.DefaultLimits())
+	analysis, err := schemas.DecodeRequestAnalysis([]byte(raw), schemas.DefaultLimits())
 	if err != nil {
 		t.Fatalf("decode expected analysis: %v", err)
-	}
-	analysis, ok := value.(schemas.RequestAnalysis)
-	if !ok {
-		t.Fatalf("expected analysis decoder returned %T", value)
 	}
 	return analysis
 }

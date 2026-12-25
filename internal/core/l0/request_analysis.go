@@ -29,7 +29,6 @@ const (
 	analysisSchemaPrefix          = "src/schemas/"
 	analysisExaixSchemaPrefix     = "@exaix/schemas/"
 	analysisSharedDomain          = "shared"
-	analysisPromptConfigKey       = "request_analysis.RequestAnalysisCoreSchema"
 	analysisVerbCreate            = "create"
 	analysisVerbBuild             = "build"
 	analysisVerbCleanup           = "cleanup"
@@ -416,17 +415,9 @@ func analysisContextSection(ctx AnalysisContext) string {
 
 // ParseAnalysisResponse decodes one analysis reply through the RequestAnalysisCore schema decoder.
 func ParseAnalysisResponse(content string) (schemas.RequestAnalysisCore, error) {
-	decoder, ok := schemas.Decoders()[analysisPromptConfigKey]
-	if !ok {
-		return schemas.RequestAnalysisCore{}, fmt.Errorf("%w: decoder is not registered", ErrAnalysisResponse)
-	}
-	value, err := decoder([]byte(content), schemas.DefaultLimits())
+	core, err := schemas.DecodeRequestAnalysisCore([]byte(content), schemas.DefaultLimits())
 	if err != nil {
 		return schemas.RequestAnalysisCore{}, fmt.Errorf("%w: %w", ErrAnalysisResponse, err)
-	}
-	core, ok := value.(schemas.RequestAnalysisCore)
-	if !ok {
-		return schemas.RequestAnalysisCore{}, fmt.Errorf("%w: decoder returned %T", ErrAnalysisResponse, value)
 	}
 	return core, nil
 }

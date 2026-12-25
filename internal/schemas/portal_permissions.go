@@ -72,10 +72,6 @@ type PortalPermissions struct {
 	Verification      Field[PortalVerification]
 }
 
-func registerPortalPermissionsDecoders(registry map[string]Decoder) {
-	registry["portal_permissions.PortalPermissionsSchema"] = yamlStructuredDecoder(decodePortalPermissionsValue)
-}
-
 func decodePermissionConditionsValue(val Value, base Path) (PermissionConditions, error) {
 	known := []string{keyTimeWindow, keyIPWhitelist, keyMaxOperations}
 	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)

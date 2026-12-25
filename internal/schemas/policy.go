@@ -5,6 +5,10 @@ import (
 )
 
 const (
+	keyOutcome = "outcome"
+)
+
+const (
 	// Config keys.
 	keyPolicyID       = "policy_id"
 	keyRules          = "rules"

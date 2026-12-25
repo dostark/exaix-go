@@ -101,3 +101,17 @@ func finishCompatibility(kept map[string]Value, base Path, issues []Issue) (Skil
 	}
 	return out, nil
 }
+
+// SkillTriggersSource tells where a runtime skill got its triggers.
+type SkillTriggersSource string
+
+// SkillTriggersSource values are the closed set of trigger origins.
+const (
+	SkillTriggersSourceAuthored    SkillTriggersSource = "authored"
+	SkillTriggersSourceDescription SkillTriggersSource = "description"
+)
+
+// ParseSkillTriggersSource validates a SkillTriggersSource string.
+func ParseSkillTriggersSource(raw string) (SkillTriggersSource, error) {
+	return parseLocalEnum("skill triggers source", raw, SkillTriggersSourceAuthored, SkillTriggersSourceDescription)
+}

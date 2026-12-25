@@ -23,10 +23,6 @@ type RequestSpecification struct {
 	OriginalBody    string
 }
 
-func registerRequestSpecificationDecoders(registry map[string]Decoder) {
-	registry["request_specification.RequestSpecificationSchema"] = structuredDecoder(decodeRequestSpecificationValue)
-}
-
 func decodeRequestScopeValue(val Value, base Path) (RequestScope, error) {
 	kept, issues := decodeObjectKeys(val, []string{keyIncludes, keyExcludes}, UnknownKeysStrip, base)
 	if val.Kind != KindMap {

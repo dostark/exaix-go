@@ -90,33 +90,6 @@ func TestSkillSidecarDecoder(t *testing.T) {
 	assertRejected(t, schema, `{"unknown":1}`, "unrecognized")
 }
 
-func TestSkillAuthoringDecoders(t *testing.T) {
-	t.Parallel()
-	const create, update = "skill_folder.SkillAuthoringSchema", "skill_folder.SkillAuthoringUpdateSchema"
-
-	created, err := decodeAs[SkillAuthoring](t, create, `{"name":"a-b","description":"d","instructions":"do"}`)
-	if err != nil || !reflect.DeepEqual(created, SkillAuthoring{Name: "a-b", Description: "d", Instructions: "do"}) {
-		t.Fatalf("skill create = %+v, error %v", created, err)
-	}
-	assertRejected(t, create, `{"name":"a-b","description":"d"}`, "instructions")
-	assertRejected(t, create, `{"name":"a-b","description":"d","instructions":""}`, "instructions")
-	assertRejected(t, create, `{"description":"d","instructions":"x"}`, "name")
-
-	got, err := decodeAs[SkillAuthoringUpdate](t, update, `{"description":"new"}`)
-	if err != nil {
-		t.Fatalf("update: %v", err)
-	}
-	if got.Description != Set("new") {
-		t.Errorf("update lost description: %+v", got)
-	}
-	empty, err := decodeAs[SkillAuthoringUpdate](t, update, `{}`)
-	if err != nil || !reflect.DeepEqual(empty, SkillAuthoringUpdate{}) {
-		t.Errorf("empty update = %+v, error %v", empty, err)
-	}
-	assertRejected(t, update, `{"name":"a"}`, "unrecognized")
-	assertRejected(t, update, `{"description":""}`, "description")
-}
-
 func TestSkillToolListDecoder(t *testing.T) {
 	t.Parallel()
 	const schema = "skill_folder.SkillToolListSchema"
@@ -171,46 +144,6 @@ func TestSkillPinDecoders(t *testing.T) {
 		t.Fatalf("pin vector = %+v, error %v", pins, err)
 	}
 	assertRejected(t, vector, "["+validPinJSON+","+validPinJSON+"]", `[1].name`)
-}
-
-func TestRuntimeSkillDecoder(t *testing.T) {
-	t.Parallel()
-	const schema = "runtime_skill.RuntimeSkillSchema"
-
-	base := `{"id":"123e4567-e89b-42d3-a456-426614174000","skill_id":"a-b","name":"a-b","title":"T","description":` +
-		`"d",` +
-		`"status":"active","source":"user","scope":"global","root_kind":"blueprint","path":"skills/a-b",` +
-		`"content_sha256":"` + validSHA256 + `","triggers":{},"triggers_source":"authored","instructions":"i"`
-	got, err := decodeAs[RuntimeSkill](t, schema, base+`}`)
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if s := got; s.References == nil || len(s.References) != 0 || s.TriggersSource != SkillTriggersSourceAuthored {
-		t.Errorf("runtime skill = %+v", s)
-	}
-	want := got
-	want.References = []SkillReference{{Path: "references/a-b.md", Content: "c", Linked: true}}
-	withReference, err := decodeAs[RuntimeSkill](t, schema,
-		base+`,"references":[{"path":"references/a-b.md","content":"c","linked":true}],"unknown":1}`)
-	if err != nil || !reflect.DeepEqual(withReference, want) {
-		t.Errorf("runtime skill with reference = %+v, error %v", withReference, err)
-	}
-	assertRejected(
-		t, schema, base+`,"references":[{"path":"refs/a.md","content":"c","linked":true}]}`, "references[0].path",
-	)
-	assertRejected(
-		t,
-		schema,
-		strings.Replace(base, `"triggers_source":"authored"`, `"triggers_source":"other"`, 1)+`}`,
-		"triggers_source",
-	)
-	assertRejected(
-		t,
-		schema,
-		strings.Replace(base, `"content_sha256":"`+validSHA256+`"`, `"content_sha256":"ABC"`, 1)+`}`,
-		"content_sha256",
-	)
-	assertRejected(t, schema, strings.Replace(base, `"title":"T"`, `"title":""`, 1)+`}`, "title")
 }
 
 func TestSkillTriggersSourceDecoder(t *testing.T) {

@@ -828,20 +828,3 @@ func decodeThinkingDeclarationDecoder(val Value, base Path) (ThinkingDeclaration
 	}
 	return decl, nil
 }
-
-func registerAIConfigDecoders(registry map[string]Decoder) {
-	registry["ai_config.ProviderTypeSchema"] = structuredDecoder(decodeProviderTypeValue)
-	registry["ai_config.CompatibleChatOverrideSchema"] = structuredDecoder(decodeCompatibleChatOverrideValue)
-	registry["ai_config.CompatibleChatConfigSchema"] = structuredDecoder(decodeCompatibleChatConfigValue)
-	registry["ai_config.AiConfigSchema"] = structuredDecoder(decodeAiConfigValue)
-	registry["model_intent.EffortTierSchema"] = stringEnumDecoder(ParseEffortTier)
-	registry["model_intent.EffortDeclarationSchema"] = stringEnumDecoder(ParseEffortDeclaration)
-	registry["model_intent.ThinkingDeclarationSchema"] = structuredDecoder(decodeThinkingDeclarationDecoder)
-	registry["prompt_budget.ZBudgetPolicy"] = structuredDecoder(decodeBudgetPolicyValue)
-	registry["session_delegate.SessionToolSchema"] = stringEnumDecoder(ParseSessionTool)
-	registry["session_delegate.SessionLaunchModeSchema"] = stringEnumDecoder(ParseSessionLaunchMode)
-	registry["session_delegate.SessionTokenBudgetSchema"] = structuredDecoder(decodeSessionTokenBudgetValue)
-	registry["session_delegate.CliDelegateProviderToolsSchema"] = structuredDecoder(decodeCliDelegateProviderToolsValue)
-	registry["session_delegate.CliDelegateConfigSchema"] = structuredDecoder(decodeCliDelegateConfigValue)
-	registry["session_delegate.SessionDelegateConfigSchema"] = structuredDecoder(decodeSessionDelegateConfigValue)
-}

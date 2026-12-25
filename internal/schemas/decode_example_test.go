@@ -27,16 +27,8 @@ func TestDecodeRealFileThroughTheExportedAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read real skill sidecar: %v", err)
 	}
-	sidecarDecoder, ok := schemas.Decoders()["skill_folder.SkillSidecarSchema"]
-	if !ok {
-		t.Fatal("skill_folder.SkillSidecarSchema is not registered in schemas.Decoders()")
-	}
-	decodedSidecar, err := sidecarDecoder(sidecarBytes, schemas.DefaultLimits())
-	if err != nil {
-		t.Fatalf("decode real skill sidecar: %v", err)
-	}
-	if _, ok := decodedSidecar.(schemas.SkillSidecar); !ok {
-		t.Fatalf("decoded sidecar = %#v", decodedSidecar)
+	if _, sidecarErr := schemas.DecodeSkillSidecar(sidecarBytes, schemas.DefaultLimits()); sidecarErr != nil {
+		t.Fatalf("decode real skill sidecar: %v", sidecarErr)
 	}
 
 	envBytes, err := os.ReadFile(filepath.Join("testdata", "envelope", "canonical.json"))

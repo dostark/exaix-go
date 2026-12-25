@@ -47,10 +47,6 @@ type FactoryRequest struct {
 	Requester       RunRequesterClaim
 }
 
-func registerFactoryRequestDecoders(registry map[string]Decoder) {
-	registry["factory.FactoryRequest"] = structuredDecoder(decodeFactoryRequestValue)
-}
-
 // DecodeFactoryRequest decodes one inbound Factory request under limits.
 func DecodeFactoryRequest(raw []byte, limits Limits) (FactoryRequest, error) {
 	val, err := decodeStructuredBytes(raw, limits)

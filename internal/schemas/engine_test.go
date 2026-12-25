@@ -25,7 +25,7 @@ func TestOmittedFieldDiffersFromZeroValue(t *testing.T) {
 	}
 }
 
-func TestDefaultHelperDistinguishesSuppliedEmptyBeforeRefinement(t *testing.T) {
+func TestDefaultHelperDistinguishesSuppliedEmpty(t *testing.T) {
 	t.Parallel()
 	const fallback = "senior-coder"
 	gotAbsent := ApplyDefault(Absent[string](), fallback)
@@ -35,15 +35,6 @@ func TestDefaultHelperDistinguishesSuppliedEmptyBeforeRefinement(t *testing.T) {
 	gotEmpty := ApplyDefault(Set(""), fallback)
 	if gotEmpty != "" {
 		t.Fatalf("ApplyDefault(Set empty): got %q, want empty string", gotEmpty)
-	}
-	issues := ApplyRefines(gotEmpty, Path{KeySeg("agent_role")}, func(v string, p Path) []Issue {
-		if v == "" {
-			return []Issue{{Path: p, Code: IssueTooSmall, Message: "must not be empty"}}
-		}
-		return nil
-	})
-	if len(issues) != 1 || issues[0].Code != IssueTooSmall {
-		t.Fatalf("expected validation failure on explicit empty string, got %+v", issues)
 	}
 }
 
@@ -84,22 +75,6 @@ func TestStripModeDropsUnknownKeysWithoutAnIssue(t *testing.T) {
 	}
 	if !reflect.DeepEqual(kept, map[string]Value{"known": {Kind: KindString, Text: "ok"}}) {
 		t.Errorf("strip mode did not preserve the exact known value: %+v", kept)
-	}
-}
-
-func TestRefineFailureReportsPathAndCode(t *testing.T) {
-	t.Parallel()
-	issues := ApplyRefines(-5, Path{KeySeg("items"), IndexSeg(2), KeySeg("count")}, func(v int, p Path) []Issue {
-		if v < 0 {
-			return []Issue{{Path: p, Code: IssueCustom, Message: "count must be non-negative"}}
-		}
-		return nil
-	})
-	if len(issues) != 1 {
-		t.Fatalf("got %d issues, want 1", len(issues))
-	}
-	if issues[0].Code != IssueCustom || issues[0].Path.String() != "items[2].count" {
-		t.Fatalf("got (%q, %q), want (%q, %q)", issues[0].Code, issues[0].Path.String(), IssueCustom, "items[2].count")
 	}
 }
 

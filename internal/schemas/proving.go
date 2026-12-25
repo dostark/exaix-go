@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-	"unicode/utf16"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -24,26 +23,13 @@ const (
 	policyBlueprintKey      = "blueprint"
 	policyModelSlotKey      = "model_slot"
 	policySeverityKey       = "severity"
-	manifestStepKey         = "step"
-	manifestTitleKey        = "title"
-	manifestSkillsKey       = "skills"
-	manifestPortalKey       = "portal"
-	manifestTargetBranchKey = "target_branch"
-	manifestDependsOnKey    = "depends_on"
-	manifestAcceptanceKey   = "acceptance"
-	acceptanceTestsKey      = "tests"
-	acceptanceOutcomesKey   = "outcomes"
 
 	// Defaults.
-	defaultAgentRole                  = "senior-coder"
 	defaultGuardrailEnabled           = false
 	defaultGuardrailScreenFinalOutput = true
 
 	// Guardrail.
 	defaultCheckInterval = 1
-
-	// Plan manifest.
-	maxStepTitleLength = 200
 )
 
 // GuardrailSeverity classifies whether a guardrail violation warns or blocks.
@@ -80,63 +66,6 @@ type GuardrailConfig struct {
 	Policies                []GuardrailPolicy
 	CheckIntervalIterations int
 	ScreenFinalOutput       bool
-}
-
-// OpencodePermissionValue names a tool-level OpenCode permission decision.
-type OpencodePermissionValue string
-
-// OpencodePermissionValue constants match the kept reference strings.
-const (
-	OpencodePermissionAllow OpencodePermissionValue = "allow"
-	OpencodePermissionAsk   OpencodePermissionValue = "ask"
-	OpencodePermissionDeny  OpencodePermissionValue = "deny"
-)
-
-// ParseOpencodePermissionValue validates an OpencodePermissionValue string.
-func ParseOpencodePermissionValue(raw string) (OpencodePermissionValue, error) {
-	switch OpencodePermissionValue(raw) {
-	case OpencodePermissionAllow, OpencodePermissionAsk, OpencodePermissionDeny:
-		return OpencodePermissionValue(raw), nil
-	default:
-		return "", fmt.Errorf("invalid opencode permission %q", raw)
-	}
-}
-
-// StepManifestAcceptance holds the test and outcome assertions of a step manifest.
-type StepManifestAcceptance struct {
-	Tests    []string
-	Outcomes []string
-}
-
-// StepManifest holds one phase-plan step-manifest YAML block.
-// A title holds at most 200 UTF-16 code units. Step numbers are positive safe integers.
-type StepManifest struct {
-	Step         int
-	Title        string
-	AgentRole    string
-	Skills       []string
-	Portal       string
-	TargetBranch string
-	DependsOn    []int
-	Acceptance   *StepManifestAcceptance
-}
-
-func registerProvingDecoders(registry map[string]Decoder) {
-	registry["guardrail.GuardrailSeveritySchema"] = stringEnumDecoder(ParseGuardrailSeverity)
-	registry["guardrail.GuardrailPolicySchema"] = func(raw []byte, limits Limits) (any, error) {
-		val, err := DecodeTOML(raw, limits)
-		if err != nil {
-			return nil, err
-		}
-		return decodeGuardrailPolicyValue(val, nil)
-	}
-	registry["guardrail.GuardrailConfigSchema"] = func(raw []byte, limits Limits) (any, error) {
-		return DecodeGuardrailConfig(raw, limits)
-	}
-	registry["opencode_config.OpencodePermissionValueSchema"] = stringEnumDecoder(ParseOpencodePermissionValue)
-	registry["step_manifest.StepManifestSchema"] = func(raw []byte, limits Limits) (any, error) {
-		return DecodeStepManifest(raw, limits)
-	}
 }
 
 // DecodeGuardrailConfig decodes a TOML guardrail config block under limits.
@@ -252,56 +181,6 @@ func decodeGuardrailPolicyValue(val Value, base Path) (GuardrailPolicy, error) {
 	return out, nil
 }
 
-// DecodeStepManifest decodes a YAML step-manifest block under limits.
-func DecodeStepManifest(raw []byte, limits Limits) (StepManifest, error) {
-	val, err := DecodeYAML(raw, limits)
-	if err != nil {
-		return StepManifest{}, err
-	}
-	if val.Kind != KindMap {
-		return StepManifest{}, &ValidationError{Issues: []Issue{{Code: IssueInvalidType, Message: msgExpectedObject}}}
-	}
-	known := []string{
-		manifestStepKey, manifestTitleKey, manifestAgentRoleKey, manifestSkillsKey,
-		manifestPortalKey, manifestTargetBranchKey, manifestDependsOnKey, manifestAcceptanceKey,
-	}
-	kept, _ := ValidateObjectKeys(val.Fields, known, UnknownKeysStrip, nil)
-	var out StepManifest
-	var issues []Issue
-	stepVal, ok := kept[manifestStepKey]
-	if !ok {
-		issues = append(issues, Issue{Path: Path{KeySeg(manifestStepKey)}, Code: IssueInvalidType, Message: "required"})
-	} else if n, err := parsePositiveInt(stepVal, Path{KeySeg(manifestStepKey)}); err != nil {
-		issues = append(issues, extractIssues(err)...)
-	} else {
-		out.Step = n
-	}
-	out.Title, issues = requireNonEmptyString(kept, manifestTitleKey, nil, issues)
-	issues = append(issues, ApplyRefines(out.Title, Path{KeySeg(manifestTitleKey)}, checkStepTitleLength)...)
-	role := ApplyDefault(objectField(kept, manifestAgentRoleKey), Value{Kind: KindString, Text: defaultAgentRole})
-	out.AgentRole, issues = nonEmptyString(role, Path{KeySeg(manifestAgentRoleKey)}, issues)
-	out.Portal, issues = optionalNonEmptyString(kept, manifestPortalKey, "", nil, issues)
-	out.TargetBranch, issues = optionalNonEmptyString(kept, manifestTargetBranchKey, "", nil, issues)
-	out.Skills, issues = optionalStringSlice(kept, manifestSkillsKey, nil, issues)
-	out.DependsOn, issues = optionalPositiveIntSlice(kept, manifestDependsOnKey, nil, issues)
-	out.Acceptance, issues = optionalStepAcceptance(kept, nil, issues)
-	if len(issues) > 0 {
-		return StepManifest{}, &ValidationError{Issues: issues}
-	}
-	return out, nil
-}
-
-func checkStepTitleLength(title string, path Path) []Issue {
-	length := 0
-	for _, r := range title {
-		length += utf16.RuneLen(r)
-	}
-	if length <= maxStepTitleLength {
-		return nil
-	}
-	return []Issue{{Path: path, Code: IssueTooBig, Message: fmt.Sprintf("exceeds %d chars", maxStepTitleLength)}}
-}
-
 func objectField(fields map[string]Value, key string) Field[Value] {
 	value, ok := fields[key]
 	if !ok {
@@ -359,47 +238,6 @@ func optionalStringSlice(fields map[string]Value, key string, base Path, issues 
 		out = append(out, item.Text)
 	}
 	return out, issues
-}
-
-func optionalPositiveIntSlice(fields map[string]Value, key string, base Path, issues []Issue) ([]int, []Issue) {
-	v, ok := fields[key]
-	if !ok {
-		return nil, issues
-	}
-	p := base.Append(KeySeg(key))
-	if v.Kind != KindList {
-		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: "expected integer array"})
-	}
-	out := make([]int, 0, len(v.Items))
-	for i, item := range v.Items {
-		n, err := parsePositiveInt(item, p.Append(IndexSeg(i)))
-		if err != nil {
-			issues = append(issues, extractIssues(err)...)
-			continue
-		}
-		out = append(out, n)
-	}
-	return out, issues
-}
-
-func optionalStepAcceptance(
-	fields map[string]Value,
-	base Path,
-	issues []Issue,
-) (*StepManifestAcceptance, []Issue) {
-	v, ok := fields[manifestAcceptanceKey]
-	if !ok {
-		return nil, issues
-	}
-	p := base.Append(KeySeg(manifestAcceptanceKey))
-	if v.Kind != KindMap {
-		return nil, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedObject})
-	}
-	kept, _ := ValidateObjectKeys(v.Fields, []string{acceptanceTestsKey, acceptanceOutcomesKey}, UnknownKeysStrip, p)
-	acc := &StepManifestAcceptance{}
-	acc.Tests, issues = optionalStringSlice(kept, acceptanceTestsKey, p, issues)
-	acc.Outcomes, issues = optionalStringSlice(kept, acceptanceOutcomesKey, p, issues)
-	return acc, issues
 }
 
 func parsePositiveInt(val Value, path Path) (int, error) {

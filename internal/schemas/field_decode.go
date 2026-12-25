@@ -193,32 +193,6 @@ func optionalDateTime(fields map[string]Value, key string, base Path, issues []I
 	return Set(s), next
 }
 
-// patternDecoder builds a decoder for a bare JSON string that must match pattern.
-func patternDecoder(pattern string) Decoder {
-	return func(raw []byte, limits Limits) (any, error) {
-		val, err := DecodeJSON(raw, limits)
-		if err != nil {
-			return nil, err
-		}
-		s, issues := validatePatternString(val, pattern, nil)
-		if len(issues) > 0 {
-			return nil, &ValidationError{Issues: issues}
-		}
-		return s, nil
-	}
-}
-
-// yamlStructuredDecoder builds a decoder for authored YAML documents. JSON is valid YAML.
-func yamlStructuredDecoder[T any](fn func(Value, Path) (T, error)) Decoder {
-	return func(raw []byte, limits Limits) (any, error) {
-		val, err := DecodeYAML(raw, limits)
-		if err != nil {
-			return nil, err
-		}
-		return fn(val, nil)
-	}
-}
-
 // decodeRequiredList decodes a required array of nested values.
 func decodeRequiredList[T any](
 	fields map[string]Value,

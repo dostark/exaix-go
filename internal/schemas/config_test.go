@@ -243,16 +243,6 @@ func TestAIConfigAndModelIntentDecoders(t *testing.T) {
 
 func TestModelBindingDecoders(t *testing.T) {
 	t.Parallel()
-	digest := strings.Repeat("a", 64)
-	uuid := "550e8400-e29b-41d4-a716-446655440000"
-	ts := "2026-11-23T12:00:00Z"
-	lockJSON := `{"schema":1,"trace_id":"` + uuid + `","flow_id":"f1","created_at":"` + ts +
-		`","flow_content_sha256":"` + digest + `","pin_sha256":"` + digest +
-		`","catalog_sha256":"` + digest + `","step_ids":["s1"],"config_checksum":"abc",` +
-		`"overlay_sha256":[],"run_overlays":0,"env_ignored":false,"hosts":[],` +
-		`"entries":[{"step_id":"s1","agent_role":"coder","outcome":{"kind":"unbound"}}]}`
-	runJSON := `{"schema":1,"trace_id":"` + uuid + `","request_path":"Workspace/Requests/r.md",` +
-		`"request_sha256":"` + digest + `","created_at":"` + ts + `","overlays":[],"binds":[]}`
 
 	t.Run("accepts valid binding schemas", func(t *testing.T) {
 		t.Parallel()
@@ -261,8 +251,6 @@ func TestModelBindingDecoders(t *testing.T) {
 		}{
 			{"transport", "model_binding.BindingTransportSchema", `"local"`},
 			{"capability", "model_binding.ModelCapabilitySchema", `"native_tools"`},
-			{"pin reason", "model_binding.PinReasonSchema", `"compliance"`},
-			{"binding field", "model_binding.BindingFieldSchema", `"service"`},
 			{"service headers", "model_binding.ServiceHeadersSchema", `{"x-client-id":"exaix","user-agent":"exaix/1"}`},
 			{
 				"catalog service", "model_binding.CatalogServiceSchema",
@@ -281,20 +269,6 @@ func TestModelBindingDecoders(t *testing.T) {
 				"bindings table", "model_binding.BindingsTableSchema",
 				`{"default":{"service":"openai-direct"},"flow:build/step:plan":{"effort":"high"}}`,
 			},
-			{
-				"binding overlay", "model_binding.BindingOverlaySchema",
-				`{"schema":1,"bindings":{"default":{"service":"openai-direct"}}}`,
-			},
-			{
-				"step pin", "model_binding.StepPinSchema",
-				`{"fields":["service","model"],"reason":"compliance","note":"audited"}`,
-			},
-			{
-				"bind one off", "model_binding.BindOneOffSchema",
-				`[{"selector":"role:coder","spec":{"service":"openai-direct"}}]`,
-			},
-			{"binding lock", "model_binding.BindingLockSchema", lockJSON},
-			{"run bindings file", "model_binding.RunBindingsFileSchema", runJSON},
 		}
 		for _, tc := range validCases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -315,14 +289,9 @@ func TestModelBindingDecoders(t *testing.T) {
 			{"credential header", "model_binding.ServiceHeadersSchema", `{"x-api-key":"secret"}`, IssueCustom},
 			{"too many headers", "model_binding.ServiceHeadersSchema", tooManyHdrs, IssueCustom},
 			{
-				"unpinnable effort", "model_binding.StepPinSchema",
-				`{"fields":["effort"],"reason":"compliance"}`, IssueInvalidValue,
-			},
-			{
 				"strict unknown spec key", "model_binding.BindingSpecSchema",
 				`{"service":"ok","extra":true}`, IssueUnrecognizedKeys,
 			},
-			{"bad overlay schema version", "model_binding.BindingOverlaySchema", `{"schema":2}`, IssueInvalidValue},
 			{
 				"bad selector key", "model_binding.BindingsTableSchema",
 				`{"BAD_KEY":{"service":"ok"}}`, IssueInvalidString,

@@ -100,16 +100,6 @@ func isSyntaxValidationError(err error) bool {
 	return ok && len(verr.Issues) > 0 && verr.Issues[0].Code == IssueSyntaxError
 }
 
-func structuredDecoder[T any](fn func(Value, Path) (T, error)) Decoder {
-	return func(raw []byte, limits Limits) (any, error) {
-		val, err := decodeStructuredBytes(raw, limits)
-		if err != nil {
-			return nil, err
-		}
-		return fn(val, nil)
-	}
-}
-
 func decodeOptionalPtr[T any](
 	fields map[string]Value,
 	key string,

@@ -155,17 +155,9 @@ func fixtureFixedNow(t *testing.T, fixture fixtureRequestAnalysis) time.Time {
 
 func fixtureAnalysisFromJSON(t *testing.T, raw string) schemas.RequestAnalysis {
 	t.Helper()
-	decoder, ok := schemas.Decoders()["request_analysis.RequestAnalysisSchema"]
-	if !ok {
-		t.Fatal("request analysis schema decoder is not registered")
-	}
-	value, err := decoder([]byte(raw), schemas.DefaultLimits())
+	analysis, err := schemas.DecodeRequestAnalysis([]byte(raw), schemas.DefaultLimits())
 	if err != nil {
 		t.Fatalf("decode fixture analysis: %v", err)
-	}
-	analysis, ok := value.(schemas.RequestAnalysis)
-	if !ok {
-		t.Fatalf("fixture decoder returned %T", value)
 	}
 	return analysis
 }

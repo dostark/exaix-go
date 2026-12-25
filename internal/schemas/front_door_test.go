@@ -77,7 +77,7 @@ func TestDecodeYAMLRejectsTrailingDocument(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := DecodeStepManifest([]byte(tc.raw), DefaultLimits())
+			_, err := DecodeYAML([]byte(tc.raw), DefaultLimits())
 			assertDecodeIssue(t, err, IssueSyntaxError)
 		})
 	}
@@ -86,8 +86,8 @@ func TestDecodeYAMLRejectsTrailingDocument(t *testing.T) {
 func TestDecodeYAMLAcceptsSingleDocumentMarkers(t *testing.T) {
 	t.Parallel()
 	raw := []byte("%YAML 1.2\n---\nstep: 1\ntitle: |\n  ---\n...\n# end\n")
-	got, err := DecodeStepManifest(raw, DefaultLimits())
-	if err != nil || got.Step != 1 || got.Title != "---\n" {
+	got, err := DecodeYAML(raw, DefaultLimits())
+	if err != nil || got.Fields["step"].Number != "1" || got.Fields["title"].Text != "---\n" {
 		t.Fatalf("single document: got %+v, error %v", got, err)
 	}
 }

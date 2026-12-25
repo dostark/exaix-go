@@ -118,13 +118,6 @@ type PlanFrontmatter struct {
 	Extra               map[string]Value
 }
 
-func registerPlanSchemaDecoders(registry map[string]Decoder) {
-	registry["plan_schema.PlanActionSchema"] = yamlStructuredDecoder(decodePlanActionValue)
-	registry["plan_schema.PlanStepSchema"] = yamlStructuredDecoder(decodePlanStepValue)
-	registry["plan_schema.PlanSchema"] = yamlStructuredDecoder(decodePlanValue)
-	registry["plan_schema.PlanFrontmatterSchema"] = yamlStructuredDecoder(decodePlanFrontmatterValue)
-}
-
 func executionToolNames() []string {
 	return []string{
 		string(leaf.ToolReadFile), string(leaf.ToolWriteFile), string(leaf.ToolListDirectory),

@@ -586,11 +586,6 @@ type realFileKind struct {
 func realFileKinds() []realFileKind {
 	return []realFileKind{
 		{
-			name: "blueprint", schema: "blueprint.BlueprintFrontmatterSchema", dir: "blueprints",
-			pattern: "*.md", front: true,
-			opt: blueprintSensitivity(),
-		},
-		{
 			name: "skill frontmatter", schema: "skill_folder.SkillFrontmatterSchema", dir: filepath.Join("skills", "*"),
 			pattern: "SKILL.md", front: true,
 			supplement: map[string]any{"allowed-tools": []any{string(leaf.ToolReadFile)}},
@@ -617,13 +612,6 @@ func planSensitivity() sensitivity {
 func sidecarSensitivity() sensitivity {
 	return sensitivity{Alternatives: map[string][]any{"effort": texts(EffortTierLow, EffortTierMedium, EffortTierHigh,
 		EffortTierXHigh, EffortTierMax)}}
-}
-
-func blueprintSensitivity() sensitivity {
-	return sensitivity{
-		Transforms:     map[string]string{"model": "an empty model means absent"},
-		SegmentRenames: map[string]string{"thinking": "thinking.enabled"},
-	}
 }
 
 type realSample struct {
