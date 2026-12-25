@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -82,4 +83,8 @@ func retryBoundCases() []retryBoundCase {
 
 func msDuration(ms float64) time.Duration {
 	return time.Duration(int64(ms)) * time.Millisecond
+}
+
+func resolveProviderRetrySettings(cfg schemas.Config) providerRetrySettings {
+	return resolveProviderRetrySettingsFor(cfg, leaf.ProviderOpenAIChat)
 }

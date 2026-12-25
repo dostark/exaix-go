@@ -159,3 +159,8 @@ func BrokerCircuits(broker ProviderBroker) *CircuitRegistryProbe {
 func ToNanoUSD(cost float64) (int64, bool) {
 	return toNanoUSD(cost, math.Ceil)
 }
+
+// ProviderEgressConfigured checks the startup policy of the zero route without credential use or egress.
+func ProviderEgressConfigured(cfg schemas.Config) bool {
+	return ProviderEgressConfiguredFor(cfg, l0.ProviderRoutePlan{}, l0.ProviderSelection{})
+}

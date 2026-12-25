@@ -59,13 +59,6 @@ type providerJournal interface {
 	daemon.UsageReader
 }
 
-func openDaemonProvider(
-	startup l1.StartupConfig, root string, ownerUID uint32, journal providerJournal, logger *slog.Logger,
-	clock func() time.Time,
-) (daemonProvider, error) {
-	return openDaemonProviderWithEgress(startup, root, ownerUID, journal, logger, clock, egress.SenderOptions{})
-}
-
 func openDaemonProviderWithEgress(
 	startup l1.StartupConfig, root string, ownerUID uint32, journal providerJournal, logger *slog.Logger,
 	clock func() time.Time, senderOpts egress.SenderOptions,

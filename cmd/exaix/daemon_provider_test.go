@@ -661,3 +661,10 @@ max_classification = "internal"
 		t.Fatalf("planning config selection/replay = %+v / %q", planning.ProviderSelection, planning.RouteReplay)
 	}
 }
+
+func openDaemonProvider(
+	startup l1.StartupConfig, root string, ownerUID uint32, journal providerJournal, logger *slog.Logger,
+	clock func() time.Time,
+) (daemonProvider, error) {
+	return openDaemonProviderWithEgress(startup, root, ownerUID, journal, logger, clock, egress.SenderOptions{})
+}

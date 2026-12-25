@@ -48,10 +48,6 @@ type retryDecision struct {
 	Failure    l0.OpenRouterFailure
 }
 
-func resolveProviderRetrySettings(cfg schemas.Config) providerRetrySettings {
-	return resolveProviderRetrySettingsFor(cfg, leaf.ProviderOpenAIChat)
-}
-
 func resolveProviderRetrySettingsFor(
 	cfg schemas.Config, provider leaf.ProviderType,
 ) providerRetrySettings {

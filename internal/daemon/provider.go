@@ -51,11 +51,6 @@ const (
 // ErrInvalidProviderConfig reports missing dependencies on ProviderConfig.
 var ErrInvalidProviderConfig = errors.New("invalid_provider_config")
 
-// ProviderEgressConfigured checks the startup policy without credential lookup or network access.
-func ProviderEgressConfigured(cfg schemas.Config) bool {
-	return ProviderEgressConfiguredFor(cfg, l0.ProviderRoutePlan{}, l0.ProviderSelection{})
-}
-
 // ProviderEgressConfiguredFor checks the policy for the selected route without credential use or egress.
 func ProviderEgressConfiguredFor(
 	cfg schemas.Config, plan l0.ProviderRoutePlan, selection l0.ProviderSelection,

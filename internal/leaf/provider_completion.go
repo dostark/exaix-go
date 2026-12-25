@@ -23,11 +23,6 @@ func ValidPlanningPrompt(prompt string) bool {
 	return prompt != "" && len(prompt) <= MaxPlanningPromptBytes && utf8.ValidString(prompt)
 }
 
-// ValidPlanningReply reports whether a nonempty planning reply fits its bound.
-func ValidPlanningReply(reply string) bool {
-	return reply != "" && len(reply) <= MaxPlanningReplyBytes && utf8.ValidString(reply)
-}
-
 // ProviderReason is a stable refusal or failure code shared by the pure provider and attempt layers.
 type ProviderReason string
 
