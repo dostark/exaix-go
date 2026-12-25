@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +18,6 @@ import (
 const (
 	canceledExitCode  = -1
 	waitDelayDuration = 2 * time.Second
-	maxReadyLineBytes = 4096
 )
 
 // Runner implements l1.ProcessRecorder with explicit env, bounded pipes, and process-group teardown.
@@ -42,19 +40,6 @@ func NewRunner(policy l1.ProcessPolicy, resolvedPaths map[string]string) (*Runne
 
 // Run executes one approved host process and returns bounded stdout/stderr and exit status.
 func (r *Runner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
-	return r.execute(ctx, req, "", nil)
-}
-
-// RunUntilReady executes one approved host process, invoking onReady once when a stdout line equals readyLine.
-func (r *Runner) RunUntilReady(
-	ctx context.Context, req l1.ProcessRequest, readyLine string, onReady func(),
-) (l1.RawProcessOutput, error) {
-	return r.execute(ctx, req, readyLine, onReady)
-}
-
-func (r *Runner) execute(
-	ctx context.Context, req l1.ProcessRequest, readyLine string, onReady func(),
-) (l1.RawProcessOutput, error) {
 	execPath, err := r.resolveExecutable(req.Executable)
 	if err != nil {
 		return l1.RawProcessOutput{}, err
@@ -87,15 +72,7 @@ func (r *Runner) execute(
 
 	stdoutBuf := &boundedWriter{limit: limit}
 	stderrBuf := &boundedWriter{limit: limit}
-	if readyLine != "" && onReady != nil {
-		cmd.Stdout = &readyLineWriter{
-			dst:       stdoutBuf,
-			readyLine: readyLine,
-			onReady:   onReady,
-		}
-	} else {
-		cmd.Stdout = stdoutBuf
-	}
+	cmd.Stdout = stdoutBuf
 	cmd.Stderr = stderrBuf
 
 	runErr := cmd.Run()
@@ -176,40 +153,4 @@ func (w *boundedWriter) String() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.buf.String()
-}
-
-// readyLineWriter forwards all bytes to dst and invokes onReady once when a line equals readyLine.
-type readyLineWriter struct {
-	dst       io.Writer
-	readyLine string
-	onReady   func()
-	once      sync.Once
-	line      bytes.Buffer
-	overflow  bool
-}
-
-func (w *readyLineWriter) Write(p []byte) (int, error) {
-	n, err := w.dst.Write(p)
-	for _, b := range p {
-		if b == '\n' {
-			if !w.overflow {
-				trimmed := bytes.TrimSuffix(w.line.Bytes(), []byte{'\r'})
-				if string(trimmed) == w.readyLine {
-					w.once.Do(w.onReady)
-				}
-			}
-			w.line.Reset()
-			w.overflow = false
-			continue
-		}
-		if w.overflow {
-			continue
-		}
-		if w.line.Len() >= maxReadyLineBytes {
-			w.overflow = true
-			continue
-		}
-		_ = w.line.WriteByte(b)
-	}
-	return n, err
 }

@@ -20,43 +20,12 @@ const (
 )
 
 type fakeRuntime struct {
-	attest        attempt.ProfileAttestation
-	attestErr     error
-	runOutcome    func(spec attempt.AttemptSpec) (attempt.AttemptOutcome, error)
-	cancelOutcome func(spec attempt.AttemptSpec, readyLine string) (attempt.AttemptOutcome, error)
-	verifyRemoved func(attemptID string) (bool, error)
-	seenChecks    int
-	verifiedIDs   []string
+	attest    attempt.ProfileAttestation
+	attestErr error
 }
 
 func (f *fakeRuntime) Attest(_ context.Context, _ attempt.BackendKind) (attempt.ProfileAttestation, error) {
 	return f.attest, f.attestErr
-}
-
-func (f *fakeRuntime) RunAttempt(_ context.Context, spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-	f.seenChecks++
-	if f.runOutcome != nil {
-		return f.runOutcome(spec)
-	}
-	return attempt.AttemptOutcome{ExitCode: 0, Category: "ok", CleanedUp: true}, nil
-}
-
-func (f *fakeRuntime) RunCancelProbe(
-	_ context.Context, spec attempt.AttemptSpec, readyLine string,
-) (attempt.AttemptOutcome, error) {
-	f.seenChecks++
-	if f.cancelOutcome != nil {
-		return f.cancelOutcome(spec, readyLine)
-	}
-	return attempt.AttemptOutcome{ExitCode: -1, Category: "canceled", CleanedUp: true}, nil
-}
-
-func (f *fakeRuntime) VerifyRemoved(_ context.Context, attemptID string) (bool, error) {
-	f.verifiedIDs = append(f.verifiedIDs, attemptID)
-	if f.verifyRemoved != nil {
-		return f.verifyRemoved(attemptID)
-	}
-	return true, nil
 }
 
 func TestValidateImageDigest(t *testing.T) {
@@ -113,40 +82,16 @@ func qualifiedProfile() attempt.ProfileAttestation {
 func baseConfig() attempt.QualifyConfig {
 	fixedTime := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
 	return attempt.QualifyConfig{
-		Backend:          attempt.BackendAuto,
-		ImageDigest:      validImage,
-		Timeout:          attempt.DefaultQualifyTimeout,
-		Now:              func() time.Time { return fixedTime },
-		NewID:            func() (string, error) { return fixedUUID, nil },
-		SentinelFilePath: "/tmp/exaix-qualify-sentinel-test",
-		SentinelEnvName:  "EXA_QUALIFY_HOST_SENTINEL",
-		ActiveSocketPath: "/run/user/1000/podman/podman.sock",
+		Backend:     attempt.BackendAuto,
+		ImageDigest: validImage,
+		Timeout:     attempt.DefaultQualifyTimeout,
+		Now:         func() time.Time { return fixedTime },
+		NewID:       func() (string, error) { return fixedUUID, nil },
 	}
 }
 
 func passingRuntime() *fakeRuntime {
-	call := 0
-	return &fakeRuntime{
-		attest: qualifiedProfile(),
-		runOutcome: func(_ attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-			call++
-			switch call {
-			case 1:
-				return attempt.AttemptOutcome{ExitCode: 0, Stdout: "ok\n", Category: "ok", CleanedUp: true}, nil
-			case 2, 3:
-				return attempt.AttemptOutcome{ExitCode: 1, Category: "failed", CleanedUp: true}, nil
-			case 4:
-				return attempt.AttemptOutcome{ExitCode: 0, Stdout: "clean\n", Category: "ok", CleanedUp: true}, nil
-			default:
-				return attempt.AttemptOutcome{
-					ExitCode:  0,
-					Stdout:    "CapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n",
-					Category:  "ok",
-					CleanedUp: true,
-				}, nil
-			}
-		},
-	}
+	return &fakeRuntime{attest: qualifiedProfile()}
 }
 
 func assertQualifyPasses(t *testing.T) {
@@ -176,8 +121,8 @@ func TestQualifyAttestsBackendFailClosed(t *testing.T) {
 		prof.Reasons = []string{attempt.ReasonUnqualifiedBackend}
 		rt := &fakeRuntime{attest: prof}
 		report, err := attempt.Qualify(context.Background(), rt, baseConfig())
-		if err != nil || report.Qualified || rt.seenChecks != 0 {
-			t.Fatalf("err=%v qualified=%v seen=%d", err, report.Qualified, rt.seenChecks)
+		if err != nil || report.Qualified {
+			t.Fatalf("err=%v qualified=%v", err, report.Qualified)
 		}
 	})
 	t.Run("attest error fails closed", func(t *testing.T) {
@@ -191,24 +136,17 @@ func TestQualifyAttestsBackendFailClosed(t *testing.T) {
 	})
 }
 
-func TestQualifyEmitsRedactedSlogRecords(t *testing.T) {
+func TestQualifyEmitsSlogRecords(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
 	cfg := baseConfig()
 	cfg.Logger = slog.New(slog.NewJSONHandler(&buf, nil))
-	cfg.SentinelFilePath = "/tmp/host-secret-file-value"
-	cfg.ActiveSocketPath = "/run/user/1000/secret-sock"
 
 	rt := passingRuntime()
 	if _, err := attempt.Qualify(context.Background(), rt, cfg); err != nil {
 		t.Fatalf("Qualify: %v", err)
 	}
 	rawLogs := buf.String()
-	for _, forbidden := range []string{cfg.SentinelFilePath, cfg.ActiveSocketPath} {
-		if strings.Contains(rawLogs, forbidden) {
-			t.Fatalf("slog leaked sensitive path %q:\n%s", forbidden, rawLogs)
-		}
-	}
 	seenMsgs := map[string]bool{}
 	for line := range strings.SplitSeq(strings.TrimSpace(rawLogs), "\n") {
 		var rec map[string]any
@@ -308,7 +246,6 @@ func TestQualifyRejectsInvalidConfig(t *testing.T) {
 		{name: "bad timeout", mutate: func(c *attempt.QualifyConfig) { c.Timeout = time.Second }},
 		{name: "nil now", mutate: func(c *attempt.QualifyConfig) { c.Now = nil }},
 		{name: "nil new_id", mutate: func(c *attempt.QualifyConfig) { c.NewID = nil }},
-		{name: "bad sentinel env name", mutate: func(c *attempt.QualifyConfig) { c.SentinelEnvName = "bad-name;rm" }},
 	}
 	for _, tc := range cfgCases {
 		t.Run("cfg/"+tc.name, func(t *testing.T) {

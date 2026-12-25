@@ -474,8 +474,7 @@ func DecodeCompletionControlResponse(line []byte) (ControlResponse, bool) {
 	if resp.Attempt == nil || resp.Attempt.Category != AttemptCategoryCompleted || resp.Attempt.Completion == nil {
 		return ControlResponse{}, false
 	}
-	_, err := attempt.EncodeCompletion(*resp.Attempt.Completion)
-	return resp, err == nil
+	return resp, resp.Attempt.Completion.Valid()
 }
 
 // IsPortalControlOp reports whether the daemon recognizes an operation as a portal command.

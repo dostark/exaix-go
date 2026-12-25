@@ -227,7 +227,7 @@ func (a *Adapter) SetLogger(logger *slog.Logger) {
 }
 
 // RunWorker admits the attested profile, validates the mounts and env file, then runs one worker container.
-// It stops, removes and verifies the container like RunAttempt.
+// It stops, removes and verifies the container.
 func (a *Adapter) RunWorker(ctx context.Context, spec attempt.WorkerRunSpec) (attempt.AttemptOutcome, error) {
 	a.mu.RLock()
 	profile, logger := a.activeProfile, a.logger

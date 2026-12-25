@@ -762,7 +762,7 @@ func (b *providerBroker) finishSend(
 		Content:      httpRes.Result.Content,
 		FinishReason: httpRes.Result.FinishReason,
 	}
-	if _, err := encodeTaskReply(call.Task, completion); err != nil {
+	if !validTaskReply(call.Task, completion) {
 		return b.recordDispatchFailure(ctx, call, permit, run, leaf.ProviderResponseInvalid)
 	}
 	return b.recordTerminalSuccess(ctx, call, permit, run, httpRes.Result, completion)

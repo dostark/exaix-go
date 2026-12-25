@@ -140,7 +140,7 @@ func runAgentProbe(ctx context.Context, paths agentProbePaths, stderr io.Writer)
 	}
 	prepared, failure := paths.prepareAndConfine()
 	if failure != agentConfinementOK {
-		return writeLine(stderr, agentProbeErrPrefix+agentConfinementReason(failure, true), exitFailure)
+		return writeLine(stderr, agentProbeErrPrefix+agentConfinementReason(failure), exitFailure)
 	}
 	paths.agentCompletePaths = prepared
 	paths.isolation.interfaces = prepared.interfaces

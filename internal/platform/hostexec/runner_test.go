@@ -7,9 +7,9 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -148,35 +148,42 @@ func TestRunnerBoundsOutputAndKillsProcessGroup(t *testing.T) {
 
 	t.Run("canceled child kills grandchild in process group", func(t *testing.T) {
 		t.Parallel()
-		ctx, cancel := context.WithCancel(context.Background())
+		pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer cancel()
-		var childPID atomic.Int64
-		out, err := runner.RunUntilReady(ctx, l1.ProcessRequest{
+		_, err := runner.Run(ctx, l1.ProcessRequest{
 			Executable:     "sh",
-			Args:           []string{"-c", "sleep 60 & echo $!; echo READY; wait"},
+			Args:           []string{"-c", `sleep 60 & echo $! > "$1"; wait`, "sh", pidFile},
 			MaxOutputBytes: 1024,
 			Timeout:        5 * time.Second,
-		}, "READY", cancel)
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("err = %v, want %v", err, context.Canceled)
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want %v", err, context.DeadlineExceeded)
 		}
-		firstLine, _, _ := strings.Cut(strings.TrimSpace(out.Stdout), "\n")
-		pid, parseErr := strconv.Atoi(strings.TrimSpace(firstLine))
+		raw, readErr := os.ReadFile(pidFile)
+		if readErr != nil {
+			t.Fatalf("read grandchild pid: %v", readErr)
+		}
+		pid, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
 		if parseErr != nil || pid <= 0 {
-			t.Fatalf("could not parse grandchild PID from %q: %v", out.Stdout, parseErr)
+			t.Fatalf("could not parse grandchild PID from %q: %v", string(raw), parseErr)
 		}
-		childPID.Store(int64(pid))
-		// Confirm grandchild process no longer runs (ESRCH or zombie state in un-reaped PID namespaces).
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			if isProcessTerminated(int(childPID.Load())) {
-				return
-			}
-			//nolint:forbidigo // Polls /proc for asynchronous grandchild process-group exit.
-			time.Sleep(10 * time.Millisecond)
-		}
-		t.Fatalf("grandchild PID %d still alive after process-group kill", childPID.Load())
+		waitForProcessTermination(t, pid)
 	})
+}
+
+func waitForProcessTermination(t *testing.T, pid int) {
+	t.Helper()
+	// Confirm grandchild process no longer runs (ESRCH or zombie state in un-reaped PID namespaces).
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if isProcessTerminated(pid) {
+			return
+		}
+		//nolint:forbidigo // Polls /proc for asynchronous grandchild process-group exit.
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("grandchild PID %d still alive after process-group kill", pid)
 }
 
 func isProcessTerminated(pid int) bool {
@@ -188,54 +195,4 @@ func isProcessTerminated(pid int) bool {
 		return errors.Is(err, os.ErrNotExist)
 	}
 	return strings.Contains(string(statusBytes), "State:\tZ")
-}
-
-func TestRunnerRunUntilReady(t *testing.T) {
-	t.Parallel()
-	runner := newShRunner(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	var readyCount atomic.Int32
-	out, err := runner.RunUntilReady(ctx, l1.ProcessRequest{
-		Executable:     "sh",
-		Args:           []string{"-c", "echo boot; echo EXAIX_READY; echo EXAIX_READY; sleep 30"},
-		MaxOutputBytes: 1024,
-		Timeout:        5 * time.Second,
-	}, "EXAIX_READY", func() {
-		readyCount.Add(1)
-		cancel()
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want %v", err, context.Canceled)
-	}
-	if readyCount.Load() != 1 {
-		t.Fatalf("readyCount = %d, want 1", readyCount.Load())
-	}
-	if !strings.Contains(out.Stdout, "EXAIX_READY") {
-		t.Fatalf("stdout = %q, want EXAIX_READY", out.Stdout)
-	}
-}
-
-func TestRunnerRunUntilReadyBoundsLongLine(t *testing.T) {
-	t.Parallel()
-	runner := newShRunner(t)
-	const limit = 1024
-	out, err := runner.RunUntilReady(context.Background(), l1.ProcessRequest{
-		Executable:     "sh",
-		Args:           []string{"-c", "head -c 16384 /dev/zero | tr '\\0' 'a'"},
-		MaxOutputBytes: limit,
-		Timeout:        5 * time.Second,
-	}, "NEVER_SEEN", func() {
-		t.Error("onReady should not fire")
-	})
-	if err != nil {
-		t.Fatalf("RunUntilReady: %v", err)
-	}
-	if out.ExitCode != 0 {
-		t.Fatalf("ExitCode = %d, want 0", out.ExitCode)
-	}
-	if len(out.Stdout) > limit {
-		t.Fatalf("len(Stdout) = %d, exceeds limit %d", len(out.Stdout), limit)
-	}
 }

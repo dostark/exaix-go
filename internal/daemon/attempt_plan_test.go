@@ -1,15 +1,10 @@
 package daemon
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
 
-	"github.com/dostark/exaix-go/internal/attempt"
-	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -49,53 +44,5 @@ func TestPlannerClassificationCannotBeLowered(t *testing.T) {
 	}
 	if strings.Contains(string(encoded), "classification") {
 		t.Fatalf("the control wire carries planner authority: %s", encoded)
-	}
-}
-
-type planTestProvider struct {
-	calls int
-}
-
-func (p *planTestProvider) Complete(context.Context, AdmittedCompletion) (attempt.ProviderCompletion, error) {
-	p.calls++
-	return attempt.ProviderCompletion{
-		Model: "fixture", Content: strings.Repeat("r", 3000), FinishReason: leaf.ProviderFinishStop,
-	}, nil
-}
-
-func (p *planTestProvider) CompleteRound(
-	context.Context, AdmittedRound,
-) (l0.ProviderRoundResponse, error) {
-	p.calls++
-	return l0.ProviderRoundResponse{
-		Model: "fixture", Content: strings.Repeat("r", 3000), FinishReason: leaf.ProviderFinishStop,
-	}, nil
-}
-
-func TestPlanTaskClaimsOneDigest(t *testing.T) {
-	prompt := strings.Repeat("p", 2000)
-	digest := sha256.Sum256([]byte(prompt))
-	provider := &planTestProvider{}
-	handler := &attemptHandler{
-		coordinator: &AttemptCoordinator{startup: Startup{Provider: provider}},
-		run: &attemptRun{
-			req: AttemptRunRequest{
-				Task: AttemptTaskPlan, Prompt: &prompt, Classification: leaf.DataClassificationInternal,
-			},
-			traceID: "trace-plan", attemptID: "attempt-plan",
-		},
-	}
-	if _, err := handler.Plan(t.Context(), hex.EncodeToString(digest[:])); err != nil {
-		t.Fatalf("first plan send: %v", err)
-	}
-	if _, err := handler.Plan(t.Context(), hex.EncodeToString(digest[:])); err == nil {
-		t.Fatal("a duplicate plan send was accepted")
-	}
-	other := sha256.Sum256([]byte("other"))
-	if _, err := handler.Plan(t.Context(), hex.EncodeToString(other[:])); err == nil {
-		t.Fatal("a changed digest was accepted")
-	}
-	if provider.calls != 1 {
-		t.Fatalf("provider calls = %d, want 1", provider.calls)
 	}
 }

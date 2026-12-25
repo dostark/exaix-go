@@ -55,7 +55,7 @@ func openDaemonAttempts(root string, startup l1.StartupConfig, logger *slog.Logg
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, attemptReasonNotStatic)
 		return nil
 	}
-	return openDaemonAttemptSeams(root, executable, startup, logger)
+	return openDaemonAttemptSeams(root, startup, logger)
 }
 
 // staticExecutable reports whether the file is an ELF file without a program interpreter.
@@ -70,7 +70,7 @@ func staticExecutable(name string) bool {
 
 // openDaemonAttemptSeams builds the attempt seams over the trusted OCI backends of this host.
 func openDaemonAttemptSeams(
-	root, executable string, startup l1.StartupConfig, logger *slog.Logger,
+	root string, startup l1.StartupConfig, logger *slog.Logger,
 ) *daemon.AttemptSeams {
 	boot := ociBootEnvironment()
 	hostEnv, err := oci.BuildHostCLIEnv(boot)
@@ -101,7 +101,7 @@ func openDaemonAttemptSeams(
 	return &daemon.AttemptSeams{
 		Runtime:    &daemonWorkerRuntime{adapter: adapter, logger: logger},
 		Assets:     daemonAttemptAssets{blueprintsDir: workspacePath(root, startup.Config.Paths.Blueprints)},
-		Workspaces: daemonAttemptWorkspaces{logger: logger, executable: executable},
+		Workspaces: daemonAttemptWorkspaces{logger: logger},
 		Channels:   daemonAttemptChannels{logger: logger},
 		NewToken:   newAttemptToken,
 	}
@@ -330,29 +330,15 @@ func stageSkill(
 
 // daemonAttemptWorkspaces prepares per-attempt directories with the attempt trace bound on their logger.
 type daemonAttemptWorkspaces struct {
-	logger     *slog.Logger
-	executable string
+	logger *slog.Logger
 }
 
 func (w daemonAttemptWorkspaces) Prepare(
 	_ context.Context, identity daemon.AttemptIdentity, assets daemon.AttemptAssets,
 ) (daemon.AttemptWorkspace, error) {
-	var ws *platform.AttemptWorkspace
-	var err error
-	switch {
-	case identity.Task == daemon.AttemptTaskPlan:
-		ws, err = platform.PreparePlanningWorkspace(
-			identity.AttemptID, identity.Token, assets.Files, w.executable, identity.CompletionTimeout,
-		)
-	case identity.CompletionTimeout != 0:
-		ws, err = platform.PrepareCompletionWorkspace(
-			identity.AttemptID, identity.Token, assets.Files, w.executable, identity.CompletionTimeout,
-		)
-	default:
-		ws, err = platform.PrepareAttemptWorkspace(
-			identity.AttemptID, identity.Token, assets.Files, attempt.DefaultAssetPolicy(),
-		)
-	}
+	ws, err := platform.PrepareAttemptWorkspace(
+		identity.AttemptID, identity.Token, assets.Files, attempt.DefaultAssetPolicy(),
+	)
 	if err != nil {
 		return nil, err
 	}

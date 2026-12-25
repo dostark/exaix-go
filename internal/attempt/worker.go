@@ -58,17 +58,11 @@ const (
 	ContainerScratchDir = "/tmp"
 	// EnvAttemptToken names the variable that carries the attempt token in the env file.
 	EnvAttemptToken = "EXA_ATTEMPT_TOKEN" //nolint:gosec // Environment variable name, not a credential.
-	// EnvCompletionTimeoutMS carries the completion attempt budget in milliseconds.
-	EnvCompletionTimeoutMS = "EXA_ATTEMPT_COMPLETE_TIMEOUT_MS"
 
 	// IPCOpPing names the worker liveness operation.
 	IPCOpPing = "ping"
 	// IPCOpReportResult names the worker result report operation.
 	IPCOpReportResult = "report_result"
-	// IPCOpProviderComplete names the authenticated single completion operation.
-	IPCOpProviderComplete = "provider_complete"
-	// IPCOpPlanComplete names the authenticated single planning operation.
-	IPCOpPlanComplete = "plan_complete"
 	// IPCOpUnknown names any operation outside the accepted set.
 	IPCOpUnknown = "unknown"
 	// IPCReasonUnauthorized reports a missing, wrong or cross-attempt token.

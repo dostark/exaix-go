@@ -17,6 +17,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 )
@@ -112,26 +113,57 @@ func (o *attemptRunOptions) set(option, value string) bool {
 }
 
 func (o *attemptRunOptions) readPrompt() bool {
-	prompt, err := platform.ReadCompletionPrompt(
-		context.Background(), filepath.Dir(o.promptFile), filepath.Base(o.promptFile),
-	)
-	if err != nil {
+	raw, ok := readBoundedRegularFile(o.promptFile, attempt.MaxCompletionPromptBytes)
+	if !ok {
+		return false
+	}
+	prompt := string(raw)
+	if !leaf.ValidCompletionPrompt(prompt) {
 		return false
 	}
 	o.request.Prompt = &prompt
 	return true
 }
 
-// readCallSite reads the optional call site file. The daemon stages it for the worker.
+// readCallSite reads the optional call site file.
 func (o *attemptRunOptions) readCallSite() bool {
-	site, found, err := platform.ReadCompletionCallSite(
-		context.Background(), filepath.Dir(o.siteFile), filepath.Base(o.siteFile),
-	)
-	if err != nil || !found {
+	raw, ok := readBoundedRegularFile(o.siteFile, attempt.MaxCallSiteBytes)
+	if !ok {
+		return false
+	}
+	site, err := attempt.DecodeCallSite(raw)
+	if err != nil {
 		return false
 	}
 	o.request.CallSite = &site
 	return true
+}
+
+func readBoundedRegularFile(filePath string, maxBytes int64) ([]byte, bool) {
+	dir, name := filepath.Dir(filePath), filepath.Base(filePath)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
+		return nil, false
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil || int64(len(data)) > maxBytes {
+		return nil, false
+	}
+	return data, true
 }
 
 func (o *attemptRunOptions) setTimeout(value string) bool {

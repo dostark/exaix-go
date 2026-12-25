@@ -50,17 +50,9 @@ const (
 	stagingNamespaceRoot   = 0
 )
 
-// ReadyProcessRunner extends l1.ProcessRecorder with live ready-line scanning for check 7.
-type ReadyProcessRunner interface {
-	l1.ProcessRecorder
-	RunUntilReady(
-		ctx context.Context, req l1.ProcessRequest, readyLine string, onReady func(),
-	) (l1.RawProcessOutput, error)
-}
-
-// Adapter translates attempt specs into strict Podman or Docker invocations through ReadyProcessRunner.
+// Adapter translates attempt specs into strict Podman or Docker invocations through l1.ProcessRecorder.
 type Adapter struct {
-	runner        ReadyProcessRunner
+	runner        l1.ProcessRecorder
 	preferred     attempt.BackendKind
 	mu            sync.RWMutex
 	activeBackend attempt.BackendKind
@@ -73,7 +65,7 @@ type Adapter struct {
 var _ attempt.Runtime = (*Adapter)(nil)
 
 // NewAdapter constructs an OCI CLI adapter backed by runner.
-func NewAdapter(runner ReadyProcessRunner, preferred attempt.BackendKind) (*Adapter, error) {
+func NewAdapter(runner l1.ProcessRecorder, preferred attempt.BackendKind) (*Adapter, error) {
 	if runner == nil {
 		return nil, errors.New("oci: nil process runner")
 	}
@@ -295,57 +287,6 @@ func (a *Adapter) Attest(ctx context.Context, preferred attempt.BackendKind) (at
 		preferred = a.preferred
 	}
 	return a.attestHostProfile(ctx, preferred)
-}
-
-// RunAttempt executes one isolated container attempt, removes it, and verifies removal.
-func (a *Adapter) RunAttempt(ctx context.Context, spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-	backend, swapLimit, err := a.activeConfig()
-	if err != nil {
-		return attempt.AttemptOutcome{}, err
-	}
-	args, err := BuildRunArgs(spec, backend, swapLimit)
-	if err != nil {
-		return attempt.AttemptOutcome{}, err
-	}
-	req := l1.ProcessRequest{
-		Executable:     string(backend),
-		Args:           args,
-		Environment:    a.hostEnvCopy(),
-		MaxOutputBytes: l1.MaxProcessOutputBytes,
-		Timeout:        spec.Timeout,
-	}
-	raw, runErr := a.runner.Run(ctx, req)
-	return a.finalizeAttempt(ctx, backend, spec.AttemptID, raw, runErr)
-}
-
-// RunCancelProbe starts a container, cancels upon readyLine, runs rm -f under WithoutCancel, and verifies removal.
-func (a *Adapter) RunCancelProbe(
-	ctx context.Context, spec attempt.AttemptSpec, readyLine string,
-) (attempt.AttemptOutcome, error) {
-	backend, swapLimit, err := a.activeConfig()
-	if err != nil {
-		return attempt.AttemptOutcome{}, err
-	}
-	args, err := BuildRunArgs(spec, backend, swapLimit)
-	if err != nil {
-		return attempt.AttemptOutcome{}, err
-	}
-	req := l1.ProcessRequest{
-		Executable:     string(backend),
-		Args:           args,
-		Environment:    a.hostEnvCopy(),
-		MaxOutputBytes: l1.MaxProcessOutputBytes,
-		Timeout:        spec.Timeout,
-	}
-	probeCtx, cancelProbe := context.WithCancel(ctx)
-	defer cancelProbe()
-
-	raw, runErr := a.runner.RunUntilReady(probeCtx, req, readyLine, cancelProbe)
-	outcome, finErr := a.finalizeAttempt(ctx, backend, spec.AttemptID, raw, runErr)
-	if errors.Is(finErr, context.Canceled) && ctx.Err() == nil {
-		return outcome, nil
-	}
-	return outcome, finErr
 }
 
 // VerifyRemoved confirms via inspect that the container for attemptID no longer exists.

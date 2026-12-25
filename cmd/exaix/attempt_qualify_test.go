@@ -22,13 +22,10 @@ const (
 )
 
 type stubAttemptRuntime struct {
-	attest        attempt.ProfileAttestation
-	attestErr     error
-	attestCalled  int
-	attestFn      func(ctx context.Context)
-	runFn         func(spec attempt.AttemptSpec) (attempt.AttemptOutcome, error)
-	cancelFn      func(spec attempt.AttemptSpec, readyLine string) (attempt.AttemptOutcome, error)
-	verifyRemoved func(attemptID string) (bool, error)
+	attest       attempt.ProfileAttestation
+	attestErr    error
+	attestCalled int
+	attestFn     func(ctx context.Context)
 }
 
 func (s *stubAttemptRuntime) Attest(ctx context.Context, _ attempt.BackendKind) (attempt.ProfileAttestation, error) {
@@ -39,31 +36,7 @@ func (s *stubAttemptRuntime) Attest(ctx context.Context, _ attempt.BackendKind) 
 	return s.attest, s.attestErr
 }
 
-func (s *stubAttemptRuntime) RunAttempt(_ context.Context, spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-	if s.runFn != nil {
-		return s.runFn(spec)
-	}
-	return attempt.AttemptOutcome{ExitCode: 0, Stdout: "ok\n", Category: attempt.OutcomeOK, CleanedUp: true}, nil
-}
-
-func (s *stubAttemptRuntime) RunCancelProbe(
-	_ context.Context, spec attempt.AttemptSpec, readyLine string,
-) (attempt.AttemptOutcome, error) {
-	if s.cancelFn != nil {
-		return s.cancelFn(spec, readyLine)
-	}
-	return attempt.AttemptOutcome{ExitCode: -1, Category: attempt.OutcomeCanceled, CleanedUp: true}, nil
-}
-
-func (s *stubAttemptRuntime) VerifyRemoved(_ context.Context, attemptID string) (bool, error) {
-	if s.verifyRemoved != nil {
-		return s.verifyRemoved(attemptID)
-	}
-	return true, nil
-}
-
 func passingStubRuntime() *stubAttemptRuntime {
-	call := 0
 	return &stubAttemptRuntime{
 		attest: attempt.ProfileAttestation{
 			Backend:       attempt.BackendPodman,
@@ -78,28 +51,6 @@ func passingStubRuntime() *stubAttemptRuntime {
 			LSM:           "apparmor",
 			NetworkNone:   true,
 			Qualified:     true,
-		},
-		runFn: func(_ attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-			call++
-			switch call {
-			case 1:
-				return attempt.AttemptOutcome{
-					ExitCode: 0, Stdout: "ok\n", Category: attempt.OutcomeOK, CleanedUp: true,
-				}, nil
-			case 2, 3:
-				return attempt.AttemptOutcome{ExitCode: 1, Category: attempt.OutcomeFailed, CleanedUp: true}, nil
-			case 4:
-				return attempt.AttemptOutcome{
-					ExitCode: 0, Stdout: "clean\n", Category: attempt.OutcomeOK, CleanedUp: true,
-				}, nil
-			default:
-				return attempt.AttemptOutcome{
-					ExitCode:  0,
-					Stdout:    "CapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n",
-					Category:  attempt.OutcomeOK,
-					CleanedUp: true,
-				}, nil
-			}
 		},
 	}
 }

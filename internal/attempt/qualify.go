@@ -283,28 +283,7 @@ func validateQualifyConfig(cfg QualifyConfig) error {
 	if cfg.NewID == nil {
 		return &ValidationError{Field: "new_id", Category: catMissing}
 	}
-	if cfg.SentinelEnvName != "" && !isValidEnvVarName(cfg.SentinelEnvName) {
-		return &ValidationError{Field: "sentinel_env_name", Category: catInvalidFormat}
-	}
 	return nil
-}
-
-func isValidEnvVarName(name string) bool {
-	if name == "" {
-		return false
-	}
-	for i := range len(name) {
-		ch := name[i]
-		isUpper := ch >= 'A' && ch <= 'Z'
-		isDigit := ch >= '0' && ch <= '9'
-		if i == 0 && !isUpper && ch != '_' {
-			return false
-		}
-		if !isUpper && !isDigit && ch != '_' {
-			return false
-		}
-	}
-	return true
 }
 
 func evaluateAttestation(profile ProfileAttestation, err error) CheckResult {
