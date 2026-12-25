@@ -15,6 +15,8 @@ import (
 // ConfigValueKind names the typed value of a registered setting.
 type ConfigValueKind string
 
+const falseText = "false"
+
 // The typed value kinds a registration supports.
 const (
 	ConfigValueBoolean ConfigValueKind = "boolean"

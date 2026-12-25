@@ -71,7 +71,7 @@ func TestAgentRoleBlueprintsLoadInGo(t *testing.T) {
 			t.Errorf("%s: names no agent role", id)
 		}
 		for _, role := range roles {
-			if _, err := l1.LoadBlueprintWithFragments(t.Context(), source, nil, role, ""); err != nil {
+			if _, err := l1.LoadBlueprint(t.Context(), source, role, ""); err != nil {
 				t.Errorf("%s: blueprint %s: %v", id, role, err)
 			}
 		}

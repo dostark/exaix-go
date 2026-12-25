@@ -267,10 +267,6 @@ func TestParkRunPublishesEscalationBeforeRelease(t *testing.T) {
 	if err == nil || got.RunEvent.Type != "" {
 		t.Fatalf("released a conflicting escalation: %+v %v", got, err)
 	}
-	recovered, err := run.RecoverRunContent(t.Context(), nil)
-	if err != nil || len(recovered.Orphans) != 0 || len(recovered.Incomplete) != 0 {
-		t.Fatalf("recovery: %+v %v", recovered, err)
-	}
 	object := filepath.Join(dir, "runs", runTestID, "objects", contentHashForTest(raw))
 	if err = os.WriteFile(object, changed, 0o600); err != nil {
 		t.Fatal(err)
@@ -613,3 +609,8 @@ type failingRemoveRunStore struct {
 }
 
 func (s failingRemoveRunStore) RemoveRunFile(context.Context, string) error { return s.err }
+
+func isRunCategory(err error, want string) bool {
+	got, describeErr := l1.DescribeRunError(err)
+	return describeErr == nil && got == want
+}

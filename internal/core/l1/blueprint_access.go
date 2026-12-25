@@ -1,14 +1,12 @@
 package l1
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
-	"github.com/dostark/exaix-go/internal/platform"
 )
 
 // BlueprintAccessGrant is the trusted host grant for one role and generation.
@@ -135,38 +133,10 @@ func intersect(items, base []string) []string {
 	return sortedUnique(out)
 }
 
-// BlueprintAccessConsumer applies the effective access to one scoped reader and writer.
-type BlueprintAccessConsumer struct {
-	access BlueprintAccess
-	reader *platform.RootReader
-	writer *platform.RootWriter
-}
-
-// NewBlueprintAccessConsumer binds the effective access to the host capabilities.
-func NewBlueprintAccessConsumer(
-	access BlueprintAccess, reader *platform.RootReader, writer *platform.RootWriter,
-) (*BlueprintAccessConsumer, error) {
-	if reader == nil {
-		return nil, &BlueprintAccessError{Category: "missing_reader"}
-	}
-	return &BlueprintAccessConsumer{access: access, reader: reader, writer: writer}, nil
-}
-
-// Read returns one file when the effective access permits a read.
-func (c *BlueprintAccessConsumer) Read(ctx context.Context, name string) ([]byte, error) {
-	if !c.access.Read || !platform.ReaderMatchesScope(c.reader, c.access.Tenant, c.access.Generation) {
-		return nil, &BlueprintAccessError{Category: "denied_read"}
-	}
-	return c.reader.Read(ctx, name)
-}
-
-// Write replaces one file when the effective access permits a write.
-func (c *BlueprintAccessConsumer) Write(ctx context.Context, content []byte) error {
-	if !c.access.Write || c.writer == nil ||
-		!platform.WriterMatchesScope(c.writer, c.access.Tenant, c.access.Generation) {
-		return &BlueprintAccessError{Category: "denied_write"}
-	}
-	return c.writer.Replace(ctx, content)
+func sortedUnique(items []string) []string {
+	out := slices.Clone(items)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // IsBlueprintAccessError reports whether err is a refused blueprint access.

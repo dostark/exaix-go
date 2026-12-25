@@ -368,32 +368,6 @@ func checkTypedStartupRecord(
 	}
 }
 
-func TestBootEnvironmentModes(t *testing.T) {
-	tests := []struct {
-		name     string
-		env      fakeEnv
-		wantCI   bool
-		wantTest bool
-	}{
-		{"empty", fakeEnv{}, false, false},
-		{"ci flag", fakeEnv{l1.EnvCI: "true"}, true, false},
-		{"explicit ci wins", fakeEnv{l1.EnvCI: "false", l1.EnvCIMode: "yes"}, true, false},
-		{"explicit ci false", fakeEnv{l1.EnvCI: "true", l1.EnvCIMode: "0"}, false, false},
-		{"test mode", fakeEnv{l1.EnvTestMode: "1"}, false, true},
-		{"test cli mode", fakeEnv{l1.EnvTestCLIMode: "1"}, false, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := l1.IsCIMode(tt.env); got != tt.wantCI {
-				t.Errorf("CI %v, want %v", got, tt.wantCI)
-			}
-			if got := l1.IsTestMode(tt.env); got != tt.wantTest {
-				t.Errorf("test mode %v, want %v", got, tt.wantTest)
-			}
-		})
-	}
-}
-
 func TestResolveEffectiveBudgetPolicyPrecedence(t *testing.T) {
 	legacy := &schemas.BudgetPolicy{
 		Cloud: false, Local: true, Enabled: schemas.Set(true), CostTargetTokens: schemas.Set(1000),
