@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,6 +18,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -31,6 +34,8 @@ const (
 	fakeHangSwitch    = "hang"
 	cgoEnabled        = "1"
 	attemptRowsPrefix = "attempt."
+	daemonStopTimeout = 10 * time.Second
+	processExitProbe  = 250 * time.Millisecond
 )
 
 // fakePodmanScript passes every qualification probe by matching the probe script text.
@@ -115,7 +120,14 @@ rm)
 	printf 'rm %s\n' "$*" >> "$dir/rm-runs"
 	if [ -f "$dir/block-reclaim" ]; then
 		printf 'blocked\n' > "$dir/reclaim-signal"
-		timeout 15 cat "$dir/reclaim-release" >/dev/null 2>&1 || true
+		command -v timeout >/dev/null 2>&1 || {
+			printf 'reclaim_timeout_missing\n' >&2
+			exit 125
+		}
+		timeout 15 cat "$dir/reclaim-release" >/dev/null 2>&1 || {
+			printf 'reclaim_release_failed\n' >&2
+			exit 125
+		}
 	fi
 	exit 0 ;;
 unshare)
@@ -233,67 +245,133 @@ func startAttemptDaemonConfigSince(
 			logsMu.Unlock()
 		}
 	}()
+	var stopOnce sync.Once
 	return attemptDaemon{
 		binary: binary, config: cfg, journal: journal, startup: startup, logs: logs,
 		proc: proc, drained: drained,
 		stop: func() {
-			_ = proc.Process.Signal(syscall.SIGTERM)
-			_ = proc.Wait()
-			<-drained
+			stopOnce.Do(func() { stopAttemptDaemon(proc, drained) })
 		},
 	}
 }
 
-type descendantProcess struct {
-	pid  int
-	pgid int
-}
-
-// processDescendants lists every live child of root from the Linux proc tree.
-func processDescendants(root int) []descendantProcess {
-	pids := descendantPIDs(root, processParents())
-	out := make([]descendantProcess, 0, len(pids))
-	for _, pid := range pids {
-		pgid, groupErr := syscall.Getpgid(pid)
-		if groupErr != nil {
-			pgid = 0
-		}
-		out = append(out, descendantProcess{pid: pid, pgid: pgid})
+// stopAttemptDaemon asks the daemon to stop, then bounds both the exit wait and the log drain.
+func stopAttemptDaemon(proc *exec.Cmd, drained <-chan struct{}) {
+	if proc.Process == nil {
+		return
 	}
-	return out
+	_ = proc.Process.Signal(syscall.SIGTERM)
+	waited := make(chan struct{})
+	go func() {
+		_ = proc.Wait()
+		close(waited)
+	}()
+	if !waitForClose(waited) {
+		_ = proc.Process.Kill()
+		_ = waitForClose(waited)
+	}
+	if drained != nil {
+		_ = waitForClose(drained)
+	}
 }
 
-func processParents() map[int]int {
+func waitForClose(done <-chan struct{}) bool {
+	timer := time.NewTimer(daemonStopTimeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+type descendantProcess struct {
+	pid   int
+	pgid  int
+	start uint64
+}
+
+type procStat struct {
+	ppid  int
+	pgid  int
+	start uint64
+}
+
+// readProcStat returns the process identity fields from the Linux proc tree.
+func readProcStat(pid int) (procStat, bool) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return procStat{}, false
+	}
+	return parseProcStat(raw)
+}
+
+func parseProcStat(raw []byte) (procStat, bool) {
+	closeIndex := bytes.LastIndexByte(raw, ')')
+	if closeIndex < 0 || closeIndex+1 >= len(raw) {
+		return procStat{}, false
+	}
+	fields := strings.Fields(string(raw[closeIndex+1:]))
+	// After the comm field, fields[0] is state (field 3), fields[1] ppid (4),
+	// fields[2] pgrp (5), and fields[19] starttime (22).
+	const (
+		ppidField      = 1
+		pgidField      = 2
+		startTimeField = 19
+	)
+	if len(fields) <= startTimeField {
+		return procStat{}, false
+	}
+	ppid, err := strconv.Atoi(fields[ppidField])
+	if err != nil {
+		return procStat{}, false
+	}
+	pgid, err := strconv.Atoi(fields[pgidField])
+	if err != nil {
+		return procStat{}, false
+	}
+	start, err := strconv.ParseUint(fields[startTimeField], 10, 64)
+	if err != nil {
+		return procStat{}, false
+	}
+	return procStat{ppid: ppid, pgid: pgid, start: start}, true
+}
+
+// processDescendants lists every live child of root with its process group and start time.
+func processDescendants(root int) []descendantProcess {
+	table := map[int]procStat{}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil
 	}
-	parents := map[int]int{}
 	for _, entry := range entries {
 		pid, parseErr := strconv.Atoi(entry.Name())
 		if parseErr != nil {
 			continue
 		}
-		raw, readErr := os.ReadFile("/proc/" + entry.Name() + "/stat")
-		if readErr != nil {
-			continue
-		}
-		if parent, ok := processParentPID(raw); ok {
-			parents[pid] = parent
+		if stat, ok := readProcStat(pid); ok {
+			table[pid] = stat
 		}
 	}
-	return parents
+	pids := descendantPIDs(root, table)
+	out := make([]descendantProcess, 0, len(pids))
+	for _, pid := range pids {
+		stat := table[pid]
+		out = append(out, descendantProcess{pid: pid, pgid: stat.pgid, start: stat.start})
+	}
+	return out
 }
 
-func descendantPIDs(root int, parents map[int]int) []int {
+func descendantPIDs(root int, table map[int]procStat) []int {
 	var pids []int
 	seen := map[int]bool{root: true}
 	frontier := []int{root}
 	for len(frontier) > 0 {
 		parent := frontier[0]
 		frontier = frontier[1:]
-		for pid, candidateParent := range parents {
-			if candidateParent != parent || seen[pid] {
+		for pid, stat := range table {
+			if stat.ppid != parent || seen[pid] {
 				continue
 			}
 			seen[pid] = true
@@ -304,49 +382,134 @@ func descendantPIDs(root int, parents map[int]int) []int {
 	return pids
 }
 
-func processParentPID(stat []byte) (int, bool) {
-	closeIndex := bytes.LastIndexByte(stat, ')')
-	if closeIndex < 0 || closeIndex+1 >= len(stat) {
-		return 0, false
+func sameProcessStart(pid int, wantStart uint64) bool {
+	stat, ok := readProcStat(pid)
+	return ok && stat.start == wantStart
+}
+
+// killVerifiedPID signals pid only while it is still the process with wantStart.
+func killVerifiedPID(pid int, wantStart uint64, sig syscall.Signal) error {
+	if !sameProcessStart(pid, wantStart) {
+		return nil
 	}
-	fields := strings.Fields(string(stat[closeIndex+1:]))
-	if len(fields) < 2 {
-		return 0, false
+	err := syscall.Kill(pid, sig)
+	if errors.Is(err, syscall.ESRCH) {
+		return nil
 	}
-	parent, err := strconv.Atoi(fields[1])
-	if err != nil {
-		return 0, false
+	return err
+}
+
+// killVerifiedGroup signals process group pgid only while its leader is the process with leaderStart.
+func killVerifiedGroup(pgid int, leaderStart uint64, sig syscall.Signal) error {
+	if !sameProcessStart(pgid, leaderStart) {
+		return nil
 	}
-	return parent, true
+	err := syscall.Kill(-pgid, sig)
+	if errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	return err
+}
+
+func descendantGroups(descendants []descendantProcess, ownGroup int) map[int]uint64 {
+	starts := make(map[int]uint64, len(descendants))
+	for _, child := range descendants {
+		starts[child.pid] = child.start
+	}
+	groups := map[int]uint64{}
+	for _, child := range descendants {
+		leaderStart, ok := starts[child.pgid]
+		if child.pgid > 0 && child.pgid != ownGroup && ok {
+			groups[child.pgid] = leaderStart
+		}
+	}
+	return groups
+}
+
+func killDescendants(descendants []descendantProcess, ownGroup int) []error {
+	var killErrors []error
+	for pgid, leaderStart := range descendantGroups(descendants, ownGroup) {
+		if err := killVerifiedGroup(pgid, leaderStart, syscall.SIGKILL); err != nil {
+			killErrors = append(killErrors, fmt.Errorf("kill process group %d: %w", pgid, err))
+		}
+	}
+	for _, child := range descendants {
+		if err := killVerifiedPID(child.pid, child.start, syscall.SIGKILL); err != nil {
+			killErrors = append(killErrors, fmt.Errorf("kill descendant %d: %w", child.pid, err))
+		}
+	}
+	return killErrors
 }
 
 // kill terminates the daemon abruptly without a stop drain, as a host crash would.
-// It kills every descendant process group first, so no host child outlives the simulated crash.
+// It kills the daemon first to stop new children, then kills every recorded descendant
+// process group and process after a start time check, so no unrelated reused PID is signalled.
 func (d attemptDaemon) kill(t *testing.T) {
 	t.Helper()
 	if d.proc == nil || d.proc.Process == nil {
 		t.Fatal("daemon process is unavailable")
 	}
 	descendants := processDescendants(d.proc.Process.Pid)
-	ownGroup := syscall.Getpgrp()
-	groups := map[int]bool{}
-	for _, child := range descendants {
-		if child.pgid > 0 && child.pgid != ownGroup {
-			groups[child.pgid] = true
-		}
+	var killErrors []error
+	if err := d.proc.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		killErrors = append(killErrors, fmt.Errorf("kill daemon: %w", err))
 	}
-	if err := d.proc.Process.Kill(); err != nil {
-		t.Fatalf("kill daemon: %v", err)
-	}
-	for group := range groups {
-		_ = syscall.Kill(-group, syscall.SIGKILL)
-	}
-	for _, child := range descendants {
-		_ = syscall.Kill(child.pid, syscall.SIGKILL)
-	}
+	killErrors = append(killErrors, killDescendants(descendants, syscall.Getpgrp())...)
 	_ = d.proc.Wait()
 	if d.drained != nil {
-		<-d.drained
+		_ = waitForClose(d.drained)
+	}
+	if len(killErrors) > 0 {
+		t.Errorf("kill daemon: %v", errors.Join(killErrors...))
+	}
+}
+
+func TestKillVerifiedProcessRejectsDifferentStartTime(t *testing.T) {
+	t.Parallel()
+	cmd := exec.CommandContext(t.Context(), "/bin/sleep", "30")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var waitErr error
+	waited := make(chan struct{})
+	go func() {
+		waitErr = cmd.Wait()
+		close(waited)
+	}()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		select {
+		case <-waited:
+		default:
+		}
+	})
+	stat, ok := readProcStat(cmd.Process.Pid)
+	if !ok || stat.start == 0 {
+		t.Fatalf("readProcStat(%d) = %+v, ok=%v, want a start time", cmd.Process.Pid, stat, ok)
+	}
+	if sameProcessStart(cmd.Process.Pid, stat.start+1) {
+		t.Fatalf("sameProcessStart(%d, %d) = true, want false", cmd.Process.Pid, stat.start+1)
+	}
+	if err := killVerifiedPID(cmd.Process.Pid, stat.start+1, syscall.SIGKILL); err != nil {
+		t.Fatalf("killVerifiedPID with another start time = %v, want nil", err)
+	}
+	if err := killVerifiedGroup(cmd.Process.Pid, stat.start+1, syscall.SIGKILL); err != nil {
+		t.Fatalf("killVerifiedGroup with another start time = %v, want nil", err)
+	}
+	probe := time.NewTimer(processExitProbe)
+	defer probe.Stop()
+	select {
+	case <-waited:
+		t.Fatalf("process %d exited after another start time: %v", cmd.Process.Pid, waitErr)
+	case <-probe.C:
+	}
+	if err := killVerifiedGroup(cmd.Process.Pid, stat.start, syscall.SIGKILL); err != nil {
+		t.Fatalf("killVerifiedGroup with the same start time = %v, want nil", err)
+	}
+	<-waited
+	if waitErr == nil {
+		t.Fatalf("process %d exit = nil, want SIGKILL", cmd.Process.Pid)
 	}
 }
 

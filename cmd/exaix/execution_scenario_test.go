@@ -84,7 +84,7 @@ while IFS= read -r line; do
 	esac
 done < "$envfile"
 [ -n "$token" ] && [ -n "$timeout" ]
-fixture=$(mktemp -d)
+fixture=$(mktemp -d "$dir/agent-fixture.XXXXXX")
 trap 'rm -rf "$fixture"' EXIT
 printf '36 35 0:41 / / ro,relatime - tmpfs none ro\n' > "$fixture/mountinfo"
 printf '36 35 0:42 / %s ro,relatime - tmpfs none ro\n' "$assets" >> "$fixture/mountinfo"
@@ -1806,6 +1806,10 @@ func restartWithPortalActivation(
 	_ = os.Remove(filepath.Join(f.binDir, "rm-runs"))
 	signalPath := filepath.Join(f.binDir, "reclaim-signal")
 	releasePath := filepath.Join(f.binDir, "reclaim-release")
+	t.Cleanup(func() {
+		_ = os.Remove(signalPath)
+		_ = os.Remove(releasePath)
+	})
 	if err := syscall.Mkfifo(signalPath, 0o600); err != nil {
 		t.Fatal(err)
 	}
