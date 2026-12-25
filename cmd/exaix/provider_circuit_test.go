@@ -40,7 +40,7 @@ func builtCircuitTransitions(
 	return out
 }
 
-func TestBuiltBinaryCircuitOpensAndRefusesBeforeSend(t *testing.T) {
+func TestInProcessCircuitOpensAndRefusesBeforeSend(t *testing.T) {
 	t.Run("five compatible failures open circuit and direct calls refuse before send",
 		assertBuiltDirectCircuitOpens)
 	t.Run("open fallback hop skips with fallback_circuit_open and zero permits",

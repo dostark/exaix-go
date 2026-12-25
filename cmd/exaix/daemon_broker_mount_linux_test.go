@@ -62,25 +62,7 @@ func mountTmpfs(t *testing.T, target string) (func(), error) {
 
 func reexecSubtestInMountNamespace(t *testing.T) {
 	t.Helper()
-	if usernsCloneDisabled() {
-		t.Skipf("user namespaces are disabled: %s = 0", unprivilegedUsernsClone)
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatalf("resolve test executable: %v", err)
-	}
-	command := exec.CommandContext(t.Context(), executable, "-test.run="+subtestPattern(t.Name()), "-test.v")
-	command.Env = append(os.Environ(), mountNamespaceChildEnv+"=1")
-	command.SysProcAttr = &syscall.SysProcAttr{
-		Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS,
-		UidMappings: []syscall.SysProcIDMap{{
-			ContainerID: 0, HostID: os.Getuid(), Size: 1,
-		}},
-		GidMappings: []syscall.SysProcIDMap{{
-			ContainerID: 0, HostID: os.Getgid(), Size: 1,
-		}},
-		GidMappingsEnableSetgroups: false,
-	}
+	command := namespaceChildCommand(t, mountNamespaceChildEnv, syscall.CLONE_NEWNS)
 	output, err := command.CombinedOutput()
 	text := string(output)
 	if err != nil {
@@ -96,6 +78,32 @@ func reexecSubtestInMountNamespace(t *testing.T) {
 		!strings.Contains(text, "--- PASS: "+t.Name()) {
 		t.Fatalf("mount-crossing child did not run the subtest:\n%s", text)
 	}
+}
+
+// namespaceChildCommand runs the current test again as the root user of a new user namespace. It sets
+// childEnv in the child and creates the further namespaces that flags names.
+func namespaceChildCommand(t *testing.T, childEnv string, flags uintptr) *exec.Cmd {
+	t.Helper()
+	if usernsCloneDisabled() {
+		t.Skipf("user namespaces are disabled: %s = 0", unprivilegedUsernsClone)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve test executable: %v", err)
+	}
+	command := exec.CommandContext(t.Context(), executable, "-test.run="+subtestPattern(t.Name()), "-test.v")
+	command.Env = append(os.Environ(), childEnv+"=1")
+	command.SysProcAttr = &syscall.SysProcAttr{
+		Cloneflags: syscall.CLONE_NEWUSER | flags,
+		UidMappings: []syscall.SysProcIDMap{{
+			ContainerID: 0, HostID: os.Getuid(), Size: 1,
+		}},
+		GidMappings: []syscall.SysProcIDMap{{
+			ContainerID: 0, HostID: os.Getgid(), Size: 1,
+		}},
+		GidMappingsEnableSetgroups: false,
+	}
+	return command
 }
 
 func mountUnavailable(err error) bool {

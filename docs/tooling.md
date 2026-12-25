@@ -1029,6 +1029,11 @@ The `cmd/exaix` tests run the compiled command, and they take most of the `test`
   own. A test stays serial when it changes process state: `t.Setenv`, a signal handler, or an
   in-process `attempt qualify` run, which sets the host sentinel variable. Go runs the serial
   tests first and the parallel tests after them, so the two never overlap.
+- `TestBuiltBinaryDaemonFallbackCutover` runs the daemon against local TLS provider servers with no
+  test seam in the program. It runs itself again in private user, network and mount namespaces,
+  where the provider names resolve to public addresses on the loopback device. It needs the `ip`
+  command of `iproute2`. On a host that refuses unprivileged user namespaces it reports a skip,
+  and a skip is not a pass.
 - A parallel test keeps its subtests in order and states it with
   `//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.`
 

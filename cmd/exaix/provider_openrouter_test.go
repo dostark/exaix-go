@@ -134,7 +134,7 @@ func completeOpenRouterCall(t *testing.T, call daemon.AdmittedCompletion) daemon
 	return call
 }
 
-func TestBuiltBinaryPlansWithOpenRouter(t *testing.T) {
+func TestInProcessPlansWithOpenRouter(t *testing.T) {
 	t.Run("openrouter route", assertOpenRouterBuiltPlan)
 	t.Run("compatible routes unchanged", func(t *testing.T) {
 		t.Run("local-test", assertLocalCompatibleBuiltRoute)
@@ -797,7 +797,7 @@ func TestBuiltOpenRouterPlanningReplayStaysOnRoute(t *testing.T) {
 		if mux.openRouter.count() != 2 {
 			t.Fatalf("OpenRouter requests = %d, want one tool round and final reply", mux.openRouter.count())
 		}
-		tools := builtRequestToolNames(t, mux.openRouter.body(0))
+		tools := builtRequestToolNames(t, mux.openRouter.firstBody())
 		if !slices.Contains(tools, string(leaf.ToolReadFile)) {
 			t.Fatalf("tool offer = %v, want read_file", tools)
 		}

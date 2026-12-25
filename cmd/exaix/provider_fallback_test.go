@@ -73,6 +73,7 @@ type builtTLSReplyFunc func(call int, body []byte) builtTLSReply
 type builtTLSHost struct {
 	host string
 	addr string
+	cert []byte
 	hits atomic.Int64
 	mu   sync.Mutex
 	seen []string
@@ -93,13 +94,14 @@ func (h *builtTLSHost) accepted() int {
 	return len(h.seen)
 }
 
-func (h *builtTLSHost) body(index int) string {
+// firstBody returns the first accepted request body, or an empty string when there is none.
+func (h *builtTLSHost) firstBody() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if index < 0 || index >= len(h.seen) {
+	if len(h.seen) == 0 {
 		return ""
 	}
-	return h.seen[index]
+	return h.seen[0]
 }
 
 type builtTLSResolver map[string]string
@@ -159,9 +161,20 @@ func startBuiltTLSHost(
 	t *testing.T, host string, reply builtTLSReplyFunc, roots *x509.CertPool,
 ) *builtTLSHost {
 	t.Helper()
+	return startBuiltTLSHostAt(t, host, "127.0.0.1:0", reply, roots)
+}
+
+func startBuiltTLSHostAt(
+	t *testing.T, host, address string, reply builtTLSReplyFunc, roots *x509.CertPool,
+) *builtTLSHost {
+	t.Helper()
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", address)
+	if err != nil {
+		t.Fatalf("listen for %s: %v", host, err)
+	}
 	cert, _ := pricingCertificate(t, host)
 	roots.AddCert(cert.Leaf)
-	recorder := &builtTLSHost{host: host}
+	recorder := &builtTLSHost{host: host, cert: cert.Certificate[0]}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS.ServerName != host {
 			// The handshake counted this connection, so it can carry one request only.
@@ -202,6 +215,8 @@ func startBuiltTLSHost(
 			return nil, nil //nolint:nilnil // A nil config keeps the server config.
 		},
 	}
+	_ = server.Listener.Close()
+	server.Listener = listener
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	recorder.addr = server.Listener.Addr().String()
@@ -285,6 +300,7 @@ func defaultBuiltFallbackConfig() builtFallbackConfig {
 	}
 }
 
+// builtFallbackConfigRaw renders spec. A zero MaxAttempts leaves every attempt limit at its default.
 func builtFallbackConfigRaw(spec builtFallbackConfig) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[system]\nroot = \".\"\nallow_net = [\"%s\", \"%s\"]\n\n",
@@ -300,12 +316,14 @@ func builtFallbackConfigRaw(spec builtFallbackConfig) string {
 	b.WriteString("\n[provider_strategy]\n")
 	fmt.Fprintf(&b, "fallback_enabled = %t\n\n", spec.FallbackEnabled)
 	fmt.Fprintf(&b, "[provider_strategy.fallback_chains]\nbalanced = %s\n\n", spec.Chain)
-	fmt.Fprintf(&b, "[ai_retry]\nmax_attempts = %d\nbackoff_base_ms = 100\nretry_after_max_ms = 3000\n\n",
-		spec.MaxAttempts)
-	fmt.Fprintf(&b, "[ai_retry.providers.openai-chat]\nmax_attempts = %d\nbackoff_base_ms = 100\n\n",
-		spec.DeepSeekAttempts)
-	fmt.Fprintf(&b, "[ai_retry.providers.openrouter]\nmax_attempts = %d\nbackoff_base_ms = 100\n\n",
-		spec.OpenRouterAttempts)
+	b.WriteString("[ai_retry]\nbackoff_base_ms = 100\nretry_after_max_ms = 3000\n")
+	if spec.MaxAttempts > 0 {
+		fmt.Fprintf(&b, "max_attempts = %d\n\n", spec.MaxAttempts)
+		fmt.Fprintf(&b, "[ai_retry.providers.openai-chat]\nmax_attempts = %d\nbackoff_base_ms = 100\n\n",
+			spec.DeepSeekAttempts)
+		fmt.Fprintf(&b, "[ai_retry.providers.openrouter]\nmax_attempts = %d\nbackoff_base_ms = 100\n\n",
+			spec.OpenRouterAttempts)
+	}
 	fmt.Fprintf(&b, "[rate_limiting]\nmax_cost_per_day = %g\n\n", spec.MaxCostPerDay)
 	if spec.RegisterDeepSeek {
 		fmt.Fprintf(&b, "[[security.egress.destinations]]\nid = \"deepseek\"\n"+
@@ -1029,7 +1047,7 @@ func TestBuiltTLSHostCountsRejectedRequests(t *testing.T) {
 			if reply := sendBuiltRawRequest(t, host, accepted, valid); reply.status != http.StatusOK {
 				t.Fatalf("accepted request status = %d, want %d", reply.status, http.StatusOK)
 			}
-			if host.count() != 2 || host.body(0) != "ok" || lastCall.Load() != 1 {
+			if host.count() != 2 || host.firstBody() != "ok" || lastCall.Load() != 1 {
 				t.Fatalf("after one accepted request count = %d, reply call = %d, want 2 and 1",
 					host.count(), lastCall.Load())
 			}
@@ -1080,12 +1098,31 @@ func TestBuiltProviderRowsScanFullJournal(t *testing.T) {
 	}
 }
 
-func TestBuiltBinaryFallbackTLSFixture(t *testing.T) {
+func TestInProcessFallbackTLSFixture(t *testing.T) {
 	assertBuiltFallbackTLSFixture(t)
 }
 
+// TestBuiltBinaryDaemonFallbackCutover runs the compiled exaix daemon and submits requests with exactl.
+// The daemon has no test seam for its provider egress, so the test runs again in its own user, network
+// and mount namespaces. There the provider names resolve to local TLS servers on public addresses.
+// The binary has the exaix_fakeoci build tag, which changes only the directory of the podman program.
+func TestBuiltBinaryDaemonFallbackCutover(t *testing.T) {
+	if os.Getenv(cutoverChildEnv) == "" {
+		t.Parallel()
+		runCutoverInNamespace(t)
+		return
+	}
+	prepareCutoverNetwork(t)
+	t.Run("failed primary completes the plan through one fallback", assertCutoverFallback)
+	t.Run("open primary circuit refuses before send", assertCutoverCircuit)
+	t.Run("portal content never falls back", assertCutoverPortalContent)
+	t.Run("planning tool round never falls back", assertCutoverToolRound)
+	t.Run("restricted request carries the forced privacy fields", assertCutoverForcedPrivacy)
+	t.Run("restricted request without a pin is refused", assertCutoverPrivacyRefusal)
+}
+
 //nolint:gocyclo // The restricted test checks the tool round, portal content and unrestricted call together.
-func TestBuiltBinaryRestrictedToolRoundSendsZeroFallback(t *testing.T) {
+func TestInProcessRestrictedToolRoundSendsZeroFallback(t *testing.T) {
 	cost := builtOpenRouterCostUSD
 	mux, run := setupBuiltFallback(t, defaultBuiltFallbackConfig(),
 		func(int, []byte) builtTLSReply { return builtTLSReply{status: http.StatusTooManyRequests} },
