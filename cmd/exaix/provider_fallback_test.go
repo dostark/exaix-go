@@ -346,7 +346,7 @@ func (r *builtProviderRun) rows(t *testing.T) []journalstore.ActivityRow {
 	}
 	t.Cleanup(func() { _ = query.Close() })
 	rows, err := query.List(
-		t.Context(), journalstore.ActivityFilter{Limit: journalstore.DefaultListLimit}, journalstore.ListOptions{},
+		t.Context(), journalstore.ActivityFilter{Limit: journalstore.MaxListLimit}, journalstore.ListOptions{},
 	)
 	if err != nil {
 		t.Fatalf("List: %v", err)

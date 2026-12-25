@@ -1380,6 +1380,16 @@ func TestFallbackJournalAndLogRecords(t *testing.T) {
 	if _, err := h.broker.Complete(t.Context(), fallbackCall(7)); err != nil {
 		t.Fatal(err)
 	}
+	wantActions := []string{
+		daemon.EventEgressAllowed, l0.CompatibleCallStarted,
+		l0.CompatibleCallFailed, daemon.EventProviderCallSettled,
+		daemon.EventProviderFallbackAttempted,
+		daemon.EventEgressAllowed, l0.CompatibleCallStarted,
+		l0.CompatibleCallCompleted, l0.CompatibleUsageRecorded, daemon.EventProviderCallSettled,
+	}
+	if actions := h.journal.actions(); !slices.Equal(actions, wantActions) {
+		t.Fatalf("journal actions = %v, want %v", actions, wantActions)
+	}
 	attempted := readFallbackRows(t, h.journal, daemon.EventProviderFallbackAttempted)
 	if len(attempted) != 1 || attempted[0].AttemptID != "fallback-attempt-7" ||
 		attempted[0].TraceID != "fallback-trace-7" ||
@@ -1523,11 +1533,213 @@ max_classification = "restricted"
 	})
 }
 
+type fallbackAppendBatch struct {
+	actions []string
+	inputs  []l1.JournalInput
+}
+
+func captureFallbackBatches(h *fallbackHarness) *[]fallbackAppendBatch {
+	var batches []fallbackAppendBatch
+	h.journal.intercept = func(
+		_ int, inputs []l1.JournalInput, ack l1.JournalAck,
+	) (l1.JournalAck, error) {
+		actions := make([]string, len(inputs))
+		for index, input := range inputs {
+			actions[index] = input.ActionType
+		}
+		batches = append(batches, fallbackAppendBatch{
+			actions: actions, inputs: slices.Clone(inputs),
+		})
+		return ack, nil
+	}
+	return &batches
+}
+
+func fallbackPermitIdentity(t *testing.T, input l1.JournalInput) (providerID string, ordinal int) {
+	t.Helper()
+	var payload struct {
+		ProviderID string `json:"provider_id"`
+		Ordinal    int    `json:"ordinal"`
+	}
+	if err := json.Unmarshal(input.Payload, &payload); err != nil {
+		t.Fatalf("decode permit payload: %v", err)
+	}
+	return payload.ProviderID, payload.Ordinal
+}
+
+func fallbackStartedIdentity(
+	t *testing.T, input l1.JournalInput,
+) (target string, payload l0.CompatibleCallStartedPayload) {
+	t.Helper()
+	if err := json.Unmarshal(input.Payload, &payload); err != nil {
+		t.Fatalf("decode started payload: %v", err)
+	}
+	if input.Target != nil {
+		target = *input.Target
+	}
+	return target, payload
+}
+
+func fallbackRetryingHopSender() *fakeProviderSender {
+	hopCalls := 0
+	var mu sync.Mutex
+	return &fakeProviderSender{onSend: func(
+		_ context.Context, permit broker.EgressPermit,
+	) (daemon.ProviderHTTPResult, error) {
+		if permit.Route().Model == fallbackPrimaryModel {
+			return daemon.ProviderHTTPResult{
+				StatusCode: 429, Stage: daemon.ProviderSendStagePostWrite,
+			}, nil
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		hopCalls++
+		if hopCalls == 1 {
+			return daemon.ProviderHTTPResult{
+				StatusCode: 429, Stage: daemon.ProviderSendStagePostWrite,
+			}, nil
+		}
+		return successHTTPForPermit(permit, "hop ok"), nil
+	}}
+}
+
+func assertFallbackStartedRow(
+	t *testing.T, batch fallbackAppendBatch, traceID string, promptLength int,
+) (target string, ordinal int) {
+	t.Helper()
+	wantBatch := []string{daemon.EventEgressAllowed, l0.CompatibleCallStarted}
+	if !slices.Equal(batch.actions, wantBatch) {
+		t.Fatalf("started batch actions = %v, want %v", batch.actions, wantBatch)
+	}
+	providerID, ordinal := fallbackPermitIdentity(t, batch.inputs[0])
+	target, payload := fallbackStartedIdentity(t, batch.inputs[1])
+	if target != providerID || batch.inputs[1].TraceID != traceID ||
+		payload.Model != providerID || payload.TraceID != traceID ||
+		payload.PromptLength != promptLength {
+		t.Fatalf("started row = target %q trace %q payload %+v, permit provider %q",
+			target, batch.inputs[1].TraceID, payload, providerID)
+	}
+	return target, ordinal
+}
+
+func assertFallbackStartedBatches(
+	t *testing.T, batches *[]fallbackAppendBatch, traceID string, promptLength int,
+) {
+	t.Helper()
+	primaryStarted := 0
+	hopStarted := 0
+	for _, batch := range *batches {
+		if !slices.Contains(batch.actions, l0.CompatibleCallStarted) {
+			continue
+		}
+		target, ordinal := assertFallbackStartedRow(t, batch, traceID, promptLength)
+		switch target {
+		case fallbackHopProviderID:
+			hopStarted++
+			if ordinal != fallbackHopOrdinal {
+				t.Fatalf("hop first permit ordinal = %d, want %d", ordinal, fallbackHopOrdinal)
+			}
+		case fallbackPrimaryProviderID:
+			primaryStarted++
+			if ordinal != fallbackPrimaryOrdinal {
+				t.Fatalf("primary permit ordinal = %d, want %d", ordinal, fallbackPrimaryOrdinal)
+			}
+		default:
+			t.Fatalf("unexpected started target %q", target)
+		}
+	}
+	if primaryStarted != 1 || hopStarted != 1 {
+		t.Fatalf("started rows primary=%d hop=%d, want one per dispatched hop",
+			primaryStarted, hopStarted)
+	}
+}
+
+func TestFallbackHopFirstPermitIncludesStartedRow(t *testing.T) {
+	t.Parallel()
+	const (
+		attemptNumber = 21
+		promptLength  = 17
+		traceID       = "fallback-trace-21"
+	)
+	cases := []struct {
+		name      string
+		retries   string
+		sender    func() *fakeProviderSender
+		wantSends int
+	}{
+		{
+			name:      "dispatched hop",
+			retries:   "[ai_retry.providers.openai-chat]\nmax_attempts = 1\nbackoff_base_ms = 100\n",
+			sender:    dialFailingPrimarySender,
+			wantSends: 2,
+		},
+		{
+			name: "hop retry keeps one started row",
+			retries: "[ai_retry.providers.openai-chat]\nmax_attempts = 1\nbackoff_base_ms = 100\n" +
+				"[ai_retry.providers.openrouter]\nmax_attempts = 2\nbackoff_base_ms = 100\n",
+			sender:    fallbackRetryingHopSender,
+			wantSends: 3,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := decodeFallbackConfig(t, deepSeekOpenRouterConfigRaw(3, tc.retries))
+			sender := tc.sender()
+			h := newFallbackHarness(t, cfg, sender)
+			batches := captureFallbackBatches(h)
+			if _, err := h.broker.Complete(t.Context(), fallbackCall(attemptNumber)); err != nil {
+				t.Fatalf("Complete: %v", err)
+			}
+			if sender.count() != tc.wantSends {
+				t.Fatalf("sends = %d, want %d", sender.count(), tc.wantSends)
+			}
+			assertFallbackStartedBatches(t, batches, traceID, promptLength)
+		})
+	}
+
+	t.Run("short hop permit ack withholds the hop", func(t *testing.T) {
+		t.Parallel()
+		testFallbackShortHopPermitAckRefusal(t, attemptNumber+1)
+	})
+}
+
+func testFallbackShortHopPermitAckRefusal(t *testing.T, attemptNumber int) {
+	t.Helper()
+	cfg := decodeFallbackConfig(t, deepSeekOpenRouterConfigRaw(3,
+		"[ai_retry.providers.openai-chat]\nmax_attempts = 1\nbackoff_base_ms = 100\n"))
+	sender := dialFailingPrimarySender()
+	h := newFallbackHarness(t, cfg, sender)
+	h.journal.intercept = func(
+		_ int, inputs []l1.JournalInput, ack l1.JournalAck,
+	) (l1.JournalAck, error) {
+		if len(inputs) == 0 || inputs[0].ActionType != daemon.EventEgressAllowed {
+			return ack, nil
+		}
+		providerID, _ := fallbackPermitIdentity(t, inputs[0])
+		if providerID == fallbackHopProviderID {
+			ack.Rows = 1
+		}
+		return ack, nil
+	}
+	_, err := h.broker.Complete(t.Context(), fallbackCall(attemptNumber))
+	assertProviderReason(t, err, leaf.ProviderAuditUnavailable)
+	if sender.count() != 1 {
+		t.Fatalf("sends = %d, want the primary send only", sender.count())
+	}
+	if slices.Contains(h.journal.actions(), l0.CompatibleCallCompleted) {
+		t.Fatalf("hop completion recorded after a refused permit ack: %v", h.journal.actions())
+	}
+}
+
 const (
-	fallbackPrimaryModel  = "deepseek-flash"
-	fallbackHopModel      = "openai/gpt-4o-mini"
-	fallbackHopProviderID = "openrouter-openai/gpt-4o-mini"
-	fallbackPinRawBlock   = "[ai_openrouter.routing.provider]\nonly = [\"openai\"]\norder = [\"openai\"]\n"
+	fallbackPrimaryModel      = "deepseek-flash"
+	fallbackPrimaryProviderID = "openai-chat-deepseek-flash"
+	fallbackPrimaryOrdinal    = 1
+	fallbackHopModel          = "openai/gpt-4o-mini"
+	fallbackHopProviderID     = "openrouter-openai/gpt-4o-mini"
+	fallbackHopOrdinal        = 2
+	fallbackPinRawBlock       = "[ai_openrouter.routing.provider]\nonly = [\"openai\"]\norder = [\"openai\"]\n"
 )
 
 func fallbackHopRouteID() l0.RouteID {

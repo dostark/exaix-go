@@ -477,8 +477,15 @@ func (b *providerBroker) commitFallbackPermit(
 	if err != nil {
 		return b.auditUnavailable(call, EventEgressAllowed)
 	}
-	ack, err := b.cfg.Journal.AppendInputs(ctx, []l1.JournalInput{permitInput})
-	if err != nil || !validJournalAck(ack, singleRowAckCount) {
+	startedPayload := l0.BuildCompatibleCallStarted(run.route, call.Prompt, call.TraceID)
+	startedInput, err := b.newJournalInput(
+		call.TraceID, run.route.ProviderID, l0.CompatibleCallStarted, startedPayload,
+	)
+	if err != nil {
+		return b.auditUnavailable(call, l0.CompatibleCallStarted)
+	}
+	ack, err := b.cfg.Journal.AppendInputs(ctx, []l1.JournalInput{permitInput, startedInput})
+	if err != nil || !validJournalAck(ack, doubleRowAckCount) {
 		return b.auditUnavailable(call, EventEgressAllowed)
 	}
 	return nil
