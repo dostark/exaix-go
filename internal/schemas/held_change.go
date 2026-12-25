@@ -149,7 +149,7 @@ func requireHeldChangeKeptDir(fields map[string]Value, issues []Issue) (string, 
 	if !ok || value.Kind != KindString {
 		return "", append(issues, Issue{Path: fieldPath, Code: IssueInvalidType, Message: msgExpectedString})
 	}
-	if !validHeldChangeKeptDir(value.Text) {
+	if !ValidHeldChangeKeptDir(value.Text) {
 		return "", append(issues, Issue{
 			Path: fieldPath, Code: IssueInvalidValue, Message: "invalid " + keyKeptDir,
 		})
@@ -157,7 +157,8 @@ func requireHeldChangeKeptDir(fields map[string]Value, issues []Issue) (string, 
 	return value.Text, issues
 }
 
-func validHeldChangeKeptDir(dir string) bool {
+// ValidHeldChangeKeptDir reports whether dir is a clean absolute directory path a held-change descriptor may carry.
+func ValidHeldChangeKeptDir(dir string) bool {
 	if !validHeldChangeText(dir, leaf.MaxPortalPathBytes) {
 		return false
 	}

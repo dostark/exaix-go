@@ -272,3 +272,23 @@ func TestFixHeldChangeDescriptorContainment(t *testing.T) {
 		})
 	}
 }
+
+func TestValidHeldChangeKeptDir(t *testing.T) {
+	t.Parallel()
+	cases := map[string]bool{
+		testHeldKeptDir: true,
+		"":              false,
+		"/":             false,
+		"relative/dir":  false,
+		"/tmp/a/../b":   false,
+		"/tmp/a/":       false,
+		`/tmp/a\b`:      false,
+		"/tmp/a\x00b":   false,
+		"/" + strings.Repeat("a", leaf.MaxPortalPathBytes): false,
+	}
+	for dir, want := range cases {
+		if got := ValidHeldChangeKeptDir(dir); got != want {
+			t.Errorf("ValidHeldChangeKeptDir(%q) = %t, want %t", dir, got, want)
+		}
+	}
+}

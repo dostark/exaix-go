@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"slices"
 
 	"github.com/dostark/exaix-go/internal/attempt"
@@ -111,7 +110,7 @@ func (s *stepExecutor) publishHeldChange(
 	if attempt.ValidateUUIDv4(outcome.AttemptID) != nil {
 		return &heldChangeError{reason: heldChangeReasonInvalidAttempt}
 	}
-	if !validHeldKeptDir(keptDir) {
+	if !schemas.ValidHeldChangeKeptDir(keptDir) {
 		return &heldChangeError{reason: heldChangeReasonInvalidDir}
 	}
 	treeOID, err := l0.TreeObjectOID(outcome.Candidate)
@@ -166,16 +165,6 @@ func heldChangeFailureReason(err error) string {
 		return failure.reason
 	}
 	return heldChangeReasonPublishFailed
-}
-
-func validHeldKeptDir(dir string) bool {
-	if dir == "" || len(dir) > leaf.MaxPortalPathBytes || !validExecutionReportText(dir) {
-		return false
-	}
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || filepath.Dir(dir) == dir {
-		return false
-	}
-	return true
 }
 
 func canonicalChangedPaths(changes []l0.TreeChange) ([]string, error) {
