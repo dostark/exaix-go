@@ -400,3 +400,27 @@ func assertCoreListDirectoryDefaults(t *testing.T, root *os.Root) {
 		})
 	}
 }
+
+func TestCoreWriteToolsRefuseWrongKindTargets(t *testing.T) {
+	root, dir := toolWorkRoot(t)
+	requireNoError(t, os.WriteFile(filepath.Join(dir, "file.txt"), []byte("kept"), 0o600))
+	requireNoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700))
+	calls := []struct {
+		tool   string
+		params map[string]any
+	}{
+		{"create_directory", map[string]any{"path": "file.txt"}},
+		{"write_file", map[string]any{"path": "sub", "content": "x"}},
+		{"delete_file", map[string]any{"path": "sub"}},
+	}
+	for _, call := range calls {
+		result := runTool(t, root, toolCallObject(t, call.tool, call.params))
+		if got := toolFailureText(t, result); got != l0.ExecutionPathAccessDeniedMessage {
+			t.Errorf("%s(%v) error = %q, want %q", call.tool, call.params, got, l0.ExecutionPathAccessDeniedMessage)
+		}
+	}
+	kept, err := os.ReadFile(filepath.Join(dir, "file.txt"))
+	if err != nil || string(kept) != "kept" {
+		t.Fatalf("file.txt = %q, %v, want kept", kept, err)
+	}
+}

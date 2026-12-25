@@ -397,7 +397,7 @@ func executeCoreWriteFile(ctx context.Context, executor *coreToolExecutor, canon
 	if int64(len(content)) > executor.maxFileBytes {
 		return coreToolFailure(fmt.Sprintf(coreToolTooLargeFmt, canonicalPath))
 	}
-	if failure := executor.prepareFileTarget(canonicalPath); failure != "" {
+	if failure := executor.prepareTarget(canonicalPath, false); failure != "" {
 		return coreToolFailure(failure)
 	}
 	if err := executor.writeFileAtomic(ctx, canonicalPath, []byte(content)); err != nil {
@@ -418,7 +418,7 @@ func executeCoreCreateDirectory(ctx context.Context, executor *coreToolExecutor,
 	if denied := executor.checkWriteHITL(canonical.Tool, canonicalPath); denied != "" {
 		return coreToolFailure(denied)
 	}
-	if failure := executor.prepareDirectoryTarget(canonicalPath); failure != "" {
+	if failure := executor.prepareTarget(canonicalPath, true); failure != "" {
 		return coreToolFailure(failure)
 	}
 	if err := executor.ensureWorkDirectories(ctx, strings.Split(canonicalPath, "/")); err != nil {
@@ -439,7 +439,7 @@ func executeCoreDeleteFile(ctx context.Context, executor *coreToolExecutor, cano
 	if denied := executor.checkWriteHITL(canonical.Tool, canonicalPath); denied != "" {
 		return coreToolFailure(denied)
 	}
-	if failure := executor.prepareDeleteTarget(canonicalPath); failure != "" {
+	if failure := executor.prepareTarget(canonicalPath, false); failure != "" {
 		return coreToolFailure(failure)
 	}
 	if err := ctx.Err(); err != nil {
@@ -471,52 +471,25 @@ func (e *coreToolExecutor) checkParents(parts []string) string {
 	return ""
 }
 
-func (e *coreToolExecutor) prepareFileTarget(path string) string {
+// prepareTarget refuses a target whose parents or leaf are symlinks or the wrong kind.
+// A missing leaf is allowed; directory selects a directory leaf, otherwise a regular file.
+func (e *coreToolExecutor) prepareTarget(path string, directory bool) string {
 	parts := strings.Split(path, "/")
 	if failure := e.checkParents(parts); failure != "" {
 		return failure
 	}
 	info, err := e.root.Lstat(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	if errors.Is(err, fs.ErrNotExist) {
 		return ""
-	case err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular():
+	}
+	kindOK := info != nil && info.Mode().IsRegular()
+	if directory {
+		kindOK = info != nil && info.IsDir()
+	}
+	if err != nil || info.Mode()&fs.ModeSymlink != 0 || !kindOK {
 		return l0.ExecutionPathAccessDeniedMessage
-	default:
-		return ""
 	}
-}
-
-func (e *coreToolExecutor) prepareDirectoryTarget(path string) string {
-	parts := strings.Split(path, "/")
-	if failure := e.checkParents(parts); failure != "" {
-		return failure
-	}
-	info, err := e.root.Lstat(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return ""
-	case err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.IsDir():
-		return l0.ExecutionPathAccessDeniedMessage
-	default:
-		return ""
-	}
-}
-
-func (e *coreToolExecutor) prepareDeleteTarget(path string) string {
-	parts := strings.Split(path, "/")
-	if failure := e.checkParents(parts); failure != "" {
-		return failure
-	}
-	info, err := e.root.Lstat(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return ""
-	case err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular():
-		return l0.ExecutionPathAccessDeniedMessage
-	default:
-		return ""
-	}
+	return ""
 }
 
 func (e *coreToolExecutor) ensureWorkDirectories(ctx context.Context, parts []string) error {
