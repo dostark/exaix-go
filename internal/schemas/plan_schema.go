@@ -219,10 +219,10 @@ func decodePlanValue(val Value, base Path) (Plan, error) {
 	out.Steps, issues = decodePlanSteps(kept, base, issues)
 	out.EstimatedDuration, issues = optionalStringField(kept, keyEstimatedDuration, base, issues)
 	out.Risks, issues = optionalStringList(kept, keyRisks, base, issues)
-	out.Analysis, issues = optionalShaped(kept, keyAnalysis, analysisShape(), base, issues)
-	out.Security, issues = optionalShaped(kept, keySecurity, securityShape(), base, issues)
-	out.QA, issues = optionalShaped(kept, keyQA, qaShape(), base, issues)
-	out.Performance, issues = optionalShaped(kept, keyPerformance, performanceShape(), base, issues)
+	out.Analysis, issues = optionalReport(kept, keyAnalysis, analysisReportCheck(), base, issues)
+	out.Security, issues = optionalReport(kept, keySecurity, securityReportCheck(), base, issues)
+	out.QA, issues = optionalReport(kept, keyQA, qaReportCheck(), base, issues)
+	out.Performance, issues = optionalReport(kept, keyPerformance, performanceReportCheck(), base, issues)
 	out.Extra = extraFields(kept, planKeys())
 	if len(issues) == 0 && !out.Steps.IsSet() && !out.Analysis.IsSet() && !out.Security.IsSet() &&
 		!out.QA.IsSet() && !out.Performance.IsSet() {
@@ -372,7 +372,7 @@ func decodePlanFrontmatterNumbers(
 		{keyTokenCostUSD, &out.TokenCostUSD},
 	}
 	for _, t := range targets {
-		*t.dst, issues = optionalShaped(kept, t.key, stringOrNumberShape(), base, issues)
+		*t.dst, issues = optionalReport(kept, t.key, checkStringOrNumber, base, issues)
 	}
 	return issues
 }
@@ -407,7 +407,7 @@ func EncodePlan(in Plan) ([]byte, error) {
 		{keyAnalysis, in.Analysis}, {keySecurity, in.Security}, {keyQA, in.QA}, {keyPerformance, in.Performance},
 	} {
 		if report.value.IsSet() {
-			fields = append(fields, fieldValue(report.key, valueToJSON(report.value.Value)))
+			fields = append(fields, fieldValue(report.key, report.value.Value.ToJSON()))
 		}
 	}
 	extraKeys := make([]string, 0, len(in.Extra))
@@ -416,7 +416,7 @@ func EncodePlan(in Plan) ([]byte, error) {
 	}
 	sortStrings(extraKeys)
 	for _, key := range extraKeys {
-		fields = append(fields, fieldValue(key, valueToJSON(in.Extra[key])))
+		fields = append(fields, fieldValue(key, in.Extra[key].ToJSON()))
 	}
 	return encodeValidated(fields, func(raw []byte) error {
 		_, err := DecodePlan(raw, DefaultLimits())
@@ -437,7 +437,7 @@ func stepsPayload(steps []PlanStep) []map[string]any {
 		if step.Dependencies.IsSet() {
 			dependencies := make([]any, len(step.Dependencies.Value))
 			for depIndex, dependency := range step.Dependencies.Value {
-				dependencies[depIndex] = valueToJSON(dependency)
+				dependencies[depIndex] = dependency.ToJSON()
 			}
 			fields[keyDependencies] = dependencies
 		}
@@ -464,7 +464,7 @@ func planActionsPayload(actions []PlanAction) []map[string]any {
 func paramsToJSON(params map[string]Value) map[string]any {
 	payload := make(map[string]any, len(params))
 	for key, value := range params {
-		payload[key] = valueToJSON(value)
+		payload[key] = value.ToJSON()
 	}
 	return payload
 }

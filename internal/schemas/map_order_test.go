@@ -80,9 +80,6 @@ func TestMapValidationIssueOrder(t *testing.T) {
 			_, issues := decodeTaskTypeMap(orderValue(t, `{"c":"x","a":"x","b":"x"}`), root, nil)
 			return issues
 		},
-		"shape map": func() []Issue {
-			return validateShape(orderValue(t, `{"c":1,"a":1,"b":1}`), root, mapShape(stringShape()))
-		},
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) {

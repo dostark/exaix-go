@@ -349,7 +349,7 @@ func parseTomlEnvelope(blocks TomlActionBlocks) (schemas.Plan, error) {
 			}
 		}
 	}
-	encoded, err := json.Marshal(semanticValueAny(envelope))
+	encoded, err := json.Marshal(envelope.ToJSON())
 	if err != nil {
 		return schemas.Plan{}, &PlanValidationError{Message: "envelope cannot be encoded"}
 	}
@@ -393,13 +393,9 @@ func tomlMarkerNumber(marker schemas.Value) (int, bool) {
 func actionsValue(actions []schemas.PlanAction) schemas.Value {
 	items := make([]schemas.Value, len(actions))
 	for index, action := range actions {
-		params := make(map[string]schemas.Value, len(action.Params))
-		for key, value := range action.Params {
-			params[key] = jsonShapedValue(value)
-		}
 		fields := map[string]schemas.Value{
 			planKeyTool:   {Kind: schemas.KindString, Text: action.Tool},
-			planKeyParams: {Kind: schemas.KindMap, Fields: params},
+			planKeyParams: {Kind: schemas.KindMap, Fields: action.Params},
 		}
 		if action.Description.IsSet() {
 			fields[planKeyDescription] = schemas.Value{Kind: schemas.KindString, Text: action.Description.Value}
@@ -407,54 +403,6 @@ func actionsValue(actions []schemas.PlanAction) schemas.Value {
 		items[index] = schemas.Value{Kind: schemas.KindMap, Fields: fields}
 	}
 	return schemas.Value{Kind: schemas.KindList, Items: items}
-}
-
-func jsonShapedValue(value schemas.Value) schemas.Value {
-	switch value.Kind {
-	case schemas.KindDatetime, schemas.KindLocalDatetime, schemas.KindDate, schemas.KindTime:
-		return schemas.Value{Kind: schemas.KindString, Text: value.Text}
-	case schemas.KindList:
-		items := make([]schemas.Value, len(value.Items))
-		for index, item := range value.Items {
-			items[index] = jsonShapedValue(item)
-		}
-		return schemas.Value{Kind: schemas.KindList, Items: items}
-	case schemas.KindMap:
-		fields := make(map[string]schemas.Value, len(value.Fields))
-		for key, field := range value.Fields {
-			fields[key] = jsonShapedValue(field)
-		}
-		return schemas.Value{Kind: schemas.KindMap, Fields: fields}
-	default:
-		return value
-	}
-}
-
-func semanticValueAny(value schemas.Value) any {
-	switch value.Kind {
-	case schemas.KindNull:
-		return nil
-	case schemas.KindBool:
-		return value.Bool
-	case schemas.KindInt, schemas.KindFloat:
-		return json.RawMessage(value.Number)
-	case schemas.KindString, schemas.KindDatetime, schemas.KindLocalDatetime, schemas.KindDate, schemas.KindTime:
-		return value.Text
-	case schemas.KindList:
-		items := make([]any, len(value.Items))
-		for index, item := range value.Items {
-			items[index] = semanticValueAny(item)
-		}
-		return items
-	case schemas.KindMap:
-		fields := make(map[string]any, len(value.Fields))
-		for key, field := range value.Fields {
-			fields[key] = semanticValueAny(field)
-		}
-		return fields
-	default:
-		return nil
-	}
 }
 
 func validatePlan(plan schemas.Plan) (schemas.Plan, error) {

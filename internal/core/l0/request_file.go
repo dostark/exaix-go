@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,8 +45,6 @@ const (
 	keyRequestTags                 = "tags"
 	keyRequestFlow                 = "flow"
 	subjectLeaderMarks             = "#-*>."
-	jsonTrueLiteral                = "true"
-	jsonFalseLiteral               = "false"
 	jsonNullLiteral                = "null"
 	declarationTrueLiteral         = "true"
 	declarationFalseLiteral        = "false"
@@ -266,13 +263,11 @@ func requestFieldDecodes(line, key, value string) bool {
 
 // quoteYAMLScalar writes value as a JSON string, which is also a valid YAML double-quoted scalar.
 func quoteYAMLScalar(value string) string {
-	var out strings.Builder
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
+	encoded, err := jsonNoEscape(value)
+	if err != nil {
 		return strconv.Quote(value)
 	}
-	return strings.TrimSuffix(out.String(), "\n")
+	return encoded
 }
 
 // ParseRequestFile parses a kept request file and returns its normalized frontmatter and body.
@@ -473,66 +468,10 @@ func rawField(value schemas.Value, key string) json.RawMessage {
 }
 
 func fieldJSON(value schemas.Value) (json.RawMessage, error) {
-	switch value.Kind {
-	case schemas.KindNull, schemas.KindBool, schemas.KindInt, schemas.KindFloat,
-		schemas.KindString, schemas.KindDatetime, schemas.KindLocalDatetime, schemas.KindDate, schemas.KindTime:
-		return scalarJSON(value)
-	case schemas.KindList:
-		return listJSON(value)
-	case schemas.KindMap:
-		return mapJSON(value)
-	case schemas.KindAbsent:
+	if value.Kind == schemas.KindAbsent {
 		return nil, errors.New("absent")
-	default:
-		return nil, errors.New("unsupported value")
 	}
-}
-
-func scalarJSON(value schemas.Value) (json.RawMessage, error) {
-	switch value.Kind {
-	case schemas.KindNull:
-		return json.RawMessage(jsonNullLiteral), nil
-	case schemas.KindBool:
-		if value.Bool {
-			return json.RawMessage(jsonTrueLiteral), nil
-		}
-		return json.RawMessage(jsonFalseLiteral), nil
-	case schemas.KindInt, schemas.KindFloat:
-		return json.RawMessage(value.Number), nil
-	case schemas.KindString, schemas.KindDatetime, schemas.KindLocalDatetime, schemas.KindDate, schemas.KindTime:
-		return json.Marshal(value.Text)
-	default:
-		return nil, errors.New("unsupported scalar")
-	}
-}
-
-func listJSON(value schemas.Value) (json.RawMessage, error) {
-	items := make([]json.RawMessage, len(value.Items))
-	for index, item := range value.Items {
-		raw, err := fieldJSON(item)
-		if err != nil {
-			return nil, err
-		}
-		items[index] = raw
-	}
-	return json.Marshal(items)
-}
-
-func mapJSON(value schemas.Value) (json.RawMessage, error) {
-	keys := make([]string, 0, len(value.Fields))
-	for key := range value.Fields {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	fields := make(map[string]json.RawMessage, len(keys))
-	for _, key := range keys {
-		raw, err := fieldJSON(value.Fields[key])
-		if err != nil {
-			return nil, err
-		}
-		fields[key] = raw
-	}
-	return json.Marshal(fields)
+	return json.Marshal(value.ToJSON())
 }
 
 func thinkingJSON(value schemas.Value) (json.RawMessage, error) {

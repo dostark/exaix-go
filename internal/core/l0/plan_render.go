@@ -276,7 +276,7 @@ func renderActionParam(value schemas.Value) string {
 	if value.Kind == schemas.KindString && tomlMultilineLiteralSafe(value.Text) {
 		return "'''\n" + value.Text + "'''"
 	}
-	return tomlJSONForm(semanticValueAny(value))
+	return tomlJSONForm(value.ToJSON())
 }
 
 func tomlMultilineLiteralSafe(text string) bool {
@@ -292,16 +292,23 @@ func jsonString(value string) string {
 	return tomlJSONForm(value)
 }
 
-// tomlJSONForm writes value as JSON.stringify does, without HTML escaping. A DEL character is escaped as
-// \u007f, because JSON.stringify leaves it raw and TOML basic strings refuse it (D-261-12).
-func tomlJSONForm(value any) string {
+func jsonNoEscape(value any) (string, error) {
 	var out strings.Builder
 	encoder := json.NewEncoder(&out)
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(value); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(out.String(), "\n"), nil
+}
+
+// tomlJSONForm writes value as JSON.stringify does, without HTML escaping. A DEL character is escaped as
+// \u007f, because JSON.stringify leaves it raw and TOML basic strings refuse it (D-261-12).
+func tomlJSONForm(value any) string {
+	encoded, err := jsonNoEscape(value)
+	if err != nil {
 		return `""`
 	}
-	encoded := strings.TrimSuffix(out.String(), "\n")
 	return strings.ReplaceAll(encoded, string(rune(asciiDelete)), `\u007f`)
 }
 
