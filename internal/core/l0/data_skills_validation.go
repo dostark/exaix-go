@@ -47,23 +47,3 @@ type SkillsContext struct {
 	TotalAvailable     int64        `json:"totalAvailable"`
 	RetrievalLatencyMs int64        `json:"retrievalLatencyMs"`
 }
-
-// ValidationIssue is one finding of a validation.
-type ValidationIssue struct {
-	Path     string  `json:"path"`
-	Message  string  `json:"message"`
-	Code     string  `json:"code"`
-	Expected *string `json:"expected,omitzero"`
-	Received *string `json:"received,omitzero"`
-}
-
-// ValidationResult is the outcome of validating and optionally repairing a raw value.
-type ValidationResult[T any] struct {
-	Success         bool              `json:"success"`
-	Value           *T                `json:"value,omitzero"`
-	Errors          []ValidationIssue `json:"errors,omitzero"`
-	RepairAttempted bool              `json:"repairAttempted"`
-	RepairSucceeded bool              `json:"repairSucceeded"`
-	Raw             string            `json:"raw"`
-	Parsed          *T                `json:"parsed,omitzero"`
-}

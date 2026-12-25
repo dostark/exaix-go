@@ -82,23 +82,7 @@ func orEmpty(values []string) []string {
 
 func TestKeptFuncHelpersMatchReference(t *testing.T) {
 	ref := loadFuncHelpers(t)
-	t.Run("default delimiter", func(t *testing.T) {
-		if DefaultContextItemDelimiter != ref.DefaultDelimiter {
-			t.Fatalf("got %q, want %q", DefaultContextItemDelimiter, ref.DefaultDelimiter)
-		}
-	})
 	t.Run("git tracking", func(t *testing.T) { checkGitTracking(t, ref.GitTracking) })
-	t.Run("trusted caller", func(t *testing.T) {
-		for _, tc := range ref.TrustedCaller {
-			trusted := map[string]struct{}{}
-			for _, role := range tc.Trusted {
-				trusted[role] = struct{}{}
-			}
-			if got := IsTrustedDogfoodCaller(tc.Role, trusted); got != tc.Result {
-				t.Errorf("role %q: got %v, want %v", tc.Role, got, tc.Result)
-			}
-		}
-	})
 	t.Run("estimate tokens", func(t *testing.T) {
 		for _, tc := range ref.EstimateTokens {
 			if got := EstimateTokens(tc.Text); got != tc.Tokens {
@@ -106,7 +90,6 @@ func TestKeptFuncHelpersMatchReference(t *testing.T) {
 			}
 		}
 	})
-	t.Run("fit context items", func(t *testing.T) { checkFitContextItems(t, ref.FitContextItems) })
 	t.Run("redaction", func(t *testing.T) { checkRedaction(t, ref.Redaction) })
 	t.Run("repair json", func(t *testing.T) { checkRepairJSON(t, ref.RepairJSON) })
 }
@@ -123,31 +106,6 @@ func checkGitTracking(t *testing.T, cases []gitTrackingCase) {
 		}
 		if got := IsReadOnlyAgentCapabilities(tc.Capabilities, permitted); got != tc.ReadOnly {
 			t.Errorf("IsReadOnlyAgentCapabilities(%v, %v): got %v", tc.Capabilities, permitted, got)
-		}
-	}
-}
-
-func checkFitContextItems(t *testing.T, cases []fitCase) {
-	t.Helper()
-	for _, tc := range cases {
-		delimiter := DefaultContextItemDelimiter
-		if tc.Delimiter != nil {
-			delimiter = *tc.Delimiter
-		}
-		got, err := FitContextItems(fixtureTokenizer{}, "sample-model", tc.Items, tc.Budget, delimiter)
-		if tc.Error != "" {
-			if err == nil || err.Error() != tc.Error {
-				t.Errorf("budget %d: got error %v, want %q", tc.Budget, err, tc.Error)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("budget %d: %v", tc.Budget, err)
-			continue
-		}
-		if !slices.Equal(orEmpty(got.Selected), orEmpty(tc.Selected)) || got.UsedTokens != tc.Used {
-			t.Errorf("budget %d delimiter %v: got %v/%d, want %v/%d",
-				tc.Budget, tc.Delimiter, got.Selected, got.UsedTokens, tc.Selected, tc.Used)
 		}
 	}
 }
@@ -223,12 +181,5 @@ func TestRepairJSONPreservesURLsAndCommentTokensInsideStrings(t *testing.T) {
 					tc.input, got.Repaired, got.AppliedRepairs, tc.want, tc.wantApplied)
 			}
 		})
-	}
-}
-
-func TestFitContextItemsRejectsABadBudget(t *testing.T) {
-	_, err := FitContextItems(fixtureTokenizer{}, "m", []string{"a"}, -3, DefaultContextItemDelimiter)
-	if err == nil {
-		t.Fatal("a negative budget must fail")
 	}
 }

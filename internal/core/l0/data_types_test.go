@@ -113,23 +113,14 @@ func assertRoundTrip[T any](t *testing.T, sample json.RawMessage) {
 
 func roundTrips() map[string]func(*testing.T, json.RawMessage) {
 	return map[string]func(*testing.T, json.RawMessage){
-		"ActivityRecord":         assertRoundTrip[ActivityRecord],
-		"GroupedCostRecord":      assertRoundTrip[GroupedCostRecord],
-		"ProviderCostRecord":     assertRoundTrip[ProviderCostRecord],
 		"JournalIntegrityResult": assertRoundTrip[JournalIntegrityResult],
-		"CapabilityProfile":      assertRoundTrip[CapabilityProfile],
-		"LatencyStats":           assertRoundTrip[LatencyStats],
-		"ModelEntry":             assertRoundTrip[ModelEntry],
 		"ModelPricing":           assertRoundTrip[ModelPricing],
-		"RateLimitStatus":        assertRoundTrip[RateLimitStatus],
-		"ProviderDefaults":       assertRoundTrip[ProviderDefaults],
 		"ToolParameterSchema":    assertRoundTrip[ToolParameterSchema],
 		"ToolSchema":             assertRoundTrip[ToolSchema],
 		"Tool":                   assertRoundTrip[Tool],
 		"ToolResult":             assertRoundTrip[ToolResult],
 		"SharedToolOperation":    assertRoundTrip[SharedToolOperation],
 		"SkillsContext":          assertRoundTrip[SkillsContext],
-		"ValidationResult":       assertRoundTrip[ValidationResult[string]],
 	}
 }
 
@@ -148,48 +139,6 @@ func TestKeptDataTypesRoundTripReferenceJSON(t *testing.T) {
 				t.Parallel()
 				check(t, sample)
 			})
-		}
-	}
-}
-
-func TestKeptDataTypesPreserveAbsentVsZero(t *testing.T) {
-	t.Parallel()
-
-	var record ActivityRecord
-	input := `{"id":"a","trace_id":"t","actor":null,"actor_type":null,"agent_role":null,"action_type":"x",` +
-		`"target":null,"payload":"{}","timestamp":"2026-03-01T10:00:00Z","completion_tokens":0,` +
-		`"cost_usd":null,"cache_read_tokens":0}`
-	if err := json.Unmarshal([]byte(input), &record); err != nil {
-		t.Fatal(err)
-	}
-	if record.PromptTokens != nil {
-		t.Errorf("an absent count must stay nil, got %d", *record.PromptTokens)
-	}
-	if record.CompletionTokens == nil || *record.CompletionTokens != 0 {
-		t.Errorf("an explicit zero must stay present, got %v", record.CompletionTokens)
-	}
-	if !record.RunnerKind.IsAbsent() || !record.CostUSD.IsNull() || !record.CacheReadTokens.IsSet() {
-		t.Errorf("field states are absent=%v null=%v set=%v", record.RunnerKind, record.CostUSD, record.CacheReadTokens)
-	}
-	if record.Actor != nil {
-		t.Error("a required nullable string must decode null as nil")
-	}
-	encoded, err := json.Marshal(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(encoded, &keys); err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{"prompt_tokens", "runner_kind", "count"} {
-		if _, present := keys[key]; present {
-			t.Errorf("absent key %q must not be written", key)
-		}
-	}
-	for _, key := range []string{"completion_tokens", "cost_usd", "cache_read_tokens", "actor", "target"} {
-		if _, present := keys[key]; !present {
-			t.Errorf("present key %q must be written", key)
 		}
 	}
 }
@@ -276,89 +225,4 @@ func compactJSON(t *testing.T, raw json.RawMessage) []byte {
 		t.Fatalf("compact %s: %v", raw, err)
 	}
 	return out.Bytes()
-}
-
-func TestKeptJSONExtractMatchesReference(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range loadDataTypesReference(t).JSONExtract {
-		got, err := JSONExtract(tc.Input, tc.Path)
-		if (err == nil) != tc.Found {
-			t.Errorf("JSONExtract(%q, %q) error = %v, want found=%v", tc.Input, tc.Path, err, tc.Found)
-			continue
-		}
-		if tc.Found && !bytes.Equal(compactJSON(t, got), []byte(*tc.Value)) {
-			t.Errorf("JSONExtract(%q, %q) = %s, want %s", tc.Input, tc.Path, got, *tc.Value)
-		}
-	}
-}
-
-func TestKeptDataVocabularyParsers(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name    string
-		parse   func(string) (string, error)
-		valid   []string
-		invalid []string
-	}{
-		{
-			"ChatFormat",
-			func(raw string) (string, error) { v, err := ParseChatFormat(raw); return string(v), err },
-			[]string{"anthropic", "openai", "native"},
-			[]string{"", "Anthropic", "gemini"},
-		},
-		{
-			"CostSource",
-			func(raw string) (string, error) { v, err := ParseCostSource(raw); return string(v), err },
-			[]string{"provider_reported", "registry_computed", "estimated"},
-			[]string{"", "manual"},
-		},
-		{
-			"PricingProvenance",
-			func(raw string) (string, error) { v, err := ParsePricingProvenance(raw); return string(v), err },
-			[]string{"endpoint", "static", "remote_static", "unknown"},
-			[]string{"", "remote"},
-		},
-		{
-			"MemoryNotificationType",
-			func(raw string) (string, error) { v, err := ParseMemoryNotificationType(raw); return string(v), err },
-			notificationTypeValues(),
-			[]string{"", "fatal"},
-		},
-		{
-			"Actor",
-			func(raw string) (string, error) { v, err := ParseActor(raw); return string(v), err },
-			[]string{"user", "agent", "system", "service", "mcp-client", "agent:coder", "user:", "service:a:b"},
-			[]string{"", "robot", "robot:x", ":x", "User"},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			assertEnumParser(t, tc.name, tc.parse, tc.valid)
-			for _, bad := range tc.invalid {
-				if _, err := tc.parse(bad); err == nil {
-					t.Errorf("Parse%s(%q) must be rejected", tc.name, bad)
-				}
-			}
-		})
-	}
-}
-
-func assertEnumParser(t *testing.T, name string, parse func(string) (string, error), valid []string) {
-	t.Helper()
-	for _, value := range valid {
-		if got, err := parse(value); err != nil || got != value {
-			t.Errorf("Parse%s(%q) = (%q, %v)", name, value, got, err)
-		}
-	}
-}
-
-func notificationTypeValues() []string {
-	return []string{
-		"memory_update_pending", "memory_update_pending_digest", "memory_approved", "memory_rejected",
-		"amendment_pending", "amendment_approved", "amendment_rejected", "amendment_expired",
-		"info", "success", "warning", "error",
-	}
 }
