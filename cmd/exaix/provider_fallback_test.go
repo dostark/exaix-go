@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -67,6 +68,8 @@ type builtTLSReply struct {
 
 type builtTLSReplyFunc func(call int, body []byte) builtTLSReply
 
+// builtTLSHost counts every request that reaches the server in hits, before any check. It records
+// only the bodies of accepted requests in seen.
 type builtTLSHost struct {
 	host string
 	addr string
@@ -79,11 +82,16 @@ func (h *builtTLSHost) note(body []byte) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.seen = append(h.seen, string(body))
-	h.hits.Add(1)
 	return len(h.seen)
 }
 
 func (h *builtTLSHost) count() int64 { return h.hits.Load() }
+
+func (h *builtTLSHost) accepted() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.seen)
+}
 
 func (h *builtTLSHost) body(index int) string {
 	h.mu.Lock()
@@ -155,8 +163,14 @@ func startBuiltTLSHost(
 	roots.AddCert(cert.Leaf)
 	recorder := &builtTLSHost{host: host}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS == nil || r.TLS.ServerName != host ||
-			r.Header.Get("Authorization") != "Bearer "+builtTestSecret {
+		if r.TLS.ServerName != host {
+			// The handshake counted this connection, so it can carry one request only.
+			w.Header().Set("Connection", "close")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		recorder.hits.Add(1)
+		if r.Header.Get("Authorization") != "Bearer "+builtTestSecret {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -177,7 +191,17 @@ func startBuiltTLSHost(
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, response.body)
 	}))
-	server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
+	server.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert},
+		// A client that verifies the certificate stops a misrouted request in the handshake, so the
+		// HTTP handler never sees it. The count for a wrong server name is therefore made here.
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			if hello.ServerName != host {
+				recorder.hits.Add(1)
+			}
+			return nil, nil //nolint:nilnil // A nil config keeps the server config.
+		},
+	}
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	recorder.addr = server.Listener.Addr().String()
@@ -340,18 +364,36 @@ func openBuiltProvider(
 
 func (r *builtProviderRun) rows(t *testing.T) []journalstore.ActivityRow {
 	t.Helper()
-	query, err := journalstore.OpenQuery(t.Context(), r.journalPath, journalstore.QueryOptions{})
+	return fullJournalRows(t, r.journalPath)
+}
+
+func fullJournalRows(t *testing.T, path string) []journalstore.ActivityRow {
+	t.Helper()
+	rows, err := listFullJournal(t.Context(), path)
 	if err != nil {
-		t.Fatalf("OpenQuery: %v", err)
-	}
-	t.Cleanup(func() { _ = query.Close() })
-	rows, err := query.List(
-		t.Context(), journalstore.ActivityFilter{Limit: journalstore.MaxListLimit}, journalstore.ListOptions{},
-	)
-	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatalf("listFullJournal: %v", err)
 	}
 	return rows
+}
+
+// listFullJournal returns every journal row, newest first. A read that reaches the list limit is an
+// error, because older rows can be missing. The error contains no row content.
+func listFullJournal(ctx context.Context, path string) ([]journalstore.ActivityRow, error) {
+	query, err := journalstore.OpenQuery(ctx, path, journalstore.QueryOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("open journal: %w", err)
+	}
+	defer func() { _ = query.Close() }()
+	rows, err := query.List(
+		ctx, journalstore.ActivityFilter{Limit: journalstore.MaxListLimit}, journalstore.ListOptions{},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list journal: %w", err)
+	}
+	if len(rows) >= journalstore.MaxListLimit {
+		return nil, fmt.Errorf("journal scan reached the limit of %d rows", journalstore.MaxListLimit)
+	}
+	return rows, nil
 }
 
 func (r *builtProviderRun) usage(t *testing.T) l0.DailyUsage {
@@ -529,15 +571,24 @@ func builtNormalizedPermits(t *testing.T, rows []journalstore.ActivityRow) []str
 	return out
 }
 
-func assertBuiltNoSecret(t *testing.T, rows []journalstore.ActivityRow, logs string) {
-	t.Helper()
+// builtSecretLeak names the first place that holds the credential value, or returns an empty string.
+// It never returns the content of that place.
+func builtSecretLeak(rows []journalstore.ActivityRow, logs string) string {
 	for _, row := range rows {
 		if strings.Contains(row.Payload, builtTestSecret) {
-			t.Fatalf("credential value appeared in %s row", row.ActionType)
+			return row.ActionType + " row"
 		}
 	}
 	if strings.Contains(logs, builtTestSecret) {
-		t.Fatal("credential value appeared in logs")
+		return "logs"
+	}
+	return ""
+}
+
+func assertBuiltNoSecret(t *testing.T, rows []journalstore.ActivityRow, logs string) {
+	t.Helper()
+	if leak := builtSecretLeak(rows, logs); leak != "" {
+		t.Fatalf("credential value appeared in %s", leak)
 	}
 }
 
@@ -882,6 +933,151 @@ func assertBuiltFallbackTLSFixture(t *testing.T) {
 			t.Fatalf("unknown outcome attempts = %+v", attempts)
 		}
 	})
+}
+
+type builtRawReply struct {
+	status int
+	closed bool
+}
+
+func sendBuiltRawRequest(t *testing.T, host *builtTLSHost, config *tls.Config, raw string) builtRawReply {
+	t.Helper()
+	dialer := &tls.Dialer{Config: config}
+	conn, err := dialer.DialContext(t.Context(), "tcp", host.addr)
+	if err != nil {
+		t.Fatalf("dial test server: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err = io.WriteString(conn, raw); err != nil {
+		t.Fatalf("write request: %v", err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	return builtRawReply{status: response.StatusCode, closed: response.Close}
+}
+
+func builtRawRequest(authorization, bodyHeaders, body string) string {
+	return "POST / HTTP/1.1\r\nHost: " + builtPrimaryHost + "\r\nAuthorization: " + authorization +
+		"\r\n" + bodyHeaders + "\r\n\r\n" + body
+}
+
+func assertBuiltHandshakeRefused(t *testing.T, host *builtTLSHost, config *tls.Config) {
+	t.Helper()
+	dialer := &tls.Dialer{Config: config}
+	if conn, err := dialer.DialContext(t.Context(), "tcp", host.addr); err == nil {
+		_ = conn.Close()
+		t.Fatal("handshake with the wrong server name succeeded")
+	}
+}
+
+// assertBuiltRequestRejected sends raw and expects a 400 reply. An empty raw expects that the client
+// refuses the handshake.
+func assertBuiltRequestRejected(t *testing.T, host *builtTLSHost, config *tls.Config, raw string) {
+	t.Helper()
+	if raw == "" {
+		assertBuiltHandshakeRefused(t, host, config)
+		return
+	}
+	misrouted := config.ServerName != host.host
+	config.InsecureSkipVerify = misrouted
+	reply := sendBuiltRawRequest(t, host, config, raw)
+	if reply.status != http.StatusBadRequest {
+		t.Fatalf("rejected request status = %d, want %d", reply.status, http.StatusBadRequest)
+	}
+	if misrouted && !reply.closed {
+		t.Fatal("connection with the wrong server name stays open for uncounted requests")
+	}
+}
+
+func TestBuiltTLSHostCountsRejectedRequests(t *testing.T) {
+	t.Parallel()
+	const (
+		validAuth   = "Bearer " + builtTestSecret
+		plainBody   = "Content-Length: 2"
+		chunkedBody = "Transfer-Encoding: chunked"
+		wrongHost   = "wrong.example"
+	)
+	valid := builtRawRequest(validAuth, plainBody, "ok")
+	for _, tc := range []struct {
+		name       string
+		serverName string
+		raw        string
+	}{
+		{"wrong authorization", builtPrimaryHost, builtRawRequest("Bearer wrong", plainBody, "ok")},
+		{"unreadable body", builtPrimaryHost, builtRawRequest(validAuth, chunkedBody, "not-a-chunk\r\n")},
+		{"wrong server name", wrongHost, valid},
+		{"server name refused by the client handshake", wrongHost, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			roots := x509.NewCertPool()
+			var lastCall atomic.Int64
+			host := startBuiltTLSHost(t, builtPrimaryHost, func(call int, _ []byte) builtTLSReply {
+				lastCall.Store(int64(call))
+				return builtTLSReply{}
+			}, roots)
+			config := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: tc.serverName}
+			assertBuiltRequestRejected(t, host, config, tc.raw)
+			if host.count() != 1 || host.accepted() != 0 || lastCall.Load() != 0 {
+				t.Fatalf("rejected request count = %d with %d accepted, want 1 and 0",
+					host.count(), host.accepted())
+			}
+			accepted := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: builtPrimaryHost}
+			if reply := sendBuiltRawRequest(t, host, accepted, valid); reply.status != http.StatusOK {
+				t.Fatalf("accepted request status = %d, want %d", reply.status, http.StatusOK)
+			}
+			if host.count() != 2 || host.body(0) != "ok" || lastCall.Load() != 1 {
+				t.Fatalf("after one accepted request count = %d, reply call = %d, want 2 and 1",
+					host.count(), lastCall.Load())
+			}
+		})
+	}
+}
+
+func appendBuiltJournalRows(t *testing.T, store *journalstore.Store, prefix, payload string, count int) {
+	t.Helper()
+	inputs := make([]l1.JournalInput, 0, count)
+	for index := range count {
+		inputs = append(inputs, l1.JournalInput{
+			ID: fmt.Sprintf("%s-%d", prefix, index), TraceID: "trace-journal-scan", Actor: "daemon",
+			ActionType: prefix, Payload: []byte(payload), Timestamp: builtFixedClock,
+		})
+	}
+	if _, err := store.AppendInputs(t.Context(), inputs); err != nil {
+		t.Fatalf("AppendInputs: %v", err)
+	}
+}
+
+func TestBuiltProviderRowsScanFullJournal(t *testing.T) {
+	const oldestAction, fillerAction = "fixture.oldest", "fixture.filler"
+	unsetSelectionEnv(t)
+	run := openBuiltProvider(t, builtFallbackConfigRaw(defaultBuiltFallbackConfig()),
+		egress.SenderOptions{}, builtFixedClock)
+	appendBuiltJournalRows(t, run.store, oldestAction, `{"value":"`+builtTestSecret+`"}`, 1)
+	appendBuiltJournalRows(t, run.store, fillerAction, `{}`, journalstore.DefaultListLimit)
+
+	rows := run.rows(t)
+	if got := rowsWithAction(rows, fillerAction); len(got) != journalstore.DefaultListLimit {
+		t.Fatalf("filler rows = %d, want %d", len(got), journalstore.DefaultListLimit)
+	}
+	if got := rows[len(rows)-1].ActionType; got != oldestAction {
+		t.Fatalf("last listed row = %s, want %s", got, oldestAction)
+	}
+	if leak := builtSecretLeak(rows, ""); leak != oldestAction+" row" {
+		t.Fatalf("secret scan result = %q, want the %s row", leak, oldestAction)
+	}
+
+	appendBuiltJournalRows(t, run.store, "fixture.overflow", `{}`, journalstore.MaxListLimit-len(rows))
+	overflow, err := listFullJournal(t.Context(), run.journalPath)
+	if err == nil {
+		t.Fatalf("scan at the list limit returned %d rows, want a truncation error", len(overflow))
+	}
+	if !strings.Contains(err.Error(), "reached the limit") {
+		t.Fatalf("scan at the list limit failed for another reason: %v", err)
+	}
 }
 
 func TestBuiltBinaryFallbackTLSFixture(t *testing.T) {

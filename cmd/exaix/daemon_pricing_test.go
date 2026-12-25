@@ -510,19 +510,7 @@ func runPricedOpenRouterCalls(
 			Mode: attempt.WorkerModeSandboxed, Prompt: pricingPromptText,
 		})
 	}
-	queryStore, err := journalstore.OpenQuery(t.Context(), journalPath, journalstore.QueryOptions{})
-	if err != nil {
-		t.Fatalf("OpenQuery: %v", err)
-	}
-	defer func() { _ = queryStore.Close() }()
-	rows, err := queryStore.List(
-		t.Context(), journalstore.ActivityFilter{Limit: journalstore.DefaultListLimit},
-		journalstore.ListOptions{},
-	)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	return rows, errs
+	return fullJournalRows(t, journalPath), errs
 }
 
 func rowsWithAction(rows []journalstore.ActivityRow, action string) []journalstore.ActivityRow {

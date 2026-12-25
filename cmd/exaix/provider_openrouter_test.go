@@ -106,18 +106,7 @@ func runOpenRouterThroughDaemon(
 	}
 	call = completeOpenRouterCall(t, call)
 	completion, completeErr := provider.broker.Complete(t.Context(), call)
-	queryStore, err := journalstore.OpenQuery(t.Context(), journalPath, journalstore.QueryOptions{})
-	if err != nil {
-		t.Fatalf("OpenQuery: %v", err)
-	}
-	defer func() { _ = queryStore.Close() }()
-	rows, err := queryStore.List(
-		t.Context(), journalstore.ActivityFilter{Limit: journalstore.DefaultListLimit},
-		journalstore.ListOptions{},
-	)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
+	rows := fullJournalRows(t, journalPath)
 	return openRouterDaemonResult{rows: rows, completion: completion, err: completeErr, logs: logs.String()}
 }
 
