@@ -57,6 +57,22 @@ func FilterIgnoredNew(
 	return kept, dropped, nil
 }
 
+// WithoutIgnored returns a copy of after without the dropped paths of FilterIgnoredNew.
+// A commit is built from this manifest, so its tree holds no path that the scope check did not judge.
+func WithoutIgnored(after TreeManifest, dropped []string) TreeManifest {
+	ignored := make(map[string]struct{}, len(dropped))
+	for _, path := range dropped {
+		ignored[path] = struct{}{}
+	}
+	entries := make([]TreeEntry, 0, len(after.Entries))
+	for _, entry := range after.Entries {
+		if _, drop := ignored[entry.Path]; !drop {
+			entries = append(entries, entry)
+		}
+	}
+	return TreeManifest{ObjectFormat: after.ObjectFormat, Entries: entries}
+}
+
 // untrackedCreateQueries lists the created paths that the base tree does not track.
 func untrackedCreateQueries(base, after TreeManifest, changes []TreeChange) []IgnoreQuery {
 	tracked := make(map[string]struct{}, len(base.Entries))

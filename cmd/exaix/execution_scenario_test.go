@@ -819,6 +819,56 @@ func TestExecutionSingleStepCommitUsesVerifiedIntent(t *testing.T) {
 	}
 }
 
+// TestFixExecutionCommitLeavesOutIgnoredOutput runs the daemon ignore check and commits past an ignored new file.
+func TestFixExecutionCommitLeavesOutIgnoredOutput(t *testing.T) {
+	// The fake worker writes this content to the ignored path.
+	const ignoredContent = "outside change\n"
+	for name, tracked := range map[string]string{
+		"content new to the repository":   "",
+		"content of an existing Git blob": "src/same.txt",
+	} {
+		t.Run(name, func(t *testing.T) {
+			replies := []string{
+				scenarioChatReply(scenarioWriteTurn("src/a.txt", "covered")),
+				scenarioChatReply(scenarioCompleteTurn()),
+			}
+			f := newExecScenarioFixture(t, execScenarioSingleWritePlan(), replies, "build/out.o")
+			files := map[string]string{".gitignore": "/build/\n"}
+			if tracked != "" {
+				files[tracked] = ignoredContent
+			}
+			f.commitBaseFiles(t, files)
+			d := f.start(t)
+			defer d.stop()
+			f.activatePortal(t)
+			f.approve(t)
+
+			rows := scenarioCommitRows(t, f.waitCommittedAndParked(t))
+			if len(rows) != 1 {
+				t.Fatalf("commit rows = %+v, want one", rows)
+			}
+			files["src/a.txt"] = "covered"
+			if want := scenarioExpectedTree(t, f.repo, files); rows[0].Tree != want {
+				t.Fatalf("committed tree = %s, want %s; files:\n%s", rows[0].Tree, want,
+					testGitOutput(t, f.repo, "ls-tree", "-r", rows[0].Commit))
+			}
+		})
+	}
+}
+
+// commitBaseFiles adds files to the portal repository in one more base commit.
+func (f *execScenarioFixture) commitBaseFiles(t *testing.T, files map[string]string) {
+	t.Helper()
+	for path, content := range files {
+		if err := os.WriteFile(filepath.Join(f.repo, path), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runTestGit(t, f.repo, "add", path)
+	}
+	runTestGit(t, f.repo, "commit", "-m", "base files")
+	f.head = testGitOutput(t, f.repo, "rev-parse", "HEAD")
+}
+
 type scenarioStepSpec struct {
 	Step        int                  `json:"step"`
 	Title       string               `json:"title"`

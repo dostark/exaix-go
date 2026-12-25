@@ -17,7 +17,6 @@ import (
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/hostexec"
 )
 
@@ -31,7 +30,6 @@ const (
 	commitTrailerRequest  = "Exaix-Request: "
 	commitTrailerPlan     = "Exaix-Plan: "
 	commitTrailerAssisted = "Assisted-by: Exaix <exaix@localhost>"
-	treePlaceholderDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 )
 
 var (
@@ -139,11 +137,7 @@ func (p *Port) WriteTree(ctx context.Context, entries []l0.GitTreeEntry) (l0.Git
 	if err != nil {
 		return "", err
 	}
-	manifest, err := gitEntriesManifest(format, entries)
-	if err != nil {
-		return "", errGitOperation
-	}
-	expectedRoot, err := l0.TreeObjectOID(manifest)
+	expectedRoot, err := l0.GitEntriesTreeOID(format, entries)
 	if err != nil {
 		return "", errGitOperation
 	}
@@ -164,46 +158,6 @@ func (p *Port) WriteTree(ctx context.Context, entries []l0.GitTreeEntry) (l0.Git
 		return "", errGitOperation
 	}
 	return rootOID, nil
-}
-
-//nolint:gocognit // Manifest conversion checks every entry field.
-func gitEntriesManifest(format l0.GitObjectFormat, entries []l0.GitTreeEntry) (l0.TreeManifest, error) {
-	manifest := l0.TreeManifest{ObjectFormat: format, Entries: make([]l0.TreeEntry, 0, len(entries))}
-	placeholder := leaf.Digest(treePlaceholderDigest)
-	for _, entry := range entries {
-		parsed, err := l0.ParseGitOID(format, string(entry.GitOID))
-		if err != nil || parsed == l0.ZeroGitOID(format) {
-			return l0.TreeManifest{}, errGitOperation
-		}
-		switch entry.Kind {
-		case l0.TreeEntryKindDir:
-			if entry.Mode != gitModeDir {
-				return l0.TreeManifest{}, errGitOperation
-			}
-			manifest.Entries = append(manifest.Entries, l0.TreeEntry{
-				Path: entry.Path, Kind: entry.Kind, Mode: entry.Mode,
-			})
-		case l0.TreeEntryKindFile:
-			if entry.Mode != gitModeFile && entry.Mode != gitModeExecutable {
-				return l0.TreeManifest{}, errGitOperation
-			}
-			manifest.Entries = append(manifest.Entries, l0.TreeEntry{
-				Path: entry.Path, Kind: entry.Kind, Mode: entry.Mode,
-				GitOID: parsed, SHA256: placeholder,
-			})
-		case l0.TreeEntryKindSymlink:
-			if entry.Mode != gitModeSymlink {
-				return l0.TreeManifest{}, errGitOperation
-			}
-			manifest.Entries = append(manifest.Entries, l0.TreeEntry{
-				Path: entry.Path, Kind: entry.Kind, Mode: entry.Mode,
-				GitOID: parsed, SHA256: placeholder, Target: ".",
-			})
-		default:
-			return l0.TreeManifest{}, errGitOperation
-		}
-	}
-	return manifest, nil
 }
 
 type treeBuildNode struct {
@@ -283,11 +237,7 @@ func (p *Port) buildTreeNode(
 	slices.SortFunc(subLeaves, func(left, right l0.GitTreeEntry) int {
 		return strings.Compare(left.Path, right.Path)
 	})
-	expectedManifest, manifestErr := gitEntriesManifest(format, subLeaves)
-	if manifestErr != nil {
-		return "", errGitOperation
-	}
-	expected, oidErr := l0.TreeObjectOID(expectedManifest)
+	expected, oidErr := l0.GitEntriesTreeOID(format, subLeaves)
 	if oidErr != nil || expected != treeOID {
 		return "", errGitOperation
 	}

@@ -296,6 +296,56 @@ func TreeObjectOID(manifest TreeManifest) (GitOID, error) {
 	return hashTreeNode(manifest.ObjectFormat, root)
 }
 
+// GitEntriesTreeOID returns the Git tree object ID of sorted entries that carry no content metadata.
+// TreeObjectOID needs the bytes of each .gitignore file. A Git tree entry has only its blob ID.
+func GitEntriesTreeOID(format GitObjectFormat, entries []GitTreeEntry) (GitOID, error) {
+	if len(entries) > TreeEntryCap {
+		return "", fmt.Errorf("git tree has %d entries, over %d", len(entries), TreeEntryCap)
+	}
+	root := &treeNode{children: map[string]*treeNode{}}
+	previousPath := ""
+	for i, entry := range entries {
+		if err := checkTreeOrder(previousPath, i, entry.Path); err != nil {
+			return "", err
+		}
+		previousPath = entry.Path
+		if err := validateGitTreeEntry(format, entry); err != nil {
+			return "", err
+		}
+		if entry.Kind == TreeEntryKindDir {
+			continue
+		}
+		leafEntry := TreeEntry{Path: entry.Path, Kind: entry.Kind, Mode: entry.Mode, GitOID: entry.GitOID}
+		if err := insertTreeNode(root, leafEntry); err != nil {
+			return "", err
+		}
+	}
+	return hashTreeNode(format, root)
+}
+
+func validateGitTreeEntry(format GitObjectFormat, entry GitTreeEntry) error {
+	if err := validateTreePath(entry.Path); err != nil {
+		return err
+	}
+	oid, err := ParseGitOID(format, string(entry.GitOID))
+	if err != nil || oid == ZeroGitOID(format) {
+		return fmt.Errorf("tree entry %q has an invalid Git OID", entry.Path)
+	}
+	validMode := false
+	switch entry.Kind {
+	case TreeEntryKindDir:
+		validMode = entry.Mode == treeModeDir
+	case TreeEntryKindFile:
+		validMode = entry.Mode == treeModeFile || entry.Mode == treeModeExecutable
+	case TreeEntryKindSymlink:
+		validMode = entry.Mode == treeModeSymlink
+	}
+	if !validMode {
+		return fmt.Errorf("tree entry %q has kind %q and mode %o", entry.Path, entry.Kind, entry.Mode)
+	}
+	return nil
+}
+
 type treeNode struct {
 	entry    *TreeEntry
 	children map[string]*treeNode

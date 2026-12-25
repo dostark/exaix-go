@@ -935,6 +935,8 @@ func (s *stepExecutor) CommitAcceptedStep(
 			ScopeDecision: decision, Changes: kept, Progress: progress,
 		}, nil
 	}
+	// The intent and the commit use one manifest without ignored output. A held change above keeps the full tree.
+	outcome.Candidate = l0.WithoutIgnored(outcome.Candidate, decision.IgnoredDropped)
 	state, err := s.IssueEffectIntent(ctx, runID, step, grant, outcome)
 	if err != nil {
 		return CommitStepOutcome{}, err

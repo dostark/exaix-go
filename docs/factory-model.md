@@ -564,10 +564,12 @@ tree change as outside, sensitive, lockfile, new symlink or executable-bit chang
   unique classes from `sensitive_path`, `lockfile`, `new_symlink` and `executable_bit`.
 
 New paths ignored by the base tree's tracked `.gitignore` files are dropped from the diff and
-counted. Git decides: `gitport.IgnoreChecker` writes only the tracked `.gitignore` files into a
+counted. They are also left out of the candidate tree that the effect intent and the commit use, so
+ignored output is never committed. A held change keeps the full work tree. Git decides: `gitport.IgnoreChecker` writes only the tracked `.gitignore` files into a
 fresh scratch repository with no templates, no host ignore files and the hardened Git environment,
 asks `git check-ignore --no-index` once for every new path, and removes the scratch directory.
-Directories are queried with a trailing slash. Ignored-ancestor, directory-only and wildmatch
+Directories are queried with a trailing slash. Each path is sent with a `./` prefix, so a name that
+starts with `:` is a file name and not pathspec magic. Ignored-ancestor, directory-only and wildmatch
 rules are therefore exactly Git's. `l0.FilterIgnoredNew` fails closed on a malformed base
 manifest, invalid UTF-8 `.gitignore` content or a failed Git call, and never asks Git when no
 `.gitignore` file or no new path exists; tracked files stay in scope. The content bounds are

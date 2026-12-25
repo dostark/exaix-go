@@ -236,6 +236,56 @@ func TestTreeObjectOIDDirectoryEntries(t *testing.T) {
 	assertTreeDirectoryRefusals(t)
 }
 
+func TestGitEntriesTreeOID(t *testing.T) {
+	t.Parallel()
+	for _, vector := range testTreeVectors() {
+		t.Run(string(vector.format), func(t *testing.T) {
+			t.Parallel()
+			full := testFullEntries(t, vector, false)
+			entries := make([]GitTreeEntry, 0, len(full))
+			for _, entry := range full {
+				entries = append(entries, GitTreeEntry{
+					Path: entry.Path, Kind: entry.Kind, Mode: entry.Mode, GitOID: entry.GitOID,
+				})
+			}
+			if got, err := GitEntriesTreeOID(vector.format, entries); err != nil || got != vector.fullTree {
+				t.Errorf("GitEntriesTreeOID = %q, %v, want %q", got, err, vector.fullTree)
+			}
+			if got, err := GitEntriesTreeOID(vector.format, nil); err != nil || got != vector.emptyTree {
+				t.Errorf("empty GitEntriesTreeOID = %q, %v, want %q", got, err, vector.emptyTree)
+			}
+		})
+	}
+}
+
+func TestGitEntriesTreeOIDRefusesInvalidEntries(t *testing.T) {
+	t.Parallel()
+	file := func(path string) GitTreeEntry {
+		return GitTreeEntry{Path: path, Kind: TreeEntryKindFile, Mode: 0o100644, GitOID: testSHA1OID}
+	}
+	refused := map[string][]GitTreeEntry{
+		"unsorted":            {file("b"), file("a")},
+		"duplicate":           {file("a"), file("a")},
+		"file and child file": {file("a"), file("a/b")},
+		"escape":              {file("../a")},
+		"git component":       {file(".git/config")},
+		"zero OID": {{
+			Path: "a", Kind: TreeEntryKindFile, Mode: 0o100644, GitOID: ZeroGitOID(GitObjectFormatSHA1),
+		}},
+		"gitlink mode": {{Path: "a", Kind: TreeEntryKindFile, Mode: 0o160000, GitOID: testSHA1OID}},
+		"unknown kind": {{Path: "a", Kind: "other", Mode: 0o100644, GitOID: testSHA1OID}},
+		"over the cap": make([]GitTreeEntry, TreeEntryCap+1),
+	}
+	for name, entries := range refused {
+		if got, err := GitEntriesTreeOID(GitObjectFormatSHA1, entries); err == nil || got != "" {
+			t.Errorf("%s: GitEntriesTreeOID = %q, %v, want a refusal", name, got, err)
+		}
+	}
+	if _, err := GitEntriesTreeOID("other", nil); err == nil {
+		t.Error("an unknown object format was accepted")
+	}
+}
+
 func assertTreeDirectoryVector(t *testing.T, vector treeVector) {
 	t.Helper()
 	withDirs := testManifest(vector.format, testFullEntries(t, vector, true)...)

@@ -3,6 +3,7 @@ package l0
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -224,5 +225,25 @@ func TestFilterIgnoredNewRefusesInvalidInput(t *testing.T) {
 				t.Errorf("FilterIgnoredNew returned partial results on error: kept=%+v dropped=%+v", kept, dropped)
 			}
 		})
+	}
+}
+
+func TestWithoutIgnoredRemovesOnlyDroppedPaths(t *testing.T) {
+	t.Parallel()
+	after := testManifest(GitObjectFormatSHA1,
+		testIgnoreEntry(t, "build/out.o", "x"), testIgnoreEntry(t, "src/a.txt", "x"),
+		testIgnoreEntry(t, "src/app.log", "x"),
+	)
+	before := slices.Clone(after.Entries)
+	got := WithoutIgnored(after, []string{"build/out.o", "src/app.log"})
+	paths := make([]string, 0, len(got.Entries))
+	for _, entry := range got.Entries {
+		paths = append(paths, entry.Path)
+	}
+	if got.ObjectFormat != after.ObjectFormat || !slices.Equal(paths, []string{"src/a.txt"}) {
+		t.Errorf("WithoutIgnored = %q %v, want only src/a.txt", got.ObjectFormat, paths)
+	}
+	if !reflect.DeepEqual(after.Entries, before) {
+		t.Error("WithoutIgnored changed its input manifest")
 	}
 }

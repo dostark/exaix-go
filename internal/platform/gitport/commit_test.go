@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -105,6 +106,37 @@ func TestMktreeMatchesGoTreeOID(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestFixWriteTreeAcceptsTrackedGitIgnore(t *testing.T) {
+	t.Parallel()
+	for _, format := range []l0.GitObjectFormat{l0.GitObjectFormatSHA1, l0.GitObjectFormatSHA256} {
+		t.Run(string(format), func(t *testing.T) {
+			t.Parallel()
+			repo := newRealRepo(t, format)
+			port := realPort(t, repo)
+			files := map[string]string{
+				".gitignore": "/build/\n", "docs/.gitignore": "*.tmp\n", "docs/a.md": "text\n",
+			}
+			entries := make([]l0.GitTreeEntry, 0, len(files))
+			for _, path := range slices.Sorted(maps.Keys(files)) {
+				writeRepoFile(t, repo, path, files[path], 0o644)
+				oid, err := l0.BlobOID(format, []byte(files[path]))
+				if err != nil {
+					t.Fatal(err)
+				}
+				entries = append(entries, treeEntryForTest(t, path, l0.TreeEntryKindFile, 0o100644, oid))
+			}
+			commit := commitRepo(t, repo, "base")
+			got, err := port.WriteTree(t.Context(), entries)
+			if err != nil {
+				t.Fatalf("WriteTree: %v", err)
+			}
+			if want := gitIn(t, repo, nil, "rev-parse", commit+"^{tree}"); string(got) != want {
+				t.Fatalf("WriteTree = %q, want %q", got, want)
+			}
+		})
+	}
 }
 
 func TestCommitStreamsAndRejectsShortRead(t *testing.T) {

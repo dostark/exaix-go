@@ -1293,6 +1293,21 @@ func TestIgnoredBuildOutputDropped(t *testing.T) {
 	}
 }
 
+func TestIgnoreCheckFailureParksStep(t *testing.T) {
+	f := newExecutorFixture(t)
+	f.cfg.IgnoreCheck = func(context.Context, []l0.TreeEntry, []l0.IgnoreQuery) (map[string]struct{}, error) {
+		return nil, errors.New("git failed")
+	}
+	exec, err := daemon.NewStepExecutor(f.cfg)
+	if err != nil {
+		t.Fatalf("NewStepExecutor: %v", err)
+	}
+	f.exec = exec
+	rules := scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".gitignore", 0o100644, "build/\n")
+	assertScopeFilterFailureParks(t, f, scopeManifest(t, rules),
+		scopeManifest(t, rules, scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "new")))
+}
+
 func TestScopeStepFailureDoesNotIssueIntent(t *testing.T) {
 	cases := map[string]struct {
 		base      l0.TreeManifest
@@ -1317,14 +1332,13 @@ func TestScopeStepFailureDoesNotIssueIntent(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			assertScopeFilterFailureParks(t, tc.base, tc.candidate)
+			assertScopeFilterFailureParks(t, newExecutorFixture(t), tc.base, tc.candidate)
 		})
 	}
 }
 
-func assertScopeFilterFailureParks(t *testing.T, base, candidate l0.TreeManifest) {
+func assertScopeFilterFailureParks(t *testing.T, f *executorFixture, base, candidate l0.TreeManifest) {
 	t.Helper()
-	f := newExecutorFixture(t)
 	configureScopeAttempt(t, f, base, candidate, []string{}, nil)
 	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
 	if err != nil {
@@ -2067,6 +2081,35 @@ func TestCommitAcceptedStepRechecksScopeBeforeEffect(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestFixCommitAcceptedStepOmitsIgnoredOutput(t *testing.T) {
+	f := newExecutorFixture(t)
+	format := f.opts.format
+	rules := scopeTreeFileEntry(t, format, ".gitignore", 0o100644, "build/\n")
+	edited := scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "hello")
+	candidate := effectTestManifest(format, rules, edited,
+		scopeTreeFileEntry(t, format, "build/out.o", 0o100644, "bin"))
+	want := effectTestManifest(format, rules, edited)
+	wantTree := mustTreeOID(t, want)
+	f.broker.commitFn = completedCommitBroker(t, testHexOID(format, 'e'), wantTree)
+	outcome := outcomeForEffectTest(t, f, effectTestManifest(format, rules), candidate, nil, 1, f.opts.resolved)
+
+	result, err := f.exec.CommitAcceptedStep(t.Context(), planRunIDValue, 1, f.grant, outcome)
+	if err != nil {
+		t.Fatalf("CommitAcceptedStep: %v", err)
+	}
+	if !slices.Equal(result.ScopeDecision.IgnoredDropped, []string{"build/out.o"}) {
+		t.Errorf("ignored dropped = %v, want build/out.o", result.ScopeDecision.IgnoredDropped)
+	}
+	if len(f.broker.commitReqs) != 1 || !reflect.DeepEqual(f.broker.commitReqs[0].Candidate, want) {
+		t.Fatalf("commit requests = %+v, want one candidate without build/out.o", f.broker.commitReqs)
+	}
+	effectID := string(mustEffectIDForTest(t, planRunIDValue, 1, 1))
+	intent := readEffectIntentSlot(t, f.f, effectID)
+	if got := preconditionMapOf(t, intent)["candidate_tree_oid"]; got != string(wantTree) {
+		t.Errorf("intent candidate tree = %s, want %s", got, wantTree)
+	}
 }
 
 //nolint:gocognit // The test checks every non-held and held release path together.
