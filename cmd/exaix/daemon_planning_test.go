@@ -178,7 +178,11 @@ func TestOpenDaemonPlanningAcceptsCheckpointerDecorator(t *testing.T) {
 		t.Fatal(err)
 	}
 	decorated := newCheckpointedJournal(store, nil)
-	startup := l1.StartupConfig{Config: schemas.Config{Paths: schemas.DefaultPaths()}}
+	cfg, err := schemas.DecodeConfig([]byte("[system]\nroot = \".\"\n"), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	startup := l1.StartupConfig{Config: schemas.Config{Paths: cfg.Paths}}
 	planning, err := openDaemonPlanning(
 		root, startup, l0.ProviderSelection{}, nil, decorated, nil, nil, 0,
 		slog.New(slog.DiscardHandler),

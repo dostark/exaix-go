@@ -231,16 +231,6 @@ func BuildHostCLIEnv(boot platform.BootEnvironment) ([]ProcessEnvironment, error
 	return env, nil
 }
 
-// BuildRunArgs validates spec and returns the strict SEC-04 argument vector for oci run on backend.
-func BuildRunArgs(spec attempt.AttemptSpec, backend attempt.BackendKind, swapLimit bool) ([]string, error) {
-	if err := attempt.ValidateAttemptSpec(spec); err != nil {
-		return nil, err
-	}
-	args := runFlags(spec, backend, swapLimit)
-	args = append(args, spec.ImageDigest)
-	return append(args, spec.Command...), nil
-}
-
 // runFlags returns the SEC-04 flags that precede the image in every run argv.
 // Podman mounts writable tmpfs on /run, /var/tmp and /dev/shm under --read-only unless told not to.
 func runFlags(spec attempt.AttemptSpec, backend attempt.BackendKind, swapLimit bool) []string {

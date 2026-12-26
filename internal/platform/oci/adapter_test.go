@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 
@@ -117,90 +116,8 @@ func TestAdapterSelectsPodmanOverDocker(t *testing.T) {
 	})
 }
 
-func TestBuildRunArgsEnforcesSEC04Flags(t *testing.T) {
-	t.Parallel()
-	args, err := oci.BuildRunArgs(validSpec(), attempt.BackendPodman, true)
-	if err != nil {
-		t.Fatalf("BuildRunArgs: %v", err)
-	}
-	required := []string{
-		"run", "--pull=never", "--rm=false", "--init", "--ipc=none",
-		"--read-only", podmanNoReadOnlyTmpfs, "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
-		"--network=none", "--user", attempt.AttemptContainerUser,
-		"--pids-limit=64", "--memory=256m", "--memory-swap=256m", "--cpus=1.0",
-		"--ulimit", "nofile=256:256",
-		"--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",
-		"--workdir", "/tmp",
-		"--env", "PATH=/usr/bin:/bin", "--env", "HOME=/tmp",
-		testImage,
-	}
-	for _, flag := range required {
-		if !slices.Contains(args, flag) {
-			t.Errorf("missing required flag %q in %v", flag, args)
-		}
-	}
-	for _, arg := range args {
-		if arg == "-v" || strings.HasPrefix(arg, "--volume") || strings.HasPrefix(arg, "--mount") || arg == "-e" {
-			t.Errorf("forbidden mount or passthrough env flag %q in %v", arg, args)
-		}
-	}
-}
-
 // podmanNoReadOnlyTmpfs stops Podman from mounting writable tmpfs on /run, /var/tmp and /dev/shm under --read-only.
 const podmanNoReadOnlyTmpfs = "--read-only-tmpfs=false"
-
-func TestBuildRunArgsDisablesPodmanReadOnlyTmpfs(t *testing.T) {
-	t.Parallel()
-	podman, err := oci.BuildRunArgs(validSpec(), attempt.BackendPodman, true)
-	if err != nil || !slices.Contains(podman, podmanNoReadOnlyTmpfs) {
-		t.Fatalf("podman argv = %v, %v, want %s", podman, err, podmanNoReadOnlyTmpfs)
-	}
-	docker, err := oci.BuildRunArgs(validSpec(), attempt.BackendDocker, true)
-	hasTmpfsFlag := func(arg string) bool { return strings.HasPrefix(arg, "--read-only-tmpfs") }
-	if err != nil || slices.ContainsFunc(docker, hasTmpfsFlag) {
-		t.Fatalf("docker argv = %v, %v, want no --read-only-tmpfs flag", docker, err)
-	}
-}
-
-func TestBuildRunArgsStaysMountFreeForQualify(t *testing.T) {
-	t.Parallel()
-	args, err := oci.BuildRunArgs(validSpec(), attempt.BackendPodman, true)
-	if err != nil {
-		t.Fatalf("BuildRunArgs: %v", err)
-	}
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "--mount") || strings.HasPrefix(arg, "--env-file") ||
-			strings.HasPrefix(arg, "--userns") || strings.HasPrefix(arg, "EXA_") {
-			t.Fatalf("qualification argv carries worker flag %q in %v", arg, args)
-		}
-	}
-}
-
-func TestBuildRunArgsRejectsHostileSpec(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name   string
-		mutate func(*attempt.AttemptSpec)
-	}{
-		{name: "non-UUIDv4 attempt id", mutate: func(s *attempt.AttemptSpec) { s.AttemptID = "--privileged" }},
-		{name: "tmpfs option injection", mutate: func(s *attempt.AttemptSpec) { s.ScratchLimit = "64m,exec,suid" }},
-		{name: "zero pids limit", mutate: func(s *attempt.AttemptSpec) { s.PIDsLimit = 0 }},
-		{name: "excessive pids limit", mutate: func(s *attempt.AttemptSpec) { s.PIDsLimit = 99999 }},
-		{name: "invalid memory limit", mutate: func(s *attempt.AttemptSpec) { s.MemoryLimit = "256m --privileged" }},
-		{name: "invalid cpus limit", mutate: func(s *attempt.AttemptSpec) { s.CPUsLimit = "0" }},
-		{name: "invalid nofile limit", mutate: func(s *attempt.AttemptSpec) { s.NofileLimit = "512:256" }},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			spec := validSpec()
-			tc.mutate(&spec)
-			if _, err := oci.BuildRunArgs(spec, attempt.BackendPodman, true); err == nil {
-				t.Fatalf("BuildRunArgs accepted hostile spec (%s)", tc.name)
-			}
-		})
-	}
-}
 
 func TestResolveTrustedBinaryRejectsSymlinkEscape(t *testing.T) {
 	t.Parallel()

@@ -422,7 +422,7 @@ func loadDaemonStartupConfigPaths(
 	selection := l1.StartupConfigSelection{
 		ExplicitPath: explicit,
 		StartupDir:   dir,
-		Environment:  platform.SnapshotBootEnvironment(l1.EnvConfigPath),
+		Environment:  platform.SnapshotBootEnvironment(l1.EnvConfigPath).Lookup,
 	}
 	path, source := selection.Select()
 	startup, err = loadDaemonStartupConfigAtPath(ctx, path, source, traceID, logger)

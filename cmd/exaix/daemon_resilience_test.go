@@ -303,7 +303,12 @@ type tickedDaemon struct {
 func startTickedDaemon(ctx context.Context, t *testing.T, journal daemon.Journal) tickedDaemon {
 	t.Helper()
 	run := tickedDaemon{requestDir: t.TempDir(), ticks: make(chan time.Time), done: make(chan error, 1)}
-	watcher, err := platform.OpenDirWatcher(run.requestDir, platform.DirWatchOptions{Ticks: run.ticks})
+	root, err := os.OpenRoot(run.requestDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	watcher, err := platform.OpenDirWatcherAt(root, platform.DirWatchOptions{Ticks: run.ticks})
 	if err != nil {
 		t.Fatal(err)
 	}

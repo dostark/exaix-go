@@ -10,17 +10,6 @@ const unsupportedGlobSyntax = "unsupported glob syntax"
 
 var errUnsupportedGlobSyntax = errors.New(unsupportedGlobSyntax)
 
-// MatchGlob reports whether one forward-slash relative path matches the supported glob dialect.
-// It supports *, ?, [...], ** and one level of {a,b} alternatives. Extended globs and nested
-// braces return the unsupported glob syntax error.
-func MatchGlob(pattern, name string) (bool, error) {
-	re, err := compileGlob(pattern)
-	if err != nil {
-		return false, err
-	}
-	return re.MatchString(name), nil
-}
-
 func compileGlob(pattern string) (*regexp.Regexp, error) {
 	if hasExtendedGlob(pattern) {
 		return nil, errUnsupportedGlobSyntax

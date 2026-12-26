@@ -126,7 +126,7 @@ func loadConfigQueryStartup(ctx context.Context, explicit string) (l1.StartupCon
 		return l1.StartupConfig{}, "", err
 	}
 	selection := l1.StartupConfigSelection{
-		ExplicitPath: explicit, StartupDir: dir, Environment: platform.SnapshotBootEnvironment(l1.EnvConfigPath),
+		ExplicitPath: explicit, StartupDir: dir, Environment: platform.SnapshotBootEnvironment(l1.EnvConfigPath).Lookup,
 	}
 	path, source := selection.Select()
 	dir = filepath.Dir(path)

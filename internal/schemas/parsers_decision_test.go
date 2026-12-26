@@ -108,7 +108,15 @@ func checkDataDecisionCase(t *testing.T, tc parserDecisionCase) {
 	if tc.Expected.Kind == "error" {
 		t.Fatalf("expected error %q, got value %+v", tc.Expected.Error, decoded)
 	}
-	got := schemas.SelectPath(decoded, tc.Path)
+	got := decoded
+	for _, key := range tc.Path {
+		next, ok := got.Fields[key]
+		if !ok {
+			got = schemas.Value{Kind: schemas.KindAbsent}
+			break
+		}
+		got = next
+	}
 	compareDecisionValue(t, tc.Expected, got)
 }
 

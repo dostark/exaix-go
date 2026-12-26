@@ -135,7 +135,7 @@ func TestRunContentRejectsConflictingAndOversizedContent(t *testing.T) {
 	before := runTreeDigest(t, dir)
 
 	_, err := run.PublishRunContent(t.Context(), slot, []byte("other plan"))
-	if category, describeErr := l1.DescribeRunError(err); describeErr != nil || category != l1.RunErrorConflict {
+	if category, describeErr := describeRunError(err); describeErr != nil || category != l1.RunErrorConflict {
 		t.Fatalf("got %v, want a conflict", err)
 	}
 	if !sameRunTree(before, runTreeDigest(t, dir)) {
@@ -144,7 +144,7 @@ func TestRunContentRejectsConflictingAndOversizedContent(t *testing.T) {
 
 	oversized := make([]byte, l1.MaxRunContentBytes+1)
 	_, err = run.PublishRunContent(t.Context(), slot, oversized)
-	if category, _ := l1.DescribeRunError(err); category != l1.RunErrorTooLarge {
+	if category, _ := describeRunError(err); category != l1.RunErrorTooLarge {
 		t.Fatalf("got %v, want the size refusal", err)
 	}
 	if !sameRunTree(before, runTreeDigest(t, dir)) {
@@ -156,7 +156,7 @@ func TestRunContentRejectsConflictingAndOversizedContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = run.ReadRunContent(t.Context(), missingSlot)
-	if category, _ := l1.DescribeRunError(err); category != l1.RunErrorMissing {
+	if category, _ := describeRunError(err); category != l1.RunErrorMissing {
 		t.Fatalf("got %v, want a missing slot", err)
 	}
 }
@@ -177,7 +177,7 @@ func TestRunContentReadRejectsACorruptObject(t *testing.T) {
 		t.Fatal(writeErr)
 	}
 	_, err = run.ReadRunContent(t.Context(), slot)
-	if category, _ := l1.DescribeRunError(err); category != l1.RunErrorCorrupt {
+	if category, _ := describeRunError(err); category != l1.RunErrorCorrupt {
 		t.Fatalf("got %v, want a corrupt object", err)
 	}
 }
@@ -322,7 +322,7 @@ func TestRunDirectoryPublishesRequestAndRunSlots(t *testing.T) {
 		}
 		if _, err = run.PublishRunContent(t.Context(), slot, []byte("different")); err == nil {
 			t.Fatalf("%s accepted different bytes", test.kind)
-		} else if category, detail := l1.DescribeRunError(err); detail != nil || category != l1.RunErrorConflict {
+		} else if category, detail := describeRunError(err); detail != nil || category != l1.RunErrorConflict {
 			t.Fatalf("%s conflict = %q, %v", test.kind, category, detail)
 		}
 	}
@@ -562,7 +562,15 @@ type failingRemoveRunStore struct {
 
 func (s failingRemoveRunStore) RemoveRunFile(context.Context, string) error { return s.err }
 
+func describeRunError(err error) (string, error) {
+	rejected, ok := errors.AsType[*l1.RunDirectoryError](err)
+	if !ok {
+		return "", err
+	}
+	return rejected.Category, nil
+}
+
 func isRunCategory(err error, want string) bool {
-	got, describeErr := l1.DescribeRunError(err)
+	got, describeErr := describeRunError(err)
 	return describeErr == nil && got == want
 }

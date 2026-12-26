@@ -109,15 +109,13 @@ const (
 	sectionKeySkills          = "skills"
 	sectionKeyLoopHistory     = "loopHistory"
 
-	canonicalKey      = "canonical"
-	toolNameMemberKey = "toolNameMember"
-	mcpToolMemberKey  = "mcpToolNameMember"
-	paramPath         = "path"
-	paramPattern      = "pattern"
-	paramSearch       = "search"
-	paramReplace      = "replace"
-	paramSource       = "source"
-	paramQuery        = "query"
+	canonicalKey = "canonical"
+	paramPath    = "path"
+	paramPattern = "pattern"
+	paramSearch  = "search"
+	paramReplace = "replace"
+	paramSource  = "source"
+	paramQuery   = "query"
 )
 
 // AnalysisEpicKeywords returns a fresh copy of the epic complexity keywords.
@@ -135,11 +133,6 @@ func AnalysisHedgingWords() []string {
 		"should probably", "not sure", "unclear", "whatever", "something like",
 		"kind of", "sort of", "i think",
 	}
-}
-
-// McpOnlyToolNames returns a fresh copy of MCP-only tool names.
-func McpOnlyToolNames() []string {
-	return []string{string(MCPToolGitStatus), string(MCPToolGitLog), string(MCPToolGitWorktree)}
 }
 
 // OpenaiCompatibleProfileDefaultsValueEntry holds one OpenAI-compatible profile default.
@@ -231,51 +224,8 @@ func SectionWeightRatioFloors() map[string]float64 {
 	}
 }
 
-// SharedToolOperations returns a fresh copy of the shared tool operations map.
-func SharedToolOperations() []map[string]string {
-	return []map[string]string{
-		{canonicalKey: string(MCPToolReadFile), toolNameMemberKey: "READ_FILE", mcpToolMemberKey: "READ_FILE"},
-		{canonicalKey: string(MCPToolWriteFile), toolNameMemberKey: "WRITE_FILE", mcpToolMemberKey: "WRITE_FILE"},
-		{canonicalKey: string(MCPToolRunCommand), toolNameMemberKey: "RUN_COMMAND", mcpToolMemberKey: "RUN_COMMAND"},
-		{
-			canonicalKey: string(MCPToolListDirectory), toolNameMemberKey: "LIST_DIRECTORY",
-			mcpToolMemberKey: "LIST_DIRECTORY",
-		},
-		{canonicalKey: string(MCPToolSearchFiles), toolNameMemberKey: "SEARCH_FILES", mcpToolMemberKey: "SEARCH_FILES"},
-		{
-			canonicalKey: string(MCPToolCreateDirectory), toolNameMemberKey: "CREATE_DIRECTORY",
-			mcpToolMemberKey: "CREATE_DIRECTORY",
-		},
-		{canonicalKey: string(MCPToolPatchFile), toolNameMemberKey: "PATCH_FILE", mcpToolMemberKey: "PATCH_FILE"},
-		{canonicalKey: string(MCPToolDeleteFile), toolNameMemberKey: "DELETE_FILE", mcpToolMemberKey: "DELETE_FILE"},
-		{canonicalKey: string(MCPToolMoveFile), toolNameMemberKey: "MOVE_FILE", mcpToolMemberKey: "MOVE_FILE"},
-		{
-			canonicalKey: string(MCPToolGitCreateBranch), toolNameMemberKey: "GIT_CREATE_BRANCH",
-			mcpToolMemberKey: "GIT_CREATE_BRANCH",
-		},
-		{canonicalKey: string(MCPToolGitCommit), toolNameMemberKey: "GIT_COMMIT", mcpToolMemberKey: "GIT_COMMIT"},
-		{
-			canonicalKey: string(MCPToolPortalSymbols), toolNameMemberKey: "QUERY_SYMBOLS",
-			mcpToolMemberKey: "PORTAL_SYMBOLS",
-		},
-		{
-			canonicalKey: string(MCPToolQuerySymbolReferences), toolNameMemberKey: "QUERY_SYMBOL_REFERENCES",
-			mcpToolMemberKey: "QUERY_SYMBOL_REFERENCES",
-		},
-	}
-}
-
 // ToolAuthOnlyParams returns a fresh copy of auth-only tool parameters.
 func ToolAuthOnlyParams() []string { return []string{"portal", "agent_role"} }
-
-// ToolNameVerbs returns a fresh copy of canonical tool-name verbs.
-func ToolNameVerbs() []string {
-	return []string{
-		string(ActionKindRead), string(ActionKindWrite), "list", paramSearch, "create", "run", "fetch",
-		"move", "copy", string(PermissionActionDelete), "patch", "find", paramQuery, "get", "remember",
-		string(PortalOperationGit), "exaix",
-	}
-}
 
 // CommonParamAliases returns a fresh copy of common path parameter aliases.
 func CommonParamAliases() map[string]string {

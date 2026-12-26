@@ -160,16 +160,27 @@ func TestAbsentDiffersFromNullAndZeroInTOMLYAMLAndJSON(t *testing.T) {
 	assertPresenceKinds(t, "toml", tomlVal, false)
 }
 
+func selectPath(current Value, path []string) Value {
+	for _, key := range path {
+		next, ok := current.Fields[key]
+		if !ok {
+			return Value{Kind: KindAbsent}
+		}
+		current = next
+	}
+	return current
+}
+
 func assertPresenceKinds(t *testing.T, label string, doc Value, checkNull bool) {
 	t.Helper()
-	if got := SelectPath(doc, []string{"absent"}).Kind; got != KindAbsent {
+	if got := selectPath(doc, []string{"absent"}).Kind; got != KindAbsent {
 		t.Fatalf("%s absent: got %q, want %q", label, got, KindAbsent)
 	}
-	if got := SelectPath(doc, []string{"zero"}); got.Kind != KindInt || got.Number != "0" {
+	if got := selectPath(doc, []string{"zero"}); got.Kind != KindInt || got.Number != "0" {
 		t.Fatalf("%s zero: got %+v, want int 0", label, got)
 	}
 	if checkNull {
-		if got := SelectPath(doc, []string{"nil"}).Kind; got != KindNull {
+		if got := selectPath(doc, []string{"nil"}).Kind; got != KindNull {
 			t.Fatalf("%s nil: got %q, want %q", label, got, KindNull)
 		}
 	}

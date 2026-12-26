@@ -252,10 +252,26 @@ func TestApprovalGrantRejectsRevokedExpiredOrConsumed(t *testing.T) {
 	}
 }
 
+type approvalGrantTransition struct {
+	From leaf.ApprovalGrantState
+	To   leaf.ApprovalGrantState
+}
+
+func expectedApprovalGrantTransitions() []approvalGrantTransition {
+	return []approvalGrantTransition{
+		{leaf.ApprovalGrantPending, leaf.ApprovalGrantApproved},
+		{leaf.ApprovalGrantPending, leaf.ApprovalGrantRevoked},
+		{leaf.ApprovalGrantPending, leaf.ApprovalGrantExpired},
+		{leaf.ApprovalGrantApproved, leaf.ApprovalGrantConsumed},
+		{leaf.ApprovalGrantApproved, leaf.ApprovalGrantRevoked},
+		{leaf.ApprovalGrantApproved, leaf.ApprovalGrantExpired},
+	}
+}
+
 func TestApprovalGrantFoldFollowsTheTransitionTable(t *testing.T) {
 	grant, _ := testGrant()
 	now := grantNow(t, -time.Hour)
-	for _, move := range schemas.ApprovalGrantStateTransitions() {
+	for _, move := range expectedApprovalGrantTransitions() {
 		events := []schemas.FactoryEvent{}
 		if move.From != leaf.ApprovalGrantPending {
 			events = append(events, grantEvent(testGrantID, move.From))
