@@ -64,6 +64,8 @@ type builtTLSReply struct {
 	status int
 	body   string
 	abort  bool
+	// retryAfter is the Retry-After header. An empty value sends no header.
+	retryAfter string
 }
 
 type builtTLSReplyFunc func(call int, body []byte) builtTLSReply
@@ -200,6 +202,9 @@ func startBuiltTLSHostAt(
 		status := response.status
 		if status == 0 {
 			status = http.StatusOK
+		}
+		if response.retryAfter != "" {
+			w.Header().Set("Retry-After", response.retryAfter)
 		}
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, response.body)
@@ -1093,6 +1098,9 @@ func TestBuiltBinaryDaemonFallbackCutover(t *testing.T) {
 	t.Run("planning tool round never falls back", assertCutoverToolRound)
 	t.Run("restricted request carries the forced privacy fields", assertCutoverForcedPrivacy)
 	t.Run("restricted request without a pin is refused", assertCutoverPrivacyRefusal)
+	t.Run("long Retry-After leaves the attempt to the fallback", assertCutoverLongRetryAfter)
+	t.Run("dropped primary connections fall back", assertCutoverDroppedConnections)
+	t.Run("stalled primary handshake falls back", assertCutoverStalledHandshake)
 }
 
 //nolint:gocyclo // The restricted test checks the tool round, portal content and unrestricted call together.
@@ -1160,7 +1168,7 @@ type fallbackCmdSender struct {
 }
 
 func (s *fallbackCmdSender) Send(
-	_ context.Context, permit broker.EgressPermit,
+	_ context.Context, permit broker.EgressPermit, _ time.Duration,
 ) (daemon.ProviderHTTPResult, error) {
 	s.mu.Lock()
 	s.calls = append(s.calls, permit)

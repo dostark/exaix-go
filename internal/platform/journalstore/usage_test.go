@@ -313,7 +313,7 @@ type fallbackLedgerSender struct {
 }
 
 func (s *fallbackLedgerSender) Send(
-	_ context.Context, permit broker.EgressPermit,
+	_ context.Context, permit broker.EgressPermit, _ time.Duration,
 ) (daemon.ProviderHTTPResult, error) {
 	s.mu.Lock()
 	s.calls++

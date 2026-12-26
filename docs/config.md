@@ -115,22 +115,23 @@ Each connection carries one request. The transport refuses redirects and uses no
 
 Retries use `[ai_retry]` (`max_attempts`, `backoff_base_ms`, `timeout_per_request_ms` and
 `retry_after_max_ms`) with optional `[ai_retry.providers.openai-chat]` and
-`[ai_retry.providers.openrouter]` overrides. Total attempts default to 3 with a 1,000 ms
-backoff base; `max_attempts = 1` disables retries. The global `max_attempts` limits all physical
-sends of one call; a provider override limits only that provider and never raises the global
-limit. A compatible `openai-chat` route retries
-only HTTP `429` and confirmed pre-send connection setup failures, and each retry journals a new
-`broker.egress.allowed` ordinal before sending. An OpenRouter route also retries HTTP `503`
-routing refusals; neither route retries HTTP `408` or another `5xx`. A failure after a request
-write may have begun with no valid answer stops with `outcome_unknown`. Each send uses the
-smallest positive timeout among `ai_retry.timeout_per_request_ms`, `[ai_timeout]`
-(`providers.openai-chat` or `default_ms`), `[ai].timeout_ms` (capped at 300,000 ms) and the
-remaining attempt budget. A `[models.<name>].timeout_ms` of the route target takes the place of
-`[ai].timeout_ms` in this rule, so it can be larger than `[ai].timeout_ms` but never raises the
-other limits. For an OpenRouter target, timeout precedence is the route target
-`timeout_ms`, then `[ai].timeout_ms`, then `[ai_timeout.providers] openrouter`, then 60,000 ms.
-The [provider egress guide](provider-egress.md#retries-and-unknown-outcomes) lists the full
-status mapping.
+`[ai_retry.providers.openrouter]` overrides. Total attempts default to 3 with a 1,000 ms backoff
+base; `max_attempts = 1` disables retries. The global `max_attempts` limits all physical sends of
+one call; a provider override limits only that provider and never raises the global limit. A
+compatible `openai-chat` route retries only HTTP `429` and confirmed pre-send connection setup
+failures, and each retry journals a new `broker.egress.allowed` ordinal before sending. An
+OpenRouter route also retries HTTP `503` routing refusals; neither route retries HTTP `408` or
+another `5xx`. A failure after a request write may have begun with no valid answer stops with
+`outcome_unknown`. Each send uses the smallest positive timeout among
+`ai_retry.timeout_per_request_ms`, `[ai_timeout]` (`providers.openai-chat` or `default_ms`),
+`[ai].timeout_ms` (capped at 300,000 ms) and the remaining attempt budget. A
+`[models.<name>].timeout_ms` of the route target takes the place of `[ai].timeout_ms` in this rule,
+so it can be larger than `[ai].timeout_ms` but never raises the other limits. A long `Retry-After`
+wait or a slow connection setup can end the retries of a route early when a [fallback
+hop](provider-egress.md#fallback-rules) can take the call. For an OpenRouter target, timeout
+precedence is the route target `timeout_ms`, then `[ai].timeout_ms`, then `[ai_timeout.providers]
+openrouter`, then 60,000 ms. The [provider egress
+guide](provider-egress.md#retries-and-unknown-outcomes) lists the full status mapping.
 
 ### Completion rate limits
 
@@ -304,21 +305,23 @@ route. Without an active chain, the daemon resolves `[models][default_model]`, t
 `[models]["default"]`, then `[ai]`, then the mock.
 
 A fallback runs after a fallback-eligible failure: a confirmed pre-send failure without
-cancellation, a plain HTTP `429`, or an HTTP `503` routing refusal. The failed route first uses
-its retries within its share of the attempt budget. A fallback also runs when the daemon refuses
-the primary before a send because of a `429` cooldown, or because counted failures opened its
-circuit. A circuit that an auth or billing error opened refuses with `circuit_open` and no fallback.
-Open-at-once statuses, `408`, other `5xx`, moderation, cancellation, unknown outcomes, invalid
-or too-large responses and delivered output never fall back. Planning tool rounds and portal
-content never fall back. Each hop applies one admission order: restriction, target support,
-OpenRouter privacy pins, destination, `allow_net`, purpose and ceiling, credential
-availability, circuit, then token and paid budget. One attempt budget, the global
-`ai_retry.max_attempts`, covers retries and hops. The primary route leaves the last send to the
-chain when a chain is active, a route follows the primary, the failure can start a fallback and the
-call has no route restriction. The default of 3 then gives two primary sends and one fallback send,
-and `max_attempts = 1` gives no fallback after a primary send. Otherwise the primary keeps all
-sends. A primary that is refused before a send uses no send, so the hops share the full budget. A
-skipped hop consumes no permit ordinal or attempt. The [provider egress
+cancellation, a plain HTTP `429`, or an HTTP `503` routing refusal. A connection setup that fails or
+times out is a pre-send failure. The failed route first uses its retries within its share of the
+attempt budget. A fallback also runs when the daemon refuses the primary before a send because of a
+`429` cooldown, or because counted failures opened its circuit. A circuit that an auth or billing
+error opened refuses with `circuit_open` and no fallback. Open-at-once statuses, `408`, other `5xx`,
+moderation, cancellation, unknown outcomes, invalid or too-large responses and delivered output
+never fall back. Planning tool rounds and portal content never fall back. Each hop applies one
+admission order: restriction, target support, OpenRouter privacy pins, destination, `allow_net`,
+purpose and ceiling, credential availability, circuit, then token and paid budget. One attempt
+budget, the global `ai_retry.max_attempts`, covers retries and hops. The primary route leaves the
+last send to the chain when a chain is active, a route follows the primary, the failure can start a
+fallback and the call has no route restriction. The default of 3 then gives two primary sends and
+one fallback send, and `max_attempts = 1` gives no fallback after a primary send. Otherwise the
+primary keeps all sends. When a hop can take the call, the primary also leaves up to half of the
+attempt time to it: a long `Retry-After` wait or a slow connection setup then ends the primary's
+retries early. A primary that is refused before a send uses no send, so the hops share the full
+budget. A skipped hop consumes no permit ordinal or attempt. The [provider egress
 guide](provider-egress.md#fallback-rules) lists every skip reason, row and log field.
 
 ### OpenRouter options

@@ -2,6 +2,7 @@ package l0
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"sync"
 	"testing"
@@ -441,6 +442,82 @@ func TestCircuitDefaultsAreNamedConstants(t *testing.T) {
 	transition := c.Record(CircuitResultCooldown, leaf.ProviderErrorReason, circuitAt(1000), 0)
 	if !transition.OpenUntil.Equal(circuitAt(1000 + 60_000)) {
 		t.Fatalf("default plain 429 cooldown until = %v", transition.OpenUntil)
+	}
+}
+
+// circuitRefusalStates builds each circuit state and names the times that decide its next call.
+func circuitRefusalStates() map[string]struct {
+	build func(c *Circuit)
+	atMS  []int64
+} {
+	open := func(c *Circuit) { recordCircuitFailures(c, 0) }
+	probing := func(c *Circuit) {
+		open(c)
+		c.Allow(circuitAt(60_000))
+	}
+	return map[string]struct {
+		build func(c *Circuit)
+		atMS  []int64
+	}{
+		"closed": {func(*Circuit) {}, []int64{0}},
+		"closed, one left": {func(c *Circuit) {
+			recordCircuitRamp(c, CircuitDefaultFailureThreshold-1, 0)
+		}, []int64{10}},
+		"cooled": {func(c *Circuit) {
+			c.Record(CircuitResultCooldown, leaf.ProviderErrorReason, circuitAt(0), time.Second)
+		}, []int64{0, 999, 1000, 1001}},
+		"open": {open, []int64{0, 59_999, 60_000, 60_001}},
+		"open at once": {func(c *Circuit) {
+			c.Record(CircuitResultOpenAtOnce, leaf.ProviderAuthFailed, circuitAt(0), 0)
+		}, []int64{0, 899_999, 900_000}},
+		"half-open with a probe": {probing, []int64{60_000, 600_000}},
+		"half-open without a probe": {func(c *Circuit) {
+			probing(c)
+			c.Record(CircuitResultProbeReleased, "", circuitAt(60_000), 0)
+		}, []int64{60_000}},
+		"half-open and cooled": {func(c *Circuit) {
+			probing(c)
+			c.Record(CircuitResultCooldown, leaf.ProviderErrorReason, circuitAt(60_000), time.Second)
+		}, []int64{60_000, 60_999, 61_000}},
+	}
+}
+
+func TestCircuitRefusesChangesNoState(t *testing.T) {
+	t.Parallel()
+	for name, state := range circuitRefusalStates() {
+		for _, ms := range state.atMS {
+			t.Run(fmt.Sprintf("%s at %d ms", name, ms), func(t *testing.T) {
+				t.Parallel()
+				asked := NewCircuit(DefaultCircuitLimits(), circuitAt(0))
+				control := NewCircuit(DefaultCircuitLimits(), circuitAt(0))
+				state.build(asked)
+				state.build(control)
+				refused := asked.Refuses(circuitAt(ms))
+				if again := asked.Refuses(circuitAt(ms)); again != refused {
+					t.Fatalf("second Refuses = %t, want %t", again, refused)
+				}
+				assertSameCircuit(t, asked, control, circuitAt(ms), refused)
+			})
+		}
+	}
+}
+
+// assertSameCircuit requires that both circuits give the same next decision and the same outcome.
+func assertSameCircuit(t *testing.T, asked, control *Circuit, now time.Time, refused bool) {
+	t.Helper()
+	decision, transition, token := control.AllowTicket(now)
+	if (decision == CircuitDecisionAllowedClosed || decision == CircuitDecisionAllowedHalfOpenProbe) == refused {
+		t.Fatalf("Refuses = %t, but AllowTicket = %s", refused, decision)
+	}
+	askedDecision, askedTransition, askedToken := asked.AllowTicket(now)
+	if askedDecision != decision || askedTransition != transition || askedToken != token {
+		t.Fatalf("after Refuses: %s %+v %+v, want %s %+v %+v",
+			askedDecision, askedTransition, askedToken, decision, transition, token)
+	}
+	want, wantApplied := control.RecordToken(token, CircuitResultCountedFailure, leaf.ProviderErrorReason, now, 0)
+	got, applied := asked.RecordToken(askedToken, CircuitResultCountedFailure, leaf.ProviderErrorReason, now, 0)
+	if got != want || applied != wantApplied {
+		t.Fatalf("outcome after Refuses = %+v %t, want %+v %t", got, applied, want, wantApplied)
 	}
 }
 

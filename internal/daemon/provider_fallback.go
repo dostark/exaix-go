@@ -114,6 +114,76 @@ func (b *providerBroker) reservesSendForFallback(
 	return err == nil && len(candidates) > 0
 }
 
+// chainAllowsRetry reports whether the route can retry after delay and still leave a send and enough
+// time for the fallback chain.
+func (b *providerBroker) chainAllowsRetry(
+	call AdmittedCompletion, run providerDispatch, decision retryDecision, delay time.Duration, sendErr error,
+) bool {
+	if !run.budget.available() || b.reservesSendForFallback(call, run, decision, sendErr) {
+		return false
+	}
+	return !fallbackEligible(decision, sendErr) || run.share.allowsRetry(b.cfg.Clock(), delay)
+}
+
+// routeTimeShare is the part of the attempt time that a route can use before the fallback chain. The
+// zero value sets no limit.
+type routeTimeShare struct {
+	retryBy time.Time
+	end     time.Time
+}
+
+// setupLimit returns the limit of the connection setup of a send that starts at now.
+func (s routeTimeShare) setupLimit(now time.Time, sendLimit time.Duration) time.Duration {
+	if s.end.IsZero() {
+		return sendLimit
+	}
+	return min(sendLimit, s.end.Sub(now))
+}
+
+// allowsRetry reports whether a retry after delay keeps enough of the share for its connection setup.
+func (s routeTimeShare) allowsRetry(now time.Time, delay time.Duration) bool {
+	return s.end.IsZero() || !now.Add(delay).After(s.retryBy)
+}
+
+// fallbackTimeShare keeps the send limit of the next usable hop for the chain, up to half of the time
+// that is left. It gives no share when no hop can follow run. It writes no row and claims nothing, and
+// each hop admission repeats all of its checks.
+func (b *providerBroker) fallbackTimeShare(
+	ctx context.Context, call AdmittedCompletion, run providerDispatch,
+) routeTimeShare {
+	deadline, bounded := ctx.Deadline()
+	if !bounded || run.budget.remaining <= 1 {
+		return routeTimeShare{}
+	}
+	current := routeIDForRoute(run.route)
+	if run.managedHop {
+		current = run.routeID
+	}
+	req := completionRouteRequest(call)
+	candidates, err := l0.PlanFallback(run.chain, current, req)
+	if err != nil {
+		return routeTimeShare{}
+	}
+	for _, candidate := range candidates {
+		hop, reason := b.evaluateFallbackHop(ctx, candidate, req, run.ordinals.peek())
+		if reason != "" || b.circuits.refuses(hop.circuitKey(), b.circuits.now()) {
+			continue
+		}
+		hopLimit := resolveProviderRequestTimeoutFor(
+			b.cfg.Config, b.routeTarget(candidate), providerTypeForRoute(hop.route),
+		)
+		now := b.cfg.Clock()
+		left := deadline.Sub(now)
+		if left <= 0 {
+			return routeTimeShare{}
+		}
+		//nolint:mnd // The chain gets at most half of the time, and the second half of a share is for setup.
+		share, half := left-min(hopLimit, left/2), time.Duration(2)
+		return routeTimeShare{retryBy: now.Add(share / half), end: now.Add(share)}
+	}
+	return routeTimeShare{}
+}
+
 func routeIDForRoute(route l0.CompatibleRoute) l0.RouteID {
 	return l0.RouteID{Provider: providerTypeForRoute(route), Model: route.Model}
 }
@@ -362,7 +432,7 @@ func (b *providerBroker) executeFallbackCompletionHop(
 	run := providerDispatch{
 		route: admission.Route, routeID: candidate, startedAt: b.cfg.Clock().UTC(),
 		reservation: admission.Reservation, decision: &retryDecision{}, circuit: admission.circuit,
-		budget: state.budget, ordinals: state.ordinals, managedHop: true,
+		budget: state.budget, ordinals: state.ordinals, managedHop: true, chain: state.chain,
 	}
 	if err := b.commitInitialPermit(ctx, state.call, admission.Permit, run); err != nil {
 		admission.Reservation.release()
@@ -488,21 +558,30 @@ func fallbackAdmissionSkipReason(reason leaf.ProviderReason) (leaf.ProviderReaso
 	}
 }
 
-func (b *providerBroker) admitFallbackHop(
+// evaluatedHop is a fallback hop that passed each check before its circuit claim.
+type evaluatedHop struct {
+	route         l0.CompatibleRoute
+	request       broker.EgressRequest
+	destinationID string
+}
+
+func (h evaluatedHop) circuitKey() circuitKey {
+	return circuitKey{
+		DestinationID: h.destinationID, ProviderID: h.route.ProviderID, Model: h.route.Model,
+	}
+}
+
+// evaluateFallbackHop checks the target, request, destination and credential of one hop. It changes no
+// state and writes no row.
+func (b *providerBroker) evaluateFallbackHop(
 	ctx context.Context, route l0.RouteID, req l0.RouteRequest, ordinal int,
-) (RouteAdmission, leaf.ProviderReason) {
-	if req.Restriction != leaf.RouteRestrictionNone {
-		return RouteAdmission{}, leaf.ProviderContentRestrictedToRoute
-	}
-	if ctx.Err() != nil {
-		return RouteAdmission{}, leaf.ProviderCancelled
-	}
+) (evaluatedHop, leaf.ProviderReason) {
 	if !fallbackTargetSupported(route, b.cfg.RoutePlan) {
-		return RouteAdmission{}, leaf.ProviderFallbackUnsupported
+		return evaluatedHop{}, leaf.ProviderFallbackUnsupported
 	}
 	resolved, err := b.resolveRoute(route)
 	if err != nil {
-		return RouteAdmission{}, leaf.ProviderFallbackUnsupported
+		return evaluatedHop{}, leaf.ProviderFallbackUnsupported
 	}
 	if req.MaxTokens != nil {
 		resolved.MaxCompletionTokens = *req.MaxTokens
@@ -512,29 +591,45 @@ func (b *providerBroker) admitFallbackHop(
 	}
 	chatReq, reason := b.fallbackHopRequest(route, resolved, req)
 	if reason != "" {
-		return RouteAdmission{}, reason
+		return evaluatedHop{}, reason
 	}
-	measure := b.measureRemoteInput(measureModelForRoute(resolved), req.Prompt, chatReq.Body)
-	completion := fallbackCompletion(req)
-	egressReq := b.fallbackEgressRequest(resolved, req, completion, chatReq, ordinal)
+	egressReq := b.fallbackEgressRequest(resolved, req, fallbackCompletion(req), chatReq, ordinal)
 	egressDecision := broker.EvaluateEgress(
 		b.cfg.Config.Security.Egress, b.fallbackAllowNet(), egressReq,
 	)
 	if !egressDecision.Allowed {
-		return RouteAdmission{}, fallbackDestinationSkipReason(egressDecision.Reason)
+		return evaluatedHop{}, fallbackDestinationSkipReason(egressDecision.Reason)
 	}
 	if skip := b.checkFallbackCredential(ctx, resolved.KeyEnv); skip != "" {
-		return RouteAdmission{}, skip
+		return evaluatedHop{}, skip
 	}
-	circuit, skip := b.claimFallbackCircuit(
-		ctx, completion, egressDecision.DestinationID, resolved,
-	)
+	return evaluatedHop{
+		route: resolved, request: egressReq, destinationID: egressDecision.DestinationID,
+	}, ""
+}
+
+func (b *providerBroker) admitFallbackHop(
+	ctx context.Context, route l0.RouteID, req l0.RouteRequest, ordinal int,
+) (RouteAdmission, leaf.ProviderReason) {
+	if req.Restriction != leaf.RouteRestrictionNone {
+		return RouteAdmission{}, leaf.ProviderContentRestrictedToRoute
+	}
+	if ctx.Err() != nil {
+		return RouteAdmission{}, leaf.ProviderCancelled
+	}
+	hop, skip := b.evaluateFallbackHop(ctx, route, req, ordinal)
 	if skip != "" {
 		return RouteAdmission{}, skip
 	}
+	resolved, completion := hop.route, fallbackCompletion(req)
+	circuit, skip := b.claimFallbackCircuit(ctx, completion, hop.circuitKey())
+	if skip != "" {
+		return RouteAdmission{}, skip
+	}
+	measure := b.measureRemoteInput(measureModelForRoute(resolved), req.Prompt, hop.request.Body)
 	target := admissionTarget{
 		provider: resolved.ProviderID, model: resolved.Model, profile: resolved.Profile,
-		destinationID: egressDecision.DestinationID,
+		destinationID: hop.destinationID,
 	}
 	reservation, skip := b.reserveFallbackHop(
 		ctx, target, measure, resolved.MaxCompletionTokens, circuit,
@@ -543,7 +638,7 @@ func (b *providerBroker) admitFallbackHop(
 		return RouteAdmission{}, skip
 	}
 	permit, authDecision := broker.AuthorizeEgress(
-		b.cfg.Config.Security.Egress, b.fallbackAllowNet(), egressReq,
+		b.cfg.Config.Security.Egress, b.fallbackAllowNet(), hop.request,
 	)
 	if !authDecision.Allowed || !permit.Valid() {
 		reservation.release()
@@ -589,12 +684,8 @@ func (b *providerBroker) fallbackEgressRequest(
 }
 
 func (b *providerBroker) claimFallbackCircuit(
-	ctx context.Context, completion AdmittedCompletion, destinationID string,
-	resolved l0.CompatibleRoute,
+	ctx context.Context, completion AdmittedCompletion, key circuitKey,
 ) (circuitAttempt, leaf.ProviderReason) {
-	key := circuitKey{
-		DestinationID: destinationID, ProviderID: resolved.ProviderID, Model: resolved.Model,
-	}
 	now := b.circuits.now()
 	decision, transition, token := b.circuits.AllowTicket(key, now)
 	switch decision {

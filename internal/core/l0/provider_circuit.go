@@ -135,6 +135,23 @@ func (c *Circuit) AllowTicket(now time.Time) (CircuitDecision, CircuitTransition
 	return decision, transition, token
 }
 
+// Refuses reports whether AllowTicket would refuse a call at now. It changes no state.
+func (c *Circuit) Refuses(now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cooled := !c.cooldownUntil.IsZero() && now.Before(c.cooldownUntil)
+	switch c.state {
+	case leaf.CircuitStateClosed:
+		return cooled
+	case leaf.CircuitStateOpen:
+		return now.Before(c.openUntil)
+	case leaf.CircuitStateHalfOpen:
+		return cooled || c.probeInFlight
+	default:
+		return true
+	}
+}
+
 func (c *Circuit) allowClosed(now time.Time) (CircuitDecision, CircuitTransition) {
 	if !c.cooldownUntil.IsZero() && now.Before(c.cooldownUntil) {
 		transition := c.transition(leaf.CircuitStateClosed, leaf.CircuitStateClosed, false, "", now)

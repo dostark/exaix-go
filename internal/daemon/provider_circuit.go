@@ -74,6 +74,15 @@ func (r *circuitRegistry) AllowTicket(
 	return r.entry(key, now).AllowTicket(now)
 }
 
+// refuses reports whether AllowTicket would refuse the route at now. It changes no state and creates
+// no entry.
+func (r *circuitRegistry) refuses(key circuitKey, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	circuit, known := r.circuits[key]
+	return known && circuit.Refuses(now)
+}
+
 // Record applies one attempt outcome to a route circuit at now.
 func (r *circuitRegistry) Record(
 	key circuitKey, result l0.CircuitResult, cause leaf.ProviderReason,

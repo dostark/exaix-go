@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -81,7 +82,7 @@ func measuredRoute(t *testing.T, events *measureEvents, logs *logBuffer) daemon.
 		daemon.ProviderHTTPResult, error,
 	) {
 		events.add("send:" + string(permit.Body()))
-		return succeed.Send(ctx, permit)
+		return succeed.Send(ctx, permit, time.Minute)
 	}}
 	cfg := validProviderConfig(&providerTestJournal{}, sender, logs)
 	cfg.Tokenizer = events

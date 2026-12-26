@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -113,7 +114,7 @@ func TestOpenRouterPermitValidatorRejectsAlteredRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		_, sendErr := sender.Send(t.Context(), broker.EgressPermit{})
+		_, sendErr := sender.Send(t.Context(), broker.EgressPermit{}, time.Minute)
 		var refusal *daemon.ProviderSendError
 		if !errors.As(sendErr, &refusal) || refusal.Reason != leaf.ProviderScopeDenied {
 			t.Fatalf("zero permit send = %v, want scope_denied", sendErr)

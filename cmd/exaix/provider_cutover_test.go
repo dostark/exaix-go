@@ -4,10 +4,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -17,8 +20,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -40,7 +46,9 @@ const (
 	// The default gates ask the model to assess, enrich, analyze and review this request before the plan.
 	cutoverGateRequestText = "Phase 1: maybe fix the login page? Implement the login form in src/login.ts with tests."
 	// The cutover config names no attempt limit, so the default global budget applies.
-	cutoverAttempts = schemas.DefaultAIRetryMaxAttempts
+	cutoverAttempts       = schemas.DefaultAIRetryMaxAttempts
+	cutoverPrimaryTimeout = time.Second // Each failed connection setup stays short.
+	cutoverRetryAfter     = 60
 )
 
 // cutoverSkipFails reports whether a skipped cutover test is a failure. The require parameter holds
@@ -123,16 +131,24 @@ func prepareCutoverNetwork(t *testing.T) {
 		}
 		t.Fatalf("mount %s: %v", cutoverHostsFile, err)
 	}
-	for _, args := range [][]string{
-		{"link", "set", "lo", "up"},
-		{"address", "add", builtPrimaryIP + "/32", "dev", "lo"},
-		{"address", "add", builtOpenRouterIP + "/32", "dev", "lo"},
-	} {
-		if out, err := exec.CommandContext(t.Context(), "ip", args...).CombinedOutput(); err != nil {
-			t.Fatalf("ip %v: %v: %s", args, err, out)
+	runIP(t,
+		"link set lo up",
+		"address add "+builtPrimaryIP+"/32 dev lo",
+		"address add "+builtOpenRouterIP+"/32 dev lo",
+	)
+	t.Log(cutoverReadyMarker)
+}
+
+func runIP(t *testing.T, commands ...string) {
+	t.Helper()
+	for _, command := range commands {
+		// A cleanup also uses this function, after the end of the test context.
+		out, err := exec.CommandContext(
+			context.WithoutCancel(t.Context()), "ip", strings.Fields(command)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("ip %s: %v: %s", command, err, out)
 		}
 	}
-	t.Log(cutoverReadyMarker)
 }
 
 type cutoverSpec struct {
@@ -142,8 +158,12 @@ type cutoverSpec struct {
 	tools       bool
 	// defaultGates leaves the quality gate and the request analysis at their defaults.
 	defaultGates bool
-	deepSeek     builtTLSReplyFunc
-	openRouter   builtTLSReplyFunc
+	// defaultRetryAfter leaves the limit of a Retry-After wait at its default.
+	defaultRetryAfter bool
+	// outage replaces the DeepSeek server with a network fault and uses cutoverPrimaryTimeout.
+	outage     func(t *testing.T)
+	deepSeek   builtTLSReplyFunc
+	openRouter builtTLSReplyFunc
 }
 
 // cutoverRun is one compiled daemon with its two provider servers.
@@ -159,9 +179,14 @@ func startCutover(t *testing.T, spec cutoverSpec) cutoverRun {
 	t.Setenv(credential.EnvDeepSeekAPIKey, builtTestSecret)
 	t.Setenv(credential.EnvOpenRouterAPIKey, builtTestSecret)
 	roots := x509.NewCertPool()
+	primaryAddress := net.JoinHostPort(builtPrimaryIP, "443")
+	if spec.outage != nil {
+		// The daemon cannot reach this server. Its count proves that no request arrived.
+		primaryAddress = "127.0.0.1:0"
+		spec.outage(t)
+	}
 	run := cutoverRun{
-		deepSeek: startBuiltTLSHostAt(
-			t, builtPrimaryHost, net.JoinHostPort(builtPrimaryIP, "443"), spec.deepSeek, roots),
+		deepSeek: startBuiltTLSHostAt(t, builtPrimaryHost, primaryAddress, spec.deepSeek, roots),
 		openRouter: startBuiltTLSHostAt(
 			t, builtOpenRouterHost, net.JoinHostPort(builtOpenRouterIP, "443"), spec.openRouter, roots),
 	}
@@ -187,6 +212,14 @@ func startCutover(t *testing.T, spec cutoverSpec) cutoverRun {
 	return run
 }
 
+func replaceConfigText(t *testing.T, raw, old, updated string) string {
+	t.Helper()
+	if strings.Count(raw, old) != 1 {
+		t.Fatalf("the config does not hold %q exactly once", old)
+	}
+	return strings.Replace(raw, old, updated, 1)
+}
+
 func cutoverConfig(t *testing.T, root string, spec cutoverSpec) string {
 	t.Helper()
 	base := defaultBuiltFallbackConfig()
@@ -198,6 +231,13 @@ func cutoverConfig(t *testing.T, root string, spec cutoverSpec) string {
 		base.Routing = ""
 	}
 	config := builtFallbackConfigRaw(base)
+	if spec.defaultRetryAfter {
+		config = replaceConfigText(t, config, "retry_after_max_ms = 3000\n", "")
+	}
+	if spec.outage != nil {
+		config = replaceConfigText(t, config, "[models.deepseek]\n",
+			fmt.Sprintf("[models.deepseek]\ntimeout_ms = %d\n", cutoverPrimaryTimeout.Milliseconds()))
+	}
 	config += fmt.Sprintf(
 		"[planning]\nimage = %q\ntools_enabled = %t\nmax_tool_rounds = 2\n", planTestImage, spec.tools)
 	if !spec.defaultGates {
@@ -731,4 +771,147 @@ func assertCutoverPrivacyRefusal(t *testing.T) {
 	assertCutoverFailed(t, rows, traceID, leaf.ProviderFallbackPrivacyUnenforceable)
 	assertCutoverPermits(t, rows, traceID, leaf.DataClassificationRestricted)
 	assertCutoverDenied(t, rows, builtOpenRouterProvider, leaf.ProviderFallbackPrivacyUnenforceable, traceID)
+}
+
+func assertCutoverLongRetryAfter(t *testing.T) {
+	run := startCutover(t, cutoverSpec{
+		defaultRetryAfter: true,
+		deepSeek: func(int, []byte) builtTLSReply {
+			return builtTLSReply{
+				status: http.StatusTooManyRequests, retryAfter: strconv.Itoa(cutoverRetryAfter),
+			}
+		},
+		openRouter: cutoverPlanReply(t),
+	})
+	defer run.stop()
+	limited := run.submit(t, false, daemon.EventRequestPlanned)
+	cooled := run.submit(t, false, daemon.EventRequestPlanned)
+	run.assertSends(t, 1, 2)
+	allRows := run.finish(t)
+	assertCutoverRefusedCall(t, allRows, cooled, leaf.ProviderRouteCooldown)
+	rows := rowsOfTrace(allRows, limited)
+	assertCutoverHop(t, rows, limited, l0.SettlementCharged, builtDeepSeekProviderID)
+	cooldowns := rowsWithAction(allRows, daemon.EventProviderCircuitCooldown)
+	if len(cooldowns) != 1 || cooldowns[0].TraceID != limited {
+		t.Fatalf("circuit cooldown rows = %+v, want one from the first request", cooldowns)
+	}
+	payload := decodePricedPayload[struct {
+		RetryAfterMs int64 `json:"retry_after_ms"`
+	}](t, cooldowns[0].Payload)
+	if want := (cutoverRetryAfter * time.Second).Milliseconds(); payload.RetryAfterMs != want {
+		t.Fatalf("recorded cooldown = %d ms, want %d", payload.RetryAfterMs, want)
+	}
+}
+
+// assertCutoverHop requires the wanted sends of the primary and then one hop that completed the call.
+func assertCutoverHop(
+	t *testing.T, rows []journalstore.ActivityRow, traceID, primaryOutcome string, primarySends ...string,
+) {
+	t.Helper()
+	ordinal := len(primarySends) + 1
+	assertCutoverPermits(t, rows, traceID, leaf.DataClassificationInternal,
+		append(slices.Clone(primarySends), builtOpenRouterProvider)...)
+	assertCutoverStarted(t, rows, builtDeepSeekProviderID, builtOpenRouterProvider)
+	attempts := builtFallbackAttempts(t, rows)
+	if len(attempts) != 1 || attempts[0].Reason != leaf.ProviderErrorReason || attempts[0].Ordinal != ordinal ||
+		attempts[0].From != builtDeepSeekProviderID || attempts[0].To != builtOpenRouterProvider {
+		t.Fatalf("fallback attempts = %+v, want one with ordinal %d", attempts, ordinal)
+	}
+	settlements := builtSettlements(t, rows)
+	slices.Reverse(settlements)
+	if len(settlements) != 2 || settlements[0].Outcome != primaryOutcome || settlements[0].CostNUSD == nil ||
+		(*settlements[0].CostNUSD == 0) != (primaryOutcome == l0.SettlementReleased) ||
+		settlements[1].Outcome != l0.SettlementCharged {
+		t.Fatalf("settlements = %+v, want the primary %s and the hop charged", settlements, primaryOutcome)
+	}
+}
+
+// assertCutoverSetupOutage requires that two requests complete through the hop while each connection
+// setup of the primary fails.
+func assertCutoverSetupOutage(t *testing.T, outage func(t *testing.T)) {
+	t.Helper()
+	run := startCutover(t, cutoverSpec{
+		outage: outage, deepSeek: cutoverStatus(http.StatusInternalServerError), openRouter: cutoverPlanReply(t),
+	})
+	defer run.stop()
+	traces := []string{
+		run.submit(t, false, daemon.EventRequestPlanned), run.submit(t, false, daemon.EventRequestPlanned),
+	}
+	run.assertSends(t, 0, 2)
+	rows := run.finish(t)
+	assertCutoverDenied(t, rows, builtDeepSeekProviderID, leaf.ProviderCircuitOpen)
+	if opened := rowsWithAction(rows, daemon.EventProviderCircuitOpened); len(opened) != 0 {
+		t.Fatalf("circuit opened rows = %+v, want none after two failures", opened)
+	}
+	for _, traceID := range traces {
+		assertCutoverHop(t, rowsOfTrace(rows, traceID), traceID, l0.SettlementReleased,
+			builtDeepSeekProviderID, builtDeepSeekProviderID)
+	}
+}
+
+func assertCutoverDroppedConnections(t *testing.T) {
+	assertCutoverSetupOutage(t, dropPrimaryPackets)
+}
+
+// dropPrimaryPackets sends each packet for the primary to a link address that nobody has. The client
+// gets no answer and no error.
+func dropPrimaryPackets(t *testing.T) {
+	t.Helper()
+	runIP(t,
+		"address delete "+builtPrimaryIP+"/32 dev lo",
+		"link add drop0 type veth peer name drop1",
+		"link set drop0 up", "link set drop1 up",
+		"route add "+builtPrimaryIP+"/32 dev drop0",
+		"neighbour add "+builtPrimaryIP+" lladdr 02:00:00:00:00:99 dev drop0 nud permanent",
+	)
+	t.Cleanup(func() {
+		runIP(t, "link delete drop0", "address add "+builtPrimaryIP+"/32 dev lo")
+	})
+	dialer := net.Dialer{Timeout: 100 * time.Millisecond}
+	conn, err := dialer.DialContext(t.Context(), "tcp", net.JoinHostPort(builtPrimaryIP, "443"))
+	if err == nil {
+		_ = conn.Close()
+	}
+	if netErr, ok := errors.AsType[net.Error](err); !ok || !netErr.Timeout() {
+		t.Fatalf("dial to the dropped address = %v, want a timeout", err)
+	}
+}
+
+func assertCutoverStalledHandshake(t *testing.T) {
+	var accepted atomic.Int64
+	assertCutoverSetupOutage(t, func(t *testing.T) {
+		t.Helper()
+		stallPrimaryHandshake(t, &accepted)
+	})
+	if want := int64(2 * (cutoverAttempts - 1)); accepted.Load() != want {
+		t.Fatalf("accepted connections = %d, want %d", accepted.Load(), want)
+	}
+}
+
+// stallPrimaryHandshake accepts each connection to the primary and never answers.
+func stallPrimaryHandshake(t *testing.T, accepted *atomic.Int64) {
+	t.Helper()
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", net.JoinHostPort(builtPrimaryIP, "443"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var open sync.WaitGroup
+	open.Go(func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			accepted.Add(1)
+			// The copy ends when the client closes the connection.
+			open.Go(func() {
+				_, _ = io.Copy(io.Discard, conn)
+				_ = conn.Close()
+			})
+		}
+	})
+	t.Cleanup(func() {
+		_ = listener.Close()
+		open.Wait()
+	})
 }

@@ -60,7 +60,7 @@ func observeSendLimits(
 			deadline, _ := ctx.Deadline()
 			sends = append(sends, sendLimit{model: permit.Route().Model, limit: deadline.Sub(bubbleStart)})
 		}
-		h := newFallbackHarness(t, decodeFallbackConfig(t, raw), &fakeProviderSender{
+		h := newBubbleHarness(t, decodeFallbackConfig(t, raw), &fakeProviderSender{
 			onSend: func(ctx context.Context, permit broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
 				record(ctx, permit)
 				return daemon.ProviderHTTPResult{}, preSendDialError()
@@ -69,7 +69,7 @@ func observeSendLimits(
 				record(ctx, permit)
 				return daemon.ProviderRoundHTTPResult{}, preSendDialError()
 			},
-		})
+		}, (&recordedWait{}).wait)
 		assertProviderReason(t, run(t.Context(), h.broker), leaf.ProviderErrorReason)
 	})
 	return sends

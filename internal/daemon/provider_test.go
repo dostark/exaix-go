@@ -111,6 +111,7 @@ func (j *providerTestJournal) recordFor(t *testing.T, action string) l1.JournalA
 type fakeProviderSender struct {
 	mu          sync.Mutex
 	permits     []broker.EgressPermit
+	setupLimits []time.Duration
 	onSend      func(ctx context.Context, permit broker.EgressPermit) (daemon.ProviderHTTPResult, error)
 	onSendRound func(ctx context.Context, permit broker.EgressPermit) (daemon.ProviderRoundHTTPResult, error)
 	// missingKeys names the credential variables the sender cannot resolve.
@@ -122,10 +123,11 @@ func (s *fakeProviderSender) CredentialAvailable(_ context.Context, keyEnv strin
 }
 
 func (s *fakeProviderSender) Send(
-	ctx context.Context, permit broker.EgressPermit,
+	ctx context.Context, permit broker.EgressPermit, setupLimit time.Duration,
 ) (daemon.ProviderHTTPResult, error) {
 	s.mu.Lock()
 	s.permits = append(s.permits, permit)
+	s.setupLimits = append(s.setupLimits, setupLimit)
 	fn := s.onSend
 	s.mu.Unlock()
 	if fn != nil {
@@ -159,6 +161,13 @@ func (s *fakeProviderSender) SendRound(
 		return fn(ctx, permit)
 	}
 	return daemon.ProviderRoundHTTPResult{}, errors.New("unexpected SendRound")
+}
+
+// lastSetupLimit returns the setup limit of the latest completion send.
+func (s *fakeProviderSender) lastSetupLimit() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.setupLimits[len(s.setupLimits)-1]
 }
 
 func (s *fakeProviderSender) count() int {

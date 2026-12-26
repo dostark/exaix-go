@@ -66,11 +66,30 @@ func newFallbackHarness(
 	t *testing.T, cfg schemas.Config, sender *fakeProviderSender,
 ) *fallbackHarness {
 	t.Helper()
+	return openFallbackHarness(t, cfg, sender, func(*daemon.ProviderConfig) {})
+}
+
+// newBubbleHarness gives the broker the clock of the current synctest bubble, so that its clock and the
+// context deadlines agree.
+func newBubbleHarness(
+	t *testing.T, cfg schemas.Config, sender *fakeProviderSender,
+	wait func(ctx context.Context, delay time.Duration) error,
+) *fallbackHarness {
+	t.Helper()
+	return openFallbackHarness(t, cfg, sender, func(options *daemon.ProviderConfig) {
+		options.Clock, options.Wait = bubbleNow, wait
+	})
+}
+
+func openFallbackHarness(
+	t *testing.T, cfg schemas.Config, sender *fakeProviderSender, adjust func(*daemon.ProviderConfig),
+) *fallbackHarness {
+	t.Helper()
 	journal, logs := &providerTestJournal{}, &logBuffer{}
 	clock := newCircuitFakeClock(circuitEpoch())
-	brokerInstance, err := daemon.NewProviderBroker(
-		fallbackBrokerConfig(t, cfg, journal, sender, logs, clock),
-	)
+	options := fallbackBrokerConfig(t, cfg, journal, sender, logs, clock)
+	adjust(&options)
+	brokerInstance, err := daemon.NewProviderBroker(options)
 	if err != nil {
 		t.Fatalf("NewProviderBroker: %v", err)
 	}
@@ -2110,37 +2129,61 @@ func TestFallbackHopCredentialMissingSkip(t *testing.T) {
 	}
 }
 
-// cancellingCredentialSender cancels the call during the hop credential lookup.
+// cancellingCredentialSender cancels the call during one hop credential lookup.
 type cancellingCredentialSender struct {
 	*fakeProviderSender
-	cancel context.CancelFunc
+	cancel   context.CancelFunc
+	cancelAt int
+	lookups  int
 }
 
-func (s cancellingCredentialSender) CredentialAvailable(context.Context, string) bool {
-	s.cancel()
-	return false
+func (s *cancellingCredentialSender) CredentialAvailable(context.Context, string) bool {
+	s.lookups++
+	if s.lookups == s.cancelAt {
+		s.cancel()
+		return false
+	}
+	return true
 }
 
 func TestFallbackHopCancelledCredentialLookupIsTerminal(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	journal, logs := &providerTestJournal{}, &logBuffer{}
-	sender := dialFailingPrimarySender()
-	cfg := fallbackBrokerConfig(t, defaultDeepSeekOpenRouterConfig(t), journal, sender, logs,
-		newCircuitFakeClock(circuitEpoch()))
-	cfg.Sender = cancellingCredentialSender{fakeProviderSender: sender, cancel: cancel}
-	provider, err := daemon.NewProviderBroker(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = provider.Complete(ctx, fallbackCall(1))
-	assertProviderReason(t, err, leaf.ProviderCancelled)
-	if rows := readFallbackRows(t, journal, daemon.EventProviderFallbackSkipped); len(rows) != 0 {
-		t.Fatalf("cancelled lookup journalled a skip: %+v", rows)
-	}
-	if sender.count() != 1 || !slices.Equal(allowedOrdinals(t, journal), []int{1}) {
-		t.Fatalf("cancelled lookup sends=%d ordinals=%v", sender.count(), allowedOrdinals(t, journal))
+	for _, tc := range []struct {
+		name     string
+		cancelAt int
+		sends    int
+	}{
+		{name: "lookup before the first primary send", cancelAt: 1, sends: 0},
+		{name: "lookup of the hop admission", cancelAt: 2, sends: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			journal, logs := &providerTestJournal{}, &logBuffer{}
+			sender := dialFailingPrimarySender()
+			cfg := fallbackBrokerConfig(t, defaultDeepSeekOpenRouterConfig(t), journal, sender, logs,
+				newCircuitFakeClock(circuitEpoch()))
+			lookups := &cancellingCredentialSender{
+				fakeProviderSender: sender, cancel: cancel, cancelAt: tc.cancelAt,
+			}
+			cfg.Sender = lookups
+			provider, err := daemon.NewProviderBroker(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = provider.Complete(ctx, fallbackCall(1))
+			assertProviderReason(t, err, leaf.ProviderCancelled)
+			if rows := readFallbackRows(t, journal, daemon.EventProviderFallbackSkipped); len(rows) != 0 {
+				t.Fatalf("cancelled lookup journalled a skip: %+v", rows)
+			}
+			if sender.count() != tc.sends || !slices.Equal(allowedOrdinals(t, journal), []int{1}) {
+				t.Fatalf("cancelled lookup sends=%d ordinals=%v", sender.count(), allowedOrdinals(t, journal))
+			}
+			if lookups.lookups != tc.cancelAt {
+				t.Fatalf("lookups = %d, want %d", lookups.lookups, tc.cancelAt)
+			}
+		})
 	}
 }
 

@@ -201,7 +201,9 @@ type countingSender struct {
 	calls int
 }
 
-func (s *countingSender) Send(context.Context, brokerpkg.EgressPermit) (daemon.ProviderHTTPResult, error) {
+func (s *countingSender) Send(
+	context.Context, brokerpkg.EgressPermit, time.Duration,
+) (daemon.ProviderHTTPResult, error) {
 	s.mu.Lock()
 	s.calls++
 	s.mu.Unlock()

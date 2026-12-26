@@ -376,15 +376,25 @@ func retryableDecision(
 	return decision.Retryable && ordinal < maxAttempts && ctx.Err() == nil
 }
 
-func (b *providerBroker) waitForRetryDecision(
-	ctx context.Context, call AdmittedCompletion, permit broker.EgressPermit, run providerDispatch,
+// nextRetryStep takes one jitter sample, so the caller must use the same step for its test and its wait.
+func (b *providerBroker) nextRetryStep(
 	decision retryDecision, attempt int, settings providerRetrySettings,
-) error {
-	retry := retryStep{
+) retryStep {
+	return retryStep{
 		delay: settings.nextDelay(attempt, b.cfg.Jitter(), decision.RetryAfter),
 		cause: decision.Cause,
 	}
-	return b.waitBeforeRetry(ctx, call, permit, run, retry)
+}
+
+// cancelledBeforeWrite changes the failure of a send that wrote nothing to a cancellation when the call
+// was cancelled. The transport sees only the send context, which can report its own deadline first.
+func cancelledBeforeWrite(ctx context.Context, sendErr error) error {
+	failure, ok := errors.AsType[*ProviderSendError](sendErr)
+	if !ok || failure.WriteMayHaveBegun || failure.Stage == ProviderSendStagePostWrite ||
+		!errors.Is(ctx.Err(), context.Canceled) {
+		return sendErr
+	}
+	return &ProviderSendError{Reason: leaf.ProviderCancelled, Stage: failure.Stage}
 }
 
 func (b *providerBroker) waitBeforeRetry(

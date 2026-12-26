@@ -319,14 +319,14 @@ including built-in `mock` and built-in `default` when it resolves to the mock, r
 config-valid but is primary-only: the mock chain hop skips with `fallback_unsupported` and
 issues zero hop permits. The mock remains available as the selected primary route.
 
-A fallback runs after a fallback-eligible failure: a confirmed pre-send failure (not
-cancellation), a plain HTTP `429`, or an HTTP `503` routing refusal. The failed route first uses
-its retries within its share of the attempt budget. Hops run in chain order after the failed
-route. The loop stops without another hop on
-delivered or staged output, `outcome_unknown`, `response_invalid`, `response_too_large`,
-moderation, cancellation, a route restriction, budget exhaustion or a budget refusal. An
-open-at-once response (`401`, `402`, auth or billing `403`), `408`, other `5xx` and moderation
-never fall back, even when they open or cool a route circuit.
+A fallback runs after a fallback-eligible failure: a confirmed pre-send failure (not cancellation),
+a plain HTTP `429`, or an HTTP `503` routing refusal. A connection setup that fails or times out is
+a pre-send failure. The failed route first uses its retries within its share of the attempt budget
+and of the attempt time. Hops run in chain order after the failed route. The loop stops without
+another hop on delivered or staged output, `outcome_unknown`, `response_invalid`,
+`response_too_large`, moderation, cancellation, a route restriction, budget exhaustion or a budget
+refusal. An open-at-once response (`401`, `402`, auth or billing `403`), `408`, other `5xx` and
+moderation never fall back, even when they open or cool a route circuit.
 
 The daemon can also refuse the primary route before a send, because of its
 [circuit](#circuit-breaker). The reason decides if the call uses the chain:
@@ -371,6 +371,32 @@ A primary override below these limits leaves more sends for the chain. The prima
 the reserved send back when every hop is skipped. The primary keeps all sends of the budget when
 no chain is active, when no route follows it in the chain, when the failure cannot start a
 fallback, and for planning tool rounds and portal content.
+
+A route also leaves time of the attempt to the chain. Before its first send, the daemon looks for
+the first later route that can take the call now: its target, privacy pins, destination, ceiling
+and credential are correct, and its circuit does not refuse. The reserve is the send limit of that
+route, but at most half of the attempt time that is left. The rest is the share of the current route:
+
+- A connection setup (DNS lookup, dial and TLS handshake) must end inside the share and inside the
+  send limit. The reply to a request keeps the full send limit.
+- A retry must start in the first half of the share. If its backoff or `Retry-After` wait ends
+  later, the route does not wait and the chain starts at once. A `429` still records its cooldown.
+
+A plan attempt has 60 s. With the default limits, an OpenRouter hop has a send limit of 60 s, so
+the reserve and the share are 30 s each and the last retry start is at 15 s:
+
+| Primary | Result |
+| --- | --- |
+| `429` with `Retry-After: 60` | One primary send. The hop starts at once, and the next call finds the cooldown. |
+| `429` without `Retry-After`, or a refused connection | A backoff of about 1 s, a second primary send, then the hop |
+| No answer to the dial or the TLS handshake | The setup ends at 30 s and counts as one circuit failure. The hop has the other 30 s. |
+
+When no later route can take the call, the primary keeps its full send limit for the connection
+setup and all waits that its sends allow. The same is true for planning tool rounds, for portal
+content and when only one send of the budget is left. A later hop follows the same rule for the
+routes after it, and the last route can use all the time that is left. The check writes no row and
+reserves nothing. Each hop admission repeats it, so a budget or rate-window refusal of the hop is
+found only then.
 
 Each hop is admitted in one order: request
 restriction, target support and route resolution, OpenRouter privacy pins, request build,
@@ -702,24 +728,26 @@ backoff delay and writes no `provider.retry` log.
 | `500`, `502`, `504`, other `5xx`, non-routing `503` | `outcome_unknown` | counted | no | no |
 | `503` routing refusal | `provider_error` | not counted | yes, unchanged request body | after the retries of the primary within its share of the budget |
 | `200` error envelope, `finish_reason: "error"`, model mismatch, truncation, invalid UTF-8 | `response_invalid` | not counted | no | no |
-| Pre-send dial failure | `provider_error` | counted | yes | after the retries of the primary within its share of the budget |
+| Connection setup failure: failed dial, DNS timeout, TLS timeout or reset | `provider_error` | counted | yes | after the retries of the primary within its share of the budget |
 | Post-write timeout, lost reply or cancellation | `outcome_unknown` | counted | no | no |
-| Cancellation before send | `cancelled` | not counted | no | no |
+| Cancellation before send: the caller or a daemon stop ended the call | `cancelled` | not counted | no | no |
 
 A `native_finish_reason: "refusal"` response remains a successful result with `finish_reason`
 `refusal`, not an error. A `429` route cooldown uses `min(Retry-After,
-ai_retry.retry_after_max_ms)`, capped at 3,600,000 ms, and waits at least that delay; an absent
-or invalid `Retry-After` uses the 1,000 ms backoff and the 60 s default cooldown. For an
+ai_retry.retry_after_max_ms)`, capped at 3,600,000 ms; an absent or invalid `Retry-After` uses the
+60 s default cooldown. A retry of the same route waits at least the `Retry-After` delay, or the
+1,000 ms backoff without one. When a hop can take the call and that wait is too long for the
+[time share](#fallback-rules) of the route, the route does not wait or retry. For an
 OpenRouter target, timeout precedence is the route target `TimeoutMs` (`[models.<name>].timeout_ms`),
 then `[ai].timeout_ms`, then `[ai_timeout.providers] openrouter`, then 60,000 ms. A compatible
 target uses the smallest limit, and its `[models.<name>].timeout_ms` takes the place of
 `[ai].timeout_ms`.
 
-The daemon log records each status or pre-send retry as `provider.retry` with `ordinal`,
-`delay_ms` and `cause`. The `cause` is `status_429` for an HTTP `429` answer, `status_503` for a
-`503` routing retry and `pre_send_dial` for a connection that failed before the request was
-written. The one-time alternate-body retry after a `404` routing refusal writes no `provider.retry`
-record and waits no backoff delay.
+The daemon log records each status or pre-send retry as `provider.retry` with `ordinal`, `delay_ms`
+and `cause`. The `cause` is `status_429` for an HTTP `429` answer, `status_503` for a `503` routing
+retry and `pre_send_dial` for a connection setup that failed or timed out before the request was
+written: DNS timeout, dial or TLS handshake. The one-time alternate-body retry after a `404` routing
+refusal writes no `provider.retry` record and waits no backoff delay.
 
 After the request is written, a lost reply, a timeout or an HTTP `5xx` answer ends the call with
 `outcome_unknown`. The provider may have done the work and charged for it. The daemon does not
@@ -746,7 +774,7 @@ A refusal exits 1 and prints the reason in the result.
 | `redirect_refused` | The provider answered with a redirect. | Use the final endpoint in the configuration. |
 | `response_too_large` | The response is larger than the response limit. | Lower `ai.max_tokens` or raise `max_response_bytes`. |
 | `response_invalid` | The response does not parse, holds an error envelope or the key, has a model mismatch, or exceeds a completion limit. | Check the endpoint and the model output size. |
-| `provider_error` | The provider answered with an HTTP `4xx` status, a `408`, or every attempt got `429`. | Check the key, the provider account and its rate limit. |
+| `provider_error` | The provider answered with an HTTP `4xx` status or a `408`, or every attempt got `429` or no connection. | Check the network, the key, the provider account and its rate limit. |
 | `content_restricted_to_route` | The call carries tool-round or portal content and must not change route. | Retry only on the same route. |
 | `fallback_policy_downgrade` | A fallback hop would lower the data classification ceiling. | Raise the hop destination ceiling or use a matching route. |
 | `fallback_destination_unregistered` | A fallback hop has no registered destination entry. | Register the hop destination and add it to `allow_net`. |

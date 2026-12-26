@@ -118,7 +118,9 @@ type ProviderRoundHTTPResult struct {
 
 // ProviderSender executes one broker-authorized HTTP send.
 type ProviderSender interface {
-	Send(ctx context.Context, permit broker.EgressPermit) (ProviderHTTPResult, error)
+	// Send bounds the DNS lookup, the dial and the TLS handshake with setupLimit. The deadline of ctx
+	// bounds the complete send, so a reply can arrive after setupLimit.
+	Send(ctx context.Context, permit broker.EgressPermit, setupLimit time.Duration) (ProviderHTTPResult, error)
 	SendRound(ctx context.Context, permit broker.EgressPermit) (ProviderRoundHTTPResult, error)
 	// CredentialAvailable reports only whether the named credential resolves. It returns no bytes.
 	CredentialAvailable(ctx context.Context, keyEnv string) bool
@@ -342,6 +344,9 @@ type providerDispatch struct {
 	sendStarted       bool
 	// managedHop keeps the upstream pin on every retry of a fallback hop.
 	managedHop bool
+	// chain is the active fallback chain of a completion. A tool round has none.
+	chain []l0.RouteID
+	share routeTimeShare
 }
 
 type completionAttemptResult struct {
@@ -650,6 +655,7 @@ func (b *providerBroker) executeRoundWithRetries(
 		sendCtx, sendCancel := context.WithTimeout(ctx, settings.requestTimeout)
 		httpRes, sendErr := b.cfg.Sender.SendRound(sendCtx, current)
 		sendCancel()
+		sendErr = cancelledBeforeWrite(ctx, sendErr)
 		run.sendStarted = run.sendStarted || sendMayHaveStarted(httpRes.StatusCode, httpRes.Stage, sendErr)
 		attempts++
 		decision := retryDecisionForRoute(
@@ -671,9 +677,8 @@ func (b *providerBroker) executeRoundWithRetries(
 			continue
 		}
 		if retryableDecision(ctx, decision, attempts, settings.maxAttempts) && run.budget.available() {
-			if err := b.waitForRetryDecision(
-				ctx, completion, current, run, decision, attempts, settings,
-			); err != nil {
+			retry := b.nextRetryStep(decision, attempts, settings)
+			if err := b.waitBeforeRetry(ctx, completion, current, run, retry); err != nil {
 				b.abortCircuit(run.circuit, providerReasonOf(err))
 				return l0.ProviderRoundResponse{}, err
 			}
@@ -865,6 +870,7 @@ func (b *providerBroker) dispatchAdmittedCall(
 		route: plan.route, routeID: b.cfg.Selection.RouteID,
 		startedAt: b.cfg.Clock().UTC(), reservation: reservation,
 		decision: &retryDecision{}, circuit: circuit, budget: budget, ordinals: ordinals,
+		chain: b.cfg.RoutePlan.Chain,
 	}
 	if err := b.commitInitialPermit(ctx, call, plan.permit, run); err != nil {
 		b.abortCircuit(circuit, providerReasonOf(err))
@@ -886,6 +892,7 @@ func (b *providerBroker) executeWithRetries(
 		b.cfg.Config, b.routeTarget(run.routeID), provider,
 	)
 	run.circuit.retryAfterCap = settings.retryAfterCap
+	run.share = b.fallbackTimeShare(ctx, call, run)
 	current := permit
 	attempts := 0
 	for {
@@ -899,18 +906,20 @@ func (b *providerBroker) executeWithRetries(
 			return completionAttemptResult{}, providerReasonErr(leaf.ProviderErrorReason)
 		}
 		sendCtx, sendCancel := context.WithTimeout(ctx, settings.requestTimeout)
-		httpRes, sendErr := b.cfg.Sender.Send(sendCtx, current)
+		httpRes, sendErr := b.cfg.Sender.Send(
+			sendCtx, current, run.share.setupLimit(b.cfg.Clock(), settings.requestTimeout),
+		)
 		sendCancel()
+		sendErr = cancelledBeforeWrite(ctx, sendErr)
 		run.sendStarted = run.sendStarted || sendMayHaveStarted(httpRes.StatusCode, httpRes.Stage, sendErr)
 		attempts++
 		decision := retryDecisionForRoute(
 			run.route.Kind, httpRes.StatusCode, httpRes.RetryAfter, httpRes.RawErrorBody, sendErr,
 		)
-		if retryableDecision(ctx, decision, attempts, settings.maxAttempts) && run.budget.available() &&
-			!b.reservesSendForFallback(call, run, decision, sendErr) {
-			if err := b.waitForRetryDecision(
-				ctx, call, current, run, decision, attempts, settings,
-			); err != nil {
+		retry := b.nextRetryStep(decision, attempts, settings)
+		if retryableDecision(ctx, decision, attempts, settings.maxAttempts) &&
+			b.chainAllowsRetry(call, run, decision, retry.delay, sendErr) {
+			if err := b.waitBeforeRetry(ctx, call, current, run, retry); err != nil {
 				b.abortCircuit(run.circuit, providerReasonOf(err))
 				return completionAttemptResult{}, err
 			}

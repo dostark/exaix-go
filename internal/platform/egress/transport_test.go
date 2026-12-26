@@ -29,7 +29,10 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
-const testFixtureSecret = "sk-synthetic-compat-secret-998877"
+const (
+	testFixtureSecret = "sk-synthetic-compat-secret-998877"
+	testSetupLimit    = time.Minute // No test server reaches this connection-setup limit.
+)
 
 func newPermitForServer(t *testing.T, serverURL string, maxRespBytes int) broker.EgressPermit {
 	t.Helper()
@@ -253,7 +256,7 @@ func TestOpenRouterTransportRejectsOtherOriginAndPath(t *testing.T) {
 				}); evaluated != decision {
 					t.Fatalf("EvaluateEgress = %+v, want %+v", evaluated, decision)
 				}
-				_, err := sender.Send(t.Context(), permit)
+				_, err := sender.Send(t.Context(), permit, testSetupLimit)
 				sendErr := assertSendReason(t, err, leaf.ProviderScopeDenied)
 				if sendErr.WriteMayHaveBegun {
 					t.Fatal("refused invalid route reached a write")
@@ -321,7 +324,7 @@ func TestOpenRouterMissingKeyRefused(t *testing.T) {
 			var logs bytes.Buffer
 			sender := newOpenRouterCountingSender(t, network, tc.credentials(boot), &logs)
 			permit := newOpenRouterPermit(t, route, req)
-			_, err := sender.Send(t.Context(), permit)
+			_, err := sender.Send(t.Context(), permit, testSetupLimit)
 			sendErr := assertSendReason(t, err, tc.want)
 			if sendErr.WriteMayHaveBegun || network.lookups != 0 || network.dials != 0 {
 				t.Fatalf("missing key reached the network: write=%v lookups=%d dials=%d",
@@ -392,7 +395,7 @@ func TestOpenRouterHeadersSent(t *testing.T) {
 		t.Fatalf("NewSender: %v", err)
 	}
 	permit := newOpenRouterPermit(t, route, req)
-	res, err := sender.Send(t.Context(), permit)
+	res, err := sender.Send(t.Context(), permit, testSetupLimit)
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
@@ -438,7 +441,7 @@ func TestOpenRouterCredentialNameMismatchRefused(t *testing.T) {
 	credentials := credential.NewProfileResolver(credential.NewEnvSource(boot, apiKeyEnv), nil, apiKeyEnv)
 	sender := newOpenRouterCountingSender(t, network, credentials, &logs)
 	permit := newOpenRouterPermit(t, route, req)
-	_, err := sender.Send(t.Context(), permit)
+	_, err := sender.Send(t.Context(), permit, testSetupLimit)
 	sendErr := assertSendReason(t, err, leaf.ProviderCredentialMissing)
 	if sendErr.WriteMayHaveBegun || network.lookups != 0 || network.dials != 0 {
 		t.Fatalf("credential mismatch reached the network: write=%v lookups=%d dials=%d",
@@ -468,7 +471,7 @@ func TestLocalTransportWithholdsUnauthorizedSend(t *testing.T) {
 	var logs bytes.Buffer
 	sender := newTestSender(t, &logs)
 
-	_, err := sender.Send(t.Context(), broker.EgressPermit{})
+	_, err := sender.Send(t.Context(), broker.EgressPermit{}, testSetupLimit)
 	sendErr := assertSendReason(t, err, leaf.ProviderScopeDenied)
 	if sendErr.WriteMayHaveBegun || hits.Load() != 0 {
 		t.Fatalf("zero permit write=%v hits=%d", sendErr.WriteMayHaveBegun, hits.Load())
@@ -476,7 +479,7 @@ func TestLocalTransportWithholdsUnauthorizedSend(t *testing.T) {
 
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = sender.Send(canceledCtx, newPermitForServer(t, srv.URL, 0))
+	_, err = sender.Send(canceledCtx, newPermitForServer(t, srv.URL, 0), testSetupLimit)
 	sendErr = assertSendReason(t, err, leaf.ProviderCancelled)
 	if sendErr.WriteMayHaveBegun || hits.Load() != 0 {
 		t.Fatalf("canceled permit write=%v hits=%d", sendErr.WriteMayHaveBegun, hits.Load())
@@ -513,7 +516,7 @@ func TestLocalTransportWithholdsUnauthorizedSend(t *testing.T) {
 	if !decision.Allowed {
 		t.Fatalf("AuthorizeEgress remote setup: %+v", decision)
 	}
-	_, err = sender.Send(t.Context(), remotePermit)
+	_, err = sender.Send(t.Context(), remotePermit, testSetupLimit)
 	sendErr = assertSendReason(t, err, leaf.ProviderProfileMismatch)
 	if sendErr.WriteMayHaveBegun || hits.Load() != 0 {
 		t.Fatalf("unpinned public model write=%v hits=%d", sendErr.WriteMayHaveBegun, hits.Load())
@@ -539,13 +542,13 @@ func TestTransportRefusesRedirects(t *testing.T) {
 	sender := newTestSender(t, &logs)
 	permit := newPermitForServer(t, first.URL, 0)
 
-	_, err := sender.Send(t.Context(), permit)
+	_, err := sender.Send(t.Context(), permit, testSetupLimit)
 	sendErr := assertSendReason(t, err, leaf.ProviderRedirectRefused)
 	if !sendErr.WriteMayHaveBegun {
 		t.Error("expected WriteMayHaveBegun = true after redirect response")
 	}
 	copyOfPermit := permit
-	_, err = sender.Send(t.Context(), copyOfPermit)
+	_, err = sender.Send(t.Context(), copyOfPermit, testSetupLimit)
 	sendErr = assertSendReason(t, err, leaf.ProviderScopeDenied)
 	if sendErr.WriteMayHaveBegun {
 		t.Error("reused permit reached the write path")
@@ -568,7 +571,7 @@ func TestTransportRecordsNoSecret(t *testing.T) {
 	sender := newTestSender(t, &logs)
 	permit := newPermitForServer(t, srv.URL, 0)
 
-	res, err := sender.Send(t.Context(), permit)
+	res, err := sender.Send(t.Context(), permit, testSetupLimit)
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
@@ -593,7 +596,7 @@ func TestTransportRecordsNoSecret(t *testing.T) {
 	t.Cleanup(errSrv.Close)
 
 	errPermit := newPermitForServer(t, errSrv.URL, 0)
-	errRes, err := sender.Send(t.Context(), errPermit)
+	errRes, err := sender.Send(t.Context(), errPermit, testSetupLimit)
 	if err != nil {
 		t.Fatalf("HTTP 401 should return numeric status result, got err %v", err)
 	}
@@ -617,7 +620,7 @@ func TestTransportLimitsResponseBody(t *testing.T) {
 	sender := newTestSender(t, &logs)
 	permit := newPermitForServer(t, srv.URL, 128)
 
-	_, err := sender.Send(t.Context(), permit)
+	_, err := sender.Send(t.Context(), permit, testSetupLimit)
 	_ = assertSendReason(t, err, leaf.ProviderResponseTooLarge)
 }
 
@@ -659,7 +662,7 @@ func TestTransportRejectsReflectedSecret(t *testing.T) {
 			sender := newTestSender(t, &logs)
 			permit := newPermitForServer(t, srv.URL, 0)
 
-			res, err := sender.Send(t.Context(), permit)
+			res, err := sender.Send(t.Context(), permit, testSetupLimit)
 			_ = assertSendReason(t, err, leaf.ProviderResponseInvalid)
 			if res.Result.Content != "" || res.Result.Model != "" {
 				t.Fatalf("reflected secret was not withheld: %+v", res)
@@ -691,7 +694,7 @@ func testTransportPreSendDialStage(t *testing.T) {
 		t.Fatal(err)
 	}
 	permit := newPermitForServer(t, "http://127.0.0.1:43211", 0)
-	_, err = sender.Send(t.Context(), permit)
+	_, err = sender.Send(t.Context(), permit, testSetupLimit)
 	sendErr := assertSendReason(t, err, leaf.ProviderErrorReason)
 	if sendErr.WriteMayHaveBegun || sendErr.Stage != daemon.ProviderSendStageDial {
 		t.Fatalf(
@@ -718,7 +721,7 @@ func testTransportBrokenRoundTripStage(t *testing.T) {
 	var logs bytes.Buffer
 	sender := newTestSender(t, &logs)
 	permit := newPermitForServer(t, "http://"+ln.Addr().String(), 0)
-	_, err = sender.Send(t.Context(), permit)
+	_, err = sender.Send(t.Context(), permit, testSetupLimit)
 	sendErr := assertSendReason(t, err, leaf.ProviderOutcomeUnknown)
 	if !sendErr.WriteMayHaveBegun || sendErr.Stage != daemon.ProviderSendStagePostWrite {
 		t.Fatalf("round trip failure stage=%q write=%v", sendErr.Stage, sendErr.WriteMayHaveBegun)
@@ -742,7 +745,7 @@ func testTransportParsesRetryAfter(t *testing.T) {
 		}))
 		var logs bytes.Buffer
 		sender := newTestSender(t, &logs)
-		res, err := sender.Send(t.Context(), newPermitForServer(t, srv.URL, 0))
+		res, err := sender.Send(t.Context(), newPermitForServer(t, srv.URL, 0), testSetupLimit)
 		srv.Close()
 		if err != nil {
 			t.Fatalf("Retry-After %q returned error: %v", tc.header, err)
@@ -868,7 +871,7 @@ func TestOpenRouterResponseScreening(t *testing.T) {
 				},
 			), &logs)
 			permit := newOpenRouterPermit(t, route, plainReq)
-			result, err := sender.Send(t.Context(), permit)
+			result, err := sender.Send(t.Context(), permit, testSetupLimit)
 			if tc.wantErr != "" {
 				sendErr := assertSendReason(t, err, tc.wantErr)
 				if !sendErr.WriteMayHaveBegun {
@@ -911,7 +914,7 @@ func TestOpenRouterResponseScreening(t *testing.T) {
 			},
 		), &logs)
 		permit := newOpenRouterPermit(t, route, plainReq)
-		result, err := sender.Send(t.Context(), permit)
+		result, err := sender.Send(t.Context(), permit, testSetupLimit)
 		if err != nil {
 			t.Fatalf("Send error = %v", err)
 		}
@@ -976,11 +979,11 @@ func TestOpenRouterTLSRequestAndBoundedErrorBody(t *testing.T) {
 				_, _ = io.WriteString(w, roundReply)
 			},
 		), &logs)
-		first, err := sender.Send(t.Context(), newOpenRouterPermit(t, route, plainReq))
+		first, err := sender.Send(t.Context(), newOpenRouterPermit(t, route, plainReq), testSetupLimit)
 		if err != nil || first.Result.Content != "ok" {
 			t.Fatalf("first Send = %+v, %v", first, err)
 		}
-		second, err := sender.Send(t.Context(), newOpenRouterPermit(t, route, plainReq))
+		second, err := sender.Send(t.Context(), newOpenRouterPermit(t, route, plainReq), testSetupLimit)
 		if err != nil || second.Result.Content != "ok" {
 			t.Fatalf("second Send = %+v, %v", second, err)
 		}
@@ -1024,7 +1027,7 @@ func TestOpenRouterTLSRequestAndBoundedErrorBody(t *testing.T) {
 				_, _ = w.Write(body)
 			},
 		), &logs)
-		result, err := sender.Send(t.Context(), newOpenRouterPermit(t, route, plainReq))
+		result, err := sender.Send(t.Context(), newOpenRouterPermit(t, route, plainReq), testSetupLimit)
 		if err != nil {
 			t.Fatalf("Send error = %v", err)
 		}
@@ -1057,7 +1060,7 @@ func TestOpenRouterTLSRequestAndBoundedErrorBody(t *testing.T) {
 				_, _ = w.Write(body)
 			},
 		), &logs)
-		result, err := sender.Send(t.Context(), newOpenRouterPermit(t, route, plainReq))
+		result, err := sender.Send(t.Context(), newOpenRouterPermit(t, route, plainReq), testSetupLimit)
 		if err != nil {
 			t.Fatalf("Send error = %v", err)
 		}
