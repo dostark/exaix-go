@@ -9,7 +9,7 @@ scope: dev
 title: "Review a Go Phase Plan"
 description: Find gaps in a Go phase plan before implementation starts.
 short_summary: "Find gaps in a Go phase plan before implementation starts."
-version: "1.6.3"
+version: "1.7.0"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-plan
 ---
@@ -477,7 +477,8 @@ Go adds three checks:
   with the same stored field instead of current config). For each encoder/decoder or
   client/server pair, compare bounds, defaults and refusal sets symmetrically. For every
   timeout, dial or deadline the plan relies on, name its context or deadline source and show
-  it derives from the operation contract.
+  it derives from the operation contract. For each loop that starts a process, does I/O or
+  waits for each item, state the total at the largest supported input.
 
 Configuration claims need the same trace. For every config field or block the plan says
 reaches a component, name the schema field, the constructor or factory that passes it and
@@ -544,11 +545,13 @@ it. Verify the rows and add the missing ones. For each outcome, check every cate
    stored state names its key, and the key is the identity that admits or owns the entity.
 1. **Every mode through the real component** — each value of a mode or opt-in setting,
    against the real collaborator (the configured provider, store or binary), not a scripted
-   double.
+   double. Include the default configuration, a restart of the process that loses its
+   in-memory state, an ordinary project as input and the oldest supported tool version.
 1. **Hostile input and output** — oversized, malformed or non-UTF-8 input; model or user
    text that is printed to a terminal or a log (control and bidirectional characters).
 1. **Repetition and concurrency** — the same action twice, two actors at once, a stale
-   request after a state change.
+   request after a state change. When actors share a slot, a deadline or a budget, state
+   with the default values what the last one still gets.
 
 Each row names the planned test that fails when the case breaks the outcome. A row with no
 planned test is a 🟡 Feasibility gap when the behavior is undecided and a 🟠 Testing gap when
@@ -941,23 +944,16 @@ is not closed.
 1. If this repository's docs changed during the review, run `go run ./tools/agentsdoc` and
    `make check` here. Fix the first failing gate; do not bypass it.
 
-## Caller-Witness Verification and Direction 2 Triage
+## Direction 2 Triage
 
 For every Go plan with changed cross-package or persistent boundaries:
 
-1. **Verify author witness evidence.** Confirm Direction 1 scratch replay (`base_sha`,
-   `plan_revision`, `plan_digest`, `overlay_digest` computed as sorted `path:sha256(file bytes)`
-   lines with a trailing newline, `closure_steps` covering the stated ancestor or full committed
-   phase span, `implementation_line_count`, `proof_ratio` or `N/A — <reason>` when no formal
-   surface exists, matching `expected_files`/`observed_files`, `negative_control`, and
-   `behavioral_example`) or a focused `go test` check (per [docs/tooling.md](../../../docs/tooling.md#gate-tiers)). Reject
-   empty, stale, mixed, or future-declaration evidence as a blocker.
-2. **Require independent adjudication (Direction 2) before remediation.** Every blocking finding
+1. **Require independent adjudication (Direction 2) before remediation.** Every blocking finding
    enters one triage table adjudicated by an owner or second engineer (never the remediator) using
    one of six dispositions: `accept`, `correct in place`, `defer with owner`, `reject`,
    `duplicate`, or `split scope`. Missing adjudicator, unsupported rejection, unowned deferral,
    missing duplicate link, or missing scope baseline stays open.
-3. **Enforce independent scoring and child intake/review gates.** Remediation never sets
+2. **Enforce independent scoring and child intake/review gates.** Remediation never sets
    `READY_FOR_IMPLEMENTATION`; only a fresh independent `#review-phase-plan` may score the revised
    text and award `READY_FOR_IMPLEMENTATION` when `R ≥ 80`, every part meets its 70% floor, and
    zero 🔴/🔒/🟡 blockers remain open. Child-plan remediations require source-backed intake rows,

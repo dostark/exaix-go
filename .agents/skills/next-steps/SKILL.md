@@ -9,7 +9,7 @@ scope: dev
 title: "Next Steps"
 description: Implement a parent phase plan one Go step at a time with evidence.
 short_summary: "Implement a parent phase plan one Go step at a time with evidence."
-version: "1.4.3"
+version: "1.4.4"
 topics: ["go", "plan", "workflow", "tdd"]
 qwen_skill: next-steps
 ---
@@ -224,6 +224,8 @@ SUCCESS CRITERION VERIFICATION GATE — mandatory, before the doc update
   14b. Check the final diff for additional changes to a reader-facing contract. Apply
        [doc](../doc/SKILL.md) to each affected contract. Record the owning documentation
        and the result observed through the reader's interface before closing the step.
+       For a changed limit, retry, wait or refusal, the guide states what the operator sees
+       on the first call, in an outage, after a restart and after an upgrade.
 
 REFACTOR + CI gates
   15. `gofmt` and `goimports` the touched files. `make fmt` checks both in list mode.
@@ -334,7 +336,8 @@ PHASE-COMPLETION GATE (ONCE, after the last step, before declaring the phase com
   G5. Every test implemented was EXECUTED and passed. Run the close tier of the [gate tiers](../../../docs/tooling.md#gate-tiers)
       table once (and `cd editionstub && go test -count=1 ./...` when that module
       changed). Go caches a passing result, so a cached line is not fresh evidence; the
-      close tier sets `-count=1`. Do not run a separate `go test ./...` beside it. Env-gated
+      close tier sets `-count=1`. Do not run a separate `go test ./...` beside it. Record the
+      slowest package time. Above half of the `go test` time limit, raise the limit. Env-gated
       and live tests count only when they execute on the final tree: a skipped test is not
       a pass, and a live receipt older than the last production change must be rerun or
       recorded as pending verification.

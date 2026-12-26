@@ -9,7 +9,7 @@ scope: dev
 title: "Review Go Phase Code"
 description: Verify a completed Go phase against its parent plan and write gaps into the plan.
 short_summary: "Verify a completed Go phase against its parent plan and write gaps into the plan."
-version: "1.2.4"
+version: "1.3.0"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-code
 ---
@@ -46,7 +46,8 @@ Key points
 - Reserve numbered remediation steps for real defects (`🔴`, `🔒`, `🟡`, `🟠`). Record `🔵`
   plan-text drift (renamed unexported helpers, step-number attribution, or prose mismatches
   where runtime code and tests are sound) as closing doc-sync notes for Stage 4 instead of
-  opening numbered code remediation steps.
+  opening numbered code remediation steps. Group the `🔵` items in code, tests or Go docs that
+  need a change into one last step of the round. The closing pass edits only planning text.
 - When Stage 2 already ran per-step code and security reviews, focus Stage 3 on cross-step
   integration, Reachability Ledger closure, cutover evidence, and security boundaries across
   steps rather than re-checking step-local style.
@@ -210,7 +211,9 @@ materially imply. Go-specific adversarial cases:
 - A classification: an entry whose only evidence is planned, not verified.
 - Environment input or process boundary: a set/unset default, parsing, daemon-start read or
   worker/provider crossing needs an executed built-binary or live test, not only a unit test
-  through an injected config or fake lookup.
+  through an injected config or fake lookup. Run it with the default configuration, across a
+  restart and with a failing dependency. A test that gates an event or changes a default that
+  production does not is not evidence for the production sequence.
 
 A done step does not prove an outcome. If an outcome can fail while every criterion passes, it
 needs its own trace and probe. A tracked limitation stays a gap when it prevents a required
@@ -262,19 +265,6 @@ current inputs. Checksums prove integrity, not freshness. Check the conformance 
 generator version, the linter lock digest, and the vulnerability database URL and update time.
 Run the deployed consumer against a known violation rather than treating a valid manifest as
 proof of current behavior.
-
-**Recorded-witness freshness.** A Direction 1 scratch replay or Direction 3 witness record is
-evidence for the implementation that was committed, not for an earlier scratch draft. For every
-witness record the phase cites, compare its recorded `overlay_digest`, `expected_files` and
-`observed_files`, `changed_declarations`, `plan_revision` and `plan_digest`,
-`implementation_line_count` and `proof_ratio` with the committed closure (`git diff base..step`
-and the committed blobs). Recompute `overlay_digest` with the recorded recipe from the committed
-closure files as sorted `path:sha256(file bytes)` lines with a trailing newline and confirm it
-equals the record; `closure_steps` must match its stated ancestor or full committed phase span,
-and `proof_ratio` may be `N/A — <reason>` only when the phase has no formal proof surface.
-Re-run the recorded behavioral example and negative control, or confirm their recorded results
-name the committed symbols and line count. A record from a superseded file set or implementation
-is stale: record it as an `evidence` gap and require a fresh replay on the committed closure.
 
 **Step evidence counts.** Check each step's recorded evidence against the command output: it
 names the exact command, exit status and observed pass/fail/skip counts; a bare "passed" or
@@ -475,7 +465,7 @@ correct implementation of the plan as written still have this gap?
 **Missed by.** Tag each `plan` and `evidence` gap in the Gap Summary `Missed by` column with
 the process check that should have found it: `review-phase-plan Phase <n>` only when the
 approved plan text, contract or test plan already carried the defect and the review read past
-it; for a later evidence record, step note, witness freshness or closing record produced after
+it; for a later evidence record, step note or closing record produced after
 approval, name the owning later check (`next-steps step 14a`, `review-phase-code Phase 2`,
 `phase-pipeline Stage 4`) instead. Use `no check` when no rule covers it. Write `—` for an
 `impl` gap. Each `no check` row is a mandatory skill patch in #self-improvement-retro.
@@ -571,6 +561,10 @@ rest of the plan. The parent pre-commit gate rejects the commit with "A phase
 plan step is missing or has an invalid step-manifest" otherwise, at commit time only. Author
 criteria as `- [ ] <text>` and tests as a backticked name without a `->` path. The #next-steps
 skill rewrites met items to the done form; the gate blocks any `- [ ]` left in a committed step.
+
+No plan review reads these steps. Before the commit, check each step that changes behavior
+against [review-phase-plan](../review-phase-plan/SKILL.md) Phase 2E, and add a documentation
+Action for each effect that an operator can see.
 
 State in the step's Actions when the work is Go-only and cite exact paths inside this
 repository. State when a parent file or the parent conformance-case generator must change, and

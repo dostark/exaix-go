@@ -9,7 +9,7 @@ scope: dev
 title: "Improve Go Agent Guidance"
 description: Patch Go instructions when a repeated task exposes a guidance gap.
 short_summary: "Patch Go instructions when a repeated task exposes a guidance gap."
-version: "1.2.1"
+version: "1.2.2"
 topics: ["go", "workflow"]
 qwen_skill: self-improvement
 ---
@@ -194,7 +194,8 @@ Position in the loop — this skill is the terminal step:
      owner answers.
    - **Escaped gap with `Missed by: no check`** (the Post-Gap Gap Summary) → a mandatory
      patch: add the missing check to the review skill phase that owns the area. It cannot
-     be DEFERRED or REJECTED.
+     be DEFERRED or REJECTED. When an existing rule covers the gap, the tag is wrong: correct
+     it to name that rule, and treat the gap as an execution miss.
    - Each finding gets one of: **PATCHED** (with the diff), **DEFERRED** (with reason and
      owner), **REJECTED** (with rationale), **DECISION** (waiting for the owner) or
      **PENDING** (a code step that has not landed). No finding dies silently.

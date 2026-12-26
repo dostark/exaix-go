@@ -9,7 +9,7 @@ scope: dev
 title: "Go Test Development"
 description: Write Go tests and fixtures that match the exaix-go layer and gate conventions.
 short_summary: "Write Go tests and fixtures under the exaix-go conventions."
-version: "1.1.3"
+version: "1.1.4"
 topics: ["go", "testing", "fixtures"]
 qwen_skill: go-test-development
 ---
@@ -67,7 +67,10 @@ Live and process-boundary tests
   A behavior that reads the process environment, starts or drives a built binary/daemon,
   crosses a worker or container boundary, calls a real provider or reloads runtime state
   needs an executed test at that boundary in addition to unit tests:
-  - gate the live test with explicit environment inputs; a skipped live test is not a pass;
+  - gate the live test with explicit environment inputs; a skipped live test is not a pass.
+    When a criterion requires the test, CI sets a variable that turns the skip into a failure;
+  - keep the production order and the default configuration. A test that holds an event or
+    changes a default says so, and a second case runs without that change;
   - use the built binary and the real subprocess/container boundary where the platform
     permits;
   - assert the resulting journal, file or output and run the real verifier;

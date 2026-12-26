@@ -9,7 +9,7 @@ scope: dev
 title: "Plan a Go Phase"
 description: Create a Go phase plan with TDD steps, layers, gates and conformance evidence.
 short_summary: "Create a Go phase plan with TDD steps, layers, gates and conformance evidence."
-version: "1.10.3"
+version: "1.11.0"
 topics: ["go", "workflow"]
 qwen_skill: plan
 ---
@@ -705,34 +705,6 @@ criterion, a planned-test line or the manifest fence line.
 - If the plan-step orchestrator already committed the planning repository, roll that commit
   back first with `git -C <planning-checkout> reset --soft HEAD~1`. Then restore and reapply
   as described in [next-steps](../next-steps/SKILL.md).
-
-## Compiled Caller Witnesses (Directions 1 and 3)
-
-Every Go phase plan that introduces or modifies a cross-package or persistent boundary must attach
-executable caller-witness evidence before first review and after every contract edit. Choose one of
-two contracts (template in parent `exaix-dev-docs/planning/README.md`):
-
-1. **Direction 1 — Disposable scratch replay (untagged, per step).** Export the clean Go base into a
-   sibling scratch directory outside the repo, overlay only the target step and its transitive
-   `depends_on` ancestors onto real declarations, implementers, and test doubles (never future
-   steps or shadow types), and record: `plan`, `step`, `base_sha`, `plan_revision`,
-   `plan_digest`, `overlay_digest`, `closure_steps`, `changed_declarations`,
-   `real_caller_contexts`, `expected_files`, `observed_files`, `implementation_line_count`,
-   `proof_ratio`, `go_version`, `GOOS/GOARCH`, `CGO_ENABLED`, `commands`, `results`,
-   `negative_control` (failing mutation proving the caller breaks when the contract drifts),
-   and `behavioral_example` (concrete refusal, screening, data-preservation, or confinement
-   check for non-compiler obligations). `overlay_digest` is the SHA-256 of sorted
-   `path:sha256(file bytes)` lines with each line newline-terminated and a trailing newline;
-   `closure_steps` is the ancestor-only step closure or the stated full committed phase span;
-   `proof_ratio` is the formal proof ratio or `N/A — <reason>` when the phase has no formal
-   proof surface.
-2. **Direction 3 — Committed test-only witness (`*_planwitness_test.go`).** Allowed only in the
-   root module verified with focused `go test` and [docs/tooling.md](../../../docs/tooling.md#gate-tiers). Name the finding ID, contract symbol,
-   owning implementation step, and removal/replacement condition in the file header; pair every
-   non-compiler obligation with a named behavioral example.
-
-Reject empty `expected_files`, observed/expected mismatches, stale `base_sha`/`plan_revision`/
-`overlay_digest`, mixed tagged/untagged runs, or future-step declarations.
 
 ## Examples
 

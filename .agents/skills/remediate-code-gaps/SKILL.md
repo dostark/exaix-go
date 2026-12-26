@@ -9,7 +9,7 @@ scope: dev
 title: "Remediate Go Code Gaps"
 description: Close code-level gaps found by the Go phase review.
 short_summary: "Close code-level gaps found by the Go phase review."
-version: "1.2.1"
+version: "1.2.2"
 topics: ["go", "workflow"]
 qwen_skill: remediate-code-gaps
 ---
@@ -46,8 +46,9 @@ Key points
   DomainEventType or event registry, so an event-coverage gap is 🔵 Conceptual unless the step
   adds a real event or journal surface. If it does, test the real writer.
 - Loop end: a remediation that fixes a 🔴 or 🔒 gap needs a new #review-phase-code pass. The
-  loop closes when a review finds no 🔴 and no 🔒 gap. Remediate the other gaps of that review;
-  they need no further review.
+  loop closes when a review finds no 🔴 and no 🔒 gap. Remediate the other gaps of that review.
+  In a pipeline run, the [phase-pipeline](../phase-pipeline/SKILL.md) loop rules name the
+  review that follows.
 - Before the phase is done: run #self-improvement and disposition every process finding PATCHED,
   DEFERRED or REJECTED.
 - This repository is pure Go. The parent owns the exaport prototype, the conformance-case

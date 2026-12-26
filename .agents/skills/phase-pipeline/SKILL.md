@@ -10,7 +10,7 @@ scope: dev
 title: "Phase Pipeline (#phase-pipeline)"
 description: Run a complete Go phase through a master orchestrator that launches a fresh subagent for every plan review, step implementation, step review, code review, remediation, closing, and optional process retrospective.
 short_summary: "Orchestrate a full Go phase through fresh subagents for cycled plan review, per-step implementation and review, cycled code review, closing, and optional process retrospective."
-version: "1.1.1"
+version: "1.2.0"
 topics: ["go", "workflow", "plan", "pipeline", "subagents"]
 qwen_skill: phase-pipeline
 ---
@@ -107,6 +107,7 @@ Every subagent prompt must contain all of these fields:
   commit hashes.
 - The exact skill files the subagent must read. Tell it to follow the owning skill.
 - Whether the subagent may write files and whether it must commit.
+- A scratch directory outside the repository that no other subagent uses.
 - The inputs from earlier subagents needed for the task: plan version, previous step commit
   and verification evidence, review findings, owner decisions, and current cycle count.
 - For every step implementation or step remediation: the instruction to verify the previous
@@ -140,8 +141,11 @@ repository evidence.
    the failed step and evidence.
 3. Step review loop: at most three fresh review rounds per numbered step. If the third round
    still reports a blocking finding, stop and report it.
-4. Code review loop: at most three fresh code review rounds. If the third round still reports
-   open gaps or open Go review findings, stop and report them.
+4. Code review loop: at most three fresh code review rounds. If the third round reports a
+   `🔴` or `🔒` gap, stop and report it. If it reports only `🟡` or `🟠` gaps, remediate them,
+   then launch one fresh phase code reviewer. It applies `go-review-code` and
+   `review-phase-code` to the remediation diff and its callers and writes the final verdict.
+   If it finds a blocking gap, stop and report it.
 5. Closing: one fresh closing subagent attempt. If a closing precondition fails, return to the
    code review loop with a fresh reviewer and count that round against the code review cap.
 6. Retrospective: at most one run per phase, only when the Stage 5 trigger is met or the owner
@@ -258,31 +262,12 @@ Run this for every numbered step, the last step included.
      [commit](../commit/SKILL.md). These are ordinary commits without `plan:`. The plan-step
      gate requires every done line of Step `N` to be new in the commit diff, so it rejects a
      second plan-step commit.
-   - If the repair makes a Step `N` witness record or live receipt stale, rerun it, update the
+   - If the repair makes a Step `N` live receipt stale, rerun it, update the
      record in the plan and commit the planning tree. If the repair renames or removes a cited
      test, add the "Later change" note that [next-steps](../next-steps/SKILL.md) requires.
    - Report each finding as fixed or rejected with evidence, the gate results and the commits.
 7. Launch new reviewers for the next round. A rejected finding stays open until a new reviewer
    accepts the evidence or the owner accepts it.
-
-### Pre-Stage-3 witness refresh
-
-After the last numbered step passes step review and before Stage 3 code review round 1, run
-one fresh **witness refresh** subagent when the plan cites a Direction 1 witness record:
-
-1. The subagent runs a fresh Direction 1 replay on the committed closure (the exact committed
-   file set over the phase base, per the plan's Direction 1 template) and recomputes
-   `overlay_digest` with the recorded recipe (sorted `path:sha256(file bytes)` lines with a
-   trailing newline). It records `implementation_line_count`, `proof_ratio`,
-   `plan_revision`, `plan_digest`, fresh commands/results, committed negative-control symbols
-   and behavioral tests, then updates the plan witness record and every citation (Falsification
-   Matrix, gap closure row, evidence claims) in the planning tree.
-2. The subagent commits the planning-tree update and parent pointer per
-   [commit](../commit/SKILL.md) and the submodule workflow. It changes no production code or
-   tests; a replay mismatch is reported as a finding, not repaired by editing the record.
-3. If the phase uses Direction 3 committed witnesses only, one fresh subagent verifies their
-   current selection with `make witness` instead. The Stage 3 code review then starts with
-   witness evidence that matches the committed implementation.
 
 ## Stage 3 — Cycled code review
 
@@ -293,10 +278,11 @@ the worktree is clean.
 open blocking findings (`🔴`, `🔒`, `🟡`, `🟠`), and the latest fresh **phase code reviewer**
 verdict is `✅ IMPLEMENTATION COMPLETE` with zero open `🔴`, `🔒`, `🟡`, or `🟠` gaps, all
 Reachability Ledger rows `✅`, all Success Metrics `- [x]`, and an Outcome row in
-`## Planning Quality`. Open `🔵` plan-text drift items (renamed private helpers, step-number
-attribution, or prose wording with no runtime or test defect) do not block Stage 3 and are
-reconciled in one doc-sync pass during Stage 4 closing instead of creating numbered Stage 3
-remediation steps.
+`## Planning Quality`. A ledger row or a metric can stay open only when a plan decision
+records that the owner accepted that item by name. It counts as a residual. Open `🔵`
+plan-text drift items (renamed private helpers, step-number attribution, or prose wording
+with no runtime or test defect) do not block Stage 3 and are reconciled in one doc-sync pass
+during Stage 4 closing instead of creating numbered Stage 3 remediation steps.
 
 **Scope focus (de-duplication with Stage 2).** Because Stage 2 already reviewed each step's
 local implementation and security diff, Stage 3 focuses on cross-step integration,
@@ -337,8 +323,11 @@ multiple steps, and carried `🔵` triage rather than re-auditing step-reviewed 
    the remediation step criteria/tests done, and commit through the parent
    `commit_plan_step.ts` orchestrator per [commit](../commit/SKILL.md).
 6. After all remediation steps commit, start a new code review round with a fresh Go code
-   reviewer and a fresh phase code reviewer. Count the round. At three rounds without the
-   stop condition, stop and report the open gaps and owner decisions.
+   reviewer and a fresh phase code reviewer. Count the round. After three rounds
+   without the stop condition, follow rule 4 of the loop and stop rules.
+7. When a round leaves only `🔵` items, one commit can close those in tests or Go docs. It
+   changes no production code, and the phase code reviewer checks it before the verdict. A
+   `🔵` item that needs a production change stays an accepted note in the Gap Summary.
 
 ## Stage 4 — Phase closing
 
@@ -349,21 +338,17 @@ multiple steps, and carried `🔵` triage rather than re-auditing step-reviewed 
 2. The closing subagent verifies the closing preconditions from the plan text:
    - Every numbered step has no `- [ ]`; every criterion/test is done or has an explicit
      ledger row.
-   - Every Reachability Ledger row is `✅`; every Success Metric is `- [x]`; the Outcome row
-     is present and computed from the final gaps.
+   - Every Reachability Ledger row is `✅` and every Success Metric is `- [x]`, except an item
+     that the owner accepted by name in a plan decision. The Delivered Summary names each
+     exception and its owner. The Outcome row is present and computed from the final gaps.
    - The plan contains the closing `## Post-Gap Analysis` with the
      `### Required Outcome & Falsification Matrix`, the delegated `#go-review-code` report,
      and the Outcome row. A section claimed in a report but absent from the committed plan
      blocks closing.
-   - Every Direction 1 or Direction 3 witness record cited in the plan matches the committed
-     step implementation: file set, `overlay_digest` (recorded recipe),
-     `implementation_line_count`, `proof_ratio`, `closure_steps` span, and proof results. A
-     stale record blocks closing until a fresh replay is recorded.
    - The latest phase review verdict is `✅ IMPLEMENTATION COMPLETE` and the latest Go review
      verdict is `✅ Approved`.
-   - No owner decision or residual obligation remains open. If a residual or missing
-     precondition exists, stop without closing and report it so the orchestrator returns to
-     Stage 3.
+   - No owner decision is open, and each residual has an owner decision. If a precondition is
+     missing, stop without closing and report it so the orchestrator returns to Stage 3.
 3. Apply the closing document state:
    - Reconcile any carried `🔵` plan-text drift items (renamed private helpers, step-number
      attribution, wording mismatches) in the plan document in this pass.

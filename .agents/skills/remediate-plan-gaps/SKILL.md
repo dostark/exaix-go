@@ -9,7 +9,7 @@ scope: dev
 title: "Remediate Go Plan Gaps"
 description: Close plan-level gaps in the parent Go phase plan.
 short_summary: "Close plan-level gaps in the parent Go phase plan."
-version: "1.6.0"
+version: "1.7.0"
 topics: ["go", "workflow"]
 qwen_skill: remediate-plan-gaps
 ---
@@ -290,17 +290,13 @@ Use #commit. Type: `fix`. Fields: `what:`, `rationale:`, `tests:`, `who:`, `impa
 - Check `git branch --show-current` before and after the commit. Concurrent sessions share one
   worktree, so a branch switch misplaces the commit.
 
-## Direction 2 Triage and Witness Replay
+## Direction 2 Triage
 
 1. **Consume independent triage before editing.** Start from the adjudicated Direction 2 table
    (dispositions: `accept`, `correct in place`, `defer with owner`, `reject`, `duplicate`,
    `split scope`) recorded by an independent adjudicator. Retain reopened finding history and
    never close a reopened finding by relabeling without fresh verification.
-2. **Re-verify contracts with compiled checks.** After every contract edit on a cross-package
-   or persistent boundary, re-run Direction 1 scratch replay or focused `go test` (per
-   [docs/tooling.md](../../../docs/tooling.md#gate-tiers)) and record updated revisions, digests,
-   negative controls, behavioral examples, and `New Contracts` entries. Check child workload
-   balance when edits add steps or assertions.
+2. **Check child workload balance.** Check it when edits add steps or assertions.
 3. **Never self-score or set READY.** When every open gap is closed and verified, set frontmatter
    `status: RE_REVIEW_REQUIRED` and hand off to a fresh independent `#review-phase-plan` session
    for scoring (`R ≥ 80`, all floors, zero blockers).
