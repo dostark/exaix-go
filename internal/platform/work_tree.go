@@ -28,7 +28,7 @@ const (
 	workDirPerm          = 0o755
 	workFilePerm         = 0o644
 	workExecPerm         = 0o755
-	workTreeOpenFlags    = completionOpenFlags
+	workTreeOpenFlags    = listedFileOpenFlags
 	workTempPerm         = 0o600
 	workGitOIDSHA256Len  = 64
 	workGitIgnoreName    = ".gitignore"

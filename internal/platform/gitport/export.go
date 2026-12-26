@@ -14,8 +14,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
-	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 // ReadBlobs streams the blobs of oids to visit through one Git process, in request order.
@@ -48,7 +47,7 @@ func (p *Port) ReadBlobs(ctx context.Context, oids []l0.GitOID, visit broker.Blo
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		raw, runErr := p.runner.RunStream(streamCtx, hostexec.StreamRequest{
+		raw, runErr := p.runner.RunStream(streamCtx, oci.StreamRequest{
 			ProcessRequest: request,
 			Stdin:          bytes.NewReader(stdin.Bytes()),
 			MaxStdinBytes:  int64(stdin.Len()),
@@ -86,7 +85,7 @@ func blobBatchOutputLimit(blobs int) int {
 }
 
 // blobBatchResult maps the end of the Git process to the error that follows its last output byte.
-func blobBatchResult(raw l1.RawProcessOutput, runErr error) error {
+func blobBatchResult(raw oci.RawProcessOutput, runErr error) error {
 	switch {
 	case runErr != nil:
 		return blobStreamError(runErr)

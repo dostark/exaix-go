@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -127,119 +128,70 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return runRole(args[0], stderr)
 }
 
+type cliRoute struct {
+	words []string
+	run   func([]string, io.Writer, io.Writer) int
+}
+
+func controllerRoutes() []cliRoute {
+	return []cliRoute{
+		{[]string{daemonWord, daemonStartWord}, runDaemonStart},
+		{[]string{daemonWord, daemonStatusWord}, runDaemonStatus},
+		{[]string{daemonWord, daemonStopWord}, runDaemonStop},
+		{[]string{requestWord, requestCreateWord}, runRequestCreate},
+		{[]string{requestWord, requestClarifyWord}, runRequestClarify},
+		{[]string{planWord, planShowWord}, runPlanShow},
+		{[]string{planWord, planApproveWord}, runPlanApprove},
+		{[]string{portalWord, "read"}, runPortalRead},
+		{[]string{portalWord, "activate"}, runPortalActivate},
+		{[]string{portalWord, "deactivate"}, runPortalDeactivate},
+		{[]string{portalWord, portalGrantWord, "issue"}, runPortalGrantIssue},
+		{[]string{portalWord, portalGrantWord, "revoke"}, runPortalGrantRevoke},
+		{[]string{portalWord, portalGrantWord, "ack"}, runPortalGrantAck},
+		{[]string{configWord, configReloadWord}, runConfigReload},
+		{[]string{configWord, configGetWord}, runConfigGet},
+		{[]string{configWord, configHistoryWord}, runConfigHistory},
+		{[]string{configWord, configSetWord}, runConfigSet},
+		{[]string{configWord, configUnsetWord}, runConfigUnset},
+		{[]string{configWord, configRollbackWord}, runConfigRollback},
+		{[]string{configWord, configCompactWord}, runConfigCompact},
+		{[]string{configWord, configLockWord}, runConfigLock},
+		{[]string{configWord, configBlockWord}, runConfigBlock},
+		{[]string{memoryWord, memorySearchWord}, runMemorySearch},
+		{[]string{memoryWord, memoryRebuildWord}, runMemoryRebuild},
+		{[]string{memoryWord, memoryProjectWord}, runMemoryProject},
+		{[]string{memoryWord, memoryExecutionWord}, runMemoryExecution},
+		{[]string{memoryWord, memoryGlobalWord}, runMemoryGlobal},
+		{[]string{memoryWord, memoryDeleteWord}, runMemoryDelete},
+		{[]string{costCommandWord, costReportWord}, runCostReport},
+		{[]string{configWord, "check-file"}, runConfigFileCheck},
+		{[]string{"factory", "fold"}, runFactoryFold},
+		{[]string{logCommandWord, logListWord}, runLogList},
+		{[]string{logCommandWord, logWaitWord}, runLogWait},
+		{[]string{logCommandWord, "verify"}, runLogVerify},
+		{[]string{logCommandWord, "checkpoint", "export"}, runLogCheckpointExport},
+		{[]string{logCommandWord, logKeyWord, logKeyInitWord}, runLogKeyInit},
+		{[]string{attemptWord, "qualify"}, runAttemptQualify},
+		{[]string{attemptWord, "run"}, runAttemptRun},
+	}
+}
+
 // runController dispatches the exactl arguments and returns the exit status.
-//
-//nolint:gocyclo,gocognit // The controller dispatch checks each command once in fixed order.
 func runController(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return exitOK
 	}
-	if code, handled := runDaemonControl(args, stdout, stderr); handled {
-		return code
-	}
-	if isRequestCreate(args) {
-		return runRequestCreate(args[len(requestCreateWords()):], stdout, stderr)
-	}
-	if isRequestClarify(args) {
-		return runRequestClarify(args[len(requestClarifyWords()):], stdout, stderr)
-	}
-	if code, handled := runPlan(args, stdout, stderr); handled {
-		return code
-	}
-	if code, handled := runPortal(args, stdout, stderr); handled {
-		return code
-	}
-	if isConfigReload(args) {
-		return runConfigReload(args[len(configReloadWords()):], stdout, stderr)
-	}
-	if isConfigQuery(args, configGetWord) {
-		return runConfigGet(args[len(configQueryWords(configGetWord)):], stdout, stderr)
-	}
-	if isConfigQuery(args, configHistoryWord) {
-		return runConfigHistory(args[len(configQueryWords(configHistoryWord)):], stdout, stderr)
-	}
-	if isConfigWrite(args, configSetWord) {
-		return runConfigSet(args[len(configQueryWords(configSetWord)):], stdout, stderr)
-	}
-	if isConfigWrite(args, configUnsetWord) {
-		return runConfigUnset(args[len(configQueryWords(configUnsetWord)):], stdout, stderr)
-	}
-	if isConfigWrite(args, configRollbackWord) {
-		return runConfigRollback(args[len(configQueryWords(configRollbackWord)):], stdout, stderr)
-	}
-	if isConfigWrite(args, configCompactWord) {
-		return runConfigCompact(args[len(configQueryWords(configCompactWord)):], stdout, stderr)
-	}
-	if isConfigWrite(args, configLockWord) {
-		return runConfigLock(args[len(configQueryWords(configLockWord)):], stdout, stderr)
-	}
-	if isConfigWrite(args, configBlockWord) {
-		return runConfigBlock(args[len(configQueryWords(configBlockWord)):], stdout, stderr)
-	}
-	if isMemoryCommand(args, memorySearchWord) {
-		return runMemorySearch(args[len(configQueryWords(memorySearchWord)):], stdout, stderr)
-	}
-	if isMemoryCommand(args, memoryRebuildWord) {
-		return runMemoryRebuild(args[len(configQueryWords(memoryRebuildWord)):], stdout, stderr)
-	}
-	if isMemoryCommand(args, memoryProjectWord) {
-		return runMemoryProject(args[len(configQueryWords(memoryProjectWord)):], stdout, stderr)
-	}
-	if isMemoryCommand(args, memoryExecutionWord) {
-		return runMemoryExecution(args[len(configQueryWords(memoryExecutionWord)):], stdout, stderr)
-	}
-	if isMemoryCommand(args, memoryGlobalWord) {
-		return runMemoryGlobal(args[len(configQueryWords(memoryGlobalWord)):], stdout, stderr)
-	}
-	if isMemoryCommand(args, memoryDeleteWord) {
-		return runMemoryDelete(args[len(configQueryWords(memoryDeleteWord)):], stdout, stderr)
-	}
-	if isCostReport(args) {
-		return runCostReport(args[len(configQueryWords(costReportWord)):], stdout, stderr)
-	}
-	if isConfigFileCheck(args) {
-		return runConfigFileCheck(args[len(configFileCheckWords()):], stdout, stderr)
-	}
-	if isFactoryFold(args) {
-		return runFactoryFold(args[len(factoryFoldWords()):], stdout, stderr)
-	}
-	if code, handled := runLogCommand(args, stdout, stderr); handled {
-		return code
-	}
-	if isAttemptQualify(args) {
-		return runAttemptQualify(args[len(attemptQualifyWords()):], stdout, stderr)
-	}
-	if isAttemptRun(args) {
-		return runAttemptRun(args[len(attemptRunWords()):], stdout, stderr)
+	for _, route := range controllerRoutes() {
+		if len(args) >= len(route.words) && slices.Equal(args[:len(route.words)], route.words) {
+			return route.run(args[len(route.words):], stdout, stderr)
+		}
 	}
 	return writeLine(stderr, controllerUsage, exitUsage)
 }
 
-func runLogCommand(args []string, stdout, stderr io.Writer) (int, bool) {
-	switch {
-	case isLogList(args):
-		return runLogList(args[len(logListWords()):], stdout, stderr), true
-	case isLogWait(args):
-		return runLogWait(args[len(logWaitWords()):], stdout, stderr), true
-	case isLogVerify(args):
-		return runLogVerify(args[len(logVerifyWords()):], stdout, stderr), true
-	case isLogCheckpointExport(args):
-		return runLogCheckpointExport(args[len(logCheckpointExportWords()):], stdout, stderr), true
-	case isLogKeyInit(args):
-		return runLogKeyInit(args[len(logKeyInitWords()):], stdout, stderr), true
-	default:
-		return exitOK, false
-	}
-}
-
-// runRole dispatches one runtime role and returns the exit status.
+// runRole reports an unknown runtime role on stderr and returns the failure status.
 func runRole(role string, stderr io.Writer) int {
-	switch role {
-	case daemonWord, controllerProgram, agentWord:
-		return exitOK
-	default:
-		return writeLine(stderr, fmt.Sprintf("unknown role %q", role), exitFailure)
-	}
+	return writeLine(stderr, fmt.Sprintf("unknown role %q", role), exitFailure)
 }
 
 // writeLine prints one line and returns the status, or the failure status when the write fails.

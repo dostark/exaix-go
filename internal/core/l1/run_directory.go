@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -403,13 +402,4 @@ func contentDigest(data []byte) string {
 func isMissingRunFile(err error) bool {
 	var kinded interface{ ReadKind() string }
 	return errors.As(err, &kinded) && kinded.ReadKind() == "missing"
-}
-
-// DescribeRunError returns the bounded category of a refused run operation.
-func DescribeRunError(err error) (string, error) {
-	rejected, ok := errors.AsType[*RunDirectoryError](err)
-	if !ok {
-		return "", fmt.Errorf("not a run directory error: %w", err)
-	}
-	return rejected.Category, nil
 }

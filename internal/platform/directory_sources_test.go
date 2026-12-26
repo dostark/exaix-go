@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/dostark/exaix-go/internal/platform"
 )
@@ -121,87 +120,6 @@ func TestAgentsSourceScopeKeyBindsTenantRootAndGeneration(t *testing.T) {
 		if other == base {
 			t.Errorf("%s gave the same scope key", name)
 		}
-	}
-}
-
-func TestContextFileSourceReadsNestedFilesWithTheirTime(t *testing.T) {
-	dir := t.TempDir()
-	writeTree(t, dir, map[string]string{"top.txt": "top", "sub/inner.txt": "inner"})
-	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	if err := os.Chtimes(filepath.Join(dir, "sub", "inner.txt"), stamp, stamp); err != nil {
-		t.Fatal(err)
-	}
-	source, err := platform.OpenContextFileSource(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = source.Close() })
-	data, modified, err := source.ReadContextFile(t.Context(), "sub/inner.txt")
-	if err != nil || string(data) != "inner" || !modified.Equal(stamp) {
-		t.Fatalf("read = %q at %v, %v, want inner at %v", data, modified, err, stamp)
-	}
-}
-
-func TestContextFileSourceRejectsEscapesLinksAndOversizedFiles(t *testing.T) {
-	dir := t.TempDir()
-	writeTree(t, dir, map[string]string{"real/file.txt": "ok"})
-	outside := t.TempDir()
-	writeTree(t, outside, map[string]string{"secret.txt": "secret"})
-	if err := os.Symlink(outside, filepath.Join(dir, "linkdir")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(dir, "link.txt")); err != nil {
-		t.Fatal(err)
-	}
-	huge := bytes.Repeat([]byte("a"), platform.MaxContextFileBytes+1)
-	if err := os.WriteFile(filepath.Join(dir, "huge.txt"), huge, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	source, err := platform.OpenContextFileSource(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = source.Close() })
-	tests := map[string]platform.FileReadKind{
-		"../secret.txt":         platform.FileReadInvalidName,
-		"/etc/passwd":           platform.FileReadInvalidName,
-		"real/../../secret.txt": platform.FileReadInvalidName,
-		"real//file.txt":        platform.FileReadInvalidName,
-		`real\file.txt`:         platform.FileReadInvalidName,
-		"linkdir/secret.txt":    platform.FileReadSymlink,
-		"link.txt":              platform.FileReadSymlink,
-		"real":                  platform.FileReadNotRegular,
-		"huge.txt":              platform.FileReadTooLarge,
-		"missing.txt":           platform.FileReadMissing,
-		"real/file.txt/more":    platform.FileReadNotRegular,
-	}
-	for path, kind := range tests {
-		t.Run(path, func(t *testing.T) {
-			data, _, err := source.ReadContextFile(t.Context(), path)
-			readErr, ok := errors.AsType[*platform.FileReadError](err)
-			if !ok || readErr.Kind != kind || data != nil {
-				t.Fatalf("read = %q, %v, want kind %q and no data", data, err, kind)
-			}
-		})
-	}
-}
-
-func TestFragmentSourceRejectsEmptyAndTrailingSlash(t *testing.T) {
-	dir := t.TempDir()
-	writeTree(t, dir, map[string]string{".md": "hidden", "sub/.md": "hidden-sub"})
-	source, err := platform.OpenFragmentSource(dir, "tenant-a", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = source.Close() })
-	for _, bad := range []string{"", "sub/"} {
-		t.Run("name="+bad, func(t *testing.T) {
-			data, readErr := source.ReadFragment(t.Context(), bad)
-			fileErr, ok := errors.AsType[*platform.FileReadError](readErr)
-			if !ok || fileErr.Kind != platform.FileReadInvalidName || data != nil {
-				t.Fatalf("ReadFragment(%q) = %q, %v; want %q", bad, data, readErr, platform.FileReadInvalidName)
-			}
-		})
 	}
 }
 

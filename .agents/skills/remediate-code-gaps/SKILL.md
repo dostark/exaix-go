@@ -101,7 +101,7 @@ Do / Don't
 - ❌ Add Deno or TypeScript source or tooling to this repository.
 
 Related: #review-phase-code (produces the steps); #go-review-code; #go-tdd-workflow;
-#go-test-development; #conformance-corpus; #self-improvement; #fix-bug; #commit.
+#go-test-development; #self-improvement; #fix-bug; #commit.
 
 Workflow chain: #plan → #review-phase-plan → #remediate-plan-gaps → #next-steps →
 #review-phase-code → **#remediate-code-gaps** → #commit → #self-improvement
@@ -114,7 +114,6 @@ Workflow chain: #plan → #review-phase-plan → #remediate-plan-gaps → #next-
 - [go-tdd-workflow](../go-tdd-workflow/SKILL.md) — RED, GREEN, REFACTOR for Go
 - [go-test-development](../go-test-development/SKILL.md) — test placement and style
 - [go-review-code](../go-review-code/SKILL.md) — code-quality checklist
-- [conformance-corpus](../conformance-corpus/SKILL.md) — frozen suite replay
 - [commit](../commit/SKILL.md) — message schema and the plan-step orchestrator
 - [AGENTS.md](../../../AGENTS.md) — branches, owner actions, gates
 - [docs/tooling.md](../../../docs/tooling.md) — every gate command

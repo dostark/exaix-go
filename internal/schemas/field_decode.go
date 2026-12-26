@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"unicode/utf8"
 )
 
 // optionalDecoded decodes an optional nested value with decode. A present value that fails
@@ -67,13 +68,13 @@ func optionalPatternList(
 	return Set(out), issues
 }
 
-// boundedString checks the UTF-16 length of a string value against minLen and maxLen.
+// boundedString checks the Unicode rune length of a string value against minLen and maxLen.
 // A maxLen of zero means no upper bound.
 func boundedString(v Value, p Path, minLen, maxLen int, issues []Issue) (string, []Issue) {
 	if v.Kind != KindString {
 		return "", append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedString})
 	}
-	n := utf16Length(v.Text)
+	n := utf8.RuneCountInString(v.Text)
 	if n < minLen {
 		issues = append(
 			issues, Issue{Path: p, Code: IssueTooSmall, Message: fmt.Sprintf("must have at least %d chars", minLen)},
@@ -193,32 +194,6 @@ func optionalDateTime(fields map[string]Value, key string, base Path, issues []I
 	return Set(s), next
 }
 
-// patternDecoder builds a decoder for a bare JSON string that must match pattern.
-func patternDecoder(pattern string) Decoder {
-	return func(raw []byte, limits Limits) (any, error) {
-		val, err := DecodeJSON(raw, limits)
-		if err != nil {
-			return nil, err
-		}
-		s, issues := validatePatternString(val, pattern, nil)
-		if len(issues) > 0 {
-			return nil, &ValidationError{Issues: issues}
-		}
-		return s, nil
-	}
-}
-
-// yamlStructuredDecoder builds a decoder for authored YAML documents. JSON is valid YAML.
-func yamlStructuredDecoder[T any](fn func(Value, Path) (T, error)) Decoder {
-	return func(raw []byte, limits Limits) (any, error) {
-		val, err := DecodeYAML(raw, limits)
-		if err != nil {
-			return nil, err
-		}
-		return fn(val, nil)
-	}
-}
-
 // decodeRequiredList decodes a required array of nested values.
 func decodeRequiredList[T any](
 	fields map[string]Value,
@@ -256,19 +231,20 @@ func decodeRequiredObject[T any](
 	return parsed, issues
 }
 
-// boolDefault reads an optional bool and applies fallback when the key is absent.
-func boolDefault(fields map[string]Value, key string, fallback bool, base Path, issues []Issue) (bool, []Issue) {
-	field, next := optionalBoolField(fields, key, base, issues)
-	return ApplyDefault(field, fallback), next
-}
-
 // optionalUUID reads an optional UUID string.
 func optionalUUID(fields map[string]Value, key string, base Path, issues []Issue) (Field[string], []Issue) {
 	v, ok := fields[key]
 	if !ok {
 		return Absent[string](), issues
 	}
-	return optionalUUIDField(v, base.Append(KeySeg(key)), issues)
+	p := base.Append(KeySeg(key))
+	if v.Kind != KindString {
+		return Absent[string](), append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedString})
+	}
+	if !isValidUUID(v.Text) {
+		return Absent[string](), append(issues, Issue{Path: p, Code: IssueInvalidString, Message: msgInvalidUUID})
+	}
+	return Set(v.Text), issues
 }
 
 // requireNumberMap reads a required object whose values are numbers.

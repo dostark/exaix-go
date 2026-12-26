@@ -9,8 +9,7 @@ import (
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
-	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 const (
@@ -32,7 +31,7 @@ type IgnoreChecker struct {
 }
 
 // NewIgnoreChecker creates a checker that runs Git through runner.
-func NewIgnoreChecker(runner *hostexec.Runner) (*IgnoreChecker, error) {
+func NewIgnoreChecker(runner *oci.ProcessRunner) (*IgnoreChecker, error) {
 	if runner == nil {
 		return nil, errInvalidPort
 	}
@@ -159,7 +158,7 @@ func (c *IgnoreChecker) checkIgnore(ctx context.Context, dir string, stdin []byt
 	request := c.request(dir, args)
 	request.MaxOutputBytes = maxStdout
 	var out []byte
-	raw, err := c.runner.RunStream(ctx, hostexec.StreamRequest{
+	raw, err := c.runner.RunStream(ctx, oci.StreamRequest{
 		ProcessRequest: request,
 		Stdin:          bytes.NewReader(stdin), MaxStdinBytes: int64(len(stdin)) + 1,
 		OnStdout: appendStdout(&out, maxStdout),
@@ -176,10 +175,10 @@ func (c *IgnoreChecker) checkIgnore(ctx context.Context, dir string, stdin []byt
 	return out, nil
 }
 
-func (c *IgnoreChecker) request(dir string, args []string) l1.ProcessRequest {
-	return l1.ProcessRequest{
+func (c *IgnoreChecker) request(dir string, args []string) oci.ProcessRequest {
+	return oci.ProcessRequest{
 		Executable: gitExecutableName, Args: args, Cwd: dir,
-		Environment: HardenedGitEnvironment(), MaxOutputBytes: l1.MaxProcessOutputBytes,
+		Environment: HardenedGitEnvironment(), MaxOutputBytes: oci.MaxProcessOutputBytes,
 		Timeout: gitCommandTimeout,
 	}
 }

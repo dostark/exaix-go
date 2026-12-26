@@ -423,7 +423,6 @@ Related skills
 - [commit](../commit/SKILL.md) — structured message per step
 - [go-tdd-workflow](../go-tdd-workflow/SKILL.md) — full TDD reference per component
 - [go-test-development](../go-test-development/SKILL.md) — placement, table cases, fixtures
-- [conformance-corpus](../conformance-corpus/SKILL.md) — frozen suites and digests
 - [refactor](../refactor/SKILL.md) — duplication and complexity cleanup
 - [fix-bug](../fix-bug/SKILL.md) — for bugs found during implementation
 - [audit-security](../audit-security/SKILL.md) — when 3 or more security findings appear

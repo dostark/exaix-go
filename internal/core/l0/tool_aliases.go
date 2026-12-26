@@ -52,7 +52,7 @@ func isCanonicalToolName(name string) bool {
 	if _, err := leaf.ParseToolName(name); err == nil {
 		return true
 	}
-	_, err := leaf.ParseMcpToolName(name)
+	_, err := leaf.ParseMCPToolName(name)
 	return err == nil
 }
 
@@ -94,11 +94,6 @@ func RetiredToolRenameSuffix(names []string) string {
 		}
 	}
 	return ""
-}
-
-// InvalidNativeToolNamesMessage returns the validation message for a tool list with a rejected native tool.
-func InvalidNativeToolNamesMessage(names []string) string {
-	return leaf.InvalidNativeToolNameMessage + "." + RetiredToolRenameSuffix(names)
 }
 
 // CanonicalizeToolName maps a tool name or alias to its canonical name. An unknown name is returned unchanged.

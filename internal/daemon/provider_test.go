@@ -194,9 +194,11 @@ func validProviderConfig(
 		},
 	}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	var usage daemon.UsageReader
-	if reader, ok := journal.(daemon.UsageReader); ok {
-		usage = reader
+	var usage func(context.Context, string, time.Time, time.Time) (l0.DailyUsage, error)
+	if reader, ok := journal.(interface {
+		DailyUsage(context.Context, string, time.Time, time.Time) (l0.DailyUsage, error)
+	}); ok {
+		usage = reader.DailyUsage
 	}
 	return daemon.ProviderConfig{
 		Config:           cfg,
@@ -794,4 +796,40 @@ func TestAdmittedCompletionOptionsOverrideRoute(t *testing.T) {
 			t.Fatalf("nil options body = %s, want %s", got.Body(), want.Body)
 		}
 	})
+}
+
+func TestCompleteRoundAppliesWorkerLimits(t *testing.T) {
+	t.Parallel()
+	sender := &fakeProviderSender{}
+	provider, err := daemon.NewProviderBroker(validProviderConfig(&providerTestJournal{}, sender, &logBuffer{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxTokens, temperature := int64(4096), 0.1
+	call := daemon.AdmittedRound{
+		AttemptID: "attempt-1", TraceID: "trace-1", Mode: attempt.WorkerModeSandboxed,
+		Task: daemon.AttemptTaskExecuteStep, Classification: leaf.DataClassificationInternal,
+		Request: l0.ProviderRoundRequest{
+			Prompt: "execution prompt", CallIndex: 1, MaxTokens: &maxTokens, Temperature: &temperature,
+		},
+	}
+	// The sender returns an empty reply, so only the sent body matters here.
+	_, _ = provider.CompleteRound(t.Context(), call)
+	if len(sender.permits) != 1 {
+		t.Fatalf("sent %d rounds, want 1", len(sender.permits))
+	}
+	var sent map[string]json.RawMessage
+	if err = json.Unmarshal(sender.permits[0].Body(), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if string(sent["max_completion_tokens"]) != "4096" || string(sent["temperature"]) != "0.1" {
+		t.Fatalf("sent limits = %s, %s, want the worker limits", sent["max_completion_tokens"], sent["temperature"])
+	}
+	tooHot := 100.0
+	call.Request.Temperature = &tooHot
+	_, err = provider.CompleteRound(t.Context(), call)
+	assertProviderReason(t, err, leaf.ProviderScopeDenied)
+	if len(sender.permits) != 1 {
+		t.Fatalf("sent %d rounds, want no round above the limit", len(sender.permits))
+	}
 }

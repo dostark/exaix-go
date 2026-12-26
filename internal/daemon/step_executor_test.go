@@ -324,7 +324,7 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		Parks:            parks, Progress: progress, Approvals: f.journal,
 		Submissions: f.journal, Portals: portals, Lease: &executorLease{},
 		Git: resolver, Broker: exportBroker, IgnoreCheck: testIgnoreCheck, Attempts: h.coord, Blueprints: blue,
-		Config:            f.config,
+		Config:            f.config.Current,
 		ProviderSelection: l0.ProviderSelection{Provider: opts.provider, Model: "mock", ID: "mock"},
 		Image:             opts.image,
 	}
@@ -1564,7 +1564,7 @@ type heldPublishFailureCase struct {
 func useNonUUIDAttemptID(t *testing.T, f *executorFixture) {
 	t.Helper()
 	var next int
-	coord, err := daemon.NewAttemptCoordinator(daemon.Startup{
+	coord, err := daemon.NewAttemptCoordinator(daemon.AttemptCoordinatorConfig{
 		Journal: f.h.journal,
 		Logger:  slog.New(slog.NewJSONHandler(f.h.logs, nil)),
 		Clock:   func() time.Time { return time.Unix(1, 0) },

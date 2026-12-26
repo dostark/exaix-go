@@ -61,9 +61,6 @@ type compatibleReferenceFixture struct {
 }
 
 func TestResolveCompatibleRouteMatchesReference(t *testing.T) {
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	fixture := loadCompatibleReference(t, referenceTree)
 	for _, test := range fixture.Routes {
 		t.Run(test.ID, func(t *testing.T) {

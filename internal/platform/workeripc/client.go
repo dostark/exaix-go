@@ -16,7 +16,7 @@ import (
 // ErrExchange reports a worker request that could not be sent or answered.
 var ErrExchange = errors.New("workeripc_exchange_failed")
 
-// Send exchanges one bounded line. A completion reply uses the remaining attempt budget.
+// Send exchanges one bounded line over the worker socket.
 func Send(ctx context.Context, socketPath string, req Request) (Response, error) {
 	req.Version = ProtocolVersion
 	line, err := json.Marshal(req)
@@ -52,7 +52,10 @@ func Send(ctx context.Context, socketPath string, req Request) (Response, error)
 }
 
 func readResponse(ctx context.Context, conn net.Conn, op string, ioLimit time.Time) (Response, error) {
-	limit, limitBytes := responseReadLimits(op, ioLimit)
+	limit, limitBytes := ioLimit, MaxLineBytes
+	if op == attempt.IPCOpExecutionComplete {
+		limit, limitBytes = time.Now().Add(attempt.MaxAttemptTimeout), MaxExecutionResponseBytes
+	}
 	if deadline, ok := ctx.Deadline(); ok && deadline.Before(limit) {
 		limit = deadline
 	}
@@ -63,8 +66,8 @@ func readResponse(ctx context.Context, conn net.Conn, op string, ioLimit time.Ti
 	if err != nil {
 		return Response{}, errors.Join(ErrExchange, err)
 	}
-	if isLongReadOp(op) {
-		resp, handled := decodeLongResponse(op, raw)
+	if op == attempt.IPCOpExecutionComplete {
+		resp, handled := decodeExecutionResponseLine(raw)
 		if !handled {
 			return Response{}, ErrExchange
 		}
@@ -72,30 +75,8 @@ func readResponse(ctx context.Context, conn net.Conn, op string, ioLimit time.Ti
 	}
 	var resp Response
 	if len(raw) > MaxLineBytes || jsonv2.Unmarshal(raw, &resp, jsonv2.RejectUnknownMembers(true)) != nil ||
-		resp.Version != ProtocolVersion || resp.Completion != nil {
+		resp.Version != ProtocolVersion {
 		return Response{}, ErrExchange
 	}
 	return resp, nil
-}
-
-func isLongReadOp(op string) bool {
-	switch op {
-	case attempt.IPCOpProviderComplete, attempt.IPCOpPlanComplete, attempt.IPCOpExecutionComplete:
-		return true
-	default:
-		return false
-	}
-}
-
-func responseReadLimits(op string, ioLimit time.Time) (limit time.Time, limitBytes int) {
-	switch op {
-	case attempt.IPCOpProviderComplete:
-		return time.Now().Add(attempt.MaxAttemptTimeout), MaxLineBytes
-	case attempt.IPCOpPlanComplete:
-		return time.Now().Add(attempt.MaxAttemptTimeout), attempt.MaxPlanningFrameBytes
-	case attempt.IPCOpExecutionComplete:
-		return time.Now().Add(attempt.MaxAttemptTimeout), MaxExecutionResponseBytes
-	default:
-		return ioLimit, MaxLineBytes
-	}
 }

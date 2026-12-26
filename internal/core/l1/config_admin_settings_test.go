@@ -74,9 +74,9 @@ func TestAdminConfigSettingsMatchKept(t *testing.T) {
 		if definition.Swap != l1.SwapClass(want.Swap) {
 			t.Errorf("%s swap = %q, want %q", want.Key, definition.Swap, want.Swap)
 		}
-		if definition.Sources != l1.SourceExplicitOverride || definition.EnvKey != "" {
-			t.Errorf("%s sources = %v env = %q, want explicit override only",
-				want.Key, definition.Sources, definition.EnvKey)
+		if definition.Sources != l1.SourceExplicitOverride {
+			t.Errorf("%s sources = %v, want explicit override only",
+				want.Key, definition.Sources)
 		}
 		if err := compareAdminDefault(definition.Value, want.Default, want.DefaultAbsent, want.Type); err != nil {
 			t.Errorf("%s default: %v", want.Key, err)
@@ -203,76 +203,8 @@ func TestAdminConfigSettingsCount(t *testing.T) {
 	if err := l1.RegisterAdminConfigSettings(registry); !errors.As(err, &duplicate) {
 		t.Fatalf("duplicate registration error = %v, want DuplicateConfigKeyError", err)
 	}
-	guardrail, ok := registry.Definition(l1.GuardrailScreenTimeoutKey)
-	if !ok || guardrail.Value.Number != l1.GuardrailScreenTimeoutDefault {
-		t.Fatalf("guardrail definition = %+v, want default %d", guardrail, l1.GuardrailScreenTimeoutDefault)
-	}
-}
-
-func TestAdminRegistryTierMatchesSwapAndEdition(t *testing.T) {
-	fixture := loadAdminRegistryFixture(t)
-	registry := l1.NewAdminConfigRegistry()
-	for _, want := range fixture.Output.Settings {
-		definition, found := registry.Definition(want.Key)
-		if !found {
-			t.Errorf("setting %s is not registered", want.Key)
-			continue
-		}
-		if !slices.Equal(definition.Edition, want.Edition) {
-			t.Errorf("%s edition = %v, want %v", want.Key, definition.Edition, want.Edition)
-		}
-		wantTier := want.Tier
-		if wantTier == "" {
-			wantTier = derivedAdminTier(want.Swap, want.Edition)
-		}
-		if got := string(registry.ResolveTier(want.Key)); got != wantTier {
-			t.Errorf("%s tier = %q, want %q", want.Key, got, wantTier)
-		}
-	}
-}
-
-func derivedAdminTier(swap string, edition []string) string {
-	if swap == string(l1.SwapRestart) || slices.Contains(edition, "team") {
-		return string(l1.ConfigTierDangerous)
-	}
-	return string(l1.ConfigTierLeaf)
-}
-
-func TestResolveTierUsesExplicitTierAndEdition(t *testing.T) {
-	registry := l1.NewConfigRegistry()
-	definitions := []l1.ConfigDefinition{
-		{
-			Key: "test.explicit", Description: "Explicit tier wins", Value: l1.BoolValue(false),
-			Swap: l1.SwapRestart, Tier: l1.ConfigTierSafe,
-		},
-		{
-			Key: "test.team", Description: "Team edition is dangerous", Value: l1.BoolValue(false),
-			Swap: l1.SwapHot, Edition: []string{"team"},
-		},
-		{
-			Key: "test.restart", Description: "Restart is dangerous", Value: l1.BoolValue(false),
-			Swap: l1.SwapRestart,
-		},
-		{
-			Key: "test.hot", Description: "Hot is leaf", Value: l1.BoolValue(false),
-			Swap: l1.SwapHot,
-		},
-	}
-	for _, definition := range definitions {
-		if err := registry.Register(definition); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want := map[string]l1.ConfigTier{
-		"test.explicit": l1.ConfigTierSafe,
-		"test.team":     l1.ConfigTierDangerous,
-		"test.restart":  l1.ConfigTierDangerous,
-		"test.hot":      l1.ConfigTierLeaf,
-		"test.unknown":  l1.ConfigTierLeaf,
-	}
-	for key, tier := range want {
-		if got := registry.ResolveTier(key); got != tier {
-			t.Errorf("%s tier = %q, want %q", key, got, tier)
-		}
+	guardrail, ok := registry.Definition("guardrail.screen_timeout_ms")
+	if !ok || guardrail.Value.Number != 10_000 {
+		t.Fatalf("guardrail definition = %+v, want default 10000", guardrail)
 	}
 }

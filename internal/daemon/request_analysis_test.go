@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -153,8 +153,8 @@ func analysisRequestRaw(text string, requestContext fixtureAnalysisContext) stri
 	return raw.String()
 }
 
-func analysisConfigSource(cfg schemas.RequestAnalysisConfig) daemon.PlanningConfigSource {
-	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+func analysisConfigSource(cfg schemas.RequestAnalysisConfig) func() daemon.PlanningConfigSnapshot {
+	return daemon.StaticPlanningConfig(l1.StartupConfig{
 		Config: schemas.Config{
 			RequestAnalysis: cfg,
 			Skills: schemas.SkillsConfig{
@@ -194,17 +194,9 @@ func readAnalysisSlot(t *testing.T, store *memoryRunStore) ([]byte, error) {
 
 func decodeAnalysisFixtureJSON(t *testing.T, raw string) schemas.RequestAnalysis {
 	t.Helper()
-	decoder, ok := schemas.Decoders()["request_analysis.RequestAnalysisSchema"]
-	if !ok {
-		t.Fatal("request analysis schema decoder is not registered")
-	}
-	value, err := decoder([]byte(raw), schemas.DefaultLimits())
+	analysis, err := schemas.DecodeRequestAnalysis([]byte(raw), schemas.DefaultLimits())
 	if err != nil {
 		t.Fatalf("decode expected analysis: %v", err)
-	}
-	analysis, ok := value.(schemas.RequestAnalysis)
-	if !ok {
-		t.Fatalf("expected analysis decoder returned %T", value)
 	}
 	return analysis
 }
@@ -311,11 +303,11 @@ func TestAnalyzerModesMatchReference(t *testing.T) {
 				payload.TaskType != string(expected.TaskType) ||
 				payload.ActionabilityScore != expected.ActionabilityScore ||
 				payload.DurationMs != expected.Metadata.DurationMs ||
-				payload.RequestLength != len(utf16.Encode([]rune(text))) {
+				payload.RequestLength != utf8.RuneCountInString(text) {
 				t.Fatalf("request.analyzed payload = %+v, want mode=%s complexity=%s taskType=%s "+
 					"score=%d duration=%v length=%d",
 					payload, expected.Metadata.Mode, expected.Complexity, expected.TaskType,
-					expected.ActionabilityScore, expected.Metadata.DurationMs, len(utf16.Encode([]rune(text))))
+					expected.ActionabilityScore, expected.Metadata.DurationMs, utf8.RuneCountInString(text))
 			}
 		})
 	}

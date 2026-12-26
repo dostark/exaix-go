@@ -573,7 +573,7 @@ func TestApprovalGrantRefusesInvalidUTF8(t *testing.T) {
 
 func TestApprovalGrantTransitionTableMatchesSchema(t *testing.T) {
 	t.Parallel()
-	transitions := schemas.ApprovalGrantStateTransitions()
+	transitions := expectedApprovalGrantTransitions()
 	grant, _ := testGrant()
 	now := grantNow(t, -time.Hour)
 	schemaMoves := schemaGrantMoves(transitions)
@@ -587,7 +587,7 @@ func TestApprovalGrantTransitionTableMatchesSchema(t *testing.T) {
 	}
 }
 
-func schemaGrantMoves(transitions []schemas.ApprovalGrantTransition) map[[2]leaf.ApprovalGrantState]bool {
+func schemaGrantMoves(transitions []approvalGrantTransition) map[[2]leaf.ApprovalGrantState]bool {
 	moves := make(map[[2]leaf.ApprovalGrantState]bool, len(transitions))
 	for _, transition := range transitions {
 		moves[[2]leaf.ApprovalGrantState{transition.From, transition.To}] = true
@@ -614,7 +614,7 @@ func assertGrantStatePair(
 }
 
 func assertGrantSchemaTransition(
-	t *testing.T, grant schemas.ApprovalGrant, now time.Time, transition schemas.ApprovalGrantTransition,
+	t *testing.T, grant schemas.ApprovalGrant, now time.Time, transition approvalGrantTransition,
 ) {
 	t.Helper()
 	if !slices.Contains(grantStates(), transition.From) ||

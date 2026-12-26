@@ -26,7 +26,7 @@ type executionResources struct {
 	Journal           daemonExecutionJournal
 	Runs              daemon.RunDirectoryFactory
 	Blueprints        l1.BlueprintSource
-	Config            daemon.PlanningConfigSource
+	Config            func() daemon.PlanningConfigSnapshot
 	Git               daemon.PortalGitResolver
 	Broker            daemon.BrokerPort
 	ActivePortals     daemon.ActivePortalReader

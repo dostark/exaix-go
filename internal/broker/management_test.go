@@ -77,12 +77,6 @@ func (j *grantAlertJournal) appendChainRow(t *testing.T, action, payload string)
 	return row
 }
 
-func (j *grantAlertJournal) Append(
-	context.Context, l1.JournalActivity, string,
-) (l1.AuditReceipt, error) {
-	return l1.AuditReceipt{}, errors.New("unexpected permit append")
-}
-
 func (j *grantAlertJournal) ChainRows(context.Context) ([]l1.JournalChainRow, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()

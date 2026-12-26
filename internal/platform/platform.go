@@ -2,6 +2,3 @@
 //
 // Boundary: platform. It is internal to the module, and an edition module must not import it.
 package platform
-
-// Name returns the platform seam name.
-func Name() string { return "platform" }

@@ -205,7 +205,6 @@ The `internal/core/l1` package wraps `l0` rules and `schemas` decoders with scop
 - **Namespace:** objects live at `runs/<run>/objects/<digest>`; slot descriptors live at `runs/<run>/slots/<kind>/<item>` (`kind` is closed: `request`, `run`, `plan`, `summary`, `evidence`, `escalation`, `specification`, `grant`, `held-change` or `effect`) and are written last so readers see either absent or complete verified content. A specification slot uses the full lowercase content digest as its item, so each revision stays readable. A grant slot item is `grant-<uuid>`. A `held-change` slot uses the attempt ID as its item and carries one canonical `HeldChangeDescriptor`. An `effect` slot uses the round-scoped effect ID as its item and carries canonical `EncodeEffectIntent` bytes. Only `grant`, `held-change` and `effect` slot descriptors can be listed and removed, and a removal keeps the object.
 - `ParkForEscalation` publishes the decoded escalation at its run-scoped escalation ID before returning the park event. A retry with different bytes fails. The park and terminal rows keep the run content digest and carry the escalation content digest separately.
 - **Idempotency & integrity:** equal bytes return `unchanged`; differing bytes for an occupied slot return `conflict` (preserving both); missing/mismatched objects return `corrupt`; payloads over `MaxRunContentBytes` fail before write. Slot visibility is not journal release.
-- **Recovery (`l1.RecoverRunContent`):** holds the run writer lock and generation lease, removes only `.publish-<16-hex>` temporary files, preserves completed objects/descriptors, and reports unreferenced orphans and `IncompleteJournal` mismatches when a `RunRecoveryJournal` is supplied.
 
 ### Candidate and validator view
 
@@ -232,7 +231,7 @@ The binding is the broker-minted scope of one plan-step child run. It names the 
 
 Stateful runtime capabilities (foreground daemon, local broker, isolated worker channels) have no frozen reference replay suite. Each runtime phase proves parity and safety through four required artifacts:
 
-1. **AST-enforced event and symbol inventory:** every emitted `Event*` constant under `internal/` is verified by `tools/inventory` to have either a `keep` row or an explicit Go-only declaration, while unemitted runtime symbols remain `move`.
+1. **Direct runtime & schema tests:** emitted `Event*` constants and journal rows are verified directly by Go unit and integration tests under `internal/` and `cmd/exaix/`.
 1. **Standalone cutover test:** a built `CGO_ENABLED=0` binary test runs the end-to-end lifecycle under an empty `PATH` with no external runtime dependencies and verifies the resulting journal chain.
 1. **Negative security controls:** each host boundary (`SO_PEERCRED`, `flock`, `os.Root` containment, state locks, OCI flags) has a named test that fails when the control is removed.
 1. **Declared differences:** every intentional behavioral divergence from the kept contract is recorded as an explicit decision (`D-<phase>-N`) with executed test evidence.
@@ -243,7 +242,7 @@ Stateful runtime capabilities (foreground daemon, local broker, isolated worker 
 | --- | --- | --- | --- |
 | Provider selection | A known provider type is built. | A known provider type that this build does not implement stops the daemon start with `provider_unsupported`. An unknown name still selects the mock. | `l0.TestResolveProviderSelectionRefusesUnported` |
 | Input measurement | Each model uses its own token encoding. | Only `o200k_base` is linked. A model with another encoding, a `claude-` or `gemini-` model and a mock call use the length estimate, recorded as `heuristic`. | `l0.TestMeasureCompatibleInputMatchesReference`, `l0.TestCountModelTokensUsesTheKeptMethod` |
-| Spend records | Provider spend goes to the `provider_costs` table. | `provider_costs` is not written. Paid spend is the `provider.call.settled` rows of the journal, and cost reports that read `provider_costs` do not show it. | `TestProviderInventory` in `tools/inventory` |
+| Spend records | Provider spend goes to the `provider_costs` table. | `provider_costs` is not written. Paid spend is the `provider.call.settled` rows of the journal, and cost reports that read `provider_costs` do not show it. | `cmd/exaix/cost_report_test.go` and `internal/daemon/provider_budget_test.go` |
 | Fixture load order | Fixtures load in directory order. | Fixtures load in byte order of the file name. | `platform.TestLoadMockFixturesStaysInRoot` |
 | Fixture capture | `EXA_CAPTURE_FIXTURES_DIR` records fixtures. | A value that is not empty stops the daemon start with `capture_unsupported`. | `l0.TestResolveProviderSelectionRefusesUnported` |
 | Admission order | Without a global budget, the tokens window is checked before the cost. The daily cap is compared in dollars, and a refused token check keeps its cost estimate open. | Every paid call checks the shared daily cap before the tokens window. The cap is compared in whole nano-USD, so an estimate that reaches the cap exactly is admitted. A token refusal leaves no open estimate. | `l0.TestRateWindowsMatchReference`, `l0.TestDecidePaidBudget` |

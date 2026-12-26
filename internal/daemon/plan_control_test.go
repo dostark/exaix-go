@@ -267,16 +267,14 @@ func TestShowRefusesForeignPeerAndBadRequest(t *testing.T) {
 func TestNewPlanControllerRequiresEveryDependency(t *testing.T) {
 	f := newPlanFixture(t)
 	cases := map[string]func(*daemon.PlanControllerConfig){
-		"journal":     func(c *daemon.PlanControllerConfig) { c.Journal = nil },
-		"state":       func(c *daemon.PlanControllerConfig) { c.State = nil },
-		"runs":        func(c *daemon.PlanControllerConfig) { c.Runs = nil },
-		"approvals":   func(c *daemon.PlanControllerConfig) { c.Approvals = nil },
-		"submissions": func(c *daemon.PlanControllerConfig) { c.Submissions = nil },
-		"views":       func(c *daemon.PlanControllerConfig) { c.Views = nil },
-		"config":      func(c *daemon.PlanControllerConfig) { c.Config = nil },
-		"clock":       func(c *daemon.PlanControllerConfig) { c.Clock = nil },
-		"ids":         func(c *daemon.PlanControllerConfig) { c.NewID = nil },
-		"logger":      func(c *daemon.PlanControllerConfig) { c.Logger = nil },
+		"journal": func(c *daemon.PlanControllerConfig) { c.Journal = nil },
+		"store":   func(c *daemon.PlanControllerConfig) { c.Store = nil },
+		"runs":    func(c *daemon.PlanControllerConfig) { c.Runs = nil },
+		"views":   func(c *daemon.PlanControllerConfig) { c.PublishApproved = nil },
+		"config":  func(c *daemon.PlanControllerConfig) { c.Config = nil },
+		"clock":   func(c *daemon.PlanControllerConfig) { c.Clock = nil },
+		"ids":     func(c *daemon.PlanControllerConfig) { c.NewID = nil },
+		"logger":  func(c *daemon.PlanControllerConfig) { c.Logger = nil },
 	}
 	for name, edit := range cases {
 		cfg := f.controllerConfig()

@@ -5,6 +5,16 @@ import (
 )
 
 const (
+	keyTriggers           = "triggers"
+	keyOutputRequirements = "output_requirements"
+	keyQualityCriteria    = "quality_criteria"
+	keyCritical           = "critical"
+	keyDerivedFrom        = "derived_from"
+	keyRelatedSkills      = "related_skills"
+	skillNamePattern      = `^[a-z0-9]+(-[a-z0-9]+)*$`
+)
+
+const (
 	// Config keys.
 	keyAppliesTo     = "applies_to"
 	keyLicense       = "license"
@@ -53,31 +63,22 @@ type SkillSidecar struct {
 	DerivedFrom Field[[]string]
 }
 
-// SkillAuthoring holds the fields that create a skill.
-type SkillAuthoring struct {
-	SkillOptions
-	Name         string
-	Title        Field[string]
-	Description  string
-	Instructions string
-	Examples     Field[string]
+// DecodeSkillFrontmatter decodes one SKILL.md YAML frontmatter block under limits.
+func DecodeSkillFrontmatter(raw []byte, limits Limits) (SkillFrontmatter, error) {
+	val, err := DecodeYAML(raw, limits)
+	if err != nil {
+		return SkillFrontmatter{}, err
+	}
+	return decodeSkillFrontmatterValue(val, nil)
 }
 
-// SkillAuthoringUpdate holds the fields that change a skill. Every field is optional.
-type SkillAuthoringUpdate struct {
-	SkillOptions
-	Title        Field[string]
-	Description  Field[string]
-	Instructions Field[string]
-	Examples     Field[string]
-}
-
-func registerSkillFolderDecoders(registry map[string]Decoder) {
-	registry["skill_folder.SkillFrontmatterSchema"] = yamlStructuredDecoder(decodeSkillFrontmatterValue)
-	registry["skill_folder.SkillSidecarSchema"] = yamlStructuredDecoder(decodeSkillSidecarValue)
-	registry["skill_folder.SkillAuthoringSchema"] = yamlStructuredDecoder(decodeSkillAuthoringValue)
-	registry["skill_folder.SkillAuthoringUpdateSchema"] = yamlStructuredDecoder(decodeSkillAuthoringUpdateValue)
-	registry["skill_folder.SkillToolListSchema"] = yamlStructuredDecoder(decodeSkillToolList)
+// DecodeSkillSidecar decodes one exaix.yaml skill sidecar document under limits.
+func DecodeSkillSidecar(raw []byte, limits Limits) (SkillSidecar, error) {
+	val, err := DecodeYAML(raw, limits)
+	if err != nil {
+		return SkillSidecar{}, err
+	}
+	return decodeSkillSidecarValue(val, nil)
 }
 
 func decodeSkillToolList(val Value, base Path) ([]leaf.ToolName, error) {
@@ -150,49 +151,7 @@ func decodeSkillSidecarValue(val Value, base Path) (SkillSidecar, error) {
 	return out, nil
 }
 
-func skillAuthoringKeys(withName bool) []string {
-	keys := []string{
-		keyTitle, keyDescription, keyInstructions, keyExamples, keyTriggers, keyConstraints,
-		keyOutputRequirements, keyQualityCriteria, keyCritical, keyEffort, keyThinking, keyTools,
-		keyAppliesTo, keyRelatedSkills,
-	}
-	if withName {
-		keys = append(keys, keyName)
-	}
-	return keys
-}
-
-func decodeSkillAuthoringValue(val Value, base Path) (SkillAuthoring, error) {
-	kept, issues := decodeObjectKeys(val, skillAuthoringKeys(true), UnknownKeysStrict, base)
-	if val.Kind != KindMap {
-		return SkillAuthoring{}, &ValidationError{Issues: issues}
-	}
-	var out SkillAuthoring
-	out.SkillOptions, issues = decodeSkillOptions(kept, base, issues)
-	out.Name, issues = requireSkillName(kept, keyName, base, issues)
-	out.Title, issues = optionalBounded(kept, keyTitle, 1, 0, base, issues)
-	out.Description, issues = requireBounded(kept, keyDescription, 1, maxSkillDescriptionLength, base, issues)
-	out.Instructions, issues = requireBounded(kept, keyInstructions, 1, 0, base, issues)
-	out.Examples, issues = optionalStringField(kept, keyExamples, base, issues)
-	if len(issues) > 0 {
-		return SkillAuthoring{}, &ValidationError{Issues: issues}
-	}
-	return out, nil
-}
-
-func decodeSkillAuthoringUpdateValue(val Value, base Path) (SkillAuthoringUpdate, error) {
-	kept, issues := decodeObjectKeys(val, skillAuthoringKeys(false), UnknownKeysStrict, base)
-	if val.Kind != KindMap {
-		return SkillAuthoringUpdate{}, &ValidationError{Issues: issues}
-	}
-	var out SkillAuthoringUpdate
-	out.SkillOptions, issues = decodeSkillOptions(kept, base, issues)
-	out.Title, issues = optionalBounded(kept, keyTitle, 1, 0, base, issues)
-	out.Description, issues = optionalBounded(kept, keyDescription, 1, maxSkillDescriptionLength, base, issues)
-	out.Instructions, issues = optionalBounded(kept, keyInstructions, 1, 0, base, issues)
-	out.Examples, issues = optionalStringField(kept, keyExamples, base, issues)
-	if len(issues) > 0 {
-		return SkillAuthoringUpdate{}, &ValidationError{Issues: issues}
-	}
-	return out, nil
+// IsSkillName reports whether name is a valid skill folder name.
+func IsSkillName(name string) bool {
+	return matchesPattern(skillNamePattern, name)
 }

@@ -2,10 +2,7 @@ module github.com/dostark/exaix-go
 
 go 1.27.5
 
-tool (
-	golang.org/x/tools/cmd/goimports
-	golang.org/x/vuln/cmd/govulncheck
-)
+tool golang.org/x/vuln/cmd/govulncheck
 
 require (
 	github.com/goccy/go-yaml v1.19.2

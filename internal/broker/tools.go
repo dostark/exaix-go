@@ -3,11 +3,8 @@ package broker
 import (
 	"context"
 	"errors"
-	"strconv"
-	"strings"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -37,7 +34,7 @@ type ReadToolsRequest struct {
 	Alias      string
 	GrantID    leaf.GrantID
 	Generation uint64
-	Limits     readtools.Limits
+	Limits     ToolLimits
 	Calls      []l0.ProviderToolCall
 }
 
@@ -55,19 +52,7 @@ type toolPayload struct {
 	Outcome        string         `json:"outcome"`
 }
 
-type toolAuthorization struct {
-	payload  portalPayload
-	decision ReadDecision
-	grant    Grant
-	portal   PortalState
-}
-
-type portalToolLease struct {
-	broker     *Broker
-	security   SecurityContext
-	req        ReadToolsRequest
-	grant      Grant
-	fsys       readtools.FS
+type toolRunState struct {
 	results    []l0.ToolCallResult
 	totalBytes int
 	failure    string
@@ -82,36 +67,30 @@ func (b *Broker) ExecuteReadTools(
 		return nil, &ReadError{Reason: ReasonAuditUnavailable}
 	}
 	sc := contextForPeer(uid)
-	auth := b.prepareToolRead(req, sc)
-	if !auth.decision.Allowed {
-		reply := b.deny(ctx, audit, EventReadDenied, auth.payload, auth.decision.Reason)
-		return nil, &ReadError{Reason: reply.Reason}
-	}
 	limits := clampToolLimits(req.Limits)
-	permit, err := b.toolJournalInput(audit, EventBrokerPortalToolsAllowed, toolPayload{
-		PolicyRevision: b.cfg.Policy.Revision(), Portal: req.Alias, Alias: req.Alias,
-		Generation: auth.portal.Generation, GrantID: auth.grant.ID, Calls: len(req.Calls),
-		Outcome: outcomeAllowed,
-	})
-	if err != nil {
-		return nil, &ReadError{Reason: ReasonAuditUnavailable}
-	}
-	record, err := l1.EncodeJournalRecord(permit, l1.JournalChainGenesis)
-	if err != nil {
-		return nil, &ReadError{Reason: ReasonAuditUnavailable}
-	}
-	lease := &portalToolLease{broker: b, security: sc, req: req, grant: auth.grant}
-	receipt, releaseErr := l1.ReleaseScopedAfterAudit(ctx, l1.ScopedRelease{
-		Record: record, OperationRef: toolOperationRef(b, audit, req, sc), Lease: lease,
-		Apply: func(ctx context.Context) error {
-			lease.run(ctx, limits)
+	readReq := ReadRequest{Alias: req.Alias, GrantID: req.GrantID, Action: leaf.ActionKindRead}
+	state := &toolRunState{}
+	res := b.executeAuthorized(ctx, sc, readReq, req.Generation,
+		func(rowID string, _ portalPayload, grant Grant, portal PortalState) (l1.JournalInput, error) {
+			return b.toolJournalInputWithID(rowID, audit, EventBrokerPortalToolsAllowed, toolPayload{
+				PolicyRevision: b.cfg.Policy.Revision(), Portal: req.Alias, Alias: req.Alias,
+				Generation: portal.Generation, GrantID: grant.ID, Calls: len(req.Calls),
+				Outcome: outcomeAllowed,
+			})
+		},
+		func(ctx context.Context, fsys PortalFS) error {
+			state.run(ctx, fsys, req.Calls, limits)
 			return nil
 		},
-	}, portalPermitSink{sink: b.cfg.Journal})
-	if receipt.Sequence == 0 {
-		return nil, b.toolBeforePermitFailure(ctx, audit, auth, releaseErr)
+	)
+	if res.denied != "" {
+		reply := b.deny(ctx, audit, EventReadDenied, res.payload, res.denied)
+		return nil, &ReadError{Reason: reply.Reason}
 	}
-	return b.finishToolRound(ctx, audit, auth, lease, releaseErr)
+	if !res.permitted {
+		return nil, b.toolBeforePermitFailure(ctx, audit, res, res.err)
+	}
+	return b.finishToolRound(ctx, audit, req, res, state, res.err)
 }
 
 func (b *Broker) beginTrace(uid uint32, traceID, op string) (portalAudit, error) {
@@ -121,25 +100,7 @@ func (b *Broker) beginTrace(uid uint32, traceID, op string) (portalAudit, error)
 	return b.begin(uid, op)
 }
 
-func (b *Broker) prepareToolRead(req ReadToolsRequest, sc SecurityContext) toolAuthorization {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	_, portal := b.portalState(req.Alias)
-	grant := b.grants[req.GrantID]
-	decision := AuthorizePortalRead(sc, ReadRequest{
-		Alias: req.Alias, GrantID: req.GrantID, Action: leaf.ActionKindRead,
-	}, grant, portal, b.cfg.Policy, b.cfg.Clock())
-	if decision.Allowed && (grant.Grant.Generation != req.Generation || portal.Generation != req.Generation) {
-		decision = ReadDecision{Reason: ReasonStaleGeneration}
-	}
-	payload := b.scopedPayload(req.Alias, portal)
-	if grant.Found && grant.Grant.PrincipalID == sc.PrincipalID && grant.Grant.TenantID == sc.TenantID {
-		payload.GrantID = grant.Grant.ID
-	}
-	return toolAuthorization{payload: payload, decision: decision, grant: grant.Grant, portal: portal}
-}
-
-func clampToolLimits(limits readtools.Limits) readtools.Limits {
+func clampToolLimits(limits ToolLimits) ToolLimits {
 	clamped := limits
 	if clamped.MaxResultBytes <= 0 || clamped.MaxResultBytes > maxToolResultBytes {
 		clamped.MaxResultBytes = maxToolResultBytes
@@ -160,23 +121,17 @@ func (b *Broker) toolJournalInput(audit portalAudit, action string, payload tool
 	if err != nil {
 		return l1.JournalInput{}, err
 	}
+	return b.toolJournalInputWithID(rowID, audit, action, payload)
+}
+
+func (b *Broker) toolJournalInputWithID(
+	rowID string, audit portalAudit, action string, payload toolPayload,
+) (l1.JournalInput, error) {
 	payload.InstanceID, payload.PrincipalID = b.cfg.InstanceID, audit.principal
 	if payload.PolicyRevision == "" {
 		payload.PolicyRevision = b.cfg.Policy.Revision()
 	}
-	encoded, err := l1.MarshalJournalPayload(payload)
-	if err != nil {
-		return l1.JournalInput{}, err
-	}
-	var target *string
-	if payload.Alias != "" {
-		resource := portalResourcePrefix + payload.Alias
-		target = &resource
-	}
-	return l1.JournalInput{
-		ID: rowID, TraceID: audit.traceID, Actor: string(audit.principal), ActionType: action, Target: target,
-		Payload: encoded, Timestamp: b.cfg.Clock().UTC(),
-	}, nil
+	return b.buildJournalInput(rowID, audit, action, payload.Alias, payload)
 }
 
 func (b *Broker) appendToolRow(
@@ -186,76 +141,37 @@ func (b *Broker) appendToolRow(
 	if err != nil {
 		return err
 	}
-	appendCtx, cancel := context.WithTimeout(ctx, MaxPortalJournalWait)
-	defer cancel()
-	ack, err := b.cfg.Journal.AppendInputs(appendCtx, []l1.JournalInput{input})
-	if err != nil || ack.Rows != 1 {
-		return errMissingJournalAck
-	}
-	return nil
+	_, err = b.appendSingleInput(ctx, input)
+	return err
 }
 
-func toolOperationRef(b *Broker, audit portalAudit, req ReadToolsRequest, sc SecurityContext) string {
-	return strings.Join([]string{
-		string(sc.TenantID), portalResourcePrefix + req.Alias, audit.traceID,
-		strconv.FormatUint(req.Generation, 10), b.cfg.Policy.Revision(),
-		string(req.GrantID), toolsOp,
-	}, "|")
-}
-
-func (lease *portalToolLease) Hold(ctx context.Context, fn func() error) error {
-	b := lease.broker
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	_, portal := b.portalState(lease.req.Alias)
-	grant := b.grants[lease.req.GrantID]
-	decision := AuthorizePortalRead(lease.security, ReadRequest{
-		Alias: lease.req.Alias, GrantID: lease.req.GrantID, Action: leaf.ActionKindRead,
-	}, grant, portal, b.cfg.Policy, b.cfg.Clock())
-	if !decision.Allowed {
-		return &ReadError{Reason: decision.Reason}
-	}
-	if grant.Grant != lease.grant || grant.Grant.Generation != lease.req.Generation {
-		return &ReadError{Reason: ReasonStaleGeneration}
-	}
-	reader, err := b.cfg.Roots.Reader(lease.req.Alias, grant.Grant.Generation)
-	if err != nil {
-		return err
-	}
-	return reader.HoldTools(ctx, func(fsys readtools.FS) error {
-		lease.fsys = fsys
-		return fn()
-	})
-}
-
-func (lease *portalToolLease) run(ctx context.Context, limits readtools.Limits) {
-	if lease.fsys == nil {
-		lease.failure = toolFailureIO
+func (state *toolRunState) run(
+	ctx context.Context, fsys PortalFS, calls []l0.ProviderToolCall, limits ToolLimits,
+) {
+	if fsys == nil {
+		state.failure = toolFailureIO
 		return
 	}
-	results := make([]l0.ToolCallResult, 0, len(lease.req.Calls))
+	results := make([]l0.ToolCallResult, 0, len(calls))
 	totalBytes := 0
-	for _, call := range lease.req.Calls {
-		result := readtools.Execute(ctx, lease.fsys, call, limits)
-		if result.Error != nil && *result.Error == readtools.DeadlineExceededMessage {
-			lease.failure = toolFailureDeadline
+	for _, call := range calls {
+		result := ExecuteTool(ctx, fsys, call, limits)
+		if result.Error != nil && *result.Error == DeadlineExceededMessage {
+			state.failure = toolFailureDeadline
 			return
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			if errors.Is(ctxErr, context.DeadlineExceeded) {
-				lease.failure = toolFailureDeadline
+				state.failure = toolFailureDeadline
 			} else {
-				lease.failure = toolFailureIO
+				state.failure = toolFailureIO
 			}
 			return
 		}
 		results = append(results, result)
 		totalBytes += toolResultBytes(result)
 	}
-	lease.results, lease.totalBytes = results, totalBytes
+	state.results, state.totalBytes = results, totalBytes
 }
 
 func toolResultBytes(result l0.ToolCallResult) int {
@@ -269,11 +185,11 @@ func toolResultBytes(result l0.ToolCallResult) int {
 }
 
 func (b *Broker) toolBeforePermitFailure(
-	ctx context.Context, audit portalAudit, auth toolAuthorization, err error,
+	ctx context.Context, audit portalAudit, auth authorizedPortal, err error,
 ) error {
 	if denied, ok := errors.AsType[*ReadError](err); ok {
 		if denied.Reason == ReasonStaleGeneration {
-			return b.failToolRound(ctx, audit, auth, nil, toolFailureGeneration, denied.Reason)
+			return b.failToolRound(ctx, audit, auth, "", 0, toolFailureGeneration, denied.Reason)
 		}
 		reply := b.deny(ctx, audit, EventReadDenied, auth.payload, denied.Reason)
 		return &ReadError{Reason: reply.Reason}
@@ -282,43 +198,41 @@ func (b *Broker) toolBeforePermitFailure(
 		reply := b.appendDenial(context.WithoutCancel(ctx), audit, EventReadDenied, auth.payload, ReasonCanceled)
 		return &ReadError{Reason: reply.Reason}
 	}
-	if _, isRelease := l1.IsReleaseError(err); isRelease {
+	if errors.Is(err, errMissingJournalAck) {
 		return &ReadError{Reason: ReasonAuditUnavailable}
 	}
-	return b.failToolRound(ctx, audit, auth, nil, toolFailureIO, "")
+	return b.failToolRound(ctx, audit, auth, "", 0, toolFailureIO, "")
 }
 
 func (b *Broker) finishToolRound(
-	ctx context.Context, audit portalAudit, auth toolAuthorization, lease *portalToolLease, releaseErr error,
+	ctx context.Context, audit portalAudit, req ReadToolsRequest, auth authorizedPortal,
+	state *toolRunState, releaseErr error,
 ) ([]l0.ToolCallResult, error) {
-	if lease.failure != "" || releaseErr != nil {
-		reason := lease.failure
+	if state.failure != "" || releaseErr != nil {
+		reason := state.failure
 		if reason == "" {
 			reason = toolFailureIO
 		}
-		return nil, b.failToolRound(ctx, audit, auth, lease, reason, "")
+		return nil, b.failToolRound(ctx, audit, auth, req.Alias, len(req.Calls), reason, "")
 	}
-	bytes := lease.totalBytes
+	bytes := state.totalBytes
 	payload := toolPayload{
-		PolicyRevision: b.cfg.Policy.Revision(), Portal: lease.req.Alias, Alias: lease.req.Alias,
-		Generation: auth.portal.Generation, GrantID: auth.grant.ID, Calls: len(lease.req.Calls),
+		PolicyRevision: b.cfg.Policy.Revision(), Portal: req.Alias, Alias: req.Alias,
+		Generation: auth.portal.Generation, GrantID: auth.grant.ID, Calls: len(req.Calls),
 		Bytes: &bytes, Outcome: outcomeCompleted,
 	}
 	if err := b.appendToolRow(context.WithoutCancel(ctx), audit, EventBrokerPortalToolsCompleted, payload); err != nil {
 		return nil, &ReadError{Reason: ReasonAuditUnavailable}
 	}
-	return lease.results, nil
+	return state.results, nil
 }
 
 func (b *Broker) failToolRound(
-	ctx context.Context, audit portalAudit, auth toolAuthorization, lease *portalToolLease,
+	ctx context.Context, audit portalAudit, auth authorizedPortal, alias string, calls int,
 	reason string, cause Reason,
 ) error {
-	calls := 0
-	alias := auth.payload.Portal
-	if lease != nil {
-		calls = len(lease.req.Calls)
-		alias = lease.req.Alias
+	if alias == "" {
+		alias = auth.payload.Portal
 	}
 	payload := toolPayload{
 		PolicyRevision: b.cfg.Policy.Revision(), Portal: alias, Alias: alias,

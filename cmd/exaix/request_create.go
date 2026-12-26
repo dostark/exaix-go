@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,7 +18,6 @@ import (
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
-	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -98,21 +96,6 @@ type requestDirs struct {
 	root        string
 }
 
-func requestCreateWords() []string { return []string{requestWord, requestCreateWord} }
-
-func isRequestCreate(args []string) bool {
-	words := requestCreateWords()
-	if len(args) < len(words) {
-		return false
-	}
-	for index, word := range words {
-		if args[index] != word {
-			return false
-		}
-	}
-	return true
-}
-
 func runRequestCreate(args []string, stdout, stderr io.Writer) int {
 	opts, valid := parseRequestCreateOptions(args)
 	if !valid {
@@ -173,11 +156,7 @@ func requestCreateRefusal(opts requestCreateOptions) string {
 func requestCreateDirectories(opts requestCreateOptions) (requestDirs, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
 	defer cancel()
-	startup, configDir, err := loadDaemonStartupConfig(ctx, opts.configPath, rand.Text(), nil)
-	if err != nil {
-		return requestDirs{}, errors.New(configQueryCategory(ctx, err))
-	}
-	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
+	startup, root, err := loadWorkspaceDaemonStartup(ctx, opts.configPath)
 	if err != nil {
 		return requestDirs{}, errors.New(configQueryCategory(ctx, err))
 	}
@@ -257,16 +236,11 @@ func prepareRequestFile(description string, merged mergedRequest, traceID string
 func submitPreparedRequest(portal string, prepared preparedRequest, traceID string, dirs requestDirs) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
 	defer cancel()
-	rtDir, err := daemonhost.OpenExistingRuntimeDir(dirs.root, dirs.runtime)
+	client, closeClient, err := dialWorkspaceDaemon(ctx, dirs.root, dirs.runtime)
 	if err != nil {
 		return "", errors.New(requestDaemonUnavailable)
 	}
-	defer func() { _ = rtDir.Close() }()
-	client, err := rtDir.Dial(ctx)
-	if err != nil {
-		return "", errors.New(requestDaemonUnavailable)
-	}
-	defer func() { _ = client.Close() }()
+	defer closeClient()
 	sum := sha256.Sum256([]byte(prepared.content))
 	resp, err := client.RequestSubmit(ctx, daemon.ControlRequest{
 		Op: daemon.ControlOpRequestSubmit, Portal: portal, RequestName: prepared.filename,

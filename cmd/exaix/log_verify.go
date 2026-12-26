@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,14 +49,6 @@ const (
 	uuidVariantBits                  = 0x80
 	uuidVariantClear                 = 0x3f
 )
-
-// logVerifyWords are the arguments that select the journal verification.
-func logVerifyWords() []string { return []string{logCommandWord, "verify"} }
-
-func isLogVerify(args []string) bool {
-	words := logVerifyWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
-}
 
 type logVerifyOptions struct {
 	path       string
@@ -151,62 +142,32 @@ func verifyLogCheckpointsAndPin(
 }
 
 func parseLogVerifyOptions(args []string) (logVerifyOptions, bool) {
-	parsed, ok := parseLogPathOptions(args, [2]string{dbOption, checkpointOption})
-	if !ok || !parsed.seen[0] {
+	values, ok := parseLogPathOptions(args, [2]string{dbOption, checkpointOption})
+	if !ok || values[0] == "" {
 		return logVerifyOptions{}, false
 	}
-	return logVerifyOptions{path: parsed.values[0], checkpoint: parsed.values[1]}, true
+	return logVerifyOptions{path: values[0], checkpoint: values[1]}, true
 }
 
-type logPathOptions struct {
-	values [2]string
-	seen   [2]bool
-}
-
-func parseLogPathOptions(args []string, options [2]string) (logPathOptions, bool) {
-	var parsed logPathOptions
+func parseLogPathOptions(args []string, options [2]string) ([2]string, bool) {
+	var values [2]string
 	for len(args) > 0 {
-		match, ok := takeLogPathOption(args, options)
-		if !ok || parsed.seen[match.index] {
-			return logPathOptions{}, false
-		}
-		parsed.values[match.index], parsed.seen[match.index], args = match.value, true, match.rest
-	}
-	return parsed, true
-}
-
-type logPathOptionMatch struct {
-	index int
-	value string
-	rest  []string
-}
-
-func takeLogPathOption(args []string, options [2]string) (logPathOptionMatch, bool) {
-	arg := args[0]
-	for candidate, option := range options {
-		if arg == option {
-			if len(args) < 2 || args[1] == "" || isLogPathOption(args[1], options) {
-				return logPathOptionMatch{}, false
+		option, value, rest := takeConfigOption(args[0], args[1:])
+		switch option {
+		case options[0]:
+			if !setLogValue(&values[0], value) {
+				return [2]string{}, false
 			}
-			return logPathOptionMatch{index: candidate, value: args[1], rest: args[2:]}, true
-		}
-		if attached, found := strings.CutPrefix(arg, option+"="); found {
-			if attached == "" {
-				return logPathOptionMatch{}, false
+		case options[1]:
+			if !setLogValue(&values[1], value) {
+				return [2]string{}, false
 			}
-			return logPathOptionMatch{index: candidate, value: attached, rest: args[1:]}, true
+		default:
+			return [2]string{}, false
 		}
+		args = rest
 	}
-	return logPathOptionMatch{}, false
-}
-
-func isLogPathOption(arg string, options [2]string) bool {
-	for _, option := range options {
-		if arg == option || strings.HasPrefix(arg, option+"=") {
-			return true
-		}
-	}
-	return false
+	return values, true
 }
 
 func countCheckpointRows(rows []l1.JournalChainRow) int {

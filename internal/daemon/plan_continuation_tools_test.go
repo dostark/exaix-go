@@ -70,8 +70,8 @@ func (p *toolsPortal) BuildListing(context.Context, daemon.PortalBinding) ([]str
 
 func toolsConfigSource(
 	guardrail *schemas.GuardrailConfig, portals []schemas.PortalPermissions,
-) daemon.PlanningConfigSource {
-	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+) func() daemon.PlanningConfigSnapshot {
+	return daemon.StaticPlanningConfig(l1.StartupConfig{
 		Config: schemas.Config{
 			Planning: schemas.PlanningConfig{
 				ToolsEnabled: true, MaxToolRounds: 2,
@@ -95,15 +95,21 @@ func grantCatalogTools() l1.BlueprintAccessGrant {
 }
 
 func configureEngagedTools(
-	cfg *daemon.PlanContinuationConfig, portal daemon.PortalBindingReader,
-	checker daemon.PortalBindingChecker, listing daemon.PortalContextReader,
+	cfg *daemon.PlanContinuationConfig, portal *toolsPortal,
+	checker, listing *toolsPortal,
 ) {
 	cfg.ConfigSource = toolsConfigSource(nil, defaultToolsPortals())
 	cfg.BlueprintGrant = grantCatalogTools()
-	cfg.RouteReplay = l0.ReplayGroupedRound
-	cfg.Bindings = portal
-	cfg.BindingChecker = checker
-	cfg.PortalContext = listing
+	cfg.ProviderSelection = l0.ProviderSelection{Provider: leaf.ProviderMock}
+	if portal != nil {
+		cfg.Bindings = portal.PortalBinding
+	}
+	if checker != nil {
+		cfg.BindingChecker = checker.BindingRefusal
+	}
+	if listing != nil {
+		cfg.PortalContext = listing.BuildListing
+	}
 }
 
 func skipReasons(t *testing.T, actions []string, journal *admissionJournal) []string {
@@ -209,11 +215,11 @@ func compatiblePlanSender(content string) *fakeProviderSender {
 }
 
 func providerBrokerFromSource(
-	t *testing.T, source daemon.PlanningConfigSource, journal *providerTestJournal, sender *fakeProviderSender,
+	t *testing.T, source func() daemon.PlanningConfigSnapshot, journal *providerTestJournal, sender *fakeProviderSender,
 ) daemon.ProviderBroker {
 	t.Helper()
 	cfg := validProviderConfig(journal, sender, &logBuffer{})
-	snapshot := source.Current()
+	snapshot := source()
 	cfg.Config = snapshot.Config
 	cfg.ConfigGeneration = snapshot.Generation
 	return admittedProvider(t, cfg)
@@ -247,7 +253,7 @@ func TestGateUsesRunBindingBeforeFirstRound(t *testing.T) {
 			attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
 			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 				configureEngagedTools(cfg, tc.portal, tc.portal, tc.portal)
-				cfg.Attempts = attempts
+				cfg.Attempts = attempts.RunPlanAttempt
 			})
 			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 				t.Fatal(err)
@@ -276,7 +282,7 @@ func TestEmptyListingEngagedRoundIsRestricted(t *testing.T) {
 	attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
 	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 		configureEngagedTools(cfg, portal, portal, portal)
-		cfg.Attempts = attempts
+		cfg.Attempts = attempts.RunPlanAttempt
 	})
 	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 		t.Fatal(err)
@@ -315,7 +321,8 @@ func TestEmptyListingEngagedRoundIsRestricted(t *testing.T) {
 		Binding: specs[0].PlanningTools.Binding, Loop: specs[0].PlanningTools.Loop,
 		Classification: specs[0].Classification,
 		ConfigSource:   toolsConfigSource(nil, defaultToolsPortals()),
-		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: reader, Journal: journal,
+		BindingChecker: (&sequenceBindingChecker{}).BindingRefusal, Provider: broker,
+		Portal: reader.ExecuteReadTools, Journal: journal,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
 	})
@@ -342,8 +349,8 @@ func TestGateUsesPortalsAndBlueprintGrant(t *testing.T) {
 		attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
 		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 			configureEngagedTools(cfg, portal, portal, portal)
-			cfg.RouteReplay = ""
-			cfg.Attempts = attempts
+			cfg.ProviderSelection = l0.ProviderSelection{}
+			cfg.Attempts = attempts.RunPlanAttempt
 		})
 		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 			t.Fatal(err)
@@ -368,7 +375,7 @@ func TestGateUsesPortalsAndBlueprintGrant(t *testing.T) {
 				AgentsAllowed: []string{"other"},
 				Operations:    []leaf.PortalOperation{leaf.PortalOperationRead},
 			}})
-			cfg.Attempts = attempts
+			cfg.Attempts = attempts.RunPlanAttempt
 		})
 		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 			t.Fatal(err)
@@ -389,7 +396,7 @@ func TestGateUsesPortalsAndBlueprintGrant(t *testing.T) {
 		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 			configureEngagedTools(cfg, portal, portal, portal)
 			cfg.BlueprintGrant.Tools = nil
-			cfg.Attempts = attempts
+			cfg.Attempts = attempts.RunPlanAttempt
 		})
 		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 			t.Fatal(err)
@@ -410,7 +417,7 @@ func TestGateUsesPortalsAndBlueprintGrant(t *testing.T) {
 		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 			configureEngagedTools(cfg, portal, portal, portal)
 			cfg.BlueprintGrant.Tools = []string{"list_directory"}
-			cfg.Attempts = attempts
+			cfg.Attempts = attempts.RunPlanAttempt
 		})
 		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 			t.Fatal(err)
@@ -446,7 +453,7 @@ func TestGateGuardrailAbsentDisabledEnabled(t *testing.T) {
 			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 				configureEngagedTools(cfg, portal, portal, portal)
 				cfg.ConfigSource = toolsConfigSource(tc.guardrail, defaultToolsPortals())
-				cfg.Attempts = attempts
+				cfg.Attempts = attempts.RunPlanAttempt
 			})
 			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 				t.Fatal(err)
@@ -486,7 +493,7 @@ func TestGateGuardrailAbsentDisabledEnabled(t *testing.T) {
 func TestAnalysisBranchReplacesSkipRow(t *testing.T) {
 	attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
 	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
-		cfg.ConfigSource = daemon.NewStaticPlanningConfig(l1.StartupConfig{
+		cfg.ConfigSource = daemon.StaticPlanningConfig(l1.StartupConfig{
 			Config: schemas.Config{
 				Planning: schemas.PlanningConfig{
 					ToolsEnabled: false, MaxToolRounds: 2,
@@ -501,7 +508,7 @@ func TestAnalysisBranchReplacesSkipRow(t *testing.T) {
 			},
 			Generation: "gen-1",
 		})
-		cfg.Attempts = attempts
+		cfg.Attempts = attempts.RunPlanAttempt
 	})
 	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
 		t.Fatal(err)
@@ -535,7 +542,7 @@ func TestValidationRetryRerunsTheLoop(t *testing.T) {
 	}
 	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 		configureEngagedTools(cfg, portal, portal, portal)
-		cfg.Attempts = runner
+		cfg.Attempts = runner.RunPlanAttempt
 	})
 	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 		t.Fatal(err)
@@ -639,7 +646,8 @@ func (r *loopingPlanAttempts) RunPlanAttempt(
 		Binding: spec.PlanningTools.Binding, Loop: spec.PlanningTools.Loop,
 		Classification: spec.Classification,
 		ConfigSource:   toolsConfigSource(nil, defaultToolsPortals()),
-		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: r.reader, Journal: r.journal,
+		BindingChecker: (&sequenceBindingChecker{}).BindingRefusal, Provider: broker,
+		Portal: r.reader.ExecuteReadTools, Journal: r.journal,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
 	})
@@ -696,8 +704,8 @@ func (l *scriptedSkillLoader) recordedRequests() []daemon.SkillLoadRequest {
 
 func toolsConfigSourceWithSkills(
 	toolsEnabled bool, portals []schemas.PortalPermissions, skillsCfg schemas.SkillsConfig,
-) daemon.PlanningConfigSource {
-	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+) func() daemon.PlanningConfigSnapshot {
+	return daemon.StaticPlanningConfig(l1.StartupConfig{
 		Config: schemas.Config{
 			Planning: schemas.PlanningConfig{
 				ToolsEnabled: toolsEnabled, MaxToolRounds: 2,
@@ -867,7 +875,7 @@ func TestGateJournalFailureStartsNoAttempt(t *testing.T) {
 			name: "gate skip row", action: daemon.EventPlanningToolsSkipped, request: retryAdmitted(t),
 			configure: func(cfg *daemon.PlanContinuationConfig) {
 				cfg.ConfigSource = toolsConfigSource(nil, defaultToolsPortals())
-				cfg.RouteReplay = l0.ReplayGroupedRound
+				cfg.ProviderSelection = l0.ProviderSelection{Provider: leaf.ProviderMock}
 			},
 		},
 		{
@@ -881,7 +889,7 @@ func TestGateJournalFailureStartsNoAttempt(t *testing.T) {
 		{
 			name: "analysis row", action: daemon.EventRequestAnalyzed, request: retryAdmitted(t),
 			configure: func(cfg *daemon.PlanContinuationConfig) {
-				cfg.ConfigSource = daemon.NewStaticPlanningConfig(l1.StartupConfig{
+				cfg.ConfigSource = daemon.StaticPlanningConfig(l1.StartupConfig{
 					Config: schemas.Config{RequestAnalysis: schemas.RequestAnalysisConfig{
 						Enabled: true, Mode: leaf.AnalysisModeHeuristic,
 						ActionabilityThreshold: leaf.DefaultActionabilityThreshold,
@@ -1088,7 +1096,7 @@ func TestPlanContinuationSuppressesMatchedSkillTools(t *testing.T) {
 	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 		configureEngagedTools(cfg, portal, portal, portal)
 		cfg.Skills = loader
-		cfg.Attempts = attempts
+		cfg.Attempts = attempts.RunPlanAttempt
 		cfg.SuppressedSkills = []string{"suppressed-skill"}
 	})
 	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
@@ -1152,7 +1160,7 @@ func TestGateUsesPortalsGrantAndMatchedTools(t *testing.T) {
 		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 			configureEngagedTools(cfg, portal, portal, portal)
 			cfg.Skills = loader
-			cfg.Attempts = attempts
+			cfg.Attempts = attempts.RunPlanAttempt
 		})
 		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 			t.Fatal(err)
@@ -1171,7 +1179,7 @@ func TestGateUsesPortalsGrantAndMatchedTools(t *testing.T) {
 		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 			configureEngagedTools(cfg, portal, portal, portal)
 			cfg.Skills = loader
-			cfg.Attempts = attempts
+			cfg.Attempts = attempts.RunPlanAttempt
 		})
 		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 			t.Fatal(err)
@@ -1190,8 +1198,8 @@ func TestGateUsesPortalsGrantAndMatchedTools(t *testing.T) {
 
 func compatibleToolsSource(
 	ceiling leaf.DataClassification, allowNet []string, ai *schemas.AiConfig,
-) daemon.PlanningConfigSource {
-	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+) func() daemon.PlanningConfigSnapshot {
+	return daemon.StaticPlanningConfig(l1.StartupConfig{
 		Config: schemas.Config{
 			Planning: schemas.PlanningConfig{
 				ToolsEnabled: true, MaxToolRounds: 2,
@@ -1230,10 +1238,10 @@ func localCompatAI(provider string) *schemas.AiConfig {
 }
 
 func remoteCeilingFromSource(
-	source daemon.PlanningConfigSource,
+	source func() daemon.PlanningConfigSnapshot,
 ) func(l0.CompatibleRoute) (leaf.DataClassification, bool) {
 	return func(route l0.CompatibleRoute) (leaf.DataClassification, bool) {
-		snapshot := source.Current()
+		snapshot := source()
 		var allowNet []string
 		if snapshot.Config.System.HasAllowNet {
 			allowNet = snapshot.Config.System.AllowNet
@@ -1298,10 +1306,13 @@ func TestGateCheckSevenUsesDestinationCeiling(t *testing.T) {
 			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 				configureEngagedTools(cfg, portal, portal, portal)
 				cfg.ConfigSource = source
-				cfg.RouteReplay = l0.ReplayNativeConversation
-				cfg.ProviderSelection = tc.selection
+				selection := tc.selection
+				if selection.Provider == "" {
+					selection.Provider = leaf.ProviderType(tc.aiProvider)
+				}
+				cfg.ProviderSelection = selection
 				cfg.RemoteCeiling = remoteCeilingFromSource(source)
-				cfg.Attempts = attempts
+				cfg.Attempts = attempts.RunPlanAttempt
 			})
 			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 				t.Fatal(err)
@@ -1336,8 +1347,8 @@ func TestGateCheckSevenUsesDestinationCeiling(t *testing.T) {
 
 func gateMatrixConfig(
 	toolsEnabled bool, maxRounds float64, portals []schemas.PortalPermissions, guardrail *schemas.GuardrailConfig,
-) daemon.PlanningConfigSource {
-	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+) func() daemon.PlanningConfigSnapshot {
+	return daemon.StaticPlanningConfig(l1.StartupConfig{
 		Config: schemas.Config{
 			Planning: schemas.PlanningConfig{
 				ToolsEnabled: toolsEnabled, MaxToolRounds: maxRounds,
@@ -1377,7 +1388,7 @@ func TestPlanningGateSkipMatrix(t *testing.T) {
 		source := compatibleToolsSource(leaf.DataClassificationInternal, []string{"127.0.0.1:43210"}, ai)
 		return func(cfg *daemon.PlanContinuationConfig) {
 			cfg.ConfigSource = source
-			cfg.RouteReplay = l0.ReplayNativeConversation
+			cfg.ProviderSelection = l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}
 			cfg.RemoteCeiling = remoteCeilingFromSource(source)
 		}
 	}
@@ -1397,13 +1408,13 @@ func TestPlanningGateSkipMatrix(t *testing.T) {
 		{
 			name: "provider unsupported", request: portalPlanningRequest, skip: "provider_unsupported",
 			attempts: 1, preGateRow: true,
-			configure: func(cfg *daemon.PlanContinuationConfig) { cfg.RouteReplay = "" },
+			configure: func(cfg *daemon.PlanContinuationConfig) { cfg.ProviderSelection = l0.ProviderSelection{} },
 		},
 		{
 			name: "route checked before portal", request: portalPlanningRequest, skip: "provider_unsupported",
 			attempts: 1, preGateRow: true,
 			configure: func(cfg *daemon.PlanContinuationConfig) {
-				cfg.RouteReplay = ""
+				cfg.ProviderSelection = l0.ProviderSelection{}
 				cfg.ConfigSource = gateMatrixConfig(true, 2, nil, nil)
 			},
 		},
@@ -1499,7 +1510,7 @@ func TestPlanningGateSkipMatrix(t *testing.T) {
 			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 				configureEngagedTools(cfg, portal, portal, portal)
 				cfg.Skills = loader
-				cfg.Attempts = attempts
+				cfg.Attempts = attempts.RunPlanAttempt
 				if tc.configure != nil {
 					tc.configure(cfg)
 				}
@@ -1567,9 +1578,9 @@ func TestEmptyListingEngagedRoundRefusesInternalDestination(t *testing.T) {
 	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 		configureEngagedTools(cfg, portal, portal, portal)
 		cfg.ConfigSource = source
-		cfg.RouteReplay = l0.ReplayNativeConversation
+		cfg.ProviderSelection = l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}
 		cfg.RemoteCeiling = remoteCeilingFromSource(source)
-		cfg.Attempts = attempts
+		cfg.Attempts = attempts.RunPlanAttempt
 	})
 	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 		t.Fatal(err)
@@ -1624,9 +1635,9 @@ func TestFallbackAfterRefusalSendsNoDeniedData(t *testing.T) {
 		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 			configureEngagedTools(cfg, portal, portal, portal)
 			cfg.ConfigSource = source
-			cfg.RouteReplay = l0.ReplayNativeConversation
+			cfg.ProviderSelection = l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}
 			cfg.RemoteCeiling = remoteCeilingFromSource(source)
-			cfg.Attempts = attempts
+			cfg.Attempts = attempts.RunPlanAttempt
 		})
 		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 			t.Fatal(err)
@@ -1660,7 +1671,7 @@ func TestFallbackAfterRefusalSendsNoDeniedData(t *testing.T) {
 		attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
 		h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 			configureEngagedTools(cfg, portal, portal, portal)
-			cfg.Attempts = attempts
+			cfg.Attempts = attempts.RunPlanAttempt
 		})
 		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 			t.Fatal(err)
@@ -1825,8 +1836,8 @@ func TestRemoteGateAndEgressUseOneSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			allowNet := []string{"127.0.0.1:43210"}
 			ai := localCompatAI(string(leaf.ProviderOpenAIChat))
-			startupConfig := compatibleToolsSource(tc.startup, allowNet, ai).Current().Config
-			reloadedConfig := compatibleToolsSource(tc.reload, allowNet, ai).Current().Config
+			startupConfig := compatibleToolsSource(tc.startup, allowNet, ai)().Config
+			reloadedConfig := compatibleToolsSource(tc.reload, allowNet, ai)().Config
 			startup := l1.StartupConfig{Config: startupConfig, Generation: "gen-start"}
 			fixture := &reloadConfigFixture{}
 			fixture.set(l1.StartupConfig{Config: reloadedConfig, Generation: "gen-reloaded"}, nil)
@@ -1847,11 +1858,10 @@ func TestRemoteGateAndEgressUseOneSnapshot(t *testing.T) {
 			attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
 			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 				configureEngagedTools(cfg, portal, portal, portal)
-				cfg.ConfigSource = source
-				cfg.RouteReplay = l0.ReplayNativeConversation
+				cfg.ConfigSource = source.Current
 				cfg.ProviderSelection = l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}
 				cfg.RemoteCeiling = fixedRemoteCeiling(startup.Config)
-				cfg.Attempts = attempts
+				cfg.Attempts = attempts.RunPlanAttempt
 			})
 			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 				t.Fatalf("ContinueAdmitted: %v", err)
@@ -1933,8 +1943,8 @@ func TestRunSnapshotGovernsGateAndAnalyzer(t *testing.T) {
 	attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
 	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
 		configureEngagedTools(cfg, portal, portal, portal)
-		cfg.ConfigSource = source
-		cfg.Attempts = attempts
+		cfg.ConfigSource = source.Current
+		cfg.Attempts = attempts.RunPlanAttempt
 	})
 	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 		t.Fatal(err)

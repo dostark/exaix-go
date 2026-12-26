@@ -196,11 +196,11 @@ func TestPlanningFilesRefuseOverlappingRoots(t *testing.T) {
 type planningSetup struct {
 	root    string
 	startup l1.StartupConfig
-	journal daemonPlanningJournal
+	journal *checkpointedJournal
 	logger  *slog.Logger
 	seams   *daemon.AttemptSeams
 	owner   uint32
-	config  daemon.PlanningConfigSource
+	config  func() daemon.PlanningConfigSnapshot
 	portal  *daemonPortalAdapter
 }
 
@@ -216,7 +216,8 @@ func newPlanningSetup(t *testing.T) *planningSetup {
 		t.Fatal(err)
 	}
 	s := &planningSetup{
-		root: t.TempDir(), startup: planViewStartup(), journal: store, logger: slog.New(slog.DiscardHandler),
+		root: t.TempDir(), startup: planViewStartup(),
+		journal: newCheckpointedJournal(store, nil), logger: slog.New(slog.DiscardHandler),
 		portal: testPortalAdapter(t),
 		seams: &daemon.AttemptSeams{
 			Runtime: &daemonWorkerRuntime{}, Assets: daemonAttemptAssets{},

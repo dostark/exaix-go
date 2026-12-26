@@ -187,20 +187,11 @@ func TestAIConfigAndModelIntentDecoders(t *testing.T) {
 
 	t.Run("accepts valid ai_config and intent values", func(t *testing.T) {
 		t.Parallel()
-		assertDecodeOK(t, "ai_config.ProviderTypeSchema", `"anthropic"`)
 		if got := assertDecodeOK(t, "model_intent.EffortTierSchema", `"xhigh"`); got != EffortTierXHigh {
 			t.Fatalf("EffortTierSchema = %v, want %q", got, EffortTierXHigh)
 		}
 		if got := assertDecodeOK(t, "model_intent.EffortDeclarationSchema", `"auto"`); got != EffortDeclarationAuto {
 			t.Fatalf("EffortDeclarationSchema = %v, want %q", got, EffortDeclarationAuto)
-		}
-		gotTrue := assertDecodeOK(t, "model_intent.ThinkingDeclarationSchema", `"true"`)
-		if gotTrue != (ThinkingDeclaration{Enabled: true}) {
-			t.Fatalf("ThinkingDeclarationSchema = %#v, want enabled=true", gotTrue)
-		}
-		gotAuto := assertDecodeOK(t, "model_intent.ThinkingDeclarationSchema", `"auto"`)
-		if gotAuto != (ThinkingDeclaration{Auto: true}) {
-			t.Fatalf("ThinkingDeclarationSchema auto = %#v, want auto=true", gotAuto)
 		}
 		compat := "profile = \"self-hosted\"\nendpoint = \"http://localhost:8000\"\n" +
 			"model = \"qwen\"\nkey_env = \"LOCAL_KEY\"\n"
@@ -215,7 +206,6 @@ func TestAIConfigAndModelIntentDecoders(t *testing.T) {
 			name, decoder, raw string
 			code               IssueCode
 		}{
-			{"empty provider", "ai_config.ProviderTypeSchema", `""`, IssueTooSmall},
 			{
 				"self-hosted missing endpoint", "ai_config.CompatibleChatConfigSchema",
 				"profile = \"self-hosted\"\nmodel = \"qwen\"\n", IssueCustom,
@@ -230,7 +220,6 @@ func TestAIConfigAndModelIntentDecoders(t *testing.T) {
 			},
 			{"temperature above max", "ai_config.AiConfigSchema", "temperature = 2.5\n", IssueTooBig},
 			{"bad effort tier", "model_intent.EffortTierSchema", `"extreme"`, IssueInvalidValue},
-			{"bad thinking", "model_intent.ThinkingDeclarationSchema", `"maybe"`, IssueInvalidValue},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -243,16 +232,6 @@ func TestAIConfigAndModelIntentDecoders(t *testing.T) {
 
 func TestModelBindingDecoders(t *testing.T) {
 	t.Parallel()
-	digest := strings.Repeat("a", 64)
-	uuid := "550e8400-e29b-41d4-a716-446655440000"
-	ts := "2026-11-23T12:00:00Z"
-	lockJSON := `{"schema":1,"trace_id":"` + uuid + `","flow_id":"f1","created_at":"` + ts +
-		`","flow_content_sha256":"` + digest + `","pin_sha256":"` + digest +
-		`","catalog_sha256":"` + digest + `","step_ids":["s1"],"config_checksum":"abc",` +
-		`"overlay_sha256":[],"run_overlays":0,"env_ignored":false,"hosts":[],` +
-		`"entries":[{"step_id":"s1","agent_role":"coder","outcome":{"kind":"unbound"}}]}`
-	runJSON := `{"schema":1,"trace_id":"` + uuid + `","request_path":"Workspace/Requests/r.md",` +
-		`"request_sha256":"` + digest + `","created_at":"` + ts + `","overlays":[],"binds":[]}`
 
 	t.Run("accepts valid binding schemas", func(t *testing.T) {
 		t.Parallel()
@@ -261,8 +240,6 @@ func TestModelBindingDecoders(t *testing.T) {
 		}{
 			{"transport", "model_binding.BindingTransportSchema", `"local"`},
 			{"capability", "model_binding.ModelCapabilitySchema", `"native_tools"`},
-			{"pin reason", "model_binding.PinReasonSchema", `"compliance"`},
-			{"binding field", "model_binding.BindingFieldSchema", `"service"`},
 			{"service headers", "model_binding.ServiceHeadersSchema", `{"x-client-id":"exaix","user-agent":"exaix/1"}`},
 			{
 				"catalog service", "model_binding.CatalogServiceSchema",
@@ -281,20 +258,6 @@ func TestModelBindingDecoders(t *testing.T) {
 				"bindings table", "model_binding.BindingsTableSchema",
 				`{"default":{"service":"openai-direct"},"flow:build/step:plan":{"effort":"high"}}`,
 			},
-			{
-				"binding overlay", "model_binding.BindingOverlaySchema",
-				`{"schema":1,"bindings":{"default":{"service":"openai-direct"}}}`,
-			},
-			{
-				"step pin", "model_binding.StepPinSchema",
-				`{"fields":["service","model"],"reason":"compliance","note":"audited"}`,
-			},
-			{
-				"bind one off", "model_binding.BindOneOffSchema",
-				`[{"selector":"role:coder","spec":{"service":"openai-direct"}}]`,
-			},
-			{"binding lock", "model_binding.BindingLockSchema", lockJSON},
-			{"run bindings file", "model_binding.RunBindingsFileSchema", runJSON},
 		}
 		for _, tc := range validCases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -315,14 +278,9 @@ func TestModelBindingDecoders(t *testing.T) {
 			{"credential header", "model_binding.ServiceHeadersSchema", `{"x-api-key":"secret"}`, IssueCustom},
 			{"too many headers", "model_binding.ServiceHeadersSchema", tooManyHdrs, IssueCustom},
 			{
-				"unpinnable effort", "model_binding.StepPinSchema",
-				`{"fields":["effort"],"reason":"compliance"}`, IssueInvalidValue,
-			},
-			{
 				"strict unknown spec key", "model_binding.BindingSpecSchema",
 				`{"service":"ok","extra":true}`, IssueUnrecognizedKeys,
 			},
-			{"bad overlay schema version", "model_binding.BindingOverlaySchema", `{"schema":2}`, IssueInvalidValue},
 			{
 				"bad selector key", "model_binding.BindingsTableSchema",
 				`{"BAD_KEY":{"service":"ok"}}`, IssueInvalidString,
@@ -556,12 +514,9 @@ func TestConfigAuditFlowAndOpenRouterValidation(t *testing.T) {
 		"[ai_anthropic]\ndefault_model=\"claude-sonnet-4-6\"\nmax_tokens_default=8192\n"+
 		"[ai_vertex]\nregion=\"us-central1\"\n"))
 	orRaw, ok := orCfg.ProviderOptions[string(leaf.ProviderOpenRouter)]
-	if !ok {
-		t.Fatalf("missing ProviderOptions[%q] in %#v", leaf.ProviderOpenRouter, orCfg.ProviderOptions)
-	}
-	orOpts, err := DecodeOpenRouterOptions(orRaw)
-	if err != nil || orOpts.CacheControl || orOpts.Routing == nil || orOpts.Routing.Provider == nil {
-		t.Fatalf("DecodeOpenRouterOptions = %+v, %v; want cache_control=false and routing.provider", orOpts, err)
+	if !ok || orRaw.Kind != KindMap || orRaw.Fields["cache_control"].Bool ||
+		orRaw.Fields["routing"].Kind != KindMap {
+		t.Fatalf("ProviderOptions[%q] = %+v; want cache_control=false and routing", leaf.ProviderOpenRouter, orRaw)
 	}
 	if _, hasAnthropic := orCfg.ProviderOptions[string(leaf.ProviderAnthropic)]; !hasAnthropic {
 		t.Fatalf("missing ProviderOptions[%q]", leaf.ProviderAnthropic)

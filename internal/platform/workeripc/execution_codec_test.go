@@ -189,9 +189,8 @@ func testExecutionSmallOpBound(t *testing.T) {
 	line := []byte(`{"v":1,"op":"ping","token":"` + executionTestToken + `","prompt":"` +
 		strings.Repeat("x", MaxLineBytes) + `"}` + "\n")
 	assertExecutionRequestRefusal(t, line)
-	prompt := strings.Repeat("x", MaxLineBytes)
 	if _, err := Send(t.Context(), "/nonexistent/worker.sock", Request{
-		Op: attempt.IPCOpProviderComplete, Token: executionTestToken, Prompt: &prompt,
+		Op: attempt.IPCOpPing, Token: strings.Repeat("a", MaxLineBytes),
 	}); err == nil {
 		t.Fatal("Send accepted a small op over 16 KiB")
 	}

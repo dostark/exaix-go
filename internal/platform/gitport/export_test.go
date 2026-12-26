@@ -15,31 +15,30 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
-	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 // countingGitRunner records the Git subcommand of each process that it starts.
 type countingGitRunner struct {
-	runner   *hostexec.Runner
+	runner   *oci.ProcessRunner
 	mu       sync.Mutex
 	commands []string
 }
 
-func (r *countingGitRunner) record(req l1.ProcessRequest) {
+func (r *countingGitRunner) record(req oci.ProcessRequest) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.commands = append(r.commands, req.Args[len(HardenedGitFlags(""))])
 }
 
-func (r *countingGitRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+func (r *countingGitRunner) Run(ctx context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 	r.record(req)
 	return r.runner.Run(ctx, req)
 }
 
 func (r *countingGitRunner) RunStream(
-	ctx context.Context, req hostexec.StreamRequest,
-) (l1.RawProcessOutput, error) {
+	ctx context.Context, req oci.StreamRequest,
+) (oci.RawProcessOutput, error) {
 	r.record(req.ProcessRequest)
 	return r.runner.RunStream(ctx, req)
 }
@@ -94,13 +93,13 @@ func TestExportProcessCountIsConstant(t *testing.T) {
 // batchGit answers the config and object format reads and sends cat-file requests to catFile.
 func batchGit(
 	format l0.GitObjectFormat,
-	catFile func(context.Context, hostexec.StreamRequest) (l1.RawProcessOutput, error),
+	catFile func(context.Context, oci.StreamRequest) (oci.RawProcessOutput, error),
 ) *fakeGitRunner {
 	return &fakeGitRunner{
-		run: func(context.Context, l1.ProcessRequest) (l1.RawProcessOutput, error) {
-			return l1.RawProcessOutput{Stdout: string(format) + "\n"}, nil
+		run: func(context.Context, oci.ProcessRequest) (oci.RawProcessOutput, error) {
+			return oci.RawProcessOutput{Stdout: string(format) + "\n"}, nil
 		},
-		runStream: func(ctx context.Context, req hostexec.StreamRequest) (l1.RawProcessOutput, error) {
+		runStream: func(ctx context.Context, req oci.StreamRequest) (oci.RawProcessOutput, error) {
 			if slices.Contains(req.Args, "cat-file") {
 				return catFile(ctx, req)
 			}
@@ -112,14 +111,14 @@ func batchGit(
 // batchOutput sends output in small chunks and ends the process with exitCode.
 func batchOutput(
 	output string, exitCode int,
-) func(context.Context, hostexec.StreamRequest) (l1.RawProcessOutput, error) {
-	return func(_ context.Context, req hostexec.StreamRequest) (l1.RawProcessOutput, error) {
+) func(context.Context, oci.StreamRequest) (oci.RawProcessOutput, error) {
+	return func(_ context.Context, req oci.StreamRequest) (oci.RawProcessOutput, error) {
 		for chunk := range slices.Chunk([]byte(output), 7) {
 			if err := req.OnStdout(chunk); err != nil {
-				return l1.RawProcessOutput{}, err
+				return oci.RawProcessOutput{}, err
 			}
 		}
-		return l1.RawProcessOutput{ExitCode: exitCode}, nil
+		return oci.RawProcessOutput{ExitCode: exitCode}, nil
 	}
 }
 
@@ -170,9 +169,9 @@ func TestBatchBlobReadRefusesHostileOutput(t *testing.T) {
 	t.Run("expired time limit", func(t *testing.T) {
 		t.Parallel()
 		port := &Port{gitDir: "/repo/.git", runner: batchGit(l0.GitObjectFormatSHA1, func(
-			context.Context, hostexec.StreamRequest,
-		) (l1.RawProcessOutput, error) {
-			return l1.RawProcessOutput{}, context.DeadlineExceeded
+			context.Context, oci.StreamRequest,
+		) (oci.RawProcessOutput, error) {
+			return oci.RawProcessOutput{}, context.DeadlineExceeded
 		})}
 		accepted, err := readBatch(t.Context(), port, []l0.GitOID{mustBlobOID(t, l0.GitObjectFormatSHA1, "x")})
 		if !errors.Is(err, context.DeadlineExceeded) || accepted != nil {
@@ -235,8 +234,8 @@ func scriptedBatchPort(t *testing.T, body string) *Port {
 	if err := os.WriteFile(script, []byte(text), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	runner, err := hostexec.NewRunner(
-		l1.ProcessPolicy{Approved: []string{"git"}}, map[string]string{"git": script})
+	runner, err := oci.NewProcessRunner(
+		oci.ProcessPolicy{Approved: []string{"git"}}, map[string]string{"git": script})
 	if err != nil {
 		t.Fatal(err)
 	}

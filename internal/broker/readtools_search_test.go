@@ -1,0 +1,423 @@
+package broker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+)
+
+func defaultTestExcludes() []string {
+	return []string{".git", "node_modules", "dist", "coverage"}
+}
+
+func searchLimits() ToolLimits {
+	return ToolLimits{
+		MaxResultBytes: 1 << 20, GrepMaxResults: 50,
+		GrepExcludeDirs: defaultTestExcludes(), CallDeadline: 5 * time.Second,
+	}
+}
+
+func decodeSearchFiles(t *testing.T, raw json.RawMessage) []string {
+	t.Helper()
+	var data struct {
+		Files []string `json:"files"`
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		t.Fatalf("decode files data %s: %v", raw, err)
+	}
+	return data.Files
+}
+
+//nolint:gocyclo,gocognit // The fixture replay covers each search outcome in one test.
+func TestSearchToolsMatchReference(t *testing.T) {
+	fixture := loadReadToolsFixture(t)
+	fsys := treeFS{source: portalTree(), root: portalTreeRoot}
+	limits := searchLimits()
+	matched := 0
+	for _, tc := range fixture.ToolCalls {
+		switch tc.ID {
+		case "search_files_ts":
+			matched++
+			got := executeFixtureCase(t, fsys, tc, limits)
+			if !got.Success || got.Error != nil {
+				t.Fatalf("search_files_ts failed: %+v", got)
+			}
+			var want struct {
+				Files []string `json:"files"`
+			}
+			if err := json.Unmarshal(tc.Result.Data, &want); err != nil {
+				t.Fatal(err)
+			}
+			for index := range want.Files {
+				want.Files[index] = strings.TrimPrefix(want.Files[index], "<fixture_root>/")
+			}
+			if gotFiles := decodeSearchFiles(t, got.Data); !slices.Equal(gotFiles, want.Files) {
+				t.Fatalf("search_files_ts files = %v, want %v", gotFiles, want.Files)
+			}
+		case "grep_literal_alpha":
+			matched++
+			got := executeFixtureCase(t, fsys, tc, limits)
+			assertToolResultMatches(t, tc.ID, got, tc.Result)
+		case "grep_bre_group":
+			matched++
+			got := executeFixtureCase(t, fsys, tc, limits)
+			if !got.Success || string(got.Data) != "[]" {
+				t.Fatalf("grep_bre_group = %+v, want the RE2 divergence empty array", got)
+			}
+		case "grep_invalid_pattern":
+			matched++
+			got := executeFixtureCase(t, fsys, tc, limits)
+			if got.Success || got.Error == nil || *got.Error != "invalid search pattern" {
+				t.Fatalf("grep_invalid_pattern = %+v, want invalid search pattern", got)
+			}
+		}
+	}
+	if matched != 4 {
+		t.Fatalf("matched %d search fixture cases, want 4", matched)
+	}
+}
+
+//nolint:gocyclo,gocognit // The round-trip test checks every searched path.
+func TestSearchResultsArePortalRelative(t *testing.T) {
+	fixture := loadReadToolsFixture(t)
+	fsys := treeFS{source: portalTree(), root: portalTreeRoot}
+	limits := searchLimits()
+	var paths []string
+	for _, tc := range fixture.ToolCalls {
+		if (tc.Tool != "search_files" && tc.Tool != "search_text") || !tc.Result.Success {
+			continue
+		}
+		got := executeFixtureCase(t, fsys, tc, limits)
+		if !got.Success || got.Error != nil {
+			t.Fatalf("%s failed: %+v", tc.ID, got)
+		}
+		switch tc.Tool {
+		case "search_files":
+			paths = append(paths, decodeSearchFiles(t, got.Data)...)
+		case "search_text":
+			var matches []searchTextMatch
+			if err := json.Unmarshal(got.Data, &matches); err != nil {
+				t.Fatalf("%s data: %v", tc.ID, err)
+			}
+			for _, match := range matches {
+				paths = append(paths, match.File)
+			}
+		}
+	}
+	if len(paths) == 0 {
+		t.Fatal("search returned no paths")
+	}
+	for _, name := range slices.Compact(slices.Sorted(slices.Values(paths))) {
+		if strings.HasPrefix(name, "/") || strings.Contains(name, "<fixture_root>") || strings.HasPrefix(name, "../") {
+			t.Fatalf("path %q is not portal-relative", name)
+		}
+		call := l0.ProviderToolCall{
+			ID: "read", Name: "read_file",
+			Input: l0.ToolParams{{Key: "path", Value: json.RawMessage(mustJSONString(name))}},
+		}
+		result := ExecuteTool(t.Context(), fsys, call, limits)
+		if !result.Success || result.Error != nil {
+			t.Fatalf("read_file(%q) after search = %+v", name, result)
+		}
+	}
+}
+
+func mustJSONString(value string) []byte {
+	raw, _ := json.Marshal(value)
+	return raw
+}
+
+type symlinkDirFS struct {
+	base PortalFS
+}
+
+func (f symlinkDirFS) Read(ctx context.Context, name string, limit int) ([]byte, error) {
+	return f.base.Read(ctx, name, limit)
+}
+
+func (f symlinkDirFS) List(ctx context.Context, dir string) ([]PortalEntry, error) {
+	if dir == "link" {
+		return nil, errors.New("invalid_name: symlink refused")
+	}
+	entries, err := f.base.List(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	if dir == "." {
+		entries = append(entries, PortalEntry{Name: "link", IsDir: true})
+	}
+	return entries, nil
+}
+
+type virtualFileFS struct {
+	base  PortalFS
+	files map[string][]byte
+}
+
+func (f virtualFileFS) Read(ctx context.Context, name string, limit int) ([]byte, error) {
+	if data, ok := f.files[name]; ok {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return append([]byte(nil), data...), nil
+	}
+	return f.base.Read(ctx, name, limit)
+}
+
+func (f virtualFileFS) List(ctx context.Context, dir string) ([]PortalEntry, error) {
+	entries, err := f.base.List(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	if dir != "." {
+		return entries, nil
+	}
+	for name := range f.files {
+		if !strings.Contains(name, "/") {
+			entries = append(entries, PortalEntry{Name: name})
+		}
+	}
+	return entries, nil
+}
+
+func searchCall(t *testing.T, id, tool, rawParams string) l0.ProviderToolCall {
+	t.Helper()
+	var params l0.ToolParams
+	if err := json.Unmarshal([]byte(rawParams), &params); err != nil {
+		t.Fatal(err)
+	}
+	return l0.ProviderToolCall{ID: id, Name: tool, Input: params}
+}
+
+//nolint:gocyclo,gocognit // The hostile search test keeps its submission matrix together.
+func TestSearchToolsRefuseEscapesAndBound(t *testing.T) {
+	fsys := treeFS{source: portalTree(), root: portalTreeRoot}
+	limits := searchLimits()
+	t.Run("patterns and paths stay inside the root", func(t *testing.T) {
+		for _, pattern := range []string{"../*.ts", "/etc/*.ts", "src/../../*", "C:/x/*.ts"} {
+			call := searchCall(t, "s", "search_files", `{"pattern":`+string(mustJSONString(pattern))+`,"path":"."}`)
+			got := ExecuteTool(t.Context(), fsys, call, limits)
+			if got.Success || got.Error == nil || *got.Error != PathDeniedMessage {
+				t.Fatalf("pattern %q result = %+v, want path denial", pattern, got)
+			}
+		}
+		call := searchCall(t, "s", "search_text", `{"pattern":"alpha","path":"../secret"}`)
+		got := ExecuteTool(t.Context(), fsys, call, limits)
+		if got.Success || got.Error == nil || *got.Error != PathDeniedMessage {
+			t.Fatalf("search_text escape = %+v, want path denial", got)
+		}
+		call = searchCall(t, "s", "search_files", `{"pattern":"src/@(alpha|beta).ts","path":"."}`)
+		got = ExecuteTool(t.Context(), fsys, call, limits)
+		if got.Success || got.Error == nil || *got.Error != "unsupported glob syntax" {
+			t.Fatalf("extended glob = %+v, want unsupported glob syntax", got)
+		}
+	})
+	t.Run("symlinked directories are not descended", func(t *testing.T) {
+		call := searchCall(t, "s", "search_files", `{"pattern":"**/*.ts","path":"."}`)
+		got := ExecuteTool(t.Context(), symlinkDirFS{base: fsys}, call, limits)
+		if !got.Success {
+			t.Fatalf("symlink search failed: %+v", got)
+		}
+		for _, name := range decodeSearchFiles(t, got.Data) {
+			if strings.HasPrefix(name, "link/") {
+				t.Fatalf("search descended into symlinked dir: %v", decodeSearchFiles(t, got.Data))
+			}
+		}
+	})
+	t.Run("max_results bounds search_text", func(t *testing.T) {
+		limited := limits
+		limited.GrepMaxResults = 2
+		call := searchCall(t, "g", "search_text", `{"pattern":"alpha","path":"."}`)
+		got := ExecuteTool(t.Context(), fsys, call, limited)
+		if !got.Success || got.Error != nil {
+			t.Fatalf("bounded search_text failed: %+v", got)
+		}
+		var matches []searchTextMatch
+		if err := json.Unmarshal(got.Data, &matches); err != nil {
+			t.Fatal(err)
+		}
+		if len(matches) != 2 {
+			t.Fatalf("matches = %d, want 2", len(matches))
+		}
+	})
+	t.Run("byte limits truncate results", func(t *testing.T) {
+		limited := limits
+		limited.MaxResultBytes = 60
+		filesCall := searchCall(t, "s", "search_files", `{"pattern":"**/*.ts","path":"."}`)
+		got := ExecuteTool(t.Context(), fsys, filesCall, limited)
+		if !got.Success || len(got.Data) > limited.MaxResultBytes {
+			t.Fatalf("bounded search_files = %+v (%d bytes)", got, len(got.Data))
+		}
+		if len(decodeSearchFiles(t, got.Data)) == 0 {
+			t.Fatal("byte bound kept no search_files result")
+		}
+		limited.MaxResultBytes = 80
+		textCall := searchCall(t, "g", "search_text", `{"pattern":"alpha","path":"."}`)
+		got = ExecuteTool(t.Context(), fsys, textCall, limited)
+		if !got.Success || len(got.Data) > limited.MaxResultBytes {
+			t.Fatalf("bounded search_text = %+v (%d bytes)", got, len(got.Data))
+		}
+		var matches []searchTextMatch
+		if err := json.Unmarshal(got.Data, &matches); err != nil {
+			t.Fatal(err)
+		}
+		if len(matches) == 0 {
+			t.Fatal("byte bound kept no search_text result")
+		}
+	})
+	t.Run("invalid pattern and NUL byte skip", func(t *testing.T) {
+		call := searchCall(t, "g", "search_text", `{"pattern":"[unclosed","path":"."}`)
+		got := ExecuteTool(t.Context(), fsys, call, limits)
+		if got.Success || got.Error == nil || *got.Error != "invalid search pattern" {
+			t.Fatalf("invalid pattern = %+v, want invalid search pattern", got)
+		}
+		virtual := virtualFileFS{base: fsys, files: map[string][]byte{
+			"binary.txt": []byte("alpha\x00alpha\n"),
+		}}
+		call = searchCall(t, "g", "search_text", `{"pattern":"alpha","path":"."}`)
+		got = ExecuteTool(t.Context(), virtual, call, limits)
+		if !got.Success {
+			t.Fatalf("NUL search failed: %+v", got)
+		}
+		var matches []searchTextMatch
+		if err := json.Unmarshal(got.Data, &matches); err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range matches {
+			if match.File == "binary.txt" {
+				t.Fatal("search_text did not skip the NUL byte file")
+			}
+		}
+	})
+	t.Run("case insensitive flag", func(t *testing.T) {
+		call := searchCall(t, "g", "search_text", `{"pattern":"ALPHA","path":"src","case_sensitive":false}`)
+		got := ExecuteTool(t.Context(), fsys, call, limits)
+		if !got.Success {
+			t.Fatalf("case insensitive search failed: %+v", got)
+		}
+		var matches []searchTextMatch
+		if err := json.Unmarshal(got.Data, &matches); err != nil {
+			t.Fatal(err)
+		}
+		if len(matches) < 2 {
+			t.Fatalf("case insensitive matches = %d, want matches", len(matches))
+		}
+	})
+}
+
+type manyFilesFS struct {
+	count  int
+	suffix string
+}
+
+func (f manyFilesFS) Read(context.Context, string, int) ([]byte, error) {
+	return []byte("alpha\n"), nil
+}
+
+func (f manyFilesFS) List(_ context.Context, dir string) ([]PortalEntry, error) {
+	if dir != "." {
+		return nil, nil
+	}
+	entries := make([]PortalEntry, 0, f.count)
+	for index := range f.count {
+		entries = append(entries, PortalEntry{Name: f.suffix + string(rune('A'+index%26)) + "-" + itoa(index) + ".txt"})
+	}
+	return entries, nil
+}
+
+func itoa(value int) string {
+	if value == 0 {
+		return "0"
+	}
+	var digits []byte
+	for value > 0 {
+		digits = append([]byte{byte('0' + value%10)}, digits...)
+		value /= 10
+	}
+	return string(digits)
+}
+
+type slowSearchFS struct{}
+
+func (slowSearchFS) Read(ctx context.Context, _ string, _ int) ([]byte, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (slowSearchFS) List(ctx context.Context, _ string) ([]PortalEntry, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+//nolint:gocyclo,gocognit // The bounds test shares one fixture across limits.
+func TestSearchToolsStopAtDeadlineAndBudget(t *testing.T) {
+	limits := searchLimits()
+	t.Run("entry limit", func(t *testing.T) {
+		fsys := manyFilesFS{count: MaxWalkEntries + 5, suffix: "f"}
+		call := searchCall(t, "s", "search_files", `{"pattern":"*.txt","path":"."}`)
+		got := ExecuteTool(t.Context(), fsys, call, limits)
+		if !got.Success || got.Error != nil {
+			t.Fatalf("entry bounded search_files = %+v", got)
+		}
+		files := decodeSearchFiles(t, got.Data)
+		if len(files) == 0 || len(files) > MaxWalkEntries {
+			t.Fatalf("entry bounded files = %d, want 1..%d", len(files), MaxWalkEntries)
+		}
+		high := limits
+		high.GrepMaxResults = MaxWalkEntries + 10
+		textCall := searchCall(t, "g", "search_text", `{"pattern":"alpha","path":"."}`)
+		got = ExecuteTool(t.Context(), fsys, textCall, high)
+		if !got.Success {
+			t.Fatalf("entry bounded search_text = %+v", got)
+		}
+		var matches []searchTextMatch
+		if err := json.Unmarshal(got.Data, &matches); err != nil {
+			t.Fatal(err)
+		}
+		if len(matches) == 0 || len(matches) > MaxWalkEntries {
+			t.Fatalf("entry bounded matches = %d, want 1..%d", len(matches), MaxWalkEntries)
+		}
+	})
+	t.Run("file scan limit", func(t *testing.T) {
+		big := append(bytes.Repeat([]byte("b"), MaxSearchFileBytes), []byte("alpha\n")...)
+		fsys := virtualFileFS{
+			base:  treeFS{source: portalTree(), root: portalTreeRoot},
+			files: map[string][]byte{"big.txt": big},
+		}
+		call := searchCall(t, "g", "search_text", `{"pattern":"alpha","path":"."}`)
+		got := ExecuteTool(t.Context(), fsys, call, limits)
+		if !got.Success {
+			t.Fatalf("file scan bounded search = %+v", got)
+		}
+		var matches []searchTextMatch
+		if err := json.Unmarshal(got.Data, &matches); err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range matches {
+			if match.File == "big.txt" {
+				t.Fatal("search_text scanned bytes past MaxSearchFileBytes")
+			}
+		}
+	})
+	t.Run("deadline", func(t *testing.T) {
+		short := limits
+		short.CallDeadline = 10 * time.Millisecond
+		for tool, params := range map[string]string{
+			"search_files": `{"pattern":"*","path":"."}`,
+			"search_text":  `{"pattern":"alpha","path":"."}`,
+		} {
+			call := searchCall(t, "s", tool, params)
+			got := ExecuteTool(t.Context(), slowSearchFS{}, call, short)
+			if got.Success || got.Error == nil || *got.Error != DeadlineExceededMessage {
+				t.Fatalf("%s deadline = %+v, want deadline_exceeded", tool, got)
+			}
+		}
+	})
+}

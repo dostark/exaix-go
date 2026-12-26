@@ -12,8 +12,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
-	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 func treeEntryForTest(
@@ -120,8 +119,8 @@ type wrongMktreeRunner struct {
 }
 
 func (r *wrongMktreeRunner) RunStream(
-	ctx context.Context, req hostexec.StreamRequest,
-) (l1.RawProcessOutput, error) {
+	ctx context.Context, req oci.StreamRequest,
+) (oci.RawProcessOutput, error) {
 	if !slices.Contains(req.Args, "mktree") {
 		return r.gitRunner.RunStream(ctx, req)
 	}
@@ -130,7 +129,7 @@ func (r *wrongMktreeRunner) RunStream(
 	if !replaced {
 		return r.gitRunner.RunStream(ctx, req)
 	}
-	return l1.RawProcessOutput{}, req.OnStdout([]byte(string(reply) + "\n"))
+	return oci.RawProcessOutput{}, req.OnStdout([]byte(string(reply) + "\n"))
 }
 
 //nolint:gocognit // The test checks the control, subtree and root replies in both object formats.

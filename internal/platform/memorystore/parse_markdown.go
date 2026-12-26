@@ -10,23 +10,6 @@ const (
 	idMarkerSuffix     = " -->"
 )
 
-type markdownPattern struct {
-	ID          string
-	Name        string
-	Description string
-	Examples    []string
-	Tags        []string
-}
-
-type markdownDecision struct {
-	ID           string
-	Date         string
-	Decision     string
-	Rationale    string
-	Alternatives []string
-	Tags         []string
-}
-
 func splitSections(content string) [][]string {
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
@@ -123,8 +106,8 @@ func parseExamples(lines []string) []string {
 	return examples
 }
 
-func parsePatternsMarkdown(content string) []markdownPattern {
-	patterns := make([]markdownPattern, 0)
+func parsePatternsMarkdown(content string) []PatternView {
+	patterns := make([]PatternView, 0)
 	for _, section := range splitSections(content) {
 		name := strings.TrimSpace(strings.TrimPrefix(section[0], "## "))
 		id, lines := takeIDMarker(section[1:])
@@ -132,7 +115,7 @@ func parsePatternsMarkdown(content string) []markdownPattern {
 		if name == "" || description == "" {
 			continue
 		}
-		patterns = append(patterns, markdownPattern{
+		patterns = append(patterns, PatternView{
 			ID: id, Name: name, Description: description,
 			Examples: parseExamples(lines), Tags: parseListLine(lines, tagsHeader),
 		})
@@ -149,15 +132,15 @@ func parseDecisionHeader(header string) (date, decision string, ok bool) {
 	return date, strings.TrimSpace(decision), true
 }
 
-func parseDecisionsMarkdown(content string) []markdownDecision {
-	decisions := make([]markdownDecision, 0)
+func parseDecisionsMarkdown(content string) []DecisionView {
+	decisions := make([]DecisionView, 0)
 	for _, section := range splitSections(content) {
 		date, decision, ok := parseDecisionHeader(section[0])
 		if !ok {
 			continue
 		}
 		id, lines := takeIDMarker(section[1:])
-		decisions = append(decisions, markdownDecision{
+		decisions = append(decisions, DecisionView{
 			ID: id, Date: date, Decision: decision,
 			Rationale:    bodyUntilMarker(lines, alternativesHeader, tagsHeader),
 			Alternatives: parseListLine(lines, alternativesHeader),

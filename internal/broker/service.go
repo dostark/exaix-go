@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -19,26 +18,15 @@ const authnPeerUID = "so_peercred_uid"
 
 // Journal persists broker rows and acknowledges committed appends.
 type Journal interface {
-	l1.AuditSink
 	l1.JournalAppender
 	l1.JournalReader
-}
-
-// ReadFunc reads through a held portal lease.
-type ReadFunc func(ctx context.Context, path string) ([]byte, error)
-
-// PortalReader holds one portal activation during a read or a tool round.
-type PortalReader interface {
-	Hold(ctx context.Context, fn func(read ReadFunc) error) error
-	HoldTools(ctx context.Context, fn func(readtools.FS) error) error
 }
 
 // PortalRoots manages activated portal roots through the composition adapter.
 type PortalRoots interface {
 	Activate(alias string, generation uint64, repositoryID leaf.ResourceID, target string) error
 	Deactivate(alias string) error
-	Reader(alias string, generation uint64) (PortalReader, error)
-	Lister(alias string, generation uint64) (PortalLister, error)
+	Hold(ctx context.Context, alias string, generation uint64, fn func(PortalFS) error) error
 }
 
 // Config supplies the trusted state and adapters for one broker instance.

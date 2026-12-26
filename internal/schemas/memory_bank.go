@@ -5,6 +5,10 @@ import (
 )
 
 const (
+	keyProject = "project"
+)
+
+const (
 	keyCategoryMem   = "category"
 	keyConfidenceMem = "confidence"
 	keyDecisions     = "decisions"
@@ -71,188 +75,118 @@ const (
 	maxLearningTitleLength = 100
 )
 
-// MemoryPattern is a code pattern that a project memory records.
-type MemoryPattern struct {
-	ID          Field[string]
-	Name        string
-	Description string
-	Examples    []string
-	Tags        Field[[]string]
-}
-
-// MemoryDecision is an architectural decision that a project memory records.
-type MemoryDecision struct {
-	ID           Field[string]
-	Date         string
-	Decision     string
-	Rationale    string
-	Alternatives Field[[]string]
-	Tags         Field[[]string]
-}
-
-// MemoryReference points to a file, document or API.
-type MemoryReference struct {
-	Type        leaf.MemoryReferenceType
-	Path        string
-	Description string
-}
-
-// ProjectMemory is the memory of one portal.
-type ProjectMemory struct {
-	Portal     string
-	Overview   string
-	Patterns   []MemoryPattern
-	Decisions  []MemoryDecision
-	References []MemoryReference
-}
-
 // ExecutionChanges lists the files that an execution touched.
 type ExecutionChanges struct {
-	FilesCreated  []string
-	FilesModified []string
-	FilesDeleted  []string
+	FilesCreated  []string `json:"files_created"`
+	FilesModified []string `json:"files_modified"`
+	FilesDeleted  []string `json:"files_deleted"`
 }
 
 // AmendmentSummary summarizes a plan amendment of an execution.
 type AmendmentSummary struct {
-	ID       string
-	Trigger  string
-	Summary  string
-	Decision string
+	ID       string `json:"id"`
+	Trigger  string `json:"trigger"`
+	Summary  string `json:"summary"`
+	Decision string `json:"decision"`
 }
 
 // ExecutionMemory is the record of one execution.
 type ExecutionMemory struct {
-	TraceID        string
-	RequestID      string
-	StartedAt      string
-	CompletedAt    Field[string]
-	Status         leaf.ExecutionStatus
-	Portal         string
-	AgentRole      string
-	RunnerID       Field[string]
-	Summary        string
-	ContextFiles   []string
-	ContextPortals []string
-	Changes        ExecutionChanges
-	LessonsLearned Field[[]string]
-	ErrorMessage   Field[string]
-	Amendments     Field[[]AmendmentSummary]
+	TraceID        string                    `json:"trace_id"`
+	RequestID      string                    `json:"request_id"`
+	StartedAt      string                    `json:"started_at"`
+	CompletedAt    Field[string]             `json:"completed_at,omitzero"`
+	Status         leaf.ExecutionStatus      `json:"status"`
+	Portal         string                    `json:"portal"`
+	AgentRole      string                    `json:"agent_role"`
+	RunnerID       Field[string]             `json:"runner_id,omitzero"`
+	Summary        string                    `json:"summary"`
+	ContextFiles   []string                  `json:"context_files"`
+	ContextPortals []string                  `json:"context_portals"`
+	Changes        ExecutionChanges          `json:"changes"`
+	LessonsLearned Field[[]string]           `json:"lessons_learned,omitzero"`
+	ErrorMessage   Field[string]             `json:"error_message,omitzero"`
+	Amendments     Field[[]AmendmentSummary] `json:"amendments,omitzero"`
 }
 
 // LearningReference is supporting evidence for a learning.
 type LearningReference struct {
-	Type leaf.MemoryReferenceType
-	Path string
+	Type leaf.MemoryReferenceType `json:"type"`
+	Path string                   `json:"path"`
 }
 
 // LearningLink is a typed edge between two learnings.
 type LearningLink struct {
-	TargetID string
-	Type     string
+	TargetID string `json:"target_id"`
+	Type     string `json:"type"`
 }
 
 // LearningProvenance says where a learning came from. Retrieval keeps it with the learning so a
 // reader can tell a user note from an agent guess or a reviewed document.
 type LearningProvenance struct {
-	Source   leaf.MemoryBankSource
-	SourceID Field[string]
-	Scope    leaf.MemoryScope
-	Project  Field[string]
+	Source   leaf.MemoryBankSource `json:"source"`
+	SourceID Field[string]         `json:"source_id,omitzero"`
+	Scope    leaf.MemoryScope      `json:"scope"`
+	Project  Field[string]         `json:"project,omitzero"`
 }
 
 // Learning is one stored learning. Trust is untrusted: the stored document records no review.
 type Learning struct {
+	ID        string `json:"id"`
+	CreatedAt string `json:"created_at"`
 	LearningProvenance
-	Trust        leaf.ContentTrust
-	ID           string
-	CreatedAt    string
-	Title        string
-	Description  string
-	Category     leaf.LearningCategory
-	Tags         []string
-	Confidence   leaf.ConfidenceAssessmentLevel
-	QualityScore Field[float64]
-	References   Field[[]LearningReference]
-	Status       leaf.MemoryStatus
-	ApprovedAt   Field[string]
-	ArchivedAt   Field[string]
-	Supersedes   Field[string]
-	SupersededBy Field[string]
-	Links        Field[[]LearningLink]
-	DeletedAt    Field[string]
-	DeleteReason Field[string]
+	Trust        leaf.ContentTrust              `json:"-"`
+	Title        string                         `json:"title"`
+	Description  string                         `json:"description"`
+	Category     leaf.LearningCategory          `json:"category"`
+	Tags         []string                       `json:"tags"`
+	Confidence   leaf.ConfidenceAssessmentLevel `json:"confidence"`
+	QualityScore Field[float64]                 `json:"quality_score,omitzero"`
+	References   Field[[]LearningReference]     `json:"references,omitzero"`
+	Status       leaf.MemoryStatus              `json:"status"`
+	ApprovedAt   Field[string]                  `json:"approved_at,omitzero"`
+	ArchivedAt   Field[string]                  `json:"archived_at,omitzero"`
+	Supersedes   Field[string]                  `json:"supersedes,omitzero"`
+	SupersededBy Field[string]                  `json:"superseded_by,omitzero"`
+	Links        Field[[]LearningLink]          `json:"links,omitzero"`
+	DeletedAt    Field[string]                  `json:"deleted_at,omitzero"`
+	DeleteReason Field[string]                  `json:"delete_reason,omitzero"`
 }
 
 // GlobalPattern is a pattern of the global memory.
 type GlobalPattern struct {
-	Name        string
-	Description string
-	AppliesTo   []string
-	Examples    []string
-	Tags        []string
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	AppliesTo   []string `json:"applies_to"`
+	Examples    []string `json:"examples"`
+	Tags        []string `json:"tags"`
 }
 
 // GlobalAntiPattern is an anti-pattern of the global memory.
 type GlobalAntiPattern struct {
-	Name        string
-	Description string
-	Reason      string
-	Alternative string
-	Tags        []string
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Reason      string   `json:"reason"`
+	Alternative string   `json:"alternative"`
+	Tags        []string `json:"tags"`
 }
 
 // GlobalMemoryStats counts the learnings of the global memory.
 type GlobalMemoryStats struct {
-	TotalLearnings float64
-	ByCategory     map[string]float64
-	ByProject      map[string]float64
-	LastActivity   string
+	TotalLearnings float64            `json:"total_learnings"`
+	ByCategory     map[string]float64 `json:"by_category"`
+	ByProject      map[string]float64 `json:"by_project"`
+	LastActivity   string             `json:"last_activity"`
 }
 
 // GlobalMemory is the global memory document.
 type GlobalMemory struct {
-	Version      string
-	UpdatedAt    string
-	Learnings    []Learning
-	Patterns     []GlobalPattern
-	AntiPatterns []GlobalAntiPattern
-	Statistics   GlobalMemoryStats
-}
-
-// ProposalLearning is the learning inside a memory update proposal. Trust is untrusted when the proposal stands
-// alone. The enclosing MemoryUpdateProposal sets it from its review.
-type ProposalLearning struct {
-	LearningProvenance
-	Trust        leaf.ContentTrust
-	ID           string
-	CreatedAt    string
-	Title        string
-	Description  string
-	Category     leaf.LearningCategory
-	Tags         []string
-	Confidence   leaf.ConfidenceAssessmentLevel
-	QualityScore Field[float64]
-	ExtractedAt  Field[string]
-	References   Field[[]LearningReference]
-}
-
-// MemoryUpdateProposal asks to change the memory. Trust is reviewed_untrusted only when a person approved the
-// proposal and recorded the review time. Every other proposal is untrusted, including one that automation approved.
-type MemoryUpdateProposal struct {
-	Trust         leaf.ContentTrust
-	ID            string
-	CreatedAt     string
-	Operation     leaf.MemoryOperation
-	TargetScope   leaf.MemoryScope
-	TargetProject Field[string]
-	Learning      ProposalLearning
-	Reason        string
-	AgentRole     string
-	ExecutionID   Field[string]
-	Status        leaf.MemoryStatus
-	ReviewedAt    Field[string]
-	ReviewedBy    Field[leaf.ReviewSource]
+	Version      string              `json:"version"`
+	UpdatedAt    string              `json:"updated_at"`
+	Learnings    []Learning          `json:"learnings"`
+	Patterns     []GlobalPattern     `json:"patterns"`
+	AntiPatterns []GlobalAntiPattern `json:"anti_patterns"`
+	Statistics   GlobalMemoryStats   `json:"statistics"`
 }
 
 // DecodeExecutionMemory decodes one execution memory document under limits.
@@ -271,97 +205,6 @@ func DecodeGlobalMemory(raw []byte, limits Limits) (GlobalMemory, error) {
 		return GlobalMemory{}, err
 	}
 	return decodeGlobalMemoryValue(value, nil)
-}
-
-// DecodeLearning decodes one stored learning document under limits.
-func DecodeLearning(raw []byte, limits Limits) (Learning, error) {
-	value, err := decodeStructuredBytes(raw, limits)
-	if err != nil {
-		return Learning{}, err
-	}
-	return decodeLearningValue(value, nil)
-}
-
-func registerMemoryBankDecoders(registry map[string]Decoder) {
-	registry["memory_bank.ProjectMemorySchema"] = structuredDecoder(decodeProjectMemoryValue)
-	registry["memory_bank.ExecutionMemorySchema"] = structuredDecoder(decodeExecutionMemoryValue)
-	registry["memory_bank.LearningSchema"] = structuredDecoder(decodeLearningValue)
-	registry["memory_bank.GlobalMemorySchema"] = structuredDecoder(decodeGlobalMemoryValue)
-	registry["memory_bank.ProposalLearningSchema"] = structuredDecoder(decodeProposalLearningValue)
-	registry["memory_bank.MemoryUpdateProposalSchema"] = structuredDecoder(decodeMemoryUpdateProposalValue)
-	registry["memory_bank.SkillTriggersSchema"] = structuredDecoder(decodeSkillTriggersValue)
-	registry["memory_bank.SkillQualityCriterionSchema"] = structuredDecoder(decodeSkillQualityCriterionValue)
-	registry["memory_bank.SkillCompatibilitySchema"] = structuredDecoder(decodeSkillCompatibilityValue)
-}
-
-func decodeMemoryPatternValue(val Value, base Path) (MemoryPattern, error) {
-	known := []string{keyID2, keyName, keyDescription, keyExamples2, keyTags}
-	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
-	if val.Kind != KindMap {
-		return MemoryPattern{}, &ValidationError{Issues: issues}
-	}
-	var out MemoryPattern
-	out.ID, issues = optionalUUID(kept, keyID2, base, issues)
-	out.Name, issues = requireString(kept, keyName, base, issues)
-	out.Description, issues = requireString(kept, keyDescription, base, issues)
-	out.Examples, issues = requireStringSlice(kept, keyExamples2, base, issues)
-	out.Tags, issues = optionalStringList(kept, keyTags, base, issues)
-	if len(issues) > 0 {
-		return MemoryPattern{}, &ValidationError{Issues: issues}
-	}
-	return out, nil
-}
-
-func decodeMemoryDecisionValue(val Value, base Path) (MemoryDecision, error) {
-	known := []string{keyID2, keyDate, keyDecision, keyRationale, keyAlternatives, keyTags}
-	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
-	if val.Kind != KindMap {
-		return MemoryDecision{}, &ValidationError{Issues: issues}
-	}
-	var out MemoryDecision
-	out.ID, issues = optionalUUID(kept, keyID2, base, issues)
-	out.Date, issues = requireString(kept, keyDate, base, issues)
-	out.Decision, issues = requireString(kept, keyDecision, base, issues)
-	out.Rationale, issues = requireString(kept, keyRationale, base, issues)
-	out.Alternatives, issues = optionalStringList(kept, keyAlternatives, base, issues)
-	out.Tags, issues = optionalStringList(kept, keyTags, base, issues)
-	if len(issues) > 0 {
-		return MemoryDecision{}, &ValidationError{Issues: issues}
-	}
-	return out, nil
-}
-
-func decodeMemoryReferenceValue(val Value, base Path) (MemoryReference, error) {
-	kept, issues := decodeObjectKeys(val, []string{keyType, keyPath, keyDescription}, UnknownKeysStrip, base)
-	if val.Kind != KindMap {
-		return MemoryReference{}, &ValidationError{Issues: issues}
-	}
-	var out MemoryReference
-	out.Type, issues = requireEnum(kept, keyType, leaf.ParseMemoryReferenceType, base, issues)
-	out.Path, issues = requireString(kept, keyPath, base, issues)
-	out.Description, issues = requireString(kept, keyDescription, base, issues)
-	if len(issues) > 0 {
-		return MemoryReference{}, &ValidationError{Issues: issues}
-	}
-	return out, nil
-}
-
-func decodeProjectMemoryValue(val Value, base Path) (ProjectMemory, error) {
-	known := []string{keyPortal, keyOverview, keyPatterns, keyDecisions, keyReferences2}
-	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
-	if val.Kind != KindMap {
-		return ProjectMemory{}, &ValidationError{Issues: issues}
-	}
-	var out ProjectMemory
-	out.Portal, issues = requireString(kept, keyPortal, base, issues)
-	out.Overview, issues = requireString(kept, keyOverview, base, issues)
-	out.Patterns, issues = decodeRequiredList(kept, keyPatterns, base, decodeMemoryPatternValue, issues)
-	out.Decisions, issues = decodeRequiredList(kept, keyDecisions, base, decodeMemoryDecisionValue, issues)
-	out.References, issues = decodeRequiredList(kept, keyReferences2, base, decodeMemoryReferenceValue, issues)
-	if len(issues) > 0 {
-		return ProjectMemory{}, &ValidationError{Issues: issues}
-	}
-	return out, nil
 }
 
 func decodeExecutionChangesValue(val Value, base Path) (ExecutionChanges, error) {
@@ -601,77 +444,4 @@ func decodeGlobalMemoryValue(val Value, base Path) (GlobalMemory, error) {
 		return GlobalMemory{}, &ValidationError{Issues: issues}
 	}
 	return out, nil
-}
-
-func proposalLearningKeys() []string {
-	return []string{
-		keyID2, keyCreatedAt, keySource, keySourceID, keyScope, keyProject, keyTitle, keyDescription, keyCategoryMem,
-		keyTags, keyConfidenceMem, keyQualityScore, keyExtractedAt, keyReferences2,
-	}
-}
-
-func decodeProposalLearningValue(val Value, base Path) (ProposalLearning, error) {
-	kept, issues := decodeObjectKeys(val, proposalLearningKeys(), UnknownKeysStrip, base)
-	if val.Kind != KindMap {
-		return ProposalLearning{}, &ValidationError{Issues: issues}
-	}
-	var out ProposalLearning
-	out.ID, issues = requireUUID(kept, keyID2, base, issues)
-	out.CreatedAt, issues = requireDateTime(kept, keyCreatedAt, base, issues)
-	out.LearningProvenance, issues = decodeProvenance(kept, base, issues)
-	out.Title, out.Description, issues = decodeLearningText(kept, base, issues)
-	out.Category, issues = requireEnum(kept, keyCategoryMem, leaf.ParseLearningCategory, base, issues)
-	out.Tags, issues = decodeLearningTags(kept, false, base, issues)
-	out.Confidence, issues = requireEnum(kept, keyConfidenceMem, leaf.ParseConfidenceAssessmentLevel, base, issues)
-	out.QualityScore, issues = optionalFloatField(kept, keyQualityScore, rangeFloat(0, 1), base, issues)
-	out.ExtractedAt, issues = optionalDateTime(kept, keyExtractedAt, base, issues)
-	out.References, issues = optionalDecodedList(kept, keyReferences2, base, decodeLearningReferenceValue, issues)
-	if len(issues) > 0 {
-		return ProposalLearning{}, &ValidationError{Issues: issues}
-	}
-	out.Trust = leaf.ContentTrustUntrusted
-	return out, nil
-}
-
-func memoryUpdateProposalKeys() []string {
-	return []string{
-		keyID2, keyCreatedAt, keyOperation, keyTargetScope, keyTargetProject, keyLearning, keyReason, keyAgentRole,
-		keyExecutionID, keyStatus, keyReviewedAt, keyReviewedBy2,
-	}
-}
-
-func decodeMemoryUpdateProposalValue(val Value, base Path) (MemoryUpdateProposal, error) {
-	kept, issues := decodeObjectKeys(val, memoryUpdateProposalKeys(), UnknownKeysStrip, base)
-	if val.Kind != KindMap {
-		return MemoryUpdateProposal{}, &ValidationError{Issues: issues}
-	}
-	var out MemoryUpdateProposal
-	out.ID, issues = requireUUID(kept, keyID2, base, issues)
-	out.CreatedAt, issues = requireDateTime(kept, keyCreatedAt, base, issues)
-	out.Operation, issues = requireEnum(kept, keyOperation, leaf.ParseMemoryOperation, base, issues)
-	out.TargetScope, issues = requireEnum(kept, keyTargetScope, leaf.ParseMemoryScope, base, issues)
-	out.TargetProject, issues = optionalStringField(kept, keyTargetProject, base, issues)
-	out.Learning, issues = decodeRequiredObject(kept, keyLearning, base, decodeProposalLearningValue, issues)
-	out.Reason, issues = requireString(kept, keyReason, base, issues)
-	out.AgentRole, issues = requireString(kept, keyAgentRole, base, issues)
-	out.ExecutionID, issues = optionalStringField(kept, keyExecutionID, base, issues)
-	out.Status, issues = requireEnum(kept, keyStatus, leaf.ParseMemoryStatus, base, issues)
-	out.ReviewedAt, issues = optionalDateTime(kept, keyReviewedAt, base, issues)
-	out.ReviewedBy, issues = optionalEnumField(kept, keyReviewedBy2, leaf.ParseReviewSource, base, issues)
-	if len(issues) > 0 {
-		return MemoryUpdateProposal{}, &ValidationError{Issues: issues}
-	}
-	out.Trust = classifyProposal(out)
-	out.Learning.Trust = out.Trust
-	return out, nil
-}
-
-// classifyProposal derives the trust level from the review record only. A member of the document that names a
-// trust level is an unknown key and is dropped. Automation review gives no evidence of a person's review.
-func classifyProposal(p MemoryUpdateProposal) leaf.ContentTrust {
-	reviewedByPerson := p.ReviewedBy.IsSet() && p.ReviewedBy.Value == leaf.ReviewSourceUser && p.ReviewedAt.IsSet()
-	if p.Status == leaf.MemoryStatusApproved && reviewedByPerson {
-		return leaf.ContentTrustReviewedUntrusted
-	}
-	return leaf.ContentTrustUntrusted
 }

@@ -34,6 +34,59 @@ func openWakePortal(t *testing.T, journal *journalstore.Store, target string) *d
 	return portal
 }
 
+// wakeControl hands the control handler of a running daemon to the test.
+type wakeControl chan daemon.Handler
+
+func (c wakeControl) Serve(ctx context.Context, handler daemon.Handler) error {
+	c <- handler
+	<-ctx.Done()
+	return nil
+}
+
+func (wakeControl) Close() error { return nil }
+
+// runWakeDaemon runs the daemon lifecycle over the portal and scheduler and returns its ready handler.
+func runWakeDaemon(
+	t *testing.T, portal *daemonPortalAdapter, scheduler *daemon.StepScheduler,
+) daemon.Handler {
+	t.Helper()
+	ctx, stop := context.WithCancel(t.Context())
+	control, done := make(wakeControl, 1), make(chan error, 1)
+	go func() {
+		_, err := daemon.Run(ctx, daemon.Startup{
+			InstanceID: wakeInstance, Control: control, Portal: portal.broker, ExecutionScheduler: scheduler,
+			Clock: time.Now, NewID: newUUIDv4, DrainLimit: 5 * time.Second,
+		})
+		done <- err
+	}()
+	t.Cleanup(func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Errorf("daemon.Run: %v", err)
+		}
+	})
+	handler := <-control
+	waitWakeCondition(t, "the daemon is not ready", func() bool {
+		status := handler.HandleControl(ctx, daemon.ControlRequest{Op: daemon.ControlOpStatus})
+		return status.Status != nil && status.Status.Status == daemon.WireStatusRunning
+	})
+	return handler
+}
+
+func waitWakeCondition(t *testing.T, failure string, done func() bool) {
+	t.Helper()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	timeout := time.After(5 * time.Second)
+	for !done() {
+		select {
+		case <-ticker.C:
+		case <-timeout:
+			t.Fatal(failure)
+		}
+	}
+}
+
 // parkFailureSignal is a log writer that reports the first failed park.
 type parkFailureSignal chan struct{}
 
@@ -92,18 +145,16 @@ func TestPortalActivationWakesScheduler(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		portal.scheduler = execution.scheduler
-		if err = execution.scheduler.Reconcile(t.Context()); err != nil {
-			t.Fatalf("Reconcile: %v", err)
-		}
-		if reply := portal.HandlePortal(t.Context(), activate); reply.OK || reply.Reason != "activation_failed" {
+		handler := runWakeDaemon(t, portal, execution.scheduler)
+		waitWakeCondition(t, "the run does not wait for its portal", func() bool {
+			return h.actionCounts(t)[daemon.EventExecutionPortalWaiting] == 1
+		})
+		if reply := handler.HandleControl(t.Context(), activate); reply.OK || reply.Reason != "activation_failed" {
 			t.Fatalf("activation of a missing target = %+v", reply)
 		}
 		// The worker takes the lowest run ID first, so the failure of an unknown last run proves that it
 		// has no other work.
 		execution.scheduler.Notify("ffffffff-ffff-4fff-8fff-ffffffffffff")
-		execution.scheduler.Start(t.Context())
-		defer func() { _ = execution.scheduler.Wait(t.Context()) }()
 		select {
 		case <-drained:
 		case <-time.After(5 * time.Second):
@@ -115,7 +166,7 @@ func TestPortalActivationWakesScheduler(t *testing.T) {
 		if err = os.Mkdir(target, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		reply := portal.HandlePortal(t.Context(), activate)
+		reply := handler.HandleControl(t.Context(), activate)
 		if !reply.OK || reply.Result == nil || reply.Result.Generation == nil {
 			t.Fatalf("activation = %+v", reply)
 		}
@@ -144,7 +195,7 @@ func TestPortalActivationWakesScheduler(t *testing.T) {
 	t.Run("a daemon without execution activates", func(t *testing.T) {
 		h := newExecutionWiringHarness(t)
 		portal := openWakePortal(t, h.store, t.TempDir())
-		if reply := portal.HandlePortal(t.Context(), activate); !reply.OK {
+		if reply := runWakeDaemon(t, portal, nil).HandleControl(t.Context(), activate); !reply.OK {
 			t.Fatalf("activation = %+v", reply)
 		}
 	})

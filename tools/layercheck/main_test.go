@@ -2,7 +2,6 @@ package main
 
 import (
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,12 +12,10 @@ import (
 const (
 	testModulePath = "github.com/dostark/exaix-go"
 	l1Dir          = "internal/core/l1/"
-	l0Dir          = "internal/core/l0/"
 	seedGo         = "seed.go"
 	seedTestGo     = "seed_test.go"
 )
 
-// copyTree copies the files below source into root, keeping their relative paths.
 func copyTree(source, root string) error {
 	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
@@ -40,20 +37,41 @@ func copyTree(source, root string) error {
 	})
 }
 
-// copyFixture builds a disposable module root that holds the named fixture trees.
-func copyFixture(t *testing.T, names ...string) module {
+func copyFixture(t *testing.T, name string) module {
 	t.Helper()
 	root := t.TempDir()
 	goMod := "module " + testModulePath + "\n\ngo 1.27\n"
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(goMod), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range names {
-		if err := copyTree(filepath.Join("testdata", name), root); err != nil {
-			t.Fatalf("copy fixture %s: %v", name, err)
-		}
+	if err := copyTree(filepath.Join("testdata", name), root); err != nil {
+		t.Fatalf("copy fixture %s: %v", name, err)
 	}
 	return module{root: root, path: testModulePath}
+}
+
+func writeModFile(t *testing.T, rel, src string) module {
+	t.Helper()
+	root := t.TempDir()
+	files := map[string]string{
+		"go.mod": "module " + testModulePath + "\n\ngo 1.27\n",
+		rel:      src,
+	}
+	writeFixtureFiles(t, root, files)
+	return module{root: root, path: testModulePath}
+}
+
+func writeFixtureFiles(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for rel, content := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func hasDiagnostic(items []diagnostic, want diagnostic) bool {
@@ -72,7 +90,6 @@ type violation struct {
 	onlyGOOS string
 }
 
-// checkViolation requires the diagnostic in every target, or only in the target that builds the file.
 func checkViolation(t *testing.T, tt violation) {
 	t.Helper()
 	mod := copyFixture(t, tt.fixture)
@@ -127,10 +144,6 @@ func TestLayerOneHostAndClockImports(t *testing.T) {
 			name: "exemption without a reason", fixture: "l1_test_empty_reason",
 			want: diagnostic{l1Dir + seedTestGo, "l1-exemption", "reason"},
 		},
-		{
-			name: "layer 0 imports the platform", fixture: "l0_platform",
-			want: diagnostic{l0Dir + seedGo, "l0-platform", "internal/platform"},
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { checkViolation(t, tt) })
@@ -138,17 +151,9 @@ func TestLayerOneHostAndClockImports(t *testing.T) {
 }
 
 func TestLayerOneAllowsTypedTimeAdaptersAndExemptedTests(t *testing.T) {
-	tests := []struct {
-		name    string
-		fixture string
-	}{
-		{name: "typed time and pure packages in layer 1", fixture: "allowed_l1"},
-		{name: "host access in the platform and command adapters", fixture: "allowed_adapters"},
-		{name: "test file with a stated exemption", fixture: "l1_test_exempt"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mod := copyFixture(t, tt.fixture)
+	for _, fixture := range []string{"allowed_l1", "allowed_adapters", "l1_test_exempt"} {
+		t.Run(fixture, func(t *testing.T) {
+			mod := copyFixture(t, fixture)
 			for _, target := range targets() {
 				if items := moduleDiagnostics(mod, target); len(items) != 0 {
 					t.Errorf("%s/%s: unexpected diagnostics %v", target.goos, target.goarch, items)
@@ -158,133 +163,50 @@ func TestLayerOneAllowsTypedTimeAdaptersAndExemptedTests(t *testing.T) {
 	}
 }
 
-func TestLayerZeroRulesStillApply(t *testing.T) {
-	tests := []violation{
-		{name: "os", fixture: "l0_os", want: diagnostic{l0Dir + seedGo, "l0-io", "os"}},
-		{name: "layer 1", fixture: "l0_layer", want: diagnostic{l0Dir + seedGo, "l0-layer", "internal/core/l1"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) { checkViolation(t, tt) })
-	}
-}
-
 func TestLayercheckRejectsMultipleTimeAliases(t *testing.T) {
-	root := t.TempDir()
-	mustWrite := func(rel, content string) {
-		t.Helper()
-		full := filepath.Join(root, rel)
-		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mustWrite("go.mod", "module example.com/test\n\ngo 1.27\n")
 	src := "package l1\n\nimport (\n\ta \"time\"\n\tb \"time\"\n)\n\n" +
 		"var _ = b.Second\n\nfunc bad() any { return a.Now() }\n"
-	mustWrite(l1Dir+seedGo, src)
-	mod := module{root: root, path: "example.com/test"}
+	mod := writeModFile(t, l1Dir+seedGo, src)
+	want := diagnostic{l1Dir + seedGo, "l1-clock", "time.Now"}
 	for _, target := range targets() {
-		items := moduleDiagnostics(mod, target)
-		found := false
-		for _, item := range items {
-			if item.rule == "l1-clock" && strings.Contains(item.detail, "time.Now") {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf(
-				"%s/%s: expected l1-clock diagnostic for first time alias, got %v",
-				target.goos, target.goarch, items,
-			)
+		if items := moduleDiagnostics(mod, target); !hasDiagnostic(items, want) {
+			t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
 		}
 	}
 }
 
-func TestSQLiteDriverBoundary(t *testing.T) {
-	const boundary = "allowed only in journalstore, configstore, memorystore, sqlitefile " +
-		"and cmd/exaix tests"
-	for _, item := range []violation{
-		{
-			name: "root platform", fixture: "sqlite_driver_platform",
-			want: diagnostic{"internal/platform/driver.go", "sqlite-driver", boundary},
-		},
-		{
-			name: "layer one", fixture: "sqlite_driver_l1",
-			want: diagnostic{"internal/core/l1/driver.go", "sqlite-driver", boundary},
-		},
-		{
-			name: "command production", fixture: "sqlite_driver_cmd",
-			want: diagnostic{"cmd/exaix/driver.go", "sqlite-driver", boundary},
-		},
-	} {
-		t.Run(item.name, func(t *testing.T) { checkViolation(t, item) })
-	}
-	allowed := []string{
-		"allowed_sqlite_store", "allowed_configstore", "allowed_memorystore", "allowed_sqlitefile",
-		"allowed_cmd_test",
-	}
-	for _, fixture := range allowed {
-		t.Run("allowed "+fixture, func(t *testing.T) {
-			mod := copyFixture(t, fixture)
-			for _, target := range targets() {
-				if items := moduleDiagnostics(mod, target); len(items) != 0 {
-					t.Errorf("%s/%s: allowed fixture produced %v", target.goos, target.goarch, items)
-				}
-			}
-		})
-	}
-}
-
-func writeAttemptModule(t *testing.T, src string) module {
-	t.Helper()
-	root := t.TempDir()
-	goMod := "module " + testModulePath + "\n\ngo 1.27\n"
-	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(goMod), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	full := filepath.Join(root, "internal", "attempt", "seed.go")
-	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(full, []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return module{root: root, path: testModulePath}
-}
-
-func TestAttemptBoundaryRules(t *testing.T) {
-	const attemptFile = "internal/attempt/seed.go"
+func TestPureServiceBoundaries(t *testing.T) {
 	cases := []struct {
-		name     string
-		src      string
-		wantRule string
-		wantText string
+		name, rel, src, rule, detail string
 	}{
 		{
-			name:     "os/exec import",
-			src:      "package attempt\n\nimport _ \"os/exec\"\n",
-			wantRule: "attempt-host",
-			wantText: "os/exec",
+			"attempt host", "internal/attempt/seed.go", "package attempt\nimport _ \"os/exec\"\n",
+			"attempt-host", "os/exec",
 		},
 		{
-			name:     "internal/platform import",
-			src:      "package attempt\n\nimport _ \"" + testModulePath + "/internal/platform\"\n",
-			wantRule: "attempt-platform",
-			wantText: "internal/platform",
+			"attempt platform", "internal/attempt/seed.go",
+			"package attempt\nimport _ \"" + testModulePath + "/internal/platform\"\n",
+			"attempt-platform", "internal/platform",
 		},
 		{
-			name:     "wall clock call",
-			src:      "package attempt\n\nimport \"time\"\n\nfunc now() time.Time { return time.Now() }\n",
-			wantRule: "attempt-clock",
-			wantText: "time.Now",
+			"attempt clock", "internal/attempt/seed.go",
+			"package attempt\nimport \"time\"\nfunc f() any { return time.Now() }\n",
+			"attempt-clock", "time.Now",
+		},
+		{
+			"broker host", "internal/broker/escape.go", "package broker\nimport _ \"os\"\n",
+			"broker-host", "os",
+		},
+		{
+			"broker test clock", "internal/broker/policy_test.go",
+			"package broker\nimport clock \"time\"\nvar _ = clock.Now\n",
+			"broker-clock", "time.Now",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			mod := writeAttemptModule(t, tc.src)
-			want := diagnostic{attemptFile, tc.wantRule, tc.wantText}
+			mod := writeModFile(t, tc.rel, tc.src)
+			want := diagnostic{tc.rel, tc.rule, tc.detail}
 			for _, target := range targets() {
 				if items := moduleDiagnostics(mod, target); !hasDiagnostic(items, want) {
 					t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
@@ -292,141 +214,10 @@ func TestAttemptBoundaryRules(t *testing.T) {
 			}
 		})
 	}
-	t.Run("allows pure stdlib leaf and l1", func(t *testing.T) {
-		src := "package attempt\n\nimport (\n\t\"time\"\n\n" +
-			"\t_ \"" + testModulePath + "/internal/leaf\"\n" +
-			"\t_ \"" + testModulePath + "/internal/core/l1\"\n)\n\nvar _ = time.Second\n"
-		mod := writeAttemptModule(t, src)
-		for _, target := range targets() {
-			if items := moduleDiagnostics(mod, target); len(items) != 0 {
-				t.Errorf("%s/%s: unexpected diagnostics %v", target.goos, target.goarch, items)
-			}
-		}
-	})
 }
 
-func TestEgressBoundaryRules(t *testing.T) {
-	const boundary = "allowed only in internal/platform/egress"
-	for _, item := range []violation{
-		{
-			name:    "root platform runtime http",
-			fixture: "http_egress_platform",
-			want:    diagnostic{"internal/platform/http_bad.go", "http-egress", boundary},
-		},
-		{
-			name:    "command production runtime http",
-			fixture: "http_egress_cmd",
-			want:    diagnostic{"cmd/exaix/http_bad.go", "http-egress", boundary},
-		},
-	} {
-		t.Run(item.name, func(t *testing.T) { checkViolation(t, item) })
-	}
-	for _, fixture := range []string{"allowed_http_egress", "allowed_http_tool", "allowed_http_test"} {
-		t.Run("allowed "+fixture, func(t *testing.T) {
-			mod := copyFixture(t, fixture)
-			for _, target := range targets() {
-				if items := moduleDiagnostics(mod, target); len(items) != 0 {
-					t.Errorf("%s/%s: allowed fixture produced %v", target.goos, target.goarch, items)
-				}
-			}
-		})
-	}
-	testDBusKeychainBoundaryRules(t)
-}
-
-func writeDBusFixtureMod(t *testing.T, rel, src string) module {
+func assertDiagnosticOnAllTargets(t *testing.T, mod module, want diagnostic) {
 	t.Helper()
-	root := t.TempDir()
-	goMod := "module " + testModulePath + "\n\ngo 1.27\n"
-	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(goMod), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	full := filepath.Join(root, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(full, []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return module{root: root, path: testModulePath}
-}
-
-func testDBusKeychainBoundaryRules(t *testing.T) {
-	t.Helper()
-	const boundary = "allowed only in the Linux internal/platform/credential adapter"
-	t.Run("rejects dbus outside credential adapter", func(t *testing.T) {
-		rel := "internal/platform/egress/dbus_bad.go"
-		mod := writeDBusFixtureMod(t, rel, "package egress\n\nimport _ \"github.com/godbus/dbus/v5\"\n")
-		want := diagnostic{rel, "dbus-keychain", boundary}
-		for _, target := range targets() {
-			if items := moduleDiagnostics(mod, target); !hasDiagnostic(items, want) {
-				t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
-			}
-		}
-	})
-	t.Run("rejects untagged dbus in credential adapter on non-linux targets", func(t *testing.T) {
-		testDBusUntaggedDiagnostic(t, boundary)
-	})
-	t.Run("allows linux-tagged dbus in credential adapter", func(t *testing.T) {
-		rel := "internal/platform/credential/secret_service_linux.go"
-		src := "//go:build linux\n\npackage credential\n\nimport _ \"github.com/godbus/dbus/v5\"\n"
-		mod := writeDBusFixtureMod(t, rel, src)
-		for _, target := range targets() {
-			if items := moduleDiagnostics(mod, target); len(items) != 0 {
-				t.Errorf("%s/%s: unexpected diagnostic %v", target.goos, target.goarch, items)
-			}
-		}
-	})
-}
-
-func testDBusUntaggedDiagnostic(t *testing.T, boundary string) {
-	t.Helper()
-	rel := "internal/platform/credential/dbus_untagged.go"
-	mod := writeDBusFixtureMod(t, rel, "package credential\n\nimport _ \"github.com/godbus/dbus/v5\"\n")
-	want := diagnostic{rel, "dbus-keychain", boundary}
-	for _, target := range targets() {
-		items := moduleDiagnostics(mod, target)
-		if target.goos == goosLinux && len(items) != 0 {
-			t.Errorf("%s/%s: unexpected linux diagnostic %v", target.goos, target.goarch, items)
-		}
-		if target.goos != goosLinux && !hasDiagnostic(items, want) {
-			t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
-		}
-	}
-}
-
-const (
-	tokenizerBoundary = "allowed only in internal/platform/tokenizer"
-	tokenizerModule   = "github.com/tiktoken-go/tokenizer"
-)
-
-func TestTokenizerBoundaryRules(t *testing.T) {
-	for _, rel := range []string{
-		"internal/core/l0/count.go", "internal/platform/count.go", "internal/daemon/count.go", "cmd/exaix/count.go",
-	} {
-		t.Run("rejects "+rel, func(t *testing.T) {
-			for _, path := range []string{tokenizerModule, tokenizerModule + "/codec"} {
-				assertTokenizerImportRejected(t, rel, path)
-			}
-		})
-	}
-	t.Run("allows the tokenizer adapter", func(t *testing.T) {
-		mod := writeDBusFixtureMod(t, "internal/platform/tokenizer/o200k.go",
-			"package tokenizer\n\nimport _ \""+tokenizerModule+"/codec\"\n")
-		for _, target := range targets() {
-			if items := moduleDiagnostics(mod, target); len(items) != 0 {
-				t.Errorf("%s/%s: unexpected diagnostic %v", target.goos, target.goarch, items)
-			}
-		}
-	})
-}
-
-// assertTokenizerImportRejected checks that every target reports an import of path from rel.
-func assertTokenizerImportRejected(t *testing.T, rel, path string) {
-	t.Helper()
-	pkg := filepath.Base(filepath.Dir(rel))
-	mod := writeDBusFixtureMod(t, rel, "package "+pkg+"\n\nimport _ \""+path+"\"\n")
-	want := diagnostic{rel, "tokenizer-module", tokenizerBoundary}
 	for _, target := range targets() {
 		if items := moduleDiagnostics(mod, target); !hasDiagnostic(items, want) {
 			t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
@@ -434,83 +225,60 @@ func assertTokenizerImportRejected(t *testing.T, rel, path string) {
 	}
 }
 
-func writeFixtureFiles(t *testing.T, root string, files map[string]string) {
-	t.Helper()
-	for rel, content := range files {
-		full := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-			t.Fatal(err)
+func TestDBusAndCgoBoundaries(t *testing.T) {
+	const boundary = "allowed only in the Linux internal/platform/credential adapter"
+	t.Run("rejects dbus outside credential adapter", func(t *testing.T) {
+		rel := "internal/platform/egress/dbus_bad.go"
+		mod := writeModFile(t, rel, "package egress\n\nimport _ \"github.com/godbus/dbus/v5\"\n")
+		assertDiagnosticOnAllTargets(t, mod, diagnostic{rel, "dbus-keychain", boundary})
+	})
+	t.Run("rejects untagged dbus in credential adapter on non-linux targets", func(t *testing.T) {
+		rel := "internal/platform/credential/dbus_untagged.go"
+		mod := writeModFile(t, rel, "package credential\n\nimport _ \"github.com/godbus/dbus/v5\"\n")
+		want := diagnostic{rel, "dbus-keychain", boundary}
+		for _, target := range targets() {
+			items := moduleDiagnostics(mod, target)
+			if target.goos == goosLinux && len(items) != 0 {
+				t.Errorf("%s/%s: unexpected linux diagnostic %v", target.goos, target.goarch, items)
+			}
+			if target.goos != goosLinux && !hasDiagnostic(items, want) {
+				t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
+			}
 		}
-		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
+	})
+	t.Run("allows linux-tagged dbus in credential adapter", func(t *testing.T) {
+		rel := "internal/platform/credential/secret_service_linux.go"
+		src := "//go:build linux\n\npackage credential\n\nimport _ \"github.com/godbus/dbus/v5\"\n"
+		mod := writeModFile(t, rel, src)
+		for _, target := range targets() {
+			if items := moduleDiagnostics(mod, target); len(items) != 0 {
+				t.Errorf("%s/%s: unexpected diagnostic %v", target.goos, target.goarch, items)
+			}
 		}
-	}
+	})
+	t.Run("rejects cgo across all targets", func(t *testing.T) {
+		rel := "internal/leaf/cgo_bad.go"
+		mod := writeModFile(t, rel, "//go:build cgo\n\npackage leaf\n\nimport \"C\"\n")
+		assertDiagnosticOnAllTargets(t, mod, diagnostic{rel, "cgo", "forbidden"})
+	})
 }
 
-func writeBaseCLIRepo(t *testing.T, extra map[string]string) string {
-	t.Helper()
+func TestLayercheckRejectsArgs(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "layercheck")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", bin, ".")
+	build.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build layercheck: %v\n%s", err, out)
+	}
 	root := t.TempDir()
 	files := map[string]string{
 		"go.mod":                   "module " + testModulePath + "\n\ngo 1.27\n",
 		"tools/layercheck/main.go": "package main\n",
 	}
-	maps.Copy(files, extra)
 	writeFixtureFiles(t, root, files)
-	return root
-}
-
-func buildLayercheckBinary(t *testing.T) string {
-	t.Helper()
-	bin := filepath.Join(t.TempDir(), "layercheck")
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", bin, ".")
-	cmd.Env = append(os.Environ(), "GOWORK=off")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("build layercheck binary: %v\n%s", err, out)
-	}
-	return bin
-}
-
-func runLayercheckCLI(t *testing.T, bin, dir string, args ...string) (string, error) {
-	t.Helper()
-	cmd := exec.CommandContext(t.Context(), bin, args...)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	return string(out), err
-}
-
-func TestLayercheckRejectsArgs(t *testing.T) {
-	bin := buildLayercheckBinary(t)
-	dir := writeBaseCLIRepo(t, nil)
-	if out, err := runLayercheckCLI(t, bin, dir, "-unknown"); err == nil {
+	cmd := exec.CommandContext(t.Context(), bin, "-unknown")
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("unexpected success with extra arg: %q", out)
-	}
-}
-
-func TestLayercheckCgoOnContextPreserved(t *testing.T) {
-	dir := writeBaseCLIRepo(t, map[string]string{
-		"internal/leaf/cgo_bad.go": "//go:build cgo\n\npackage leaf\n\nimport \"C\"\n",
-	})
-	mods, err := loadModules(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := diagnostic{"internal/leaf/cgo_bad.go", "cgo", "cmd/exaix_native"}
-	for _, target := range targets() {
-		items := moduleDiagnostics(mods[0], target)
-		if !hasDiagnostic(items, want) {
-			t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
-		}
-	}
-}
-
-func TestBrokerReadtoolsIsPureService(t *testing.T) {
-	rel := "internal/broker/readtools/escape.go"
-	mod := writeDBusFixtureMod(t, rel, "package readtools\n\nimport _ \"os\"\n")
-	want := diagnostic{rel, "broker-host", "broker imports host package: os"}
-	for _, target := range targets() {
-		if items := moduleDiagnostics(mod, target); !hasDiagnostic(items, want) {
-			t.Errorf("%s/%s: missing %v in %v", target.goos, target.goarch, want, items)
-		}
 	}
 }

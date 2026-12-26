@@ -3,34 +3,24 @@ package l0
 import (
 	"strconv"
 	"strings"
-	"unicode/utf16"
 )
 
 // jsSpaceClass lists the code points that the JavaScript \s class matches. It goes inside a regular expression bracket.
 const jsSpaceClass = `\t\n\v\f\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}`
 
-const supplementaryPlane = 0x10000
-
-// utf16Length counts UTF-16 code units, the unit of the JavaScript String.length property.
-func utf16Length(text string) int {
-	units := 0
-	for _, r := range text {
-		units++
-		if r >= supplementaryPlane {
-			units++
+// truncateRunes returns at most limit Unicode code points from text without splitting a rune.
+func truncateRunes(text string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	count := 0
+	for i := range text {
+		if count == limit {
+			return text[:i]
 		}
+		count++
 	}
-	return units
-}
-
-// utf16Prefix returns the first units UTF-16 code units, like the JavaScript substring(0, units).
-// A surrogate pair split by the cut leaves a lone half, which becomes U+FFFD.
-func utf16Prefix(text string, units int) string {
-	encoded := utf16.Encode([]rune(text))
-	if len(encoded) <= units {
-		return text
-	}
-	return string(utf16.Decode(encoded[:units]))
+	return text
 }
 
 // jsDotClass is the JavaScript dot class: any code point that is not a line terminator.

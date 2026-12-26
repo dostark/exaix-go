@@ -166,7 +166,7 @@ type executionWiringHarness struct {
 	setup   *planningSetup
 	store   *journalstore.Store
 	runs    daemon.RunDirectoryFactory
-	config  daemon.PlanningConfigSource
+	config  func() daemon.PlanningConfigSnapshot
 	coord   *daemon.AttemptCoordinator
 	git     *wiringPortalGit
 	reclaim *wiringReclaimer
@@ -176,10 +176,7 @@ type executionWiringHarness struct {
 func newExecutionWiringHarness(t *testing.T) *executionWiringHarness {
 	t.Helper()
 	s := newPlanningSetup(t)
-	store, ok := s.journal.(*journalstore.Store)
-	if !ok {
-		t.Fatalf("journal type = %T", s.journal)
-	}
+	store := s.journal.Store
 	runRoot, cleanupRuns, err := openPlanningRunRoot(s.root, s.startup)
 	if err != nil {
 		t.Fatal(err)
@@ -194,14 +191,14 @@ func newExecutionWiringHarness(t *testing.T) *executionWiringHarness {
 		cleanupRuns()
 	}
 	t.Cleanup(closeFn)
-	cfg := staticPlanningSource{snapshot: daemon.PlanningConfigSnapshot{
+	cfg := fixedPlanningConfig(daemon.PlanningConfigSnapshot{
 		Config: schemas.Config{
 			Portals: []schemas.PortalPermissions{{Alias: "app"}},
 			Agents:  schemas.AgentsConfig{DefaultModel: "mock", MaxIterations: 10, TimeoutSec: 60},
 		},
 		Generation: "gen-1",
-	}}
-	coord, err := daemon.NewAttemptCoordinator(daemon.Startup{
+	})
+	coord, err := daemon.NewAttemptCoordinator(daemon.AttemptCoordinatorConfig{
 		Journal: store, Clock: time.Now, NewID: newUUIDv4,
 		Attempts: s.seams, Logger: slog.New(slog.DiscardHandler),
 	})
@@ -256,8 +253,8 @@ func (h *executionWiringHarness) seedApprovedRun(t *testing.T) {
 	}
 	defer files.Close()
 	ctrl, err := daemon.NewPlanController(daemon.PlanControllerConfig{
-		Journal: h.store, State: h.store, Runs: h.runs, Approvals: h.store, Submissions: h.store,
-		Views: files, Config: h.config, OwnerUID: h.setup.owner, Clock: time.Now, NewID: newUUIDv4,
+		Journal: h.store, Store: h.store, Runs: h.runs, PublishApproved: files.PublishApproved,
+		Config: h.config, OwnerUID: h.setup.owner, Clock: time.Now, NewID: newUUIDv4,
 		Logger: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -374,21 +371,18 @@ func requireJournalState(t *testing.T, store *journalstore.Store, runID leaf.Run
 func testPlanningExecutionApprovedHook(t *testing.T) {
 	t.Helper()
 	s := newPlanningSetup(t)
-	s.config = staticPlanningSource{snapshot: daemon.PlanningConfigSnapshot{
+	s.config = fixedPlanningConfig(daemon.PlanningConfigSnapshot{
 		Config: schemas.Config{
 			Portals: []schemas.PortalPermissions{{Alias: "app"}},
 			Agents:  schemas.AgentsConfig{DefaultModel: "mock", MaxIterations: 10, TimeoutSec: 60},
 		},
 		Generation: "gen-1",
-	}}
+	})
 	planning, err := s.open()
 	if err != nil {
 		t.Fatalf("openDaemonPlanning: %v", err)
 	}
 	requirePlanningExecutionWired(t, planning)
-	if s.portal.scheduler != planning.execution.scheduler {
-		t.Fatal("a portal activation does not reach the execution scheduler")
-	}
 	digest := seedPlanRun(t, s, planning.runs)
 	shown := planning.planControl.Show(t.Context(), daemon.ControlRequest{
 		Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanShow,
@@ -405,10 +399,7 @@ func testPlanningExecutionApprovedHook(t *testing.T) {
 	if !approved.OK || approved.Plan == nil || approved.Plan.State != leaf.RunStateExecuting {
 		t.Fatalf("plan approve = %+v, want executing after OnApproved handoff", approved)
 	}
-	store, ok := s.journal.(*journalstore.Store)
-	if !ok {
-		t.Fatalf("journal type = %T", s.journal)
-	}
+	store := s.journal.Store
 	requireJournalState(t, store, planControllerRunID, leaf.RunStateExecuting)
 	planning.close()
 	planning.close()

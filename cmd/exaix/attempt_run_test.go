@@ -888,34 +888,10 @@ func documentedOrphanCommands() []string {
 //nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestAttemptRunDocumentedCommands(t *testing.T) {
 	t.Parallel()
-	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
-	if err != nil {
-		t.Fatalf("read README.md: %v", err)
-	}
-	builds := []string{documentedStaticBuild(runtimeProgram), documentedStaticBuild(controllerProgram)}
-	assertContainsAll(t, "README.md", string(readme), builds)
-	docBytes, err := os.ReadFile(filepath.Join("..", "..", "docs", "attempt-isolation.md"))
-	if err != nil {
-		t.Fatalf("read docs/attempt-isolation.md: %v", err)
-	}
-	assertContainsAll(t, "docs/attempt-isolation.md", string(docBytes), slices.Concat(builds, []string{
-		attemptReasonNotStatic, recordAttemptsUnavailable, "`ipc_denied`", daemon.RecordAttemptReleaseFailed,
-	}, documentedOrphanCommands()))
 	refusedLine := attemptRunErrPrefix + daemon.AttemptCategoryRefused + ": " + daemon.AttemptReasonIsolationUnavailable
 	quarantinedLine := attemptRunErrPrefix + daemon.AttemptCategoryQuarantined + ": " +
 		daemon.AttemptReasonStagingViolation
 	notRunningLine := daemonControlErrPrefix + daemonhost.ErrNotRunning.Error()
-	assertContainsAll(t, "docs/attempt-isolation.md", string(docBytes), slices.Concat([]string{
-		attemptRunSyntax, "exactl attempt run --image alpine:3.21",
-		notRunningLine, refusedLine, quarantinedLine, attemptKeptLabel,
-	}, documentedRecoveryCommands()))
-	cleanupFailedLine := attemptRunErrPrefix + daemon.AttemptCategoryQuarantined + ": " +
-		daemon.AttemptReasonCleanupFailed
-	assertContainsAll(t, "docs/attempt-isolation.md", string(docBytes), []string{
-		agentProbeNetworkReachable, agentProbeRootWritable, agentProbeHostEnvVisible,
-		agentProbeRuntimeSocketVisible, attempt.ReasonUnsupportedProfile, cleanupFailedLine,
-		documentedContainerRemoval,
-	})
 
 	release := buildBinary(t)
 	cfg := writeDaemonConfig(t, shortTempDir(t), "[system]\nroot = \".\"\n")

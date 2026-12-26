@@ -25,7 +25,7 @@ func TestScopedReadRefusesFIFOSwapWithoutBlocking(t *testing.T) {
 	fifo, name := filepath.Join(dir, "fifo"), filepath.Join(dir, "file")
 	must(t, syscall.Mkfifo(fifo, 0o600))
 	roots := newRoots(t)
-	activate(t, roots, testGrant(1, OperationRead), dir)
+	activate(t, roots, testGrant(1, OperationRead, OperationList), dir)
 	reader, err := roots.Reader(testRequest(1))
 	must(t, err)
 
@@ -36,7 +36,7 @@ func TestScopedReadRefusesFIFOSwapWithoutBlocking(t *testing.T) {
 	defer cancel()
 	finished := make(chan error, 1)
 	go func() {
-		finished <- reader.Hold(ctx, func(read LeasedRead) error {
+		finished <- reader.HoldTools(ctx, func(read LeasedRead, _ LeasedList) error {
 			data, err := read(ctx, "file", MaxScopedFileBytes)
 			if data != nil {
 				t.Errorf("the replaced entry returned %q", data)

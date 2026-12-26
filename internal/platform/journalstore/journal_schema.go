@@ -23,24 +23,6 @@ const (
 		"WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE"
 )
 
-// journalIndex is one expected explicit index of activity.
-type journalIndex struct {
-	name    string
-	columns []string
-}
-
-// expectedIndexes is the pinned set of explicit activity indexes.
-func expectedIndexes() []journalIndex {
-	return []journalIndex{
-		{name: "idx_activity_trace", columns: []string{"trace_id"}},
-		{name: "idx_activity_time", columns: []string{"timestamp"}},
-		{name: "idx_activity_actor", columns: []string{"actor"}},
-		{name: "idx_activity_agent_role", columns: []string{"agent_role"}},
-		{name: "idx_activity_actor_type", columns: []string{"actor_type"}},
-		{name: "idx_activity_runner_kind", columns: []string{"runner_kind"}},
-	}
-}
-
 // schemaQueryer is the read surface that a database handle and a transaction share.
 type schemaQueryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)

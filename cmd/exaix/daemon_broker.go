@@ -10,14 +10,12 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
-	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/gitport"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 	"github.com/dostark/exaix-go/internal/platform/trustedbin"
 )
 
@@ -29,11 +27,10 @@ type portalGitKey struct {
 	repositoryID leaf.ResourceID
 }
 
+// daemonPortalAdapter joins the portal broker with the roots that serve its file and Git access.
 type daemonPortalAdapter struct {
 	broker      *broker.Broker
 	portalRoots *daemonPortalRoots
-	// scheduler is set before the control endpoint serves. It stays nil when the daemon does not execute plans.
-	scheduler *daemon.StepScheduler
 }
 
 func openDaemonPortal(
@@ -55,8 +52,8 @@ func openDaemonPortalWithGitTrustedDirs(
 	if !ok {
 		return nil, broker.ErrInvalidConfig
 	}
-	gitRunner, err := hostexec.NewRunner(
-		l1.ProcessPolicy{Approved: []string{"git"}},
+	gitRunner, err := oci.NewProcessRunner(
+		oci.ProcessPolicy{Approved: []string{"git"}},
 		map[string]string{"git": resolvedGit},
 	)
 	if err != nil {
@@ -117,78 +114,6 @@ func (a *daemonPortalAdapter) Git(ref broker.PortalRef) (broker.PortalGit, error
 	return a.portalRoots.Git(ref)
 }
 
-func (a *daemonPortalAdapter) GrantAlerts() int { return a.broker.GrantAlerts() }
-
-func rebuildGrantAlerts(ctx context.Context, portal *daemonPortalAdapter) error {
-	return portal.broker.RebuildGrantAlerts(ctx)
-}
-
-func (a *daemonPortalAdapter) HandlePortal(ctx context.Context, req daemon.ControlRequest) daemon.ControlResponse {
-	var reply broker.Reply
-	switch req.Op {
-	case daemon.ControlOpPortalActivate:
-		reply = a.broker.Activate(ctx, req.Peer.UID, req.Portal)
-		if reply.Reason == "" {
-			a.scheduler.PortalActivated(req.Portal)
-		}
-	case daemon.ControlOpPortalDeactivate:
-		reply = a.broker.Deactivate(ctx, req.Peer.UID, req.Portal)
-	case daemon.ControlOpPortalGrantIssue:
-		reply = a.broker.IssueGrant(ctx, req.Peer.UID, req.Portal, req.TTLSeconds)
-	case daemon.ControlOpPortalGrantRevoke:
-		reply = a.broker.RevokeGrant(ctx, req.Peer.UID, leaf.GrantID(req.GrantID))
-	case daemon.ControlOpPortalGrantAck:
-		reply = a.broker.AcknowledgeGrantAlerts(ctx, req.Peer.UID)
-	case daemon.ControlOpPortalRead:
-		reply = a.broker.Read(ctx, req.Peer.UID, broker.ReadRequest{
-			Alias: req.Portal, GrantID: leaf.GrantID(req.GrantID), Path: req.Path, Action: leaf.ActionKindRead,
-		})
-	default:
-		return a.RejectPortal(ctx, req.Peer, daemon.ControlOpUnknownPortal, daemon.ControlReasonUnregisteredAction)
-	}
-	return portalControlReply(req.Op, reply)
-}
-
-func (a *daemonPortalAdapter) RejectPortal(
-	ctx context.Context, peer daemon.PeerIdentity, op, reason string,
-) daemon.ControlResponse {
-	return portalControlReply(op, a.broker.RejectRequest(ctx, peer.UID, op, broker.Reason(reason)))
-}
-
-func portalControlReply(op string, reply broker.Reply) daemon.ControlResponse {
-	resp := daemon.ControlResponse{
-		Version: daemon.ControlProtocolVersion, TraceID: reply.TraceID, Reason: string(reply.Reason),
-	}
-	if reply.Reason != "" {
-		return resp
-	}
-	resp.OK = true
-	if op == daemon.ControlOpPortalGrantRevoke {
-		resp.Result = &daemon.PortalResult{GrantID: string(reply.GrantID)}
-		return resp
-	}
-	if op == daemon.ControlOpPortalGrantAck {
-		resp.Result = &daemon.PortalResult{Outcome: "acknowledged"}
-		return resp
-	}
-	gen := reply.Generation
-	resp.Result = &daemon.PortalResult{
-		Portal: reply.Portal, Generation: &gen, GrantID: string(reply.GrantID),
-	}
-	switch op {
-	case daemon.ControlOpPortalGrantIssue:
-		resp.Result.ExpiresAt = reply.ExpiresAt.Format(time.RFC3339Nano)
-	case daemon.ControlOpPortalRead:
-		content := reply.Content
-		if content == nil {
-			content = []byte{}
-		}
-		size := len(content)
-		resp.Result.Content, resp.Result.Size = &content, &size
-	}
-	return resp
-}
-
 type portalGitOp struct {
 	key    portalGitKey
 	cancel context.CancelFunc
@@ -198,7 +123,7 @@ type portalGitOp struct {
 type daemonPortalRoots struct {
 	roots     *platform.ScopedRoots
 	tenant    string
-	gitRunner *hostexec.Runner
+	gitRunner *oci.ProcessRunner
 	mu        sync.Mutex
 	active    map[portalGitKey]string
 	ops       map[portalGitKey]map[*portalGitOp]struct{}
@@ -547,79 +472,42 @@ func (p portalGitPort) UpdateRef(
 	})
 }
 
-func (r *daemonPortalRoots) Reader(alias string, generation uint64) (broker.PortalReader, error) {
+func (r *daemonPortalRoots) Hold(
+	ctx context.Context, alias string, generation uint64, fn func(broker.PortalFS) error,
+) error {
 	reader, err := r.roots.Reader(platform.AccessRequest{
 		Tenant: r.tenant, Resource: portalRootPrefix + alias, Generation: generation,
 	})
 	if err != nil {
-		return nil, portalPlatformError(err)
+		return portalPlatformError(err)
 	}
-	return daemonPortalReader{reader: reader}, nil
-}
-
-func (r *daemonPortalRoots) Lister(alias string, generation uint64) (broker.PortalLister, error) {
-	lister, err := r.roots.Lister(platform.AccessRequest{
-		Tenant: r.tenant, Resource: portalRootPrefix + alias, Generation: generation,
+	err = reader.HoldTools(ctx, func(read platform.LeasedRead, list platform.LeasedList) error {
+		return fn(daemonPortalFS{read: read, list: list})
 	})
-	if err != nil {
-		return nil, portalPlatformError(err)
-	}
-	return daemonPortalLister{lister: lister}, nil
+	return portalPlatformError(err)
 }
 
-type daemonPortalLister struct{ lister *platform.RootLister }
+type daemonPortalFS struct {
+	read platform.LeasedRead
+	list platform.LeasedList
+}
 
-func (l daemonPortalLister) List(ctx context.Context, dir string) ([]broker.PortalEntry, error) {
+func (f daemonPortalFS) Read(ctx context.Context, name string, limit int) ([]byte, error) {
+	data, err := f.read(ctx, name, limit)
+	return data, portalPlatformError(err)
+}
+
+func (f daemonPortalFS) List(ctx context.Context, dir string) ([]broker.PortalEntry, error) {
 	if dir == "" {
 		dir = "."
 	}
-	entries, err := l.lister.List(ctx, dir)
+	entries, err := f.list(ctx, dir)
 	if err != nil {
 		return nil, portalPlatformError(err)
 	}
 	out := make([]broker.PortalEntry, 0, len(entries))
 	for _, entry := range entries {
 		out = append(out, broker.PortalEntry{Name: entry.Name, IsDir: entry.IsDir})
-	}
-	return out, nil
-}
-
-type daemonPortalReader struct{ reader *platform.RootReader }
-
-func (r daemonPortalReader) Hold(ctx context.Context, fn func(broker.ReadFunc) error) error {
-	err := r.reader.Hold(ctx, func(read platform.LeasedRead) error {
-		return fn(func(ctx context.Context, name string) ([]byte, error) {
-			data, err := read(ctx, name, leaf.MaxPortalReadBytes)
-			return data, portalPlatformError(err)
-		})
-	})
-	return portalPlatformError(err)
-}
-
-func (r daemonPortalReader) HoldTools(ctx context.Context, fn func(readtools.FS) error) error {
-	err := r.reader.HoldTools(ctx, func(read platform.LeasedRead, list platform.LeasedList) error {
-		return fn(portalToolFS{read: read, list: list})
-	})
-	return portalPlatformError(err)
-}
-
-type portalToolFS struct {
-	read platform.LeasedRead
-	list platform.LeasedList
-}
-
-func (f portalToolFS) Read(ctx context.Context, name string, limit int) ([]byte, error) {
-	return f.read(ctx, name, limit)
-}
-
-func (f portalToolFS) List(ctx context.Context, dir string) ([]readtools.Entry, error) {
-	entries, err := f.list(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]readtools.Entry, 0, len(entries))
-	for _, entry := range entries {
-		out = append(out, readtools.Entry{Name: entry.Name, IsDir: entry.IsDir})
 	}
 	return out, nil
 }

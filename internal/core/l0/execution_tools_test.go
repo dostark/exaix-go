@@ -86,9 +86,6 @@ func TestCoreExecutionToolsAreFiveCanonicalSchemas(t *testing.T) {
 		if tool.SideEffectScope == nil || *tool.SideEffectScope != wantScopes[index] {
 			t.Errorf("%s side-effect scope = %v, want %q", name, tool.SideEffectScope, wantScopes[index])
 		}
-		if len(tool.AciDoc) != 0 {
-			t.Errorf("%s carries ACI documentation in the core slice", name)
-		}
 	}
 	assertCoreToolSchema(t, coreToolByName(t, tools, "read_file"),
 		"Return the full text content of a file at the given path. Use when you need to read or analyze "+

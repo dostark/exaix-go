@@ -39,6 +39,10 @@ const (
 
 // TestMain builds the command once for this package and removes the build after the tests.
 func TestMain(m *testing.M) {
+	if err := clearInheritedGitEnvironment(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	dir, err := os.MkdirTemp("", "exaix-test-build-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -47,6 +51,21 @@ func TestMain(m *testing.M) {
 	code := runWithSharedBuild(m, dir)
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+// clearInheritedGitEnvironment unsets the GIT_* variables that a git hook exports, such as GIT_DIR,
+// so that git in a test acts on the fixture repository and not on the repository that runs the hook.
+func clearInheritedGitEnvironment() error {
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if !strings.HasPrefix(key, "GIT_") {
+			continue
+		}
+		if err := os.Unsetenv(key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // runWithSharedBuild builds exaix into dir with CGO_ENABLED=0 and GOWORK=off, publishes its path in

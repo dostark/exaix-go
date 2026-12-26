@@ -2,6 +2,8 @@ package platform
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -11,8 +13,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 )
+
+const atomicTempRandomBytes = 8
 
 // FileReadKind names the category of a failed file read.
 type FileReadKind string
@@ -124,29 +127,29 @@ func (r *rootFiles) checkFileIdentity(relative string, info fs.FileInfo) error {
 	return nil
 }
 
-// readFile returns the bytes and the modification time of one regular file. A file over limit is rejected.
-func (r *rootFiles) readFile(ctx context.Context, relative string, limit int) ([]byte, time.Time, error) {
+// readFile returns the bytes of one regular file. A file over limit is rejected.
+func (r *rootFiles) readFile(ctx context.Context, relative string, limit int) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, time.Time{}, fmt.Errorf("read file: %w", err)
+		return nil, fmt.Errorf("read file: %w", err)
 	}
+	return r.readFileImmediate(relative, limit)
+}
+
+func (r *rootFiles) readFileImmediate(relative string, limit int) ([]byte, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.root == nil {
-		return nil, time.Time{}, &FileReadError{Name: relative, Kind: FileReadClosed}
+		return nil, &FileReadError{Name: relative, Kind: FileReadClosed}
 	}
 	components, ok := r.components(relative)
 	if !ok {
-		return nil, time.Time{}, &FileReadError{Kind: FileReadInvalidName}
+		return nil, &FileReadError{Kind: FileReadInvalidName}
 	}
 	info, err := r.checkPath(relative, components, limit)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
-	data, err := r.readRegular(relative, info, limit)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	return data, info.ModTime(), nil
+	return r.readRegular(relative, info, limit)
 }
 
 // components splits a valid name into its parts.
@@ -348,4 +351,67 @@ func classifyRead(name string, err error) error {
 		kind = FileReadMissing
 	}
 	return &FileReadError{Name: name, Kind: kind, cause: err}
+}
+
+// ReadBoundedNestedFile reads one regular file below root, allowing nested relative path segments.
+// It rejects symlinks at every path component, non-regular files, hardlinks, and files over limit bytes.
+func ReadBoundedNestedFile(root *os.Root, rel string, limit int) ([]byte, error) {
+	files := rootFiles{root: root, nested: true}
+	return files.readFileImmediate(rel, limit)
+}
+
+// WriteRootTempFile writes data to a new synced temporary file inside dir (or root when dir is "")
+// and returns its root-relative path. On any error, the temporary file is removed.
+func WriteRootTempFile(root *os.Root, dir, prefix string, mode fs.FileMode, data []byte) (string, error) {
+	if root == nil {
+		return "", &FileReadError{Kind: FileReadClosed}
+	}
+	var suffix [atomicTempRandomBytes]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", fmt.Errorf("temporary name: %w", err)
+	}
+	temp := prefix + hex.EncodeToString(suffix[:])
+	if dir != "" && dir != "." {
+		temp = dir + "/" + temp
+	}
+	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return "", err
+	}
+	_, writeErr := file.Write(data)
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		_ = root.Remove(temp)
+		return "", err
+	}
+	return temp, nil
+}
+
+// WriteRootFileAtomic writes data to a synced temporary file inside dir and renames it onto target.
+// When syncDir is true, the parent directory is also fsynced after the rename.
+func WriteRootFileAtomic(
+	root *os.Root, dir, target, prefix string, mode fs.FileMode, data []byte, syncDir bool,
+) error {
+	temp, err := WriteRootTempFile(root, dir, prefix, mode, data)
+	if err != nil {
+		return err
+	}
+	if renameErr := root.Rename(temp, target); renameErr != nil {
+		_ = root.Remove(temp)
+		return renameErr
+	}
+	if !syncDir {
+		return nil
+	}
+	syncTarget := dir
+	if syncTarget == "" {
+		syncTarget = "."
+	}
+	dirHandle, err := root.Open(syncTarget)
+	if err != nil {
+		return err
+	}
+	return errors.Join(dirHandle.Sync(), dirHandle.Close())
 }

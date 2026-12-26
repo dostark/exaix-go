@@ -600,8 +600,8 @@ below names its kept caller, its release owner and the kept scenario that would 
 | `get_module_dependencies` | `ToolRegistry.getModuleDependenciesTool` | Unported | No kept planning scenario; a cached-graph scenario is needed |
 | `guardrail_unported` skip | `PlanningToolLoop` guardrail runner | Unported; an enabled guardrail skips before any tool result reaches the model | `guardrail-block-violation` (provider-live and Team; not passing) |
 
-`git_info` is reserved for broker Git reads, and `search_memory` is reserved for the Memory
-search tool. The text ReAct execution loop is a separate execution path, not a planning-tool path.
+`git_info` is reserved for broker Git reads, and `search_memory` is ported for read-only
+planning memory lookups. The text ReAct execution loop is a separate execution path, not a planning-tool path.
 Its core surface is in [Factory model](factory-model.md#core-step-execution).
 
 ### Provider capabilities for tool rounds

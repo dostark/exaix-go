@@ -137,3 +137,22 @@ func EncodeEffectIntent(intent EffectIntent) ([]byte, error) {
 		return err
 	})
 }
+
+// EffectTransition is one allowed move of the effect status state machine, tagged with its event.
+type EffectTransition struct {
+	From  leaf.EffectStatus
+	To    leaf.EffectStatus
+	Event FactoryEventType
+}
+
+// EffectStatusTransitions lists the allowed moves for an effect as data. An effect with an unknown
+// outcome leaves that state only through reconciliation.
+func EffectStatusTransitions() []EffectTransition {
+	return []EffectTransition{
+		{leaf.EffectStatusIntended, leaf.EffectStatusSucceeded, FactoryEventEffectFinished},
+		{leaf.EffectStatusIntended, leaf.EffectStatusFailed, FactoryEventEffectFinished},
+		{leaf.EffectStatusIntended, leaf.EffectStatusOutcomeUnknown, FactoryEventEffectOutcomeUnknown},
+		{leaf.EffectStatusOutcomeUnknown, leaf.EffectStatusSucceeded, FactoryEventEffectReconciled},
+		{leaf.EffectStatusOutcomeUnknown, leaf.EffectStatusFailed, FactoryEventEffectReconciled},
+	}
+}

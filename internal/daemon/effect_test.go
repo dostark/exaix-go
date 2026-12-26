@@ -39,7 +39,7 @@ func newTestParkWriter(t *testing.T, f *planFixture) *daemon.ParkWriter {
 	t.Helper()
 	writer, err := daemon.NewParkWriter(daemon.ParkWriterConfig{
 		ExecutionRuntime: testExecutionRuntime(f, nil),
-		Config:           f.config,
+		Config:           f.config.Current,
 	})
 	if err != nil {
 		t.Fatalf("NewParkWriter: %v", err)
@@ -61,7 +61,7 @@ func TestParkStepRunWritesDurableTransition(t *testing.T) {
 		f := parkFixture(t)
 		base := daemon.ParkWriterConfig{
 			ExecutionRuntime: testExecutionRuntime(f, nil),
-			Config:           f.config,
+			Config:           f.config.Current,
 		}
 		cases := map[string]func(*daemon.ParkWriterConfig){
 			"journal": func(c *daemon.ParkWriterConfig) { c.Journal = nil },

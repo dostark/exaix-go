@@ -226,16 +226,16 @@ func TestPortalBindingUsesGrantDeadline(t *testing.T) {
 	const uid uint32 = 1000
 	now := time.Unix(100, 0).UTC()
 	portal := openBindingTestPortal(t, func() time.Time { return now })
-	submitter := &daemonRequestSubmitter{broker: portal.broker, uid: uid}
+	submitter := &daemonRequestSubmitter{broker: portal, uid: uid}
 	activate := func() {
 		t.Helper()
-		if reply := portal.broker.Activate(t.Context(), uid, "docs"); reply.Reason != "" {
+		if reply := portal.Activate(t.Context(), uid, "docs"); reply.Reason != "" {
 			t.Fatalf("activate: %+v", reply)
 		}
 	}
 	issue := func() daemon.PortalBinding {
 		t.Helper()
-		reply := portal.broker.IssueGrant(t.Context(), uid, "docs", nil)
+		reply := portal.IssueGrant(t.Context(), uid, "docs", nil)
 		if reply.Reason != "" {
 			t.Fatalf("issue: %+v", reply)
 		}
@@ -254,12 +254,12 @@ func TestPortalBindingUsesGrantDeadline(t *testing.T) {
 	wrongGeneration := binding
 	wrongGeneration.Generation++
 	assertBindingRefusal(t, submitter, wrongGeneration, broker.ReasonStaleGeneration)
-	if reply := portal.broker.RevokeGrant(t.Context(), uid, binding.GrantID); reply.Reason != "" {
+	if reply := portal.RevokeGrant(t.Context(), uid, binding.GrantID); reply.Reason != "" {
 		t.Fatalf("revoke: %+v", reply)
 	}
 	assertBindingRefusal(t, submitter, binding, broker.ReasonGrantRevoked)
 	binding = issue()
-	if reply := portal.broker.Deactivate(t.Context(), uid, "docs"); reply.Reason != "" {
+	if reply := portal.Deactivate(t.Context(), uid, "docs"); reply.Reason != "" {
 		t.Fatalf("deactivate: %+v", reply)
 	}
 	activate()
@@ -275,7 +275,7 @@ func assertBindingRefusal(
 	}
 }
 
-func openBindingTestPortal(t *testing.T, clock func() time.Time) *daemonPortalAdapter {
+func openBindingTestPortal(t *testing.T, clock func() time.Time) *broker.Broker {
 	t.Helper()
 	root := t.TempDir()
 	store, err := journalstore.Open(filepath.Join(root, "journal.db"), journalstore.Options{Create: true})
@@ -295,5 +295,5 @@ func openBindingTestPortal(t *testing.T, clock func() time.Time) *daemonPortalAd
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = portal.Close() })
-	return portal
+	return portal.broker
 }

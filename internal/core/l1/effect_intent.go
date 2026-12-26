@@ -1,6 +1,7 @@
 package l1
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -140,4 +141,32 @@ func validateReceiptShape(receipt EffectIntentReceipt) error {
 
 func receiptRefusal(err error) error {
 	return fmt.Errorf("%w: %w", ErrInvalidEffectIntentReceipt, err)
+}
+
+// AuditReceipt is the acknowledgment of one committed record.
+type AuditReceipt struct {
+	RecordID     string
+	PrevHash     string // head that the sink linked the record to
+	Digest       string // committed row hash
+	OperationRef string
+	Sequence     int64 // SQLite rowid
+}
+
+// EffectLease holds the active scoped operation for the effect callback.
+type EffectLease interface {
+	Hold(ctx context.Context, fn func() error) error
+}
+
+// ValidateAuditReceipt checks that one audit receipt matches its committed journal record and operation.
+func ValidateAuditReceipt(receipt AuditReceipt, record JournalActivity, operationRef string) error {
+	if receipt.RecordID != record.ID || receipt.OperationRef != operationRef || receipt.Sequence <= 0 {
+		return errors.New("audit receipt does not match its row")
+	}
+	if !validJournalHash(receipt.PrevHash) {
+		return errors.New("audit receipt previous hash is invalid")
+	}
+	if receipt.Digest != HashJournalRecord(receipt.PrevHash, record) {
+		return errors.New("audit receipt digest does not match its record")
+	}
+	return nil
 }

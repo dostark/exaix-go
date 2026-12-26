@@ -128,16 +128,6 @@ func (h *execTestHandler) ReportResult(_ context.Context, report attempt.WorkerR
 	return nil
 }
 
-func (h *execTestHandler) Complete(
-	context.Context, string, *attempt.CallSite,
-) (attempt.ProviderCompletion, error) {
-	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
-}
-
-func (h *execTestHandler) Plan(context.Context, string) (attempt.ProviderCompletion, error) {
-	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
-}
-
 func (h *execTestHandler) Refused(context.Context, attempt.IPCRefusal) {}
 
 func (h *execTestHandler) ExecutionTurn(
@@ -1081,18 +1071,6 @@ func (w *execTestWorkspace) Inspect(
 	return w.report, nil
 }
 
-func (w *execTestWorkspace) ReadCompletion(
-	context.Context, attempt.RemovalProof, string,
-) (attempt.ProviderCompletion, error) {
-	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
-}
-
-func (w *execTestWorkspace) ReadPlanReply(
-	context.Context, attempt.RemovalProof, string,
-) (attempt.ProviderCompletion, error) {
-	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
-}
-
 func (w *execTestWorkspace) Release(keep bool) (string, error) {
 	w.released = append(w.released, keep)
 	if keep {
@@ -1154,7 +1132,7 @@ type execTestHarness struct {
 	scriptChannels *execTestChannels
 	coord          *daemon.AttemptCoordinator
 	token          string
-	startup        daemon.Startup
+	startup        daemon.AttemptCoordinatorConfig
 }
 
 func newExecTestHarness(t *testing.T, provider daemon.ProviderBroker) *execTestHarness {
@@ -1182,7 +1160,7 @@ func newExecTestHarnessWithJournal(
 	runtime.wait = done
 	scriptChannels := &execTestChannels{done: done}
 	channels := daemon.AttemptChannels(scriptChannels)
-	startup := daemon.Startup{
+	startup := daemon.AttemptCoordinatorConfig{
 		Journal: journal, Provider: provider, Clock: clock, NewID: newID,
 		Logger: slog.New(slog.DiscardHandler),
 		Attempts: &daemon.AttemptSeams{

@@ -144,23 +144,6 @@ func effectSecurityEvent(
 	return buildSecurityEvent(outcome, cause, schemas.Set(effectID), decisionRef, policyRevision)
 }
 
-// buildSecurityEvent builds a security event after it checks the decision reference and the policy revision.
-func buildSecurityEvent(
-	outcome schemas.SecurityOutcome, cause string, effectRef schemas.Field[leaf.EffectID],
-	decisionRef leaf.DecisionID, policyRevision string,
-) (schemas.SecurityEvent, error) {
-	if _, err := leaf.ParseDecisionID(string(decisionRef)); err != nil {
-		return schemas.SecurityEvent{}, invalidInput("%v", err)
-	}
-	if policyRevision == "" {
-		return schemas.SecurityEvent{}, invalidInput("policy revision is empty")
-	}
-	return schemas.SecurityEvent{
-		Version: 1, DecisionRef: decisionRef, EffectRef: effectRef, PolicyRevision: policyRevision,
-		Outcome: outcome, Cause: cause,
-	}, nil
-}
-
 func validateIntent(intent schemas.EffectIntent, contentDigest leaf.Digest) error {
 	if _, err := leaf.ParseEffectID(string(intent.EffectID)); err != nil {
 		return invalidInput("%v", err)

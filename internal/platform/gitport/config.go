@@ -7,8 +7,7 @@ import (
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
-	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 const (
@@ -28,10 +27,10 @@ func (p *Port) CheckConfig(ctx context.Context) error {
 		return errGitOperation
 	}
 	var stdout []byte
-	streamReq := hostexec.StreamRequest{
-		ProcessRequest: p.runArgs(configListArgs(p.gitDir), l1.MaxProcessOutputBytes),
+	streamReq := oci.StreamRequest{
+		ProcessRequest: p.runArgs(configListArgs(p.gitDir), oci.MaxProcessOutputBytes),
 		OnStdout: func(chunk []byte) error {
-			if len(stdout)+len(chunk) > l1.MaxProcessOutputBytes {
+			if len(stdout)+len(chunk) > oci.MaxProcessOutputBytes {
 				return l0.ErrPortalGitConfigUnsafe
 			}
 			stdout = append(stdout, chunk...)
@@ -43,7 +42,7 @@ func (p *Port) CheckConfig(ctx context.Context) error {
 		if errorsIsContext(err) {
 			return err
 		}
-		if errors.Is(err, hostexec.ErrStreamOutputLimit) ||
+		if errors.Is(err, oci.ErrStreamOutputLimit) ||
 			errors.Is(err, l0.ErrPortalGitConfigUnsafe) {
 			return l0.ErrPortalGitConfigUnsafe
 		}
@@ -86,11 +85,11 @@ func stripInjectedConfig(entries []l0.GitConfigEntry) []l0.GitConfigEntry {
 	return out
 }
 
-func (p *Port) run(ctx context.Context, args []string) (l1.RawProcessOutput, error) {
+func (p *Port) run(ctx context.Context, args []string) (oci.RawProcessOutput, error) {
 	if p == nil || p.runner == nil || p.gitDir == "" {
-		return l1.RawProcessOutput{}, errGitOperation
+		return oci.RawProcessOutput{}, errGitOperation
 	}
-	raw, err := p.runner.Run(ctx, p.runArgs(args, l1.MaxProcessOutputBytes))
+	raw, err := p.runner.Run(ctx, p.runArgs(args, oci.MaxProcessOutputBytes))
 	if err != nil {
 		if errorsIsContext(err) {
 			return raw, err

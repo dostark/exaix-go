@@ -35,7 +35,7 @@ type parserDecisionDoc struct {
 
 func TestParserDecisionCases(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "port", "decisions", "parser_cases.json"))
+	raw, err := os.ReadFile(filepath.Join("testdata", "parser_cases.json"))
 	if err != nil {
 		t.Fatalf("read parser_cases.json: %v", err)
 	}
@@ -108,7 +108,15 @@ func checkDataDecisionCase(t *testing.T, tc parserDecisionCase) {
 	if tc.Expected.Kind == "error" {
 		t.Fatalf("expected error %q, got value %+v", tc.Expected.Error, decoded)
 	}
-	got := schemas.SelectPath(decoded, tc.Path)
+	got := decoded
+	for _, key := range tc.Path {
+		next, ok := got.Fields[key]
+		if !ok {
+			got = schemas.Value{Kind: schemas.KindAbsent}
+			break
+		}
+		got = next
+	}
 	compareDecisionValue(t, tc.Expected, got)
 }
 

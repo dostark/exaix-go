@@ -32,14 +32,9 @@ func TestAppendInputsRefusesFactoryActions(t *testing.T) {
 	for _, eventType := range schemas.FactoryEventTypes() {
 		input := appendInput("row-1", "trace-1")
 		input.ActionType = string(eventType)
-		record, err := l1.EncodeJournalRecord(input, "")
-		if err != nil {
-			t.Fatal(err)
-		}
 		_, inputsErr := store.AppendInputs(t.Context(), []l1.JournalInput{input})
-		_, auditErr := store.Append(t.Context(), record, "operation-1")
 		txErr := inTx(t, store, func(tx l1.JournalTx) error { return tx.AppendInputs([]l1.JournalInput{input}) })
-		for name, got := range map[string]error{"store": inputsErr, "audit": auditErr, "tx": txErr} {
+		for name, got := range map[string]error{"store": inputsErr, "tx": txErr} {
 			if !errors.Is(got, l1.ErrInvalidJournalInput) {
 				t.Fatalf("%s, %s returned %v", eventType, name, got)
 			}

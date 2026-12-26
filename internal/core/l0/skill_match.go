@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -211,7 +212,7 @@ func MatchSkills(
 	remainingBudget := settings.ContextBudgetChars
 	for _, scored := range limited {
 		skill := skillMatchForEntry(scored.entry, scored.confidence, scored.triggers)
-		blockLength := utf16Length(RenderSkillEntry(skill, true))
+		blockLength := utf8.RuneCountInString(RenderSkillEntry(skill, true))
 		if blockLength > remainingBudget {
 			result.BudgetTruncated = true
 			continue

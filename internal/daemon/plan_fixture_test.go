@@ -38,7 +38,8 @@ func planClockValue() time.Time { return time.Date(2026, 3, 4, 5, 6, 7, 89123456
 // kindedError is a store failure that names its read category, as the platform errors do.
 type kindedError struct{ kind string }
 
-func (e kindedError) Error() string    { return "run store: " + e.kind }
+func (e kindedError) Error() string { return "run store: " + e.kind }
+
 func (e kindedError) ReadKind() string { return e.kind }
 
 // planRunStore keeps the contract of the platform run root: listed names are the sorted direct children.
@@ -530,7 +531,7 @@ type planFixture struct {
 	clockReads int
 	idFailure  func(call int) (string, error, bool)
 	runsErr    error
-	controller daemon.PlanController
+	controller *daemon.PlanController
 }
 
 func planWithTools(tools ...string) schemas.Plan {
@@ -598,14 +599,14 @@ func newPlanFixture(t *testing.T, edits ...func(*planFixtureSpec)) *planFixture 
 
 func (f *planFixture) controllerConfig() daemon.PlanControllerConfig {
 	return daemon.PlanControllerConfig{
-		Journal: f.journal, State: f.journal, Approvals: f.journal, Submissions: f.journal,
+		Journal: f.journal, Store: f.journal,
 		Runs: func(runID leaf.RunID) (*l1.RunDirectory, error) {
 			if f.runsErr != nil {
 				return nil, f.runsErr
 			}
 			return l1.NewRunDirectory(string(runID), f.store)
 		},
-		Views: f.views, Config: f.config, OwnerUID: planOwnerUID,
+		PublishApproved: f.views.PublishApproved, Config: f.config.Current, OwnerUID: planOwnerUID,
 		Clock: func() time.Time {
 			f.clockReads++
 			return planClockValue()
@@ -615,7 +616,7 @@ func (f *planFixture) controllerConfig() daemon.PlanControllerConfig {
 	}
 }
 
-func (f *planFixture) newController(cfg daemon.PlanControllerConfig) daemon.PlanController {
+func (f *planFixture) newController(cfg daemon.PlanControllerConfig) *daemon.PlanController {
 	f.t.Helper()
 	controller, err := daemon.NewPlanController(cfg)
 	if err != nil {

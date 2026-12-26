@@ -53,8 +53,7 @@ Key points
 
 - Phase 2 architectural alignment and necessity is MANDATORY for every plan: does it fill
   a real gap or duplicate existing Go infrastructure? Redundancy hides in the NEGATIVE
-  SPACE — survey `internal/`, `tools/`, `runtime/`, `sdk/`, `port/decisions/` and
-  `port/inventory/` independently by capability before answering "does it exist". Verifying
+  SPACE — survey `internal/` and `tools/` independently by capability before answering "does it exist". Verifying
   the plan's own citations can never reveal what it failed to cite. Flag 🟡 Feasibility or
   recommend cancellation or postponement when the value is already covered.
 
@@ -236,7 +235,7 @@ Do / Don't
 
 - ❌ Accept a conformance claim without the suite ID, reference revision and digest.
 
-- ❌ Accept a parser divergence without a case in [parser_cases.json](../../../port/decisions/parser_cases.json).
+- ❌ Accept a parser divergence without a regression test in `internal/schemas/*_test.go`.
 
 - ❌ Accept a new module without a `docs/dependencies.md` row, licence and rejection note.
 
@@ -584,7 +583,7 @@ source. Verify the plan's §2K inventory independently; do not trust the plan's 
    chomping/indentation indicators, timestamps/year range, document markers,
    duplicate/multi-document refusal and empty collections. Each construct names the pinned
    reference result and a planned test; each difference is an explicit divergence row with a
-   named test and a [parser_cases.json](../../../port/decisions/parser_cases.json) case before
+   named test in `internal/schemas/*_test.go` before
    `READY_FOR_IMPLEMENTATION`.
    A parity claim without this matrix is an 🟠 Testing gap; a missing recorded divergence
    decision is 🟡 Feasibility; do not accept a divergence recorded only during implementation.
@@ -695,7 +694,7 @@ For every step affecting the parse → schema → layer → command pipeline:
 - Does the change need a new or updated suite under `testdata/conformance`?
 - Does it change the reader, the digest, the reference revision or the case set?
 - Does a ported area need an inventory row and a class?
-- Does a parser or format change need a case in [parser_cases.json](../../../port/decisions/parser_cases.json)?
+- Does a parser or format change need a regression test in `internal/schemas/*_test.go`?
 
 A behavior change with no conformance or parser case is 🟠 Testing. A published generation
 edit is 🔴 Critical. `make inventory` accepts planned evidence; `make inventory-close`
@@ -951,8 +950,7 @@ For every Go plan with changed cross-package or persistent boundaries:
    lines with a trailing newline, `closure_steps` covering the stated ancestor or full committed
    phase span, `implementation_line_count`, `proof_ratio` or `N/A — <reason>` when no formal
    surface exists, matching `expected_files`/`observed_files`, `negative_control`, and
-   `behavioral_example`) or Direction 3 committed `*_planwitness_test.go` (`make witness` with
-   nonempty selection per [docs/tooling.md](../../../docs/tooling.md#witness-gate)). Reject
+   `behavioral_example`) or a focused `go test` check (per [docs/tooling.md](../../../docs/tooling.md#gate-tiers)). Reject
    empty, stale, mixed, or future-declaration evidence as a blocker.
 2. **Require independent adjudication (Direction 2) before remediation.** Every blocking finding
    enters one triage table adjudicated by an owner or second engineer (never the remediator) using

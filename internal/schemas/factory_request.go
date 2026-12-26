@@ -47,10 +47,6 @@ type FactoryRequest struct {
 	Requester       RunRequesterClaim
 }
 
-func registerFactoryRequestDecoders(registry map[string]Decoder) {
-	registry["factory.FactoryRequest"] = structuredDecoder(decodeFactoryRequestValue)
-}
-
 // DecodeFactoryRequest decodes one inbound Factory request under limits.
 func DecodeFactoryRequest(raw []byte, limits Limits) (FactoryRequest, error) {
 	val, err := decodeStructuredBytes(raw, limits)
@@ -89,6 +85,12 @@ func decodeFactoryRequestValue(val Value, base Path) (FactoryRequest, error) {
 		return FactoryRequest{}, &ValidationError{Issues: issues}
 	}
 	return out, nil
+}
+
+// RequestScope states what a specification includes and excludes.
+type RequestScope struct {
+	Includes []string
+	Excludes []string
 }
 
 func decodeSpecificationScope(val Value, base Path) (RequestScope, error) {

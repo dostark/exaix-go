@@ -4,6 +4,14 @@ import (
 	"fmt"
 )
 
+const (
+	keyService             = "service"
+	keyServiceModelID      = "service_model_id"
+	serviceModelIDPattern  = `^[A-Za-z0-9._:/@-]+$`
+	bindingSelectorPattern = `^(default|judge|judge:[A-Za-z0-9._-]+|role:[a-z0-9-]+|` +
+		`flow:[A-Za-z0-9._*-]+(/step:[A-Za-z0-9._*-]+)?)$`
+)
+
 // BindingTransport classifies whether a model service is cloud or local.
 type BindingTransport string
 
@@ -42,89 +50,6 @@ func ParseBindingInterface(raw string) (BindingInterface, error) {
 	}
 }
 
-// BindingField names one assignable field of a model binding.
-type BindingField string
-
-// BindingField values match the kept reference strings.
-const (
-	BindingFieldService        BindingField = keyService
-	BindingFieldModelProvider  BindingField = keyModelProvider
-	BindingFieldModel          BindingField = keyModel
-	BindingFieldServiceModelID BindingField = keyServiceModelID
-	BindingFieldTransport      BindingField = keyTransport
-	BindingFieldInterface      BindingField = keyInterface
-	BindingFieldEffort         BindingField = keyEffort
-	BindingFieldThinking       BindingField = keyThinking
-)
-
-// ParseBindingField validates a BindingField string.
-func ParseBindingField(raw string) (BindingField, error) {
-	switch BindingField(raw) {
-	case BindingFieldService, BindingFieldModelProvider, BindingFieldModel, BindingFieldServiceModelID,
-		BindingFieldTransport, BindingFieldInterface, BindingFieldEffort, BindingFieldThinking:
-		return BindingField(raw), nil
-	default:
-		return "", fmt.Errorf("invalid binding field %q", raw)
-	}
-}
-
-// ParsePinnableBindingField validates a BindingField allowed in StepPin.
-func ParsePinnableBindingField(raw string) (BindingField, error) {
-	f, err := ParseBindingField(raw)
-	if err != nil {
-		return "", err
-	}
-	if f == BindingFieldEffort || f == BindingFieldThinking {
-		return "", fmt.Errorf("binding field %q cannot be pinned", raw)
-	}
-	return f, nil
-}
-
-// PinReason names why a flow step pins binding fields.
-type PinReason string
-
-// PinReason values match the kept reference strings.
-const (
-	PinReasonProviderQualification PinReason = "provider-qualification"
-	PinReasonWireCompatRegression  PinReason = "wire-compat-regression"
-	PinReasonPricingTable          PinReason = "pricing-table"
-	PinReasonCapabilityGate        PinReason = "capability-gate"
-	PinReasonCompliance            PinReason = "compliance"
-)
-
-// ParsePinReason validates a PinReason string.
-func ParsePinReason(raw string) (PinReason, error) {
-	switch PinReason(raw) {
-	case PinReasonProviderQualification, PinReasonWireCompatRegression,
-		PinReasonPricingTable, PinReasonCapabilityGate, PinReasonCompliance:
-		return PinReason(raw), nil
-	default:
-		return "", fmt.Errorf("invalid pin reason %q", raw)
-	}
-}
-
-// BindingLayer identifies the precedence layer that supplied a binding field.
-type BindingLayer string
-
-// BindingLayer values match the kept reference strings.
-const (
-	BindingLayerFlow    BindingLayer = "flow"
-	BindingLayerConfig  BindingLayer = "config"
-	BindingLayerOverlay BindingLayer = keyOverlay
-	BindingLayerRun     BindingLayer = "run"
-	BindingLayerCLI     BindingLayer = "cli"
-)
-
-// ParseBindingLayer validates a BindingLayer string.
-func ParseBindingLayer(raw string) (BindingLayer, error) {
-	switch BindingLayer(raw) {
-	case BindingLayerFlow, BindingLayerConfig, BindingLayerOverlay, BindingLayerRun, BindingLayerCLI:
-		return BindingLayer(raw), nil
-	default:
-		return "", fmt.Errorf("invalid binding layer %q", raw)
-	}
-}
-
 // BindingSpec holds partial model-binding constraints for a selector.
 type BindingSpec struct {
 	Service        Field[string]
@@ -135,29 +60,6 @@ type BindingSpec struct {
 	Interface      Field[BindingInterface]
 	Effort         Field[EffortDeclaration]
 	Thinking       Field[ThinkingDeclaration]
-}
-
-// Has reports whether the spec sets field.
-func (b BindingSpec) Has(field BindingField) bool {
-	switch field {
-	case BindingFieldService:
-		return b.Service.IsSet()
-	case BindingFieldModelProvider:
-		return b.ModelProvider.IsSet()
-	case BindingFieldModel:
-		return b.Model.IsSet()
-	case BindingFieldServiceModelID:
-		return b.ServiceModelID.IsSet()
-	case BindingFieldTransport:
-		return b.Transport.IsSet()
-	case BindingFieldInterface:
-		return b.Interface.IsSet()
-	case BindingFieldEffort:
-		return b.Effort.IsSet()
-	case BindingFieldThinking:
-		return b.Thinking.IsSet()
-	}
-	return false
 }
 
 func decodeBindingSpecValue(val Value, base Path) (BindingSpec, error) {
@@ -215,21 +117,4 @@ func decodeBindingsTableValue(val Value, base Path) (map[string]BindingSpec, err
 		return nil, &ValidationError{Issues: issues}
 	}
 	return out, nil
-}
-
-func registerBindingDecoders(registry map[string]Decoder) {
-	registry["model_binding.BindingTransportSchema"] = stringEnumDecoder(ParseBindingTransport)
-	registry["model_binding.ModelCapabilitySchema"] = stringEnumDecoder(ParseModelCapability)
-	registry["model_binding.PinReasonSchema"] = stringEnumDecoder(ParsePinReason)
-	registry["model_binding.BindingFieldSchema"] = stringEnumDecoder(ParseBindingField)
-	registry["model_binding.ServiceHeadersSchema"] = structuredDecoder(decodeServiceHeadersValue)
-	registry["model_binding.BindingSpecSchema"] = structuredDecoder(decodeBindingSpecValue)
-	registry["model_binding.BindingsTableSchema"] = structuredDecoder(decodeBindingsTableValue)
-	registry["model_binding.CatalogServiceSchema"] = structuredDecoder(decodeCatalogServiceValue)
-	registry["model_binding.BindingCatalogSchema"] = structuredDecoder(decodeBindingCatalogValue)
-	registry["model_binding.BindingOverlaySchema"] = structuredDecoder(decodeBindingOverlayValue)
-	registry["model_binding.StepPinSchema"] = structuredDecoder(decodeStepPinValue)
-	registry["model_binding.BindOneOffSchema"] = structuredDecoder(decodeBindOneOffValue)
-	registry["model_binding.BindingLockSchema"] = structuredDecoder(decodeBindingLockValue)
-	registry["model_binding.RunBindingsFileSchema"] = structuredDecoder(decodeRunBindingsFileValue)
 }

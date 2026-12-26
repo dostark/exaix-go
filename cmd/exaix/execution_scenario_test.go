@@ -387,7 +387,7 @@ func (f *execScenarioFixture) seedRun(t *testing.T, plan schemas.Plan) {
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotRun, "definition", runRaw)
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotRequest, "ingress", reqRaw)
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotPlan, daemon.PlanSlotItem, planRaw)
-		seedPlanStates(t, store, execScenarioRunID, f.digest)
+		seedPlanStates(t, newCheckpointedJournal(store, nil), execScenarioRunID, f.digest)
 		seedScenarioPortalBound(t, store, f.repo)
 	})
 }

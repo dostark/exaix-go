@@ -153,7 +153,7 @@ func newExecutionTestHandler(
 ) *attemptHandler {
 	t.Helper()
 	nextID := 0
-	startup := Startup{
+	startup := AttemptCoordinatorConfig{
 		Journal:  journal,
 		Provider: provider,
 		Clock:    func() time.Time { return time.Unix(1, 0).UTC() },
@@ -163,7 +163,7 @@ func newExecutionTestHandler(
 		},
 		Logger: slog.New(slog.DiscardHandler),
 	}
-	coordinator := &AttemptCoordinator{startup: startup, logger: slog.New(slog.DiscardHandler)}
+	coordinator := &AttemptCoordinator{cfg: startup, logger: slog.New(slog.DiscardHandler)}
 	spec := &ExecuteStepSpec{
 		RunID: "run-1", Step: 1, Prompt: "execution prompt", Task: executionTestTask(maxIterations),
 	}
@@ -502,18 +502,6 @@ func (w *executionTestWorkspace) Inspect(
 	return w.report, nil
 }
 
-func (w *executionTestWorkspace) ReadCompletion(
-	context.Context, attempt.RemovalProof, string,
-) (attempt.ProviderCompletion, error) {
-	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
-}
-
-func (w *executionTestWorkspace) ReadPlanReply(
-	context.Context, attempt.RemovalProof, string,
-) (attempt.ProviderCompletion, error) {
-	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
-}
-
 func (w *executionTestWorkspace) Release(keep bool) (string, error) {
 	w.released = append(w.released, keep)
 	if keep {
@@ -530,7 +518,7 @@ func executionDigest(data []byte) string {
 func newExecutionJudgeCoordinator(journal *executionTestJournal) *AttemptCoordinator {
 	nextID := 0
 	return &AttemptCoordinator{
-		startup: Startup{
+		cfg: AttemptCoordinatorConfig{
 			Journal: journal,
 			Clock:   func() time.Time { return time.Unix(1, 0).UTC() },
 			NewID: func() (string, error) {
@@ -672,6 +660,10 @@ func (executionTestSender) SendRound(context.Context, broker.EgressPermit) (Prov
 	return ProviderRoundHTTPResult{}, errors.New("unexpected round send")
 }
 
+func authorizeTestRound(b *providerBroker, call AdmittedRound) (ordinalOnePlan, bool) {
+	return b.authorizeCallOrdinal(roundCompletion(call), initialPermitOrdinal, roundRequestBuilder(call.Request))
+}
+
 func executionTestProviderConfig(journal Journal, sender ProviderSender) ProviderConfig {
 	nextID := 0
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
@@ -737,7 +729,7 @@ func TestProviderRoundCarriesCoreOptions(t *testing.T) {
 			Prompt: "execution prompt", CallIndex: 1, MaxTokens: &maxTokens, Temperature: &temperature,
 		},
 	}
-	plan, allowed := brokerImpl.authorizeRoundOrdinal(call, 1)
+	plan, allowed := authorizeTestRound(brokerImpl, call)
 	if !allowed {
 		t.Fatalf("execute-step round refused: %+v", plan.denied)
 	}
@@ -752,7 +744,7 @@ func TestProviderRoundCarriesCoreOptions(t *testing.T) {
 	nilCall := call
 	nilCall.Request.MaxTokens = nil
 	nilCall.Request.Temperature = nil
-	plan, allowed = brokerImpl.authorizeRoundOrdinal(nilCall, 1)
+	plan, allowed = authorizeTestRound(brokerImpl, nilCall)
 	if !allowed {
 		t.Fatalf("nil override round refused: %+v", plan.denied)
 	}
@@ -800,14 +792,14 @@ func TestProviderRoundCarriesCoreOptions(t *testing.T) {
 		above := call
 		aboveTokens := int64(routeMaxTokens + 1)
 		above.Request.MaxTokens = &aboveTokens
-		plan, allowed := impl.authorizeRoundOrdinal(above, 1)
+		plan, allowed := authorizeTestRound(impl, above)
 		if allowed || plan.reason != leaf.ProviderScopeDenied {
 			t.Fatalf("override above route max allowed: %+v", plan)
 		}
 		atLimit := call
 		limitTokens := int64(routeMaxTokens)
 		atLimit.Request.MaxTokens = &limitTokens
-		if _, allowed := impl.authorizeRoundOrdinal(atLimit, 1); !allowed {
+		if _, allowed := authorizeTestRound(impl, atLimit); !allowed {
 			t.Fatal("override equal to route max was refused")
 		}
 	})
@@ -824,7 +816,7 @@ func TestProviderRoundCarriesCoreOptions(t *testing.T) {
 		if !ok {
 			t.Fatalf("provider type = %T", routeProvider)
 		}
-		plan, allowed := impl.authorizeRoundOrdinal(call, 1)
+		plan, allowed := authorizeTestRound(impl, call)
 		if allowed || plan.reason != leaf.ProviderScopeDenied {
 			t.Fatalf("override above route temperature allowed: %+v", plan)
 		}
@@ -877,7 +869,7 @@ func TestProviderRoundCarriesCoreOptions(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				bad := call
 				bad.Request = request
-				plan, allowed := brokerImpl.authorizeRoundOrdinal(bad, 1)
+				plan, allowed := authorizeTestRound(brokerImpl, bad)
 				if allowed || plan.reason != leaf.ProviderScopeDenied {
 					t.Fatalf("invalid override allowed: %+v", plan)
 				}
@@ -954,7 +946,7 @@ func newPreparedInternalCoordinator(
 	t.Helper()
 	ws := &executionTestWorkspaces{}
 	nextID := 0
-	coord, err := NewAttemptCoordinator(Startup{
+	coord, err := NewAttemptCoordinator(AttemptCoordinatorConfig{
 		Journal: &executionTestJournal{},
 		Clock:   func() time.Time { return time.Unix(1, 0).UTC() },
 		NewID: func() (string, error) {

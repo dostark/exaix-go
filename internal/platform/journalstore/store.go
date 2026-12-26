@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 
-	// The SQLite driver provides typed results for the journal error policy.
 	"modernc.org/sqlite"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -108,15 +107,12 @@ type Options struct {
 
 // The Layer 1 journal contracts that the store and its transaction view satisfy.
 var (
-	_ l1.JournalReader          = (*Store)(nil)
-	_ l1.JournalAppender        = (*Store)(nil)
-	_ l1.JournalWriter          = (*Store)(nil)
-	_ l1.AuditSink              = (*Store)(nil)
-	_ l1.ApprovalReader         = (*Store)(nil)
-	_ l1.PortalSubmissionReader = (*Store)(nil)
-	_ l1.RunStateReader         = (*Store)(nil)
-	_ l1.RunPortalReader        = (*Store)(nil)
-	_ l1.JournalTx              = (*writeTx)(nil)
+	_ l1.JournalReader      = (*Store)(nil)
+	_ l1.JournalAppender    = (*Store)(nil)
+	_ l1.JournalWriter      = (*Store)(nil)
+	_ l1.PlanApprovalReader = (*Store)(nil)
+	_ l1.RunPortalReader    = (*Store)(nil)
+	_ l1.JournalTx          = (*writeTx)(nil)
 )
 
 // Store owns the SQLite handle of one journal file.
@@ -182,9 +178,21 @@ func (s *Store) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
 	if tableType != journalTableType {
 		return nil, storeError(StoreNotJournal)
 	}
-	rows, err := s.db.QueryContext(ctx, chainQuery)
+	chain, err := readChainRows(ctx, s.db)
 	if err != nil {
 		return nil, failure(ctx, err, StoreNotJournal)
+	}
+	return chain, nil
+}
+
+type rowsQueryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func readChainRows(ctx context.Context, q rowsQueryer) ([]l1.JournalChainRow, error) {
+	rows, err := q.QueryContext(ctx, chainQuery)
+	if err != nil {
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	chain := make([]l1.JournalChainRow, 0)
@@ -193,8 +201,10 @@ func (s *Store) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
 		var trace, actor, action, payload string
 		// A legacy row may hold a NULL id or timestamp. Both read as empty text, as the pinned join does.
 		var id, timestamp, prev, rowHash sql.NullString
-		if err = rows.Scan(&sequence, &id, &trace, &actor, &action, &timestamp, &payload, &prev, &rowHash); err != nil {
-			return nil, failure(ctx, err, StoreNotJournal)
+		if scanErr := rows.Scan(
+			&sequence, &id, &trace, &actor, &action, &timestamp, &payload, &prev, &rowHash,
+		); scanErr != nil {
+			return nil, scanErr
 		}
 		chain = append(chain, l1.JournalChainRow{
 			Sequence: sequence, ID: id.String, TraceID: trace, Actor: actor, ActionType: action,
@@ -202,8 +212,8 @@ func (s *Store) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
 			PrevHash: nullableText(prev), RowHash: nullableText(rowHash), IDMissing: !id.Valid,
 		})
 	}
-	if err = rows.Err(); err != nil {
-		return nil, failure(ctx, err, StoreNotJournal)
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, rowsErr
 	}
 	return chain, nil
 }

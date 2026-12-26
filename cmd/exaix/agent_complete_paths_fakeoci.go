@@ -2,7 +2,9 @@
 
 package main
 
-import "os"
+import (
+	"os"
+)
 
 func completionAgentPaths() agentCompletePaths {
 	assets := os.Getenv("EXA_FAKE_OCI_ASSETS")

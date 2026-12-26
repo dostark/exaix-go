@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -20,14 +19,6 @@ const (
 	snapshotCode       = "invalid_snapshot"
 	foldCode           = "fold_failed"
 )
-
-// factoryFoldWords are the arguments that select the Factory snapshot fold.
-func factoryFoldWords() []string { return []string{"factory", "fold"} }
-
-func isFactoryFold(args []string) bool {
-	words := factoryFoldWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
-}
 
 // foldIssue is one stable diagnostic. Path is a relative field path and holds no authored value.
 type foldIssue struct {

@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/attempt"
-	"github.com/dostark/exaix-go/internal/broker/readtools"
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
@@ -91,7 +91,7 @@ func (f workFS) Read(ctx context.Context, name string, limit int) ([]byte, error
 }
 
 // List returns the sorted regular files and directories of one work directory.
-func (f workFS) List(ctx context.Context, dir string) ([]readtools.Entry, error) {
+func (f workFS) List(ctx context.Context, dir string) ([]broker.PortalEntry, error) {
 	if f.root == nil {
 		return nil, &platform.FileReadError{Name: dir, Kind: platform.FileReadClosed}
 	}
@@ -111,6 +111,30 @@ func (f workFS) List(ctx context.Context, dir string) ([]readtools.Entry, error)
 		return nil, ctxErr
 	}
 	return entries, nil
+}
+
+// workToolFS maps the file errors of the work tree to the refusals that the read tools report.
+type workToolFS struct{ inner broker.PortalFS }
+
+// Read returns one bounded file with a mapped error.
+func (f workToolFS) Read(ctx context.Context, name string, limit int) ([]byte, error) {
+	data, err := f.inner.Read(ctx, name, limit)
+	return data, workToolError(err)
+}
+
+// List returns one directory listing with a mapped error.
+func (f workToolFS) List(ctx context.Context, dir string) ([]broker.PortalEntry, error) {
+	entries, err := f.inner.List(ctx, dir)
+	return entries, workToolError(err)
+}
+
+// workToolError keeps the text of an unreadable or closed file and maps every other file error.
+func workToolError(err error) error {
+	failed, ok := errors.AsType[*platform.FileReadError](err)
+	if !ok || failed.Kind == platform.FileReadUnreadable || failed.Kind == platform.FileReadClosed {
+		return err
+	}
+	return portalPlatformError(err)
 }
 
 func resolveWorkListDir(root *os.Root, dir string) (string, error) {
@@ -146,17 +170,17 @@ func readWorkListItems(root *os.Root, name, dir string) ([]fs.DirEntry, error) {
 	return items, nil
 }
 
-func convertWorkListEntries(items []fs.DirEntry) []readtools.Entry {
-	entries := make([]readtools.Entry, 0, len(items))
+func convertWorkListEntries(items []fs.DirEntry) []broker.PortalEntry {
+	entries := make([]broker.PortalEntry, 0, len(items))
 	for _, item := range items {
 		switch {
 		case item.IsDir():
-			entries = append(entries, readtools.Entry{Name: item.Name(), IsDir: true})
+			entries = append(entries, broker.PortalEntry{Name: item.Name(), IsDir: true})
 		case item.Type().IsRegular():
-			entries = append(entries, readtools.Entry{Name: item.Name()})
+			entries = append(entries, broker.PortalEntry{Name: item.Name()})
 		}
 	}
-	slices.SortFunc(entries, func(left, right readtools.Entry) int {
+	slices.SortFunc(entries, func(left, right broker.PortalEntry) int {
 		return strings.Compare(left.Name, right.Name)
 	})
 	return entries
@@ -377,9 +401,9 @@ func coreToolListPathParam(params l0.ToolParams) (value string, present, valid b
 	return value, true, true
 }
 
-func coreRunReadTool(ctx context.Context, fsys readtools.FS, call l0.ProviderToolCall) l0.ToolResult {
-	result := readtools.Execute(ctx, fsys, call, readtools.Limits{})
-	if !result.Success && result.Error != nil && *result.Error == readtools.PathDeniedMessage {
+func coreRunReadTool(ctx context.Context, fsys broker.PortalFS, call l0.ProviderToolCall) l0.ToolResult {
+	result := broker.ExecuteTool(ctx, workToolFS{inner: fsys}, call, broker.ToolLimits{})
+	if !result.Success && result.Error != nil && *result.Error == broker.PathDeniedMessage {
 		denied := l0.ExecutionPathAccessDeniedMessage
 		result.Error = &denied
 	}

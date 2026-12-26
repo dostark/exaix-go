@@ -42,9 +42,6 @@ const (
 	keyQA                  = "qa"
 	keyPerformance         = "performance"
 
-	// Defaults.
-	defaultPlanRequestID = "unknown"
-
 	// MaxPlanSteps limits the number of steps in one execution plan.
 	MaxPlanSteps = 50
 	// Plans.
@@ -82,47 +79,6 @@ type Plan struct {
 	QA                Field[Value]
 	Performance       Field[Value]
 	Extra             map[string]Value
-}
-
-// PlanFrontmatter holds the frontmatter of a plan file. The decoder never reads the clock or a
-// random source, so an omitted trace_id or created_at stays absent. The caller supplies them.
-type PlanFrontmatter struct {
-	TraceID             Field[string]
-	RequestID           string
-	AgentRole           Field[string]
-	Status              leaf.PlanStatus
-	CreatedAt           Field[string]
-	UpdatedAt           Field[string]
-	Portal              Field[string]
-	TargetBranch        Field[string]
-	Priority            Field[Value]
-	Timeout             Field[string]
-	InputTokens         Field[Value]
-	OutputTokens        Field[Value]
-	TotalTokens         Field[Value]
-	TokenProvider       Field[string]
-	TokenModel          Field[string]
-	TokenCostUSD        Field[Value]
-	ApprovedBy          Field[string]
-	ApprovedAt          Field[string]
-	RejectedBy          Field[string]
-	RejectedAt          Field[string]
-	RejectionReason     Field[string]
-	ReviewedBy          Field[string]
-	Skills              Field[[]string]
-	ResolvedSkills      Field[[]SkillPin]
-	RequestAnalysis     Field[RequestAnalysis]
-	Subject             Field[string]
-	AmendmentID         Field[string]
-	AmendmentProposedAt Field[string]
-	Extra               map[string]Value
-}
-
-func registerPlanSchemaDecoders(registry map[string]Decoder) {
-	registry["plan_schema.PlanActionSchema"] = yamlStructuredDecoder(decodePlanActionValue)
-	registry["plan_schema.PlanStepSchema"] = yamlStructuredDecoder(decodePlanStepValue)
-	registry["plan_schema.PlanSchema"] = yamlStructuredDecoder(decodePlanValue)
-	registry["plan_schema.PlanFrontmatterSchema"] = yamlStructuredDecoder(decodePlanFrontmatterValue)
 }
 
 func executionToolNames() []string {
@@ -226,10 +182,10 @@ func decodePlanValue(val Value, base Path) (Plan, error) {
 	out.Steps, issues = decodePlanSteps(kept, base, issues)
 	out.EstimatedDuration, issues = optionalStringField(kept, keyEstimatedDuration, base, issues)
 	out.Risks, issues = optionalStringList(kept, keyRisks, base, issues)
-	out.Analysis, issues = optionalShaped(kept, keyAnalysis, analysisShape(), base, issues)
-	out.Security, issues = optionalShaped(kept, keySecurity, securityShape(), base, issues)
-	out.QA, issues = optionalShaped(kept, keyQA, qaShape(), base, issues)
-	out.Performance, issues = optionalShaped(kept, keyPerformance, performanceShape(), base, issues)
+	out.Analysis, issues = optionalReport(kept, keyAnalysis, analysisReportCheck(), base, issues)
+	out.Security, issues = optionalReport(kept, keySecurity, securityReportCheck(), base, issues)
+	out.QA, issues = optionalReport(kept, keyQA, qaReportCheck(), base, issues)
+	out.Performance, issues = optionalReport(kept, keyPerformance, performanceReportCheck(), base, issues)
 	out.Extra = extraFields(kept, planKeys())
 	if len(issues) == 0 && !out.Steps.IsSet() && !out.Analysis.IsSet() && !out.Security.IsSet() &&
 		!out.QA.IsSet() && !out.Performance.IsSet() {
@@ -258,130 +214,6 @@ func decodePlanSteps(kept map[string]Value, base Path, issues []Issue) (Field[[]
 		}
 	}
 	return steps, next
-}
-
-func dateOrString(fields map[string]Value, key string, base Path, issues []Issue) (Field[string], []Issue) {
-	v, ok := fields[key]
-	if !ok {
-		return Absent[string](), issues
-	}
-	switch v.Kind {
-	case KindString, KindDatetime, KindLocalDatetime, KindDate:
-		return Set(v.Text), issues
-	default:
-		return Absent[string](), append(issues, Issue{
-			Path: base.Append(KeySeg(key)), Code: IssueInvalidType, Message: msgExpectedString,
-		})
-	}
-}
-
-func planFrontmatterKeys() []string {
-	return []string{
-		keyTraceID, keyRequestID, keyAgentRole, keyStatus, keyCreatedAt, keyUpdatedAt, keyPortal, keyTargetBranch,
-		keyPriority, keyTimeout, keyInputTokens, keyOutputTokens, keyTotalTokens, keyTokenProvider, keyTokenModel,
-		keyTokenCostUSD, keyApprovedBy, keyApprovedAt, keyRejectedBy, keyRejectedAt, keyRejectionReason,
-		keyReviewedBy, keySkills, keyResolvedSkills, keyRequestAnalysis, keySubject, keyAmendmentID,
-		keyAmendmentProposedAt,
-	}
-}
-
-func decodePlanFrontmatterValue(val Value, base Path) (PlanFrontmatter, error) {
-	kept, issues := decodeObjectKeys(val, planFrontmatterKeys(), UnknownKeysPassthrough, base)
-	if val.Kind != KindMap {
-		return PlanFrontmatter{}, &ValidationError{Issues: issues}
-	}
-	var out PlanFrontmatter
-	out.RequestID, issues = optionalNonEmptyOrDefault(kept, keyRequestID, defaultPlanRequestID, base, issues)
-	out.Status, issues = requireEnum(kept, keyStatus, leaf.ParsePlanStatus, base, issues)
-	out.CreatedAt, issues = dateOrString(kept, keyCreatedAt, base, issues)
-	out.UpdatedAt, issues = dateOrString(kept, keyUpdatedAt, base, issues)
-	issues = decodePlanFrontmatterStrings(kept, &out, base, issues)
-	issues = decodePlanFrontmatterNumbers(kept, &out, base, issues)
-	out.Skills, issues = optionalStringList(kept, keySkills, base, issues)
-	out.ResolvedSkills, issues = optionalDecoded(kept, keyResolvedSkills, base, decodeSkillPinVectorValue, issues)
-	out.RequestAnalysis, issues = optionalDecoded(kept, keyRequestAnalysis, base, decodeRequestAnalysisValue, issues)
-	if av, ok := kept[keyAmendmentID]; ok {
-		out.AmendmentID, issues = optionalUUIDField(av, base.Append(KeySeg(keyAmendmentID)), issues)
-	}
-	out.Extra = extraFields(kept, planFrontmatterKeys())
-	if len(issues) > 0 {
-		return PlanFrontmatter{}, &ValidationError{Issues: issues}
-	}
-	return out, nil
-}
-
-func optionalNonEmptyOrDefault(
-	fields map[string]Value,
-	key, fallback string,
-	base Path,
-	issues []Issue,
-) (string, []Issue) {
-	field, next := optionalStringField(fields, key, base, issues)
-	return ApplyDefault(field, fallback), next
-}
-
-func optionalUUIDField(v Value, p Path, issues []Issue) (Field[string], []Issue) {
-	if v.Kind != KindString {
-		return Absent[string](), append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedString})
-	}
-	if !isValidUUID(v.Text) {
-		return Absent[string](), append(issues, Issue{Path: p, Code: IssueInvalidString, Message: msgInvalidUUID})
-	}
-	return Set(v.Text), issues
-}
-
-func decodePlanFrontmatterStrings(
-	kept map[string]Value,
-	out *PlanFrontmatter,
-	base Path,
-	issues []Issue,
-) []Issue {
-	targets := []struct {
-		key string
-		dst *Field[string]
-	}{
-		{keyTraceID, &out.TraceID},
-		{keyAgentRole, &out.AgentRole},
-		{keyPortal, &out.Portal},
-		{keyTargetBranch, &out.TargetBranch},
-		{keyTimeout, &out.Timeout},
-		{keyTokenProvider, &out.TokenProvider},
-		{keyTokenModel, &out.TokenModel},
-		{keyApprovedBy, &out.ApprovedBy},
-		{keyApprovedAt, &out.ApprovedAt},
-		{keyRejectedBy, &out.RejectedBy},
-		{keyRejectedAt, &out.RejectedAt},
-		{keyRejectionReason, &out.RejectionReason},
-		{keyReviewedBy, &out.ReviewedBy},
-		{keySubject, &out.Subject},
-		{keyAmendmentProposedAt, &out.AmendmentProposedAt},
-	}
-	for _, t := range targets {
-		*t.dst, issues = optionalStringField(kept, t.key, base, issues)
-	}
-	return issues
-}
-
-func decodePlanFrontmatterNumbers(
-	kept map[string]Value,
-	out *PlanFrontmatter,
-	base Path,
-	issues []Issue,
-) []Issue {
-	targets := []struct {
-		key string
-		dst *Field[Value]
-	}{
-		{keyPriority, &out.Priority},
-		{keyInputTokens, &out.InputTokens},
-		{keyOutputTokens, &out.OutputTokens},
-		{keyTotalTokens, &out.TotalTokens},
-		{keyTokenCostUSD, &out.TokenCostUSD},
-	}
-	for _, t := range targets {
-		*t.dst, issues = optionalShaped(kept, t.key, stringOrNumberShape(), base, issues)
-	}
-	return issues
 }
 
 // DecodePlan decodes one plan document under limits.
@@ -414,16 +246,16 @@ func EncodePlan(in Plan) ([]byte, error) {
 		{keyAnalysis, in.Analysis}, {keySecurity, in.Security}, {keyQA, in.QA}, {keyPerformance, in.Performance},
 	} {
 		if report.value.IsSet() {
-			fields = append(fields, fieldValue(report.key, valueToJSON(report.value.Value)))
+			fields = append(fields, fieldValue(report.key, report.value.Value.ToJSON()))
 		}
 	}
 	extraKeys := make([]string, 0, len(in.Extra))
 	for key := range in.Extra {
 		extraKeys = append(extraKeys, key)
 	}
-	sortStrings(extraKeys)
+	slices.Sort(extraKeys)
 	for _, key := range extraKeys {
-		fields = append(fields, fieldValue(key, valueToJSON(in.Extra[key])))
+		fields = append(fields, fieldValue(key, in.Extra[key].ToJSON()))
 	}
 	return encodeValidated(fields, func(raw []byte) error {
 		_, err := DecodePlan(raw, DefaultLimits())
@@ -444,7 +276,7 @@ func stepsPayload(steps []PlanStep) []map[string]any {
 		if step.Dependencies.IsSet() {
 			dependencies := make([]any, len(step.Dependencies.Value))
 			for depIndex, dependency := range step.Dependencies.Value {
-				dependencies[depIndex] = valueToJSON(dependency)
+				dependencies[depIndex] = dependency.ToJSON()
 			}
 			fields[keyDependencies] = dependencies
 		}
@@ -471,7 +303,7 @@ func planActionsPayload(actions []PlanAction) []map[string]any {
 func paramsToJSON(params map[string]Value) map[string]any {
 	payload := make(map[string]any, len(params))
 	for key, value := range params {
-		payload[key] = valueToJSON(value)
+		payload[key] = value.ToJSON()
 	}
 	return payload
 }

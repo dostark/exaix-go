@@ -52,32 +52,10 @@ func (p daemonProvider) remoteEgress(cfg schemas.Config) bool {
 		daemon.ProviderEgressConfigured(daemon.SelectedProviderConfig(cfg, p.selection))
 }
 
-// providerJournal is the journal that records provider calls and reads their paid ledger.
-type providerJournal interface {
-	daemon.Journal
-	daemon.UsageReader
-}
-
-func openDaemonProvider(
-	startup l1.StartupConfig, root string, ownerUID uint32, journal providerJournal, logger *slog.Logger,
-	clock func() time.Time,
-) (daemonProvider, error) {
-	return openDaemonProviderWithEgress(startup, root, ownerUID, journal, logger, clock, egress.SenderOptions{})
-}
-
-func openDaemonProviderWithEgress(
-	startup l1.StartupConfig, root string, ownerUID uint32, journal providerJournal, logger *slog.Logger,
-	clock func() time.Time, senderOpts egress.SenderOptions,
-) (daemonProvider, error) {
-	return openDaemonProviderWithSource(
-		startup, root, ownerUID, journal, logger, clock, nil, senderOpts,
-	)
-}
-
 //nolint:revive // The explicit source dependency keeps the production provider wiring readable.
 func openDaemonProviderWithSource(
-	startup l1.StartupConfig, root string, ownerUID uint32, journal providerJournal, logger *slog.Logger,
-	clock func() time.Time, source daemon.PlanningConfigSource, senderOpts egress.SenderOptions,
+	startup l1.StartupConfig, root string, ownerUID uint32, journal *checkpointedJournal, logger *slog.Logger,
+	clock func() time.Time, source func() daemon.PlanningConfigSnapshot, senderOpts egress.SenderOptions,
 ) (daemonProvider, error) {
 	boot := platform.SnapshotBootEnvironment(append([]string{
 		credential.EnvCompatTestAPIKey,
@@ -99,10 +77,10 @@ func openDaemonProviderWithSource(
 		NewID:            newUUIDv4,
 		Logger:           logger,
 		Tokenizer:        tokenizer.NewO200k(),
-		Usage:            journal,
+		Usage:            journal.DailyUsage,
 	}
 	if source != nil {
-		cfg.CurrentGeneration = func() string { return source.Current().Generation }
+		cfg.CurrentGeneration = func() string { return source().Generation }
 	}
 	var mock *l0.MockProvider
 	if selection.Provider == leaf.ProviderMock {

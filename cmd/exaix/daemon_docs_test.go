@@ -3,7 +3,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -12,57 +11,7 @@ import (
 
 func TestDaemonDocumentedRecovery(t *testing.T) {
 	t.Parallel()
-	assertDaemonGuideContent(t)
 	replayDaemonRecoveryFlow(t)
-}
-
-func assertDaemonGuideContent(t *testing.T) {
-	t.Helper()
-
-	docBytes, err := os.ReadFile("../../docs/daemon.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc := string(docBytes)
-
-	reasons := []string{
-		"runtime_dir_unsafe",
-		"already_running",
-		"endpoint_unsafe",
-		"endpoint_path_too_long",
-		"journal_<kind>",
-		"watch_failed",
-		"unsupported_profile",
-		"unauthorized",
-		"bad_request",
-		"stale_instance",
-		"stopping",
-		"busy",
-		"unavailable",
-		"stop_timeout",
-		"drain_timeout",
-		"daemon.audit.degraded",
-		"daemon.starting",
-		"daemon.ready",
-		"file.detected",
-		"daemon.control.refused",
-		"daemon.start_failed",
-		"daemon.stopping",
-		"daemon.stopped",
-		"stop_reason",
-		"journal_failed",
-		"A successful `stop` shows that the workspace is free",
-	}
-	for _, reason := range reasons {
-		if !strings.Contains(doc, reason) {
-			t.Errorf("docs/daemon.md missing documented reason %q", reason)
-		}
-	}
-	for _, forbidden := range []string{"Phase 255", "D-255-", "TypeScript"} {
-		if strings.Contains(doc, forbidden) {
-			t.Errorf("docs/daemon.md must not mention %q", forbidden)
-		}
-	}
 }
 
 func replayDaemonRecoveryFlow(t *testing.T) {

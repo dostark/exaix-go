@@ -162,29 +162,6 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 		c.refuse(ctx, conn, handler, refused)
 		return
 	}
-	if req.Op == attempt.IPCOpProviderComplete {
-		if reader.Buffered() > 0 {
-			c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonBadRequest))
-			return
-		}
-		c.serveLongOp(ctx, conn, handler, attempt.IPCOpProviderComplete, MaxLineBytes, IODeadline,
-			func(callCtx context.Context) (attempt.ProviderCompletion, error) {
-				return handler.Complete(callCtx, *req.Prompt, req.CallSite)
-			})
-		return
-	}
-	if req.Op == attempt.IPCOpPlanComplete {
-		if reader.Buffered() > 0 {
-			c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonBadRequest))
-			return
-		}
-		c.serveLongOp(ctx, conn, handler, attempt.IPCOpPlanComplete,
-			attempt.MaxPlanningFrameBytes, attempt.MaxAttemptTimeout,
-			func(callCtx context.Context) (attempt.ProviderCompletion, error) {
-				return handler.Plan(callCtx, req.PromptSHA256)
-			})
-		return
-	}
 	if req.Op == attempt.IPCOpExecutionComplete {
 		if reader.Buffered() > 0 {
 			c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonBadRequest))
@@ -198,46 +175,6 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 		return
 	}
 	writeResponse(conn, Response{Version: ProtocolVersion, OK: true}, IODeadline)
-}
-
-func (c *channel) serveLongOp(
-	ctx context.Context, conn net.Conn, handler Handler, op string,
-	maxBytes int, writeLimit time.Duration, call func(context.Context) (attempt.ProviderCompletion, error),
-) {
-	if err := conn.SetReadDeadline(time.Time{}); err != nil {
-		return
-	}
-	callCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	watched := make(chan struct{})
-	go func() {
-		defer close(watched)
-		var extra [1]byte
-		if _, err := conn.Read(extra[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
-			cancel()
-		}
-	}()
-	result, err := call(callCtx)
-	if deadlineErr := conn.SetReadDeadline(time.Now()); deadlineErr != nil {
-		_ = conn.Close()
-	}
-	<-watched
-	if callCtx.Err() != nil {
-		return
-	}
-	if err != nil {
-		reason := leaf.ProviderErrorReason
-		if refused, ok := errors.AsType[*attempt.ProviderError](err); ok {
-			reason = refused.Reason()
-		}
-		if reason == leaf.ProviderScopeDenied {
-			c.refuse(ctx, conn, handler, refusal(op, string(reason)))
-			return
-		}
-		writeResponseLimit(conn, Response{Version: ProtocolVersion, Error: string(reason)}, maxBytes, writeLimit)
-		return
-	}
-	writeResponseLimit(conn, Response{Version: ProtocolVersion, OK: true, Completion: &result}, maxBytes, writeLimit)
 }
 
 func (c *channel) refuse(ctx context.Context, conn net.Conn, handler Handler, r attempt.IPCRefusal) {
@@ -306,8 +243,18 @@ func readLine(conn net.Conn, reader *bufio.Reader) (line []byte, received, ok bo
 	return line, true, true
 }
 
-func writeResponse(conn net.Conn, resp Response, limit time.Duration) {
-	writeResponseLimit(conn, resp, MaxLineBytes, limit)
+// Close stops the listener and removes worker.sock through the verified directory handle.
+func (c *channel) Close() error {
+	c.closeOnce.Do(func() {
+		if err := c.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			c.closeErr = err
+		}
+		if err := c.root.Remove(SocketName); err != nil && !errors.Is(err, fs.ErrNotExist) && c.closeErr == nil {
+			c.closeErr = err
+		}
+		_ = c.root.Close()
+	})
+	return c.closeErr
 }
 
 func writeResponseLimit(conn net.Conn, resp Response, limitBytes int, limit time.Duration) {
@@ -321,16 +268,6 @@ func writeResponseLimit(conn net.Conn, resp Response, limitBytes int, limit time
 	_, _ = conn.Write(append(encoded, '\n'))
 }
 
-// Close stops the listener and removes worker.sock through the verified directory handle.
-func (c *channel) Close() error {
-	c.closeOnce.Do(func() {
-		if err := c.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			c.closeErr = err
-		}
-		if err := c.root.Remove(SocketName); err != nil && !errors.Is(err, fs.ErrNotExist) && c.closeErr == nil {
-			c.closeErr = err
-		}
-		_ = c.root.Close()
-	})
-	return c.closeErr
+func writeResponse(conn net.Conn, resp Response, limit time.Duration) {
+	writeResponseLimit(conn, resp, MaxLineBytes, limit)
 }

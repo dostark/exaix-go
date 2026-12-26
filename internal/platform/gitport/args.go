@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
-	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 const (
@@ -35,7 +35,7 @@ const (
 
 	// One batch also waits for the sink, which writes and syncs up to l0.TreeEntryCap files.
 	// An export that needs more time fails with export_failed.
-	gitBlobBatchTimeout  = l1.MaxProcessTimeout
+	gitBlobBatchTimeout  = oci.MaxProcessTimeout
 	blobBatchBufferBytes = 32 << 10
 
 	gitTreeMaxModeDigits  = 6
@@ -52,8 +52,8 @@ const (
 
 // HardenedGitEnvironment returns the fixed environment for every Git subprocess.
 // Git before 2.32 ignores GIT_CONFIG_GLOBAL and reads the files under HOME, so HOME names no directory.
-func HardenedGitEnvironment() []l1.ProcessEnvironment {
-	return []l1.ProcessEnvironment{
+func HardenedGitEnvironment() []oci.ProcessEnvironment {
+	return []oci.ProcessEnvironment{
 		{Key: "GIT_CONFIG_GLOBAL", Value: gitNullDevice},
 		{Key: "GIT_CONFIG_NOSYSTEM", Value: "1"},
 		{Key: "GIT_ATTR_NOSYSTEM", Value: "1"},
@@ -119,8 +119,8 @@ func versionArgs() []string {
 	return []string{gitVersionFlag}
 }
 
-func (p *Port) runArgs(args []string, maxOutput int) l1.ProcessRequest {
-	return l1.ProcessRequest{
+func (p *Port) runArgs(args []string, maxOutput int) oci.ProcessRequest {
+	return oci.ProcessRequest{
 		Executable:     gitExecutableName,
 		Args:           hardenArgs(args),
 		Environment:    HardenedGitEnvironment(),

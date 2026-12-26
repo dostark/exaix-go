@@ -6,6 +6,11 @@ import (
 )
 
 const (
+	keyCatalog  = "catalog"
+	keyBindings = "bindings"
+)
+
+const (
 	defaultMCPAgentRole = "system"
 	keyPaths            = "paths"
 )
@@ -468,14 +473,4 @@ func validateConfigRefinements(cfg Config, explicitModels map[string]NamedModelC
 		}
 	}
 	return issues
-}
-
-func registerConfigDecoders(registry map[string]Decoder) {
-	registry["config.LintSettingsSchema"] = structuredDecoder(decodeLintSettingsValue)
-	registry["config.OtelExportConfigSchema"] = structuredDecoder(decodeOtelExportConfigValue)
-	registry["config.ToolsConfigSchema"] = structuredDecoder(decodeToolsConfigValue)
-	registry["config.ModelRegistryConfigSchema"] = structuredDecoder(decodeModelRegistryConfigValue)
-	registry["config.ConfigSchema"] = func(raw []byte, limits Limits) (any, error) {
-		return DecodeConfig(raw, limits)
-	}
 }

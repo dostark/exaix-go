@@ -11,17 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
-
-type stubIntentVerifier struct{}
-
-func (stubIntentVerifier) VerifyEffectIntent(context.Context, l1.EffectIntentReceipt) error {
-	return nil
-}
 
 type refusalJournal struct {
 	inputs      []l1.JournalInput
@@ -36,10 +29,6 @@ func (j *refusalJournal) AppendInputs(ctx context.Context, inputs []l1.JournalIn
 	}
 	j.inputs = append(j.inputs, inputs...)
 	return j.ack, j.err
-}
-
-func (j *refusalJournal) Append(context.Context, l1.JournalActivity, string) (l1.AuditReceipt, error) {
-	return l1.AuditReceipt{}, errors.New("unexpected permit append")
 }
 
 func (j *refusalJournal) ChainRows(context.Context) ([]l1.JournalChainRow, error) {
@@ -183,7 +172,7 @@ type portalRootProbe struct {
 	onHold    func()
 	entries   map[string][]PortalEntry
 	toolRead  func(ctx context.Context, name string, limit int) ([]byte, error)
-	toolList  func(ctx context.Context, dir string) ([]readtools.Entry, error)
+	toolList  func(ctx context.Context, dir string) ([]PortalEntry, error)
 	toolHold  int
 }
 
@@ -200,40 +189,10 @@ func (p *portalRootProbe) Deactivate(alias string) error {
 	return nil
 }
 
-func (p *portalRootProbe) Reader(alias string, generation uint64) (PortalReader, error) {
+func (p *portalRootProbe) Hold(ctx context.Context, alias string, generation uint64, fn func(PortalFS) error) error {
 	if p.active[alias] != generation {
-		return nil, errors.New("wrong root generation")
+		return errors.New("wrong root generation")
 	}
-	return p, nil
-}
-
-func (p *portalRootProbe) Lister(alias string, generation uint64) (PortalLister, error) {
-	if p.active[alias] != generation {
-		return nil, errors.New("wrong root generation")
-	}
-	return p, nil
-}
-
-func (p *portalRootProbe) List(_ context.Context, dir string) ([]PortalEntry, error) {
-	if p.entries == nil {
-		return nil, nil
-	}
-	return p.entries[dir], nil
-}
-
-func (p *portalRootProbe) Hold(ctx context.Context, fn func(ReadFunc) error) error {
-	p.held = true
-	defer func() { p.held = false }()
-	if p.onHold != nil {
-		p.onHold()
-	}
-	return fn(func(context.Context, string) ([]byte, error) {
-		p.reads++
-		return []byte("content"), ctx.Err()
-	})
-}
-
-func (p *portalRootProbe) HoldTools(ctx context.Context, fn func(readtools.FS) error) error {
 	p.held = true
 	p.toolHold++
 	defer func() { p.held = false }()
@@ -259,7 +218,7 @@ func (p *portalToolProbe) Read(ctx context.Context, name string, limit int) ([]b
 	return []byte("content"), p.ctx.Err()
 }
 
-func (p *portalToolProbe) List(ctx context.Context, dir string) ([]readtools.Entry, error) {
+func (p *portalToolProbe) List(ctx context.Context, dir string) ([]PortalEntry, error) {
 	p.probe.listCalls++
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -267,12 +226,7 @@ func (p *portalToolProbe) List(ctx context.Context, dir string) ([]readtools.Ent
 	if p.probe.toolList != nil {
 		return p.probe.toolList(ctx, dir)
 	}
-	entries := p.probe.entries[dir]
-	out := make([]readtools.Entry, 0, len(entries))
-	for _, entry := range entries {
-		out = append(out, readtools.Entry{Name: entry.Name, IsDir: entry.IsDir})
-	}
-	return out, nil
+	return p.probe.entries[dir], nil
 }
 
 type portalJournalProbe struct {
@@ -285,12 +239,31 @@ type portalJournalProbe struct {
 	txNoAck       string
 	permitCalls   int
 	permits       int
-	permitRecords []l1.JournalActivity
+	permitRecords []l1.JournalInput
+}
+
+func isPermitAction(action string) bool {
+	return action == EventReadAllowed || action == EventListAllowed || action == EventBrokerPortalToolsAllowed
 }
 
 func (j *portalJournalProbe) AppendInputs(_ context.Context, rows []l1.JournalInput) (l1.JournalAck, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if isPermitAction(rows[0].ActionType) {
+		j.permitCalls++
+		if !j.root.held {
+			return l1.JournalAck{}, errors.New("permit outside root lease")
+		}
+		if j.permitErr != nil {
+			return l1.JournalAck{}, j.permitErr
+		}
+		if j.badReceipt {
+			return l1.JournalAck{Rows: 0}, nil
+		}
+		j.permits++
+		j.permitRecords = append(j.permitRecords, rows[0])
+		return l1.JournalAck{Rows: len(rows)}, nil
+	}
 	if rows[0].ActionType == j.txFail {
 		return l1.JournalAck{}, errors.New("append failed")
 	}
@@ -299,29 +272,6 @@ func (j *portalJournalProbe) AppendInputs(_ context.Context, rows []l1.JournalIn
 	}
 	j.inputs = append(j.inputs, rows...)
 	return l1.JournalAck{Rows: len(rows)}, nil
-}
-
-func (j *portalJournalProbe) Append(
-	_ context.Context, record l1.JournalActivity, op string,
-) (l1.AuditReceipt, error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.permitCalls++
-	if !j.root.held {
-		return l1.AuditReceipt{}, errors.New("permit outside root lease")
-	}
-	if j.permitErr != nil {
-		return l1.AuditReceipt{}, j.permitErr
-	}
-	j.permits++
-	j.permitRecords = append(j.permitRecords, record)
-	if j.badReceipt {
-		op = "mismatched"
-	}
-	return l1.AuditReceipt{
-		RecordID: record.ID, OperationRef: op, Sequence: int64(j.permits),
-		Digest: l1.HashJournalRecord("", record),
-	}, nil
 }
 
 func (j *portalJournalProbe) ChainRows(context.Context) ([]l1.JournalChainRow, error) {
@@ -744,4 +694,10 @@ func TestActivePortalReportsHeldActivation(t *testing.T) {
 	check("unknown", "other", inactive, false)
 	mustPortalReply(t, f.broker.Deactivate(t.Context(), 42, "docs"))
 	check("after", "docs", inactive, false)
+}
+
+type stubIntentVerifier struct{}
+
+func (stubIntentVerifier) VerifyEffectIntent(context.Context, l1.EffectIntentReceipt) error {
+	return nil
 }

@@ -113,7 +113,7 @@ type daemonStartupSeam struct {
 func defaultDaemonStartupSeam() daemonStartupSeam {
 	return daemonStartupSeam{
 		portalJournal: func(_ *journalstore.Store, layer daemonJournalLayer) broker.Journal {
-			return layer.portal
+			return layer.journal
 		},
 	}
 }
@@ -169,13 +169,13 @@ func runDaemonOwned(
 	}
 	defer func() { _ = portal.Close() }()
 
-	if err = replayPortalGrantAlerts(store, portal); err != nil {
+	if err = replayPortalGrantAlerts(store, portal.broker); err != nil {
 		return failDaemonStart(stderr, logger, instanceID, daemonJournalReason(err))
 	}
 
-	configSource := openReloadablePlanningConfig(startup, configPath, root, layer.service, logger)
+	configSource := openReloadablePlanningConfig(startup, configPath, root, layer.journal, logger)
 	provider, err := openDaemonProviderWithSource(
-		startup, root, ownerUID, layer.provider, logger, time.Now, configSource, egress.SenderOptions{},
+		startup, root, ownerUID, layer.journal, logger, time.Now, configSource.Current, egress.SenderOptions{},
 	)
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
@@ -188,7 +188,7 @@ func runDaemonOwned(
 	defer func() { _ = requests.Close() }()
 	defer func() { _ = watcher.Close() }()
 
-	planning, err := openDaemonPlanning(root, startup, provider.selection, configSource, layer.planning,
+	planning, err := openDaemonPlanning(root, startup, provider.selection, configSource.Current, layer.journal,
 		provider.broker, portal, ownerUID, logger)
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
@@ -198,18 +198,27 @@ func runDaemonOwned(
 	sigCtx, cleanupDaemon := daemonSignalContext(configSource, logger)
 	defer cleanupDaemon()
 
+	var handlePlan func(context.Context, daemon.ControlRequest) daemon.ControlResponse
+	if planning.planControl != nil {
+		handlePlan = planning.planControl.Handle
+	}
+	var handleSubmit func(context.Context, daemon.ControlRequest) daemon.ControlResponse
+	if planning.submitter != nil {
+		handleSubmit = planning.submitter.Submit
+	}
+
 	return runDaemonLoop(sigCtx, daemon.Startup{
 		InstanceID:         instanceID,
 		ConfigGeneration:   startup.Generation,
 		ConfigSource:       startup.Source,
-		Journal:            layer.service,
+		Journal:            layer.journal,
 		StopDrain:          layer.stopDrain,
 		JournalSigning:     layer.signing,
 		Control:            endpoint,
-		Portal:             portal,
-		RequestSubmit:      planning.submitter,
+		Portal:             portal.broker,
+		RequestSubmit:      handleSubmit,
 		RequestClarify:     planning.clarifier,
-		PlanControl:        planning.planControl,
+		PlanControl:        handlePlan,
 		ExecutionScheduler: planning.execution.scheduler,
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),
@@ -219,7 +228,6 @@ func runDaemonOwned(
 		AttemptCoordinator: planning.coordinator,
 		RequestController:  planning.controller,
 		PlanImage:          startup.Config.Planning.Image,
-		PlanAttempts:       planning.planAttempts,
 		Watcher:            &daemonWatcherAdapter{inner: watcher},
 		RequestDirRel:      reqDirRel,
 		IsBusy:             func(err error) bool { return journalstore.KindOf(err) == journalstore.StoreBusy },
@@ -249,13 +257,13 @@ func daemonSignalContext(
 	return signalCtx, cleanup
 }
 
-func replayPortalGrantAlerts(store *journalstore.Store, portal *daemonPortalAdapter) error {
+func replayPortalGrantAlerts(store *journalstore.Store, portal *broker.Broker) error {
 	replayCtx, cancel := context.WithTimeout(context.Background(), grantAlertReplayTimeout)
 	defer cancel()
 	if err := store.EnsureSchema(replayCtx); err != nil {
 		return err
 	}
-	return rebuildGrantAlerts(replayCtx, portal)
+	return portal.RebuildGrantAlerts(replayCtx)
 }
 
 // acquireDaemonLock takes the workspace lock and maps an occupied lock to its exit code.
@@ -391,6 +399,18 @@ func openDaemonWatcher(
 	return watcher, requests, relative, nil
 }
 
+func loadWorkspaceDaemonStartup(ctx context.Context, explicit string) (l1.StartupConfig, string, error) {
+	startup, configDir, err := loadDaemonStartupConfig(ctx, explicit, rand.Text(), nil)
+	if err != nil {
+		return l1.StartupConfig{}, "", err
+	}
+	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
+	if err != nil {
+		return l1.StartupConfig{}, "", err
+	}
+	return startup, root, nil
+}
+
 func loadDaemonStartupConfig(
 	ctx context.Context, explicit, traceID string, logger *slog.Logger,
 ) (l1.StartupConfig, string, error) {
@@ -409,7 +429,7 @@ func loadDaemonStartupConfigPaths(
 	selection := l1.StartupConfigSelection{
 		ExplicitPath: explicit,
 		StartupDir:   dir,
-		Environment:  platform.SnapshotBootEnvironment(l1.EnvConfigPath),
+		Environment:  platform.SnapshotBootEnvironment(l1.EnvConfigPath).Lookup,
 	}
 	path, source := selection.Select()
 	startup, err = loadDaemonStartupConfigAtPath(ctx, path, source, traceID, logger)

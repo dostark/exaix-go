@@ -142,15 +142,6 @@ func openLocalComponent(parent *os.Root, part string) (*os.Root, error) {
 	return dir, nil
 }
 
-// OpenDirWatcher opens dir through os.OpenRoot and returns a polling watcher.
-func OpenDirWatcher(dir string, opts DirWatchOptions) (*DirWatcher, error) {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, err
-	}
-	return newDirWatcher(root, opts), nil
-}
-
 // OpenDirWatcherAt watches the verified directory and owns a separate handle to it.
 func OpenDirWatcherAt(dir *os.Root, opts DirWatchOptions) (*DirWatcher, error) {
 	root, err := dir.OpenRoot(".")

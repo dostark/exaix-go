@@ -18,7 +18,7 @@ type runEffectLease struct {
 	root *platform.RunRoot
 }
 
-// WithWriterLock runs fn under the run root writer lock and active generation lease.
+// WithWriterLock runs fn under the run root writer lock.
 func (l runEffectLease) WithWriterLock(
 	ctx context.Context, fn func(context.Context) error,
 ) error {
@@ -28,12 +28,7 @@ func (l runEffectLease) WithWriterLock(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return l.root.WithWriterLock(ctx, func(inner context.Context, _ platform.RunRecoveryFiles) error {
-		if err := inner.Err(); err != nil {
-			return err
-		}
-		return fn(inner)
-	})
+	return l.root.WithWriterLock(ctx, func() error { return fn(ctx) })
 }
 
 // Hold runs fn under the run root writer lock.

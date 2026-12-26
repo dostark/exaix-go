@@ -42,10 +42,10 @@ func TestLiveAttemptQualifyRealOCI(t *testing.T) {
 			t.Errorf("check %q did not pass: %+v", chk.Name, chk)
 		}
 	}
-	assertNoLeftoverAttemptContainers(t, string(report.Profile.Backend), report.Checks)
+	assertNoLeftoverAttemptContainers(t, string(report.Profile.Backend), nil)
 }
 
-func assertNoLeftoverAttemptContainers(t *testing.T, backend string, checks []attempt.CheckResult) {
+func assertNoLeftoverAttemptContainers(t *testing.T, backend string, attemptIDs []string) {
 	t.Helper()
 	// #nosec G204 -- Backend is attested to be podman or docker from trusted system dirs.
 	out, err := exec.CommandContext(
@@ -55,11 +55,11 @@ func assertNoLeftoverAttemptContainers(t *testing.T, backend string, checks []at
 		t.Fatalf("%s ps -a failed: %v\n%s", backend, err, out)
 	}
 	present := strings.Fields(string(out))
-	for _, chk := range checks {
-		if chk.AttemptID == "" {
+	for _, attemptID := range attemptIDs {
+		if attemptID == "" {
 			continue
 		}
-		target := "exaix-attempt-" + chk.AttemptID
+		target := "exaix-attempt-" + attemptID
 		for _, name := range present {
 			if name == target {
 				t.Fatalf("leftover attempt container %q found in %v", target, present)

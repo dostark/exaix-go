@@ -3,7 +3,6 @@ package schemas
 import (
 	"bytes"
 	"encoding/json"
-	"sort"
 )
 
 type encodeField struct {
@@ -77,33 +76,30 @@ func encodeValidated(fields []encodeField, validate func([]byte) error) ([]byte,
 	return raw, nil
 }
 
-func valueToJSON(value Value) any {
-	switch value.Kind {
+// ToJSON converts v to Go values suitable for encoding/json.
+func (v Value) ToJSON() any {
+	switch v.Kind {
 	case KindNull:
 		return nil
 	case KindBool:
-		return value.Bool
+		return v.Bool
 	case KindInt, KindFloat:
-		return json.RawMessage(value.Number)
+		return json.RawMessage(v.Number)
 	case KindString, KindDatetime, KindLocalDatetime, KindDate, KindTime:
-		return value.Text
+		return v.Text
 	case KindList:
-		items := make([]any, len(value.Items))
-		for index, item := range value.Items {
-			items[index] = valueToJSON(item)
+		items := make([]any, len(v.Items))
+		for index, item := range v.Items {
+			items[index] = item.ToJSON()
 		}
 		return items
 	case KindMap:
-		fields := make(map[string]any, len(value.Fields))
-		for key, field := range value.Fields {
-			fields[key] = valueToJSON(field)
+		fields := make(map[string]any, len(v.Fields))
+		for key, field := range v.Fields {
+			fields[key] = field.ToJSON()
 		}
 		return fields
 	default:
 		return nil
 	}
-}
-
-func sortStrings(values []string) {
-	sort.Strings(values)
 }

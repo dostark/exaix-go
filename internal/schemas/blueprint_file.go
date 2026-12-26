@@ -7,6 +7,24 @@ import (
 )
 
 const (
+	keyCapabilities2            = "capabilities"
+	keyCharacteristics          = "characteristics"
+	keyCreatedBy                = "created_by"
+	keyDefaultSkills            = "default_skills"
+	keyDeprecated               = "deprecated"
+	keyHitl2                    = "hitl"
+	keyModel2                   = "model"
+	keyModelSize                = "model_size"
+	keyPreferredProv            = "preferred_provider"
+	keyRoutingHint              = "routing_hint"
+	keyVersion2                 = "version"
+	defaultBlueprintVersion     = "1.0.0"
+	keyOutputContract           = "output_contract"
+	keyPermittedTools           = "permitted_tools"
+	keyRequireSecondaryApproval = "require_secondary_approval"
+)
+
+const (
 	keyLanguage           = "language"
 	keyTaskTypeSnake      = "task_type"
 	keyPortalType         = "portal_type"
@@ -242,4 +260,47 @@ func decodeRuntimeSessionDelegate(val Value, base Path) (RuntimeSessionDelegate,
 		return RuntimeSessionDelegate{}, &ValidationError{Issues: issues}
 	}
 	return out, nil
+}
+
+func blueprintKeys() []string {
+	return []string{
+		keyAgentRole, keyName, keyModel2, keyModelSize, keyCharacteristics, keyThinking, keyEffort, keyPreferredProv,
+		keyCapabilities2, keyDeprecated, keyCreated, keyCreatedBy, keyVersion2, keyDescription, keyRoutingHint,
+		keyDefaultSkills, keyOutputContract, keyPermittedTools, keyHitl2, keySessionDelegate,
+	}
+}
+
+// adaptIssues wraps a decoder that reports issues so it fits the error-returning decoder form.
+func adaptIssues[T any](fn func(Value, Path) (T, []Issue)) func(Value, Path) (T, error) {
+	return func(val Value, p Path) (T, error) {
+		out, issues := fn(val, p)
+		if len(issues) > 0 {
+			var zero T
+			return zero, &ValidationError{Issues: issues}
+		}
+		return out, nil
+	}
+}
+
+// decodePermittedTools canonicalizes each tool name and keeps only names that the tool
+// vocabularies know. Retired names and case variants fail.
+func decodePermittedTools(val Value, base Path) ([]string, error) {
+	items, issues := decodeList(val, base, func(item Value, p Path) (string, error) {
+		if item.Kind != KindString {
+			return "", &ValidationError{Issues: []Issue{{Path: p, Code: IssueInvalidType, Message: msgExpectedString}}}
+		}
+		name := canonicalizeToolName(item.Text)
+		_, mcpErr := leaf.ParseMCPToolName(name)
+		_, toolErr := leaf.ParseToolName(name)
+		if mcpErr != nil && toolErr != nil {
+			return "", &ValidationError{Issues: []Issue{{
+				Path: p, Code: IssueInvalidValue, Message: "unknown tool name " + item.Text,
+			}}}
+		}
+		return name, nil
+	}, nil)
+	if len(issues) > 0 {
+		return nil, &ValidationError{Issues: issues}
+	}
+	return items, nil
 }

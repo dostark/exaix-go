@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	testPolicyRev                            = "policy-rev-1"
 	testEscalationID       leaf.EscalationID = "esc-1"
 	testEscalationDigest   leaf.Digest       = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	testDecisionFileDigest leaf.Digest       = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

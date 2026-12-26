@@ -26,10 +26,6 @@ const (
 	defaultRetryMaxTemp       = 1.0
 	llmRetryJitter            = 0.2
 	llmRetryMaxTemp           = 1.2
-	apiRetryMaxRetries        = 5
-	apiRetryInitialDelay      = 500
-	apiRetryMaxDelay          = 60000
-	apiRetryJitter            = 0.1
 )
 
 func defaultRetryableErrors() []string {
@@ -124,9 +120,6 @@ func mustRetryConfig(partial PartialRetryPolicyConfig) RetryPolicyConfig {
 	return config
 }
 
-// CreateRetryPolicy returns the default retry configuration.
-func CreateRetryPolicy() RetryPolicyConfig { return mustRetryConfig(PartialRetryPolicyConfig{}) }
-
 // CreateLLMRetryPolicy returns the retry configuration for model calls.
 func CreateLLMRetryPolicy() RetryPolicyConfig {
 	return mustRetryConfig(PartialRetryPolicyConfig{
@@ -134,49 +127,11 @@ func CreateLLMRetryPolicy() RetryPolicyConfig {
 	})
 }
 
-// CreateAPIRetryPolicy returns the retry configuration for API calls.
-func CreateAPIRetryPolicy() RetryPolicyConfig {
-	return mustRetryConfig(PartialRetryPolicyConfig{
-		MaxRetries: new(float64(apiRetryMaxRetries)), InitialDelayMs: new(float64(apiRetryInitialDelay)),
-		MaxDelayMs: new(float64(apiRetryMaxDelay)), JitterFactor: new(apiRetryJitter),
-		TemperatureIncrement: new(0.0), MaxTemperature: new(0.0),
-	})
-}
-
 // CalculateRetryDelay returns the delay in milliseconds before an attempt, with exponential backoff and jitter.
 // The caller passes the jitter sample in [0, 1), so the result is a pure function.
 func CalculateRetryDelay(config RetryPolicyConfig, attempt int, jitterSample float64) int64 {
-	exponential := float64(config.InitialDelayMs * math.Pow(config.BackoffMultiplier, float64(attempt-1)))
+	exponential := config.InitialDelayMs * math.Pow(config.BackoffMultiplier, float64(attempt-1))
 	capped := math.Min(exponential, config.MaxDelayMs)
-	jitter := float64(float64(capped*config.JitterFactor) * jitterSample)
+	jitter := capped * config.JitterFactor * jitterSample
 	return int64(math.Floor(capped + jitter))
-}
-
-// RetryContext describes one retry that is about to wait.
-type RetryContext struct {
-	Attempt     int     `json:"attempt"`
-	ElapsedMs   int64   `json:"elapsedMs"`
-	Error       string  `json:"error"`
-	DelayMs     int64   `json:"delayMs"`
-	Temperature float64 `json:"temperature"`
-}
-
-// RetryAttempt records one attempt of a retried operation.
-type RetryAttempt struct {
-	Attempt     int     `json:"attempt"`
-	Error       string  `json:"error"`
-	ErrorType   string  `json:"errorType"`
-	DelayMs     int64   `json:"delayMs"`
-	Temperature float64 `json:"temperature"`
-	Timestamp   string  `json:"timestamp"`
-}
-
-// RetryResult is the outcome of a retried operation. Error holds the message of the last error.
-type RetryResult[T any] struct {
-	Success       bool           `json:"success"`
-	Value         *T             `json:"value,omitzero"`
-	Error         *string        `json:"error,omitzero"`
-	TotalAttempts int            `json:"totalAttempts"`
-	TotalTimeMs   int64          `json:"totalTimeMs"`
-	RetryHistory  []RetryAttempt `json:"retryHistory"`
 }

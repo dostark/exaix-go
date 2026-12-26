@@ -48,13 +48,6 @@ const (
 	ContentTrustOperatorAuthored  ContentTrust = "operator_authored"
 )
 
-// ParseContentTrust validates a content trust string.
-func ParseContentTrust(raw string) (ContentTrust, error) {
-	return parseEnum("content trust", raw,
-		ContentTrustUntrusted, ContentTrustReviewedUntrusted, ContentTrustOperatorAuthored,
-	)
-}
-
 // DecisionGate identifies which Factory gate a decision governs.
 type DecisionGate string
 
@@ -191,13 +184,6 @@ const (
 	EffectStatusFailed         EffectStatus = "failed"
 	EffectStatusOutcomeUnknown EffectStatus = "outcome_unknown"
 )
-
-// ParseEffectStatus validates a Factory effect status string.
-func ParseEffectStatus(raw string) (EffectStatus, error) {
-	return parseEnum("effect status", raw,
-		EffectStatusIntended, EffectStatusSucceeded, EffectStatusFailed, EffectStatusOutcomeUnknown,
-	)
-}
 
 // EvidenceCheckKind classifies how an acceptance criterion was verified.
 type EvidenceCheckKind string

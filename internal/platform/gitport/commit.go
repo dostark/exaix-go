@@ -16,8 +16,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
-	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 const (
@@ -63,8 +62,8 @@ func (p *Port) HashBlob(ctx context.Context, size int64, r io.Reader) (l0.GitOID
 		maxStdin = 1
 	}
 	stdout := make([]byte, 0, MaxVersionOutputBytes)
-	raw, runErr := p.runner.RunStream(ctx, hostexec.StreamRequest{
-		ProcessRequest: p.runArgs(hashObjectArgs(p.gitDir), l1.MaxProcessOutputBytes),
+	raw, runErr := p.runner.RunStream(ctx, oci.StreamRequest{
+		ProcessRequest: p.runArgs(hashObjectArgs(p.gitDir), oci.MaxProcessOutputBytes),
 		Stdin:          input, MaxStdinBytes: maxStdin,
 		OnStdout: appendStdout(&stdout, MaxVersionOutputBytes),
 	})
@@ -221,8 +220,8 @@ func (p *Port) buildTreeNode(
 		writeMktreeRecord(&input, gitModeDir, gitTreeKind, childOID, name)
 	}
 	stdout := make([]byte, 0, MaxVersionOutputBytes)
-	raw, runErr := p.runner.RunStream(ctx, hostexec.StreamRequest{
-		ProcessRequest: p.runArgs(mktreeArgs(p.gitDir), l1.MaxProcessOutputBytes),
+	raw, runErr := p.runner.RunStream(ctx, oci.StreamRequest{
+		ProcessRequest: p.runArgs(mktreeArgs(p.gitDir), oci.MaxProcessOutputBytes),
 		Stdin:          bytes.NewReader(input.Bytes()), MaxStdinBytes: int64(max(input.Len(), 1)),
 		OnStdout: appendStdout(&stdout, MaxVersionOutputBytes),
 	})
@@ -321,16 +320,16 @@ func (p *Port) CommitTree(ctx context.Context, req broker.GitCommitInput) (l0.Gi
 	}
 	stdout := make([]byte, 0, MaxVersionOutputBytes)
 	env := append(HardenedGitEnvironment(),
-		l1.ProcessEnvironment{Key: "GIT_AUTHOR_NAME", Value: req.AuthorName},
-		l1.ProcessEnvironment{Key: "GIT_AUTHOR_EMAIL", Value: req.AuthorEmail},
-		l1.ProcessEnvironment{Key: "GIT_AUTHOR_DATE", Value: req.AuthorDate},
-		l1.ProcessEnvironment{Key: "GIT_COMMITTER_NAME", Value: req.CommitterName},
-		l1.ProcessEnvironment{Key: "GIT_COMMITTER_EMAIL", Value: req.CommitterEmail},
-		l1.ProcessEnvironment{Key: "GIT_COMMITTER_DATE", Value: req.CommitterDate},
+		oci.ProcessEnvironment{Key: "GIT_AUTHOR_NAME", Value: req.AuthorName},
+		oci.ProcessEnvironment{Key: "GIT_AUTHOR_EMAIL", Value: req.AuthorEmail},
+		oci.ProcessEnvironment{Key: "GIT_AUTHOR_DATE", Value: req.AuthorDate},
+		oci.ProcessEnvironment{Key: "GIT_COMMITTER_NAME", Value: req.CommitterName},
+		oci.ProcessEnvironment{Key: "GIT_COMMITTER_EMAIL", Value: req.CommitterEmail},
+		oci.ProcessEnvironment{Key: "GIT_COMMITTER_DATE", Value: req.CommitterDate},
 	)
 	request := p.runArgs(commitTreeArgs(p.gitDir, treeOID, req.Parent), MaxVersionOutputBytes)
 	request.Environment = env
-	raw, runErr := p.runner.RunStream(ctx, hostexec.StreamRequest{
+	raw, runErr := p.runner.RunStream(ctx, oci.StreamRequest{
 		ProcessRequest: request,
 		Stdin:          strings.NewReader(req.Message),
 		MaxStdinBytes:  int64(len(req.Message)),

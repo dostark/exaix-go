@@ -2,7 +2,9 @@
 
 package main
 
-import "github.com/dostark/exaix-go/internal/attempt"
+import (
+	"github.com/dostark/exaix-go/internal/attempt"
+)
 
 func completionAgentPaths() agentCompletePaths {
 	return agentCompletePaths{

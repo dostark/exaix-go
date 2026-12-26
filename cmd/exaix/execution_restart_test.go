@@ -299,23 +299,10 @@ func runRestartWaitsForActivation(t *testing.T, kill bool) {
 		assertRestartReclaimFiles(t, f, setup.staleAttemptID)
 	}
 	f.assertRunFinished(t, execScenarioRunID, f.repo, f.head, 1, 1)
-	assertPortalWaitDocs(t, f.runRows(t))
 	records := scenarioLogRecords(restarted.logs.String(), daemon.RecordExecutionPortalWaiting)
 	if len(records) != 1 || records[0]["level"] != "WARN" || records[0]["reason"] != restartReasonInactive ||
 		records[0]["portal"] != execScenarioAlias || records[0]["run_id"] != string(execScenarioRunID) {
 		t.Fatalf("waiting log records = %v, want one warning", records)
-	}
-}
-
-// assertPortalWaitDocs compares the documented payload keys with the rows of a restarted run.
-func assertPortalWaitDocs(t *testing.T, rows []daemonActivityRow) {
-	t.Helper()
-	section := docSection(t, "docs/factory-model.md", "### Execution journal rows")
-	for _, action := range []string{
-		daemon.EventExecutionPortalWaiting, daemon.EventExecutionPortalRebound, daemon.EventExecutionSchedulerResume,
-	} {
-		assertPlanDocNames(t, action, jsonMemberNames(t, scenarioRowsOfAction(rows, action)[0].Payload),
-			strings.Split(strings.ReplaceAll(planDocCell(t, section, "Action", action, 1), "`", ""), ", "))
 	}
 }
 

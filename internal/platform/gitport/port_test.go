@@ -21,9 +21,32 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
+
+func TestMain(m *testing.M) {
+	if err := clearInheritedGitEnvironment(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
+// clearInheritedGitEnvironment unsets the GIT_* variables that a git hook exports, such as GIT_DIR,
+// so that git in a test acts on the fixture repository and not on the repository that runs the hook.
+func clearInheritedGitEnvironment() error {
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if !strings.HasPrefix(key, "GIT_") {
+			continue
+		}
+		if err := os.Unsetenv(key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func hostGitPath(t *testing.T) string {
 	t.Helper()
@@ -38,10 +61,10 @@ func hostGitPath(t *testing.T) string {
 	return resolved
 }
 
-func hostGitRunner(t *testing.T) *hostexec.Runner {
+func hostGitRunner(t *testing.T) *oci.ProcessRunner {
 	t.Helper()
-	runner, err := hostexec.NewRunner(
-		l1.ProcessPolicy{Approved: []string{"git"}},
+	runner, err := oci.NewProcessRunner(
+		oci.ProcessPolicy{Approved: []string{"git"}},
 		map[string]string{"git": hostGitPath(t)},
 	)
 	if err != nil {
@@ -187,10 +210,6 @@ func (g portPortalGit) UpdateRef(
 
 type exportTestJournal struct{}
 
-func (exportTestJournal) Append(context.Context, l1.JournalActivity, string) (l1.AuditReceipt, error) {
-	return l1.AuditReceipt{}, errors.New("unexpected audit append")
-}
-
 func (exportTestJournal) AppendInputs(_ context.Context, inputs []l1.JournalInput) (l1.JournalAck, error) {
 	return l1.JournalAck{Rows: len(inputs)}, nil
 }
@@ -205,12 +224,8 @@ type exportTestRoots struct{}
 
 func (exportTestRoots) Activate(string, uint64, leaf.ResourceID, string) error { return nil }
 func (exportTestRoots) Deactivate(string) error                                { return nil }
-func (exportTestRoots) Reader(string, uint64) (broker.PortalReader, error) {
-	return nil, errors.New("unused")
-}
-
-func (exportTestRoots) Lister(string, uint64) (broker.PortalLister, error) {
-	return nil, errors.New("unused")
+func (exportTestRoots) Hold(context.Context, string, uint64, func(broker.PortalFS) error) error {
+	return errors.New("unused")
 }
 
 type fixedPortalGitResolver struct{ git broker.PortalGit }
@@ -316,30 +331,30 @@ func TestGitArgvAndEnvironmentExact(t *testing.T) {
 
 func gitArgvResponder(
 	commit, treeOID l0.GitOID,
-) func(context.Context, l1.ProcessRequest) (l1.RawProcessOutput, error) {
-	return func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+) func(context.Context, oci.ProcessRequest) (oci.RawProcessOutput, error) {
+	return func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 		command := strings.Join(req.Args, " ")
 		switch {
 		case strings.Contains(command, " rev-parse --show-object-format"):
-			return l1.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
 		case strings.Contains(command, " rev-parse --verify "+string(commit)+"^{tree}"):
-			return l1.RawProcessOutput{ExitCode: 0, Stdout: string(treeOID) + "\n"}, nil
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: string(treeOID) + "\n"}, nil
 		case strings.Contains(command, " rev-parse --verify --quiet refs/heads/main"):
-			return l1.RawProcessOutput{ExitCode: 0, Stdout: string(commit) + "\n"}, nil
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: string(commit) + "\n"}, nil
 		case strings.Contains(command, " rev-parse --verify refs/heads/main^{commit}"):
-			return l1.RawProcessOutput{ExitCode: 0, Stdout: string(commit) + "\n"}, nil
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: string(commit) + "\n"}, nil
 		case slices.Equal(req.Args, []string{"--version"}):
-			return l1.RawProcessOutput{ExitCode: 0, Stdout: "git version 2.44.4\n"}, nil
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: "git version 2.44.4\n"}, nil
 		default:
-			return l1.RawProcessOutput{ExitCode: 1}, nil
+			return oci.RawProcessOutput{ExitCode: 1}, nil
 		}
 	}
 }
 
 func gitArgvStreamResponder(
 	blobOID l0.GitOID,
-) func(context.Context, hostexec.StreamRequest) (l1.RawProcessOutput, error) {
-	return func(_ context.Context, req hostexec.StreamRequest) (l1.RawProcessOutput, error) {
+) func(context.Context, oci.StreamRequest) (oci.RawProcessOutput, error) {
+	return func(_ context.Context, req oci.StreamRequest) (oci.RawProcessOutput, error) {
 		command := strings.Join(req.Args, " ")
 		switch {
 		case strings.Contains(command, " config --no-includes --list --null"):
@@ -352,25 +367,25 @@ func gitArgvStreamResponder(
 			header := string(blobOID) + " blob 3\n"
 			for _, chunk := range [][]byte{[]byte(header + "a"), []byte("bc\n")} {
 				if cbErr := req.OnStdout(chunk); cbErr != nil {
-					return l1.RawProcessOutput{}, cbErr
+					return oci.RawProcessOutput{}, cbErr
 				}
 			}
-			return l1.RawProcessOutput{ExitCode: 0}, nil
+			return oci.RawProcessOutput{ExitCode: 0}, nil
 		default:
-			return l1.RawProcessOutput{ExitCode: 1}, nil
+			return oci.RawProcessOutput{ExitCode: 1}, nil
 		}
 	}
 }
 
 func streamChunkResponse(
 	onStdout func([]byte) error, data []byte,
-) (l1.RawProcessOutput, error) {
+) (oci.RawProcessOutput, error) {
 	if onStdout != nil {
 		if err := onStdout(data); err != nil {
-			return l1.RawProcessOutput{}, err
+			return oci.RawProcessOutput{}, err
 		}
 	}
-	return l1.RawProcessOutput{ExitCode: 0}, nil
+	return oci.RawProcessOutput{ExitCode: 0}, nil
 }
 
 func checkGitPortMethods(t *testing.T, port *Port, commit, treeOID, blobOID l0.GitOID) {
@@ -468,7 +483,7 @@ func checkGitRequestBounds(
 }
 
 func checkGitRunRequests(
-	t *testing.T, requests []l1.ProcessRequest, prefix []string, seen map[string]bool,
+	t *testing.T, requests []oci.ProcessRequest, prefix []string, seen map[string]bool,
 ) {
 	t.Helper()
 	for _, req := range requests {
@@ -485,7 +500,7 @@ func checkGitRunRequests(
 }
 
 func checkGitStreamRequests(
-	t *testing.T, calls []hostexec.StreamRequest, prefix []string, seen map[string]bool,
+	t *testing.T, calls []oci.StreamRequest, prefix []string, seen map[string]bool,
 ) {
 	t.Helper()
 	for _, streamReq := range calls {
@@ -497,18 +512,18 @@ func checkGitStreamRequests(
 			(streamReq.Stdin == nil || streamReq.MaxStdinBytes <= 0) {
 			t.Errorf("cat-file stream request lacks bounded stdin: %+v", streamReq)
 		}
-		if slices.Contains(streamReq.Args, "cat-file") && (streamReq.Timeout != l1.MaxProcessTimeout ||
+		if slices.Contains(streamReq.Args, "cat-file") && (streamReq.Timeout != oci.MaxProcessTimeout ||
 			int64(streamReq.MaxOutputBytes) != l0.TreeBytesCap+MaxCatFileHeaderBytes+1) {
 			t.Errorf("cat-file bounds = %d bytes and %v, want the tree cap with one header and %v",
-				streamReq.MaxOutputBytes, streamReq.Timeout, l1.MaxProcessTimeout)
+				streamReq.MaxOutputBytes, streamReq.Timeout, oci.MaxProcessTimeout)
 		}
 		seen[strings.Join(streamReq.Args[len(prefix):], " ")] = true
 	}
 }
 
 // wantGitEnvironment is written out here, so a change of the production list fails the argv test.
-func wantGitEnvironment() []l1.ProcessEnvironment {
-	return []l1.ProcessEnvironment{
+func wantGitEnvironment() []oci.ProcessEnvironment {
+	return []oci.ProcessEnvironment{
 		{Key: "GIT_CONFIG_GLOBAL", Value: "/dev/null"},
 		{Key: "GIT_CONFIG_NOSYSTEM", Value: "1"},
 		{Key: "GIT_ATTR_NOSYSTEM", Value: "1"},
@@ -517,7 +532,7 @@ func wantGitEnvironment() []l1.ProcessEnvironment {
 	}
 }
 
-func assertHardenedRequest(t *testing.T, req l1.ProcessRequest, wantPrefix []string) {
+func assertHardenedRequest(t *testing.T, req oci.ProcessRequest, wantPrefix []string) {
 	t.Helper()
 	if len(req.Args) < len(wantPrefix) || !slices.Equal(req.Args[:len(wantPrefix)], wantPrefix) {
 		t.Errorf("args prefix = %v, want %v in %v", req.Args[:min(len(req.Args), len(wantPrefix))],
@@ -538,8 +553,8 @@ func assertHardenedRequest(t *testing.T, req l1.ProcessRequest, wantPrefix []str
 
 func checkOldGitVersionRefused(t *testing.T) {
 	t.Helper()
-	old := &fakeGitRunner{run: func(context.Context, l1.ProcessRequest) (l1.RawProcessOutput, error) {
-		return l1.RawProcessOutput{ExitCode: 0, Stdout: "git version 2.29.9\n"}, nil
+	old := &fakeGitRunner{run: func(context.Context, oci.ProcessRequest) (oci.RawProcessOutput, error) {
+		return oci.RawProcessOutput{ExitCode: 0, Stdout: "git version 2.29.9\n"}, nil
 	}}
 	version, err := ReadVersion(context.Background(), old)
 	if err != nil {
@@ -790,17 +805,17 @@ func TestFixGitportReadRefDistinguishesAbsentFromFailure(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			fake := &fakeGitRunner{run: func(_ context.Context, req l1.ProcessRequest) (
-				l1.RawProcessOutput, error,
+			fake := &fakeGitRunner{run: func(_ context.Context, req oci.ProcessRequest) (
+				oci.RawProcessOutput, error,
 			) {
 				command := strings.Join(req.Args, " ")
 				switch {
 				case strings.Contains(command, " rev-parse --show-object-format"):
-					return l1.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
+					return oci.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
 				case strings.Contains(command, " rev-parse --verify --quiet refs/heads/main"):
-					return l1.RawProcessOutput{ExitCode: tc.exitCode, Stdout: tc.stdout}, nil
+					return oci.RawProcessOutput{ExitCode: tc.exitCode, Stdout: tc.stdout}, nil
 				default:
-					return l1.RawProcessOutput{ExitCode: 1}, nil
+					return oci.RawProcessOutput{ExitCode: 1}, nil
 				}
 			}}
 			port := &Port{gitDir: gitDir, runner: fake}
@@ -830,9 +845,9 @@ func TestResolveBaseRejectsOptionLikeRef(t *testing.T) {
 	writeRepoFile(t, repo, "f.txt", "base\n", 0o644)
 	commit := commitRepo(t, repo, "base")
 	gitDir := filepath.Join(repo, ".git")
-	counting := &fakeGitRunner{run: func(context.Context, l1.ProcessRequest) (l1.RawProcessOutput, error) {
+	counting := &fakeGitRunner{run: func(context.Context, oci.ProcessRequest) (oci.RawProcessOutput, error) {
 		t.Errorf("invalid base ref reached git")
-		return l1.RawProcessOutput{ExitCode: 1}, nil
+		return oci.RawProcessOutput{ExitCode: 1}, nil
 	}}
 	invalidPort := &Port{gitDir: gitDir, runner: counting}
 	for _, baseRef := range []string{
@@ -976,17 +991,17 @@ func TestNewPortRejectsSymlinkedGitDir(t *testing.T) {
 
 func listTreeFakeRunner(
 	t *testing.T,
-	lsTree func(context.Context, hostexec.StreamRequest) (l1.RawProcessOutput, error),
+	lsTree func(context.Context, oci.StreamRequest) (oci.RawProcessOutput, error),
 ) *fakeGitRunner {
 	t.Helper()
 	return &fakeGitRunner{
-		run: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+		run: func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 			if strings.Contains(strings.Join(req.Args, " "), " rev-parse --show-object-format") {
-				return l1.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
 			}
-			return l1.RawProcessOutput{ExitCode: 1}, nil
+			return oci.RawProcessOutput{ExitCode: 1}, nil
 		},
-		runStream: func(ctx context.Context, req hostexec.StreamRequest) (l1.RawProcessOutput, error) {
+		runStream: func(ctx context.Context, req oci.StreamRequest) (oci.RawProcessOutput, error) {
 			command := strings.Join(req.Args, " ")
 			switch {
 			case strings.Contains(command, " config --no-includes --list --null"):
@@ -994,7 +1009,7 @@ func listTreeFakeRunner(
 			case strings.Contains(command, " ls-tree "):
 				return lsTree(ctx, req)
 			default:
-				return l1.RawProcessOutput{ExitCode: 1}, nil
+				return oci.RawProcessOutput{ExitCode: 1}, nil
 			}
 		},
 	}
@@ -1029,7 +1044,7 @@ func checkListTreeOverOneMiB(t *testing.T) {
 	if len(raw) != entryCount*64 {
 		t.Fatalf("ls-tree output = %d bytes, want %d", len(raw), entryCount*64)
 	}
-	if len(raw) <= l1.MaxProcessOutputBytes || raw[l1.MaxProcessOutputBytes-1] != 0 {
+	if len(raw) <= oci.MaxProcessOutputBytes || raw[oci.MaxProcessOutputBytes-1] != 0 {
 		t.Fatalf("ls-tree output is not boundary aligned over 1 MiB: len=%d", len(raw))
 	}
 	entries, err := realPort(t, repo).ListTree(t.Context(), l0.GitOID(commit))
@@ -1049,8 +1064,8 @@ func checkListTreeTruncatedOutput(t *testing.T) {
 	t.Parallel()
 	blobOID := l0.GitOID(strings.Repeat("a", 40))
 	fake := listTreeFakeRunner(t, func(
-		_ context.Context, req hostexec.StreamRequest,
-	) (l1.RawProcessOutput, error) {
+		_ context.Context, req oci.StreamRequest,
+	) (oci.RawProcessOutput, error) {
 		return streamChunkResponse(
 			req.OnStdout, []byte("100644 blob "+string(blobOID)+"\tfile"))
 	})
@@ -1066,9 +1081,9 @@ func checkListTreeOutputLimit(t *testing.T) {
 	t.Helper()
 	t.Parallel()
 	fake := listTreeFakeRunner(t, func(
-		_ context.Context, _ hostexec.StreamRequest,
-	) (l1.RawProcessOutput, error) {
-		return l1.RawProcessOutput{}, hostexec.ErrStreamOutputLimit
+		_ context.Context, _ oci.StreamRequest,
+	) (oci.RawProcessOutput, error) {
+		return oci.RawProcessOutput{}, oci.ErrStreamOutputLimit
 	})
 	port := &Port{gitDir: "/repo/.git", runner: fake}
 	entries, err := port.ListTree(

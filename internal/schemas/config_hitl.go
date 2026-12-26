@@ -76,31 +76,3 @@ func decodeHitlRuleValue(val Value, base Path) (HitlRule, []Issue) {
 	out.Reason, issues = optionalStringField(kept, keyReason, base, issues)
 	return out, issues
 }
-
-// HitlPolicy lists the rules that require a second approval on a blueprint.
-type HitlPolicy struct {
-	RequireSecondaryApproval []HitlRule
-}
-
-func decodeHitlPolicyValue(val Value, base Path) (HitlPolicy, error) {
-	kept, issues := decodeObjectKeys(val, []string{keyRequireSecondaryApproval}, UnknownKeysStrip, base)
-	if val.Kind != KindMap {
-		return HitlPolicy{}, &ValidationError{Issues: issues}
-	}
-	out := HitlPolicy{RequireSecondaryApproval: []HitlRule{}}
-	if rv, ok := kept[keyRequireSecondaryApproval]; ok {
-		out.RequireSecondaryApproval, issues = decodeList(
-			rv, base.Append(KeySeg(keyRequireSecondaryApproval)),
-			func(item Value, p Path) (HitlRule, error) {
-				rule, ruleIssues := decodeHitlRuleValue(item, p)
-				if len(ruleIssues) > 0 {
-					return HitlRule{}, &ValidationError{Issues: ruleIssues}
-				}
-				return rule, nil
-			}, issues)
-	}
-	if len(issues) > 0 {
-		return HitlPolicy{}, &ValidationError{Issues: issues}
-	}
-	return out, nil
-}

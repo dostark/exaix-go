@@ -286,8 +286,8 @@ func TestLiveWorkerRunsUnderSeccompProfile(t *testing.T) {
 	if verify := runExactl(t, binary, "log", "verify", "--db", d.journal); verify.code != wantOK {
 		t.Fatalf("log verify = %+v", verify)
 	}
-	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman), []attempt.CheckResult{
-		{AttemptID: probeOut.AttemptID}, {AttemptID: completeOut.AttemptID},
+	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman), []string{
+		probeOut.AttemptID, completeOut.AttemptID,
 	})
 }
 
@@ -458,8 +458,7 @@ func assertCancelledAttemptGone(t *testing.T, d attemptDaemon, tmp string) {
 	if verify := runExactl(t, d.binary, "log", "verify", "--db", d.journal); verify.code != wantOK {
 		t.Fatalf("log verify = %+v", verify)
 	}
-	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman),
-		[]attempt.CheckResult{{AttemptID: attemptIDOf(t, rows)}})
+	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman), []string{attemptIDOf(t, rows)})
 	if got := heldWorkerProcesses(t); got != 0 {
 		t.Fatalf("held worker processes after cancellation = %d, want 0", got)
 	}
@@ -686,8 +685,7 @@ func assertNoAttemptLeft(t *testing.T, d attemptDaemon, tmp string) {
 	t.Helper()
 	for _, row := range d.attemptRows(t) {
 		if row.ActionType == daemon.EventAttemptStarted {
-			assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman),
-				[]attempt.CheckResult{{AttemptID: *row.Target}})
+			assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman), []string{*row.Target})
 		}
 	}
 	left, err := filepath.Glob(filepath.Join(tmp, attemptDirGlob))

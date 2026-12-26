@@ -134,15 +134,6 @@ func (s providerRetrySettings) nextDelay(ordinal int, jitterSample float64, retr
 	return delay
 }
 
-// retryableSendFailure returns the Retry-After delay, the retry cause and whether the send may be retried.
-func retryableSendFailure(httpRes ProviderHTTPResult, sendErr error) (time.Duration, string, bool) {
-	return retryableFailure(httpRes.StatusCode, httpRes.RetryAfter, sendErr)
-}
-
-func retryableRoundSendFailure(httpRes ProviderRoundHTTPResult, sendErr error) (time.Duration, string, bool) {
-	return retryableFailure(httpRes.StatusCode, httpRes.RetryAfter, sendErr)
-}
-
 func retryableFailure(statusCode int, retryAfter time.Duration, sendErr error) (time.Duration, string, bool) {
 	if sendErr == nil {
 		if statusCode == httpStatusTooManyRequests {
@@ -163,13 +154,14 @@ func (b *providerBroker) prepareRetryOrdinal(
 	current broker.EgressPermit,
 	run providerDispatch,
 	ordinal int,
+	build providerRequestBuilder,
 ) (broker.EgressPermit, error) {
 	if ctx.Err() != nil {
 		return broker.EgressPermit{}, b.recordTerminalFailure(
 			ctx, call, current, run, leaf.ProviderCancelled,
 		)
 	}
-	nextPlan, ok := b.authorizeOrdinal(call, ordinal)
+	nextPlan, ok := b.authorizeCallOrdinal(call, ordinal, build)
 	if !ok {
 		return broker.EgressPermit{}, b.recordTerminalFailure(
 			ctx, call, current, run, nextPlan.reason,

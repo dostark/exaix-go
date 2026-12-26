@@ -8,16 +8,12 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"slices"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
-	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
@@ -53,13 +49,6 @@ type attemptQualifyDeps struct {
 	logger *slog.Logger
 }
 
-func attemptQualifyWords() []string { return []string{attemptWord, "qualify"} }
-
-func isAttemptQualify(args []string) bool {
-	words := attemptQualifyWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
-}
-
 func runAttemptQualify(args []string, stdout, stderr io.Writer) int {
 	return runAttemptQualifyWithDirs(args, stdout, stderr, oci.DefaultTrustedDirs())
 }
@@ -75,14 +64,14 @@ func runAttemptQualifyWithDirs(args []string, stdout, stderr io.Writer, trustedD
 		return writeFailedQualification(stdout, stderr, opts, attempt.ReasonUnqualifiedBackend)
 	}
 	resolved := oci.DiscoverTrustedBinaries(trustedDirs)
-	runner, err := hostexec.NewRunner(
-		l1.ProcessPolicy{Approved: []string{string(attempt.BackendPodman), string(attempt.BackendDocker)}},
+	runner, err := oci.NewProcessRunner(
+		oci.ProcessPolicy{Approved: []string{string(attempt.BackendPodman), string(attempt.BackendDocker)}},
 		resolved,
 	)
 	if err != nil {
 		return writeFailedQualification(stdout, stderr, opts, attempt.ReasonUnqualifiedBackend)
 	}
-	adapter, err := oci.NewAdapter(runner, opts.backend)
+	adapter, err := oci.NewAdapter(runner.Run, opts.backend)
 	if err != nil {
 		return writeFailedQualification(stdout, stderr, opts, attempt.ReasonUnqualifiedBackend)
 	}
@@ -212,45 +201,19 @@ func parseAttemptQualifyOptions(args []string) (attemptQualifyOptions, bool) {
 		output:  outputFormatText,
 	}
 	seen := map[string]bool{}
-	for i := 0; i < len(args); i++ {
-		opt, ok := readOptionArg(args, i)
-		if !ok {
-			return attemptQualifyOptions{}, false
-		}
-		i = opt.nextIdx
-		canonical := canonicalFlag(opt.flag)
-		if canonical == "" || seen[canonical] {
+	for len(args) > 0 {
+		flag, val, rest := takeConfigOption(args[0], args[1:])
+		canonical := canonicalFlag(flag)
+		if canonical == "" || val == "" || seen[canonical] || !applyQualifyOption(&opts, canonical, val) {
 			return attemptQualifyOptions{}, false
 		}
 		seen[canonical] = true
-		if !applyQualifyOption(&opts, canonical, opt.val) {
-			return attemptQualifyOptions{}, false
-		}
+		args = rest
 	}
 	if !seen[flagImage] {
 		return attemptQualifyOptions{}, false
 	}
 	return opts, true
-}
-
-type parsedOptionArg struct {
-	flag    string
-	val     string
-	nextIdx int
-}
-
-func readOptionArg(args []string, idx int) (parsedOptionArg, bool) {
-	arg := args[idx]
-	if name, inlineVal, hasEq := strings.Cut(arg, "="); hasEq {
-		if inlineVal == "" {
-			return parsedOptionArg{}, false
-		}
-		return parsedOptionArg{flag: name, val: inlineVal, nextIdx: idx}, true
-	}
-	if idx+1 >= len(args) || args[idx+1] == "" {
-		return parsedOptionArg{}, false
-	}
-	return parsedOptionArg{flag: arg, val: args[idx+1], nextIdx: idx + 1}, true
 }
 
 func canonicalFlag(flag string) string {

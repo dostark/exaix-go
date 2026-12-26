@@ -1,19 +1,5 @@
 package leaf
 
-// ActivityActor identifies whether a human or system initiated an activity.
-type ActivityActor string
-
-// ActivityActor values match the kept reference strings.
-const (
-	ActivityActorHuman  ActivityActor = "human"
-	ActivityActorSystem ActivityActor = "system"
-)
-
-// ParseActivityActor validates an ActivityActor string.
-func ParseActivityActor(raw string) (ActivityActor, error) {
-	return parseEnum("activity actor", raw, ActivityActorHuman, ActivityActorSystem)
-}
-
 // AnalysisMode selects how request analysis executes.
 type AnalysisMode string
 
@@ -45,25 +31,6 @@ const (
 func ParseConfidenceAssessmentLevel(raw string) (ConfidenceAssessmentLevel, error) {
 	return parseEnum("confidence assessment level", raw,
 		ConfidenceVeryLow, ConfidenceLow, ConfidenceMedium, ConfidenceHigh, ConfidenceVeryHigh,
-	)
-}
-
-// DataFormat names a supported serialization format.
-type DataFormat string
-
-// DataFormat values match the kept reference strings.
-const (
-	DataFormatJSON     DataFormat = "json"
-	DataFormatYAML     DataFormat = "yaml"
-	DataFormatTOML     DataFormat = "toml"
-	DataFormatMarkdown DataFormat = "markdown"
-	DataFormatText     DataFormat = "text"
-)
-
-// ParseDataFormat validates a DataFormat string.
-func ParseDataFormat(raw string) (DataFormat, error) {
-	return parseEnum("data format", raw,
-		DataFormatJSON, DataFormatYAML, DataFormatTOML, DataFormatMarkdown, DataFormatText,
 	)
 }
 
@@ -277,20 +244,6 @@ func ParseSecurityMode(raw string) (SecurityMode, error) {
 	return parseEnum("security mode", raw, SecurityModeSandboxed, SecurityModeHybrid)
 }
 
-// Severity classifies a validation finding severity.
-type Severity string
-
-// Severity values match the kept reference strings.
-const (
-	SeverityError Severity = "error"
-	SeverityWarn  Severity = "warn"
-)
-
-// ParseSeverity validates a Severity string.
-func ParseSeverity(raw string) (Severity, error) {
-	return parseEnum("severity", raw, SeverityError, SeverityWarn)
-}
-
 // SqliteJournalMode names a SQLite journal mode setting.
 type SqliteJournalMode string
 
@@ -412,22 +365,5 @@ const (
 func ParseVotingModelSlot(raw string) (VotingModelSlot, error) {
 	return parseEnum("voting model slot", raw,
 		VotingModelSlotDefault, VotingModelSlotFast, VotingModelSlotLocal,
-	)
-}
-
-// VotingStrategy selects how multi-agent votes combine.
-type VotingStrategy string
-
-// VotingStrategy values match the kept reference strings.
-const (
-	VotingStrategyMajority VotingStrategy = "majority"
-	VotingStrategyWeighted VotingStrategy = "weighted"
-	VotingStrategyLLMJudge VotingStrategy = "llm-judge"
-)
-
-// ParseVotingStrategy validates a VotingStrategy string.
-func ParseVotingStrategy(raw string) (VotingStrategy, error) {
-	return parseEnum("voting strategy", raw,
-		VotingStrategyMajority, VotingStrategyWeighted, VotingStrategyLLMJudge,
 	)
 }

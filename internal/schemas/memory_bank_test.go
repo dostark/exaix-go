@@ -54,80 +54,8 @@ func TestLearningPreservesProvenance(t *testing.T) {
 	assertRejected(t, schema, learningJSON(`,"supersedes":"nope"`), "supersedes")
 }
 
-func TestProposalAndUpdateProposalRules(t *testing.T) {
+func TestExecutionMemoryRules(t *testing.T) {
 	t.Parallel()
-	const proposal, update = "memory_bank.ProposalLearningSchema", "memory_bank.MemoryUpdateProposalSchema"
-
-	prop := `{"id":"` + learningID + `","created_at":"2026-01-01T00:00:00Z","source":"agent",` +
-		`"scope":"global","title":` +
-		`"t",` +
-		`"description":"d","category":"insight","confidence":"low"}`
-	got, err := decodeAs[ProposalLearning](t, proposal, prop)
-	if err != nil || got.Tags == nil || len(got.Tags) != 0 {
-		t.Fatalf("proposal default tags: %v %+v", err, got)
-	}
-	assertRejected(
-		t,
-		proposal,
-		strings.Replace(
-			prop, `"confidence":"low"`, `"confidence":"low","tags":["1","2","3","4","5","6","7","8","9","10","11"]`, 1,
-		),
-		"tags",
-	)
-
-	doc := `{"id":"` + learningID + `","created_at":"2026-01-01T00:00:00Z","operation":"add","target_scope":` +
-		`"project",` +
-		`"target_project":"p","learning":` + prop + `,"reason":"r","agent_role":"coder","status":"pending",` +
-		`"reviewed_at":"2026-01-02T00:00:00Z","reviewed_by":"user"}`
-	reviewed, err := decodeAs[MemoryUpdateProposal](t, update, doc)
-	if err != nil || reviewed.ReviewedBy.Value != leaf.ReviewSourceUser ||
-		reviewed.Learning.Source != leaf.MemorySourceAgent {
-		t.Fatalf("update proposal: %v %+v", err, reviewed)
-	}
-	assertRejected(t, update, strings.Replace(doc, `"operation":"add"`, `"operation":"burn"`, 1), "operation")
-	assertRejected(t, update, strings.Replace(doc, `"reviewed_by":"user"`, `"reviewed_by":"robot"`, 1), "reviewed_by")
-	assertRejected(t, update, strings.Replace(doc, `"reason":"r",`, ``, 1), "reason")
-	assertRejected(
-		t, update, strings.Replace(doc, `"title":"t"`, `"title":"`+strings.Repeat("t", 101)+`"`, 1), "learning.title",
-	)
-}
-
-func TestProjectAndExecutionMemoryRules(t *testing.T) {
-	t.Parallel()
-
-	project := `{"portal":"p","overview":"o","patterns":[{"name":"n","description":"d","examples":["a"],"tags":` +
-		`["t"]}],` +
-		`"decisions":[{"date":"2026-01-01","decision":"d","rationale":"r","alternatives":["x"]}],` +
-		`"references":[{"type":"url","path":"u","description":"d"}]}`
-	got, err := decodeAs[ProjectMemory](t, "memory_bank.ProjectMemorySchema", project)
-	want := ProjectMemory{
-		Portal: "p", Overview: "o",
-		Patterns: []MemoryPattern{{Name: "n", Description: "d", Examples: []string{"a"}, Tags: Set([]string{"t"})}},
-		Decisions: []MemoryDecision{
-			{Date: "2026-01-01", Decision: "d", Rationale: "r", Alternatives: Set([]string{"x"})},
-		},
-		References: []MemoryReference{{Type: "url", Path: "u", Description: "d"}},
-	}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("project = %+v, want %+v, error %v", got, want, err)
-	}
-	assertRejected(
-		t,
-		"memory_bank.ProjectMemorySchema",
-		strings.Replace(project, `"type":"url"`, `"type":"carrier"`, 1),
-		"references[0].type",
-	)
-	assertRejected(
-		t,
-		"memory_bank.ProjectMemorySchema",
-		strings.Replace(
-			project,
-			`"patterns":[{"name":"n","description":"d","examples":["a"],"tags":["t"]}]`,
-			`"patterns":[{"name":"n"}]`,
-			1,
-		),
-		"patterns[0].description",
-	)
 
 	exec := `{"trace_id":"` + learningID + `","request_id":"r","started_at":"s","status":"completed","portal":"p",` +
 		`"agent_role":"a",` +
@@ -205,9 +133,4 @@ func TestSkillPartDecoders(t *testing.T) {
 	}
 	assertRejected(t, "memory_bank.SkillQualityCriterionSchema", `{"name":"n","weight":101}`, "weight")
 	assertRejected(t, "memory_bank.SkillQualityCriterionSchema", `{"weight":5}`, "name")
-	compat, err := decodeAs[SkillCompatibility](t, "memory_bank.SkillCompatibilitySchema", `{}`)
-	if err != nil || len(compat.Agents) != 1 || compat.Agents[0] != "*" {
-		t.Errorf("compatibility default agents: %v %+v", err, compat)
-	}
-	assertRejected(t, "memory_bank.SkillCompatibilitySchema", `{"agents":[1]}`, "agents[0]")
 }

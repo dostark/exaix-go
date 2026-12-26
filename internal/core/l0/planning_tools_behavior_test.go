@@ -69,9 +69,6 @@ func requireZeroOffer(t *testing.T, offer PlanningToolOffer) {
 }
 
 func TestToolOfferRefusesInvalidUTF8(t *testing.T) {
-	t.Run("effective skill tools rejects invalid union", testToolOfferRejectsInvalidUnion)
-	t.Run("effective skill tools rejects invalid permitted", testToolOfferRejectsInvalidPermitted)
-	t.Run("effective skill tools skips undeclared permitted", testToolOfferSkipsUndeclaredPermitted)
 	t.Run("planning offer rejects invalid skill tools", testToolOfferRejectsInvalidSkillTools)
 	t.Run("planning offer rejects invalid ported tools", testToolOfferRejectsInvalidPortedTools)
 	t.Run("planning offer ignores invalid non-catalog access", testToolOfferIgnoresInvalidAccess)
@@ -82,32 +79,6 @@ func TestToolOfferRefusesInvalidUTF8(t *testing.T) {
 	t.Run("portal operation rejects invalid agents", testPortalOperationRejectsInvalidAgents)
 	t.Run("portal operation rejects invalid operations", testPortalOperationRejectsInvalidOperations)
 	t.Run("portal operation ignores invalid non-matching portal", testPortalOperationIgnoresInvalidNonMatching)
-}
-
-func testToolOfferRejectsInvalidUnion(t *testing.T) {
-	t.Helper()
-	got := ResolveEffectiveSkillTools([][]string{{invalidUTF8Text()}}, nil, false)
-	if got != nil {
-		t.Fatalf("result = %v, want nil", got)
-	}
-}
-
-func testToolOfferRejectsInvalidPermitted(t *testing.T) {
-	t.Helper()
-	readFile := string(leaf.ToolReadFile)
-	got := ResolveEffectiveSkillTools([][]string{{readFile}}, []string{invalidUTF8Text()}, true)
-	if got != nil {
-		t.Fatalf("result = %v, want nil", got)
-	}
-}
-
-func testToolOfferSkipsUndeclaredPermitted(t *testing.T) {
-	t.Helper()
-	readFile := string(leaf.ToolReadFile)
-	got := ResolveEffectiveSkillTools([][]string{{readFile}}, []string{invalidUTF8Text()}, false)
-	if !slices.Equal(got, []string{readFile}) {
-		t.Fatalf("result = %v, want [%s]", got, readFile)
-	}
 }
 
 func testToolOfferRejectsInvalidSkillTools(t *testing.T) {

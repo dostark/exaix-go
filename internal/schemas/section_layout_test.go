@@ -45,7 +45,7 @@ func scanDeclarationFiles(t *testing.T) (typeFile, funcFile map[string]string) {
 	typeFile = map[string]string{}
 	funcFile = map[string]string{}
 	for _, name := range files {
-		if strings.HasSuffix(name, testFileSuffix) {
+		if strings.HasSuffix(name, "_test.go") {
 			continue
 		}
 		checkFileName(t, name)

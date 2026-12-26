@@ -141,7 +141,7 @@ type StepExecutorConfig struct {
 	IgnoreCheck       l0.IgnoreCheck
 	Attempts          *AttemptCoordinator
 	Blueprints        l1.BlueprintSource
-	Config            PlanningConfigSource
+	Config            func() PlanningConfigSnapshot
 	ProviderSelection l0.ProviderSelection
 	Image             string
 }
@@ -218,7 +218,7 @@ func (s *stepExecutor) ExecuteStep(
 	if s == nil {
 		return StepOutcome{}, ErrInvalidStartup
 	}
-	snapshot := s.cfg.Config.Current()
+	snapshot := s.cfg.Config()
 	runCtx, parkReason, err := s.prepareRunContext(
 		ctx, runID, step, grant, snapshot,
 	)

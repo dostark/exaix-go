@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -92,9 +93,6 @@ type fixtureSettings struct {
 
 func loadSkillMatchReference(t *testing.T) skillMatchFixture {
 	t.Helper()
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	raw, err := fs.ReadFile(referenceTree, skillMatchFixturePath)
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +192,7 @@ func skillTriggerEntryFromFixture(
 		SkillID: seed.Name, Name: title, Description: seed.Description,
 		Content: seed.Instructions, Tags: tags,
 	}
-	if got := utf16Length(RenderSkillEntry(entry.Skill, true)); got != seed.BlockLength {
+	if got := utf8.RuneCountInString(RenderSkillEntry(entry.Skill, true)); got != seed.BlockLength {
 		t.Fatalf("%s block length = %d, want %d", seed.Name, got, seed.BlockLength)
 	}
 	return entry

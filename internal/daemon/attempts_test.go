@@ -308,11 +308,17 @@ func (w *fakeWorkspace) WorkDir() string {
 	}
 	return ""
 }
-func (w *fakeWorkspace) EnvFile() string          { return "/attempt/token.env" }
-func (w *fakeWorkspace) IPCDir() string           { return "/attempt/ipc" }
-func (w *fakeWorkspace) StagingDir() string       { return "/attempt/staging" }
-func (w *fakeWorkspace) SeccompProfile() string   { return "/attempt/seccomp.json" }
+
+func (w *fakeWorkspace) EnvFile() string { return "/attempt/token.env" }
+
+func (w *fakeWorkspace) IPCDir() string { return "/attempt/ipc" }
+
+func (w *fakeWorkspace) StagingDir() string { return "/attempt/staging" }
+
+func (w *fakeWorkspace) SeccompProfile() string { return "/attempt/seccomp.json" }
+
 func (w *fakeWorkspace) AgentSHA256() leaf.Digest { return "" }
+
 func (w *fakeWorkspace) RemoveToken() error {
 	w.mu.Lock()
 	w.tokenRemoved++
@@ -370,18 +376,6 @@ func (w *fakeWorkspace) OpenStepResult(
 		return attempt.StepResult{}, attempt.ErrRemovalUnverified
 	}
 	return w.stepResult, nil
-}
-
-func (w *fakeWorkspace) ReadCompletion(
-	context.Context, attempt.RemovalProof, string,
-) (attempt.ProviderCompletion, error) {
-	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
-}
-
-func (w *fakeWorkspace) ReadPlanReply(
-	context.Context, attempt.RemovalProof, string,
-) (attempt.ProviderCompletion, error) {
-	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
 }
 
 func (w *fakeWorkspace) Inspect(
@@ -570,7 +564,7 @@ func newHarness(t *testing.T) *harness {
 		idMu sync.Mutex
 		next int
 	)
-	coord, err := daemon.NewAttemptCoordinator(daemon.Startup{
+	coord, err := daemon.NewAttemptCoordinator(daemon.AttemptCoordinatorConfig{
 		Journal: h.journal,
 		Logger:  slog.New(slog.NewJSONHandler(h.logs, nil)),
 		Clock:   func() time.Time { return time.Unix(1, 0) },
@@ -1166,7 +1160,9 @@ func testStopJoinsAttempt(t *testing.T) {
 		<-ctx.Done()
 		return attempt.AttemptOutcome{Category: attempt.OutcomeCanceled, CleanedUp: true}, nil
 	}
-	controller := newBacklogController(t, backlogFiles{names: backlogNames(1)}, attemptContinuation{coord: h.coord}, 1)
+	controller := newBacklogController(
+		t, backlogFiles{names: backlogNames(1)}, attemptContinuation{coord: h.coord}.ContinueAdmitted,
+	)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := runDaemon(ctx, daemon.Startup{
@@ -1194,7 +1190,7 @@ func testStopReportsDrainTimeout(t *testing.T) {
 	const drainLimit = 10 * time.Millisecond
 	stuck := &stuckContinuation{entered: make(chan struct{}), release: make(chan struct{})}
 	t.Cleanup(func() { close(stuck.release) })
-	controller := newBacklogController(t, backlogFiles{names: backlogNames(1)}, stuck, 1)
+	controller := newBacklogController(t, backlogFiles{names: backlogNames(1)}, stuck.ContinueAdmitted)
 	logs := &logBuffer{}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -1216,47 +1212,29 @@ func testStopReportsDrainTimeout(t *testing.T) {
 	}
 }
 
-// joinProbeController blocks its Wait until the test releases it.
-type joinProbeController struct {
-	waiting chan struct{}
-	release chan struct{}
-	once    sync.Once
-}
-
-func (c *joinProbeController) Start(context.Context)                        {}
-func (c *joinProbeController) Reconcile(context.Context) error              { return nil }
-func (c *joinProbeController) HandleDetected(context.Context, string) error { return nil }
-
-func (c *joinProbeController) Wait(ctx context.Context) error {
-	c.once.Do(func() { close(c.waiting) })
-	select {
-	case <-c.release:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
 func testStopWaitsForController(t *testing.T) {
-	probe := &joinProbeController{waiting: make(chan struct{}), release: make(chan struct{})}
+	stuck := &stuckContinuation{entered: make(chan struct{}), release: make(chan struct{})}
+	controller := newBacklogController(t, backlogFiles{names: backlogNames(1)}, stuck.ContinueAdmitted)
 	journal := newLifecycleJournal()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := runDaemon(ctx, daemon.Startup{
-		InstanceID: "inst-1", Journal: journal, Watcher: blockingWatcher{}, RequestController: probe,
+		InstanceID: "inst-1", Journal: journal, Watcher: blockingWatcher{}, RequestController: controller,
 		Clock: func() time.Time { return time.Unix(1, 0).UTC() }, NewID: serviceIDs(),
 	})
 	<-journal.ready
+	<-stuck.entered
 	cancel()
+	<-journal.stopping
 	select {
-	case <-probe.waiting:
 	case result := <-done:
 		t.Fatalf("daemon stopped without joining the controller: reason=%q err=%v", result.reason, result.err)
+	default:
 	}
 	if slices.Contains(journal.snapshot(), daemon.EventDaemonStopped) {
 		t.Fatal("daemon.stopped was journaled before the controller joined")
 	}
-	close(probe.release)
+	close(stuck.release)
 	if result := <-done; result.err != nil {
 		t.Fatalf("daemon stop: reason=%q err=%v", result.reason, result.err)
 	}

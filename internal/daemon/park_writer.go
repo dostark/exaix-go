@@ -25,7 +25,7 @@ const (
 // ParkWriterConfig carries the shared durable park writer dependencies.
 type ParkWriterConfig struct {
 	ExecutionRuntime
-	Config PlanningConfigSource
+	Config func() PlanningConfigSnapshot
 }
 
 // ParkWriter writes one durable Parked transition with its escalation and selected security row.
@@ -155,7 +155,7 @@ func (w *ParkWriter) buildParkEscalation(
 	return parkEscalation{
 		id: id, kind: kind, raw: encodeEscalation(runID, id, kind, reason),
 		decisionID:     decisionID,
-		policyRevision: parkPolicyRevision(w.cfg.Config.Current().Generation, grant),
+		policyRevision: parkPolicyRevision(w.cfg.Config().Generation, grant),
 	}, nil
 }
 

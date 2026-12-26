@@ -26,18 +26,26 @@ const (
 	scenarioTarget    = "tenant-1/run-1"
 )
 
-func scenarioPlanDigest() leaf.Digest       { return scenarioDigest("plan") }
-func scenarioCriteriaDigest() leaf.Digest   { return scenarioDigest("criteria") }
-func scenarioHoldoutDigest() leaf.Digest    { return scenarioDigest("holdout") }
-func scenarioPolicyRevision() leaf.Digest   { return scenarioDigest("policy") }
-func scenarioRunContent() leaf.Digest       { return scenarioDigest("run") }
+func scenarioPlanDigest() leaf.Digest { return scenarioDigest("plan") }
+
+func scenarioCriteriaDigest() leaf.Digest { return scenarioDigest("criteria") }
+
+func scenarioHoldoutDigest() leaf.Digest { return scenarioDigest("holdout") }
+
+func scenarioPolicyRevision() leaf.Digest { return scenarioDigest("policy") }
+
+func scenarioRunContent() leaf.Digest { return scenarioDigest("run") }
+
 func scenarioPlanDecisionFile() leaf.Digest { return scenarioDigest("plan-decision") }
-func scenarioIntegrationFile() leaf.Digest  { return scenarioDigest("integration-decision") }
-func scenarioEscalationFile() leaf.Digest   { return scenarioDigest("escalation") }
+
+func scenarioIntegrationFile() leaf.Digest { return scenarioDigest("integration-decision") }
+
+func scenarioEscalationFile() leaf.Digest { return scenarioDigest("escalation") }
 
 const scenarioSymbol = "internal/core/l0/decision.go:ConsumeDecision"
 
-func scenarioAddedEvidence() leaf.Digest  { return scenarioDigest("reachability-added") }
+func scenarioAddedEvidence() leaf.Digest { return scenarioDigest("reachability-added") }
+
 func scenarioWiringEvidence() leaf.Digest { return scenarioDigest("reachability-wired") }
 
 // orchestratorFacts are the produced results that Stage 4 verifies before a guarded move.
@@ -284,6 +292,7 @@ func TestLifecycleScenarios(t *testing.T) {
 	t.Run("terminal escalation", testTerminalEscalation)
 	t.Run("unrecoverable execution failure", testUnrecoverableFailure)
 	t.Run("code without CAS fixture", testCodeWithoutCASFixture)
+	t.Run("denied child release", testDeniedChildRelease)
 }
 
 func testCodeToIntegrated(t *testing.T) {
@@ -465,6 +474,68 @@ func testCodeWithoutCASFixture(t *testing.T) {
 		return event.RunState.IsSet() && event.RunState.Value == leaf.RunStateIntegrated
 	}) {
 		t.Error("the no-CAS route reached integrated")
+	}
+}
+
+func testDeniedChildRelease(t *testing.T) {
+	var policy schemas.Policy
+	policy.Rules = []schemas.PolicyRule{{
+		Namespace: leaf.PolicyNamespaceSecurity, Outcome: leaf.PolicyOutcomeAllow,
+		Action: leaf.ActionKindExecute, Resource: "repo-1",
+	}}
+	policy.Integration = schemas.PolicyIntegration{RequiredChecks: []string{}}
+	policy.DefaultOutcome = leaf.PolicyOutcomeDeny
+	rev, err := l1.PolicyRevision(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.Digest = rev
+	planDigest := leaf.Digest(strings.Repeat("a", 64))
+	specDigest := leaf.Digest(strings.Repeat("b", 64))
+	for name, change := range map[string]func(*l0.ChildStepFacts){
+		"privileged":  func(f *l0.ChildStepFacts) { f.Privileged = true },
+		"denied path": func(f *l0.ChildStepFacts) { f.RequestedPaths = []string{"src/b"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			facts := l0.ChildStepFacts{
+				ParentRunID: "run-parent", ParentPlanDigest: planDigest, ChildRequestID: "req-child",
+				ChildSpecDigest: specDigest, WorkingBranchRef: "refs/heads/step-1",
+				PolicyRevision: rev, Operation: leaf.ActionKindExecute, RequestedPaths: []string{"src/a"},
+			}
+			change(&facts)
+			step := l0.ChildStepDispatch{
+				Binding: schemas.ChildDecisionBinding{
+					ParentRunID: "run-parent", ParentPlanDigest: planDigest, ChildRequestID: "req-child",
+					ChildSpecDigest: specDigest, WorkingBranchRef: "refs/heads/step-1",
+					PolicyRevision: rev, AllowedPaths: []string{"src/a"},
+				},
+				Facts: facts,
+			}
+			decision := l0.EvaluateDispatch(l0.DispatchRequest{
+				Run: schemas.Run{
+					RunID: "run-child", ParentRunID: schemas.Set(leaf.RunID("run-parent")),
+					Deliverable: leaf.DeliverableCodeChange, RequestID: "req-child",
+					WorkingBranch: "refs/heads/step-1", Repository: schemas.RunRepository{ID: "repo-1"},
+				},
+				Purpose:    l0.DispatchPurposeImplementer,
+				ChildClass: l0.ChildDispatchPlanStep,
+				ChildStep:  &step,
+				Policy: l0.PolicyEvalInput{
+					Authority: l0.VerifiedAuthority{
+						ImmediatePrincipal: "agent:coder", TenantID: "tenant-1",
+						ExpectedPolicyRevision: string(rev),
+					},
+					Action: leaf.ActionKindExecute, ResourceID: "repo-1", ResourceTenantID: "tenant-1",
+					RegisteredActions: map[leaf.ActionKind]bool{leaf.ActionKindExecute: true},
+					Policy:            policy, DecisionRef: "dec-1", Profile: l0.DeploymentProfileSolo,
+					Gate: leaf.DecisionGateAction, RunRequester: "user-1",
+				},
+				Budget: l0.DispatchBudget{MaxSlots: 2},
+			})
+			if decision.Status == l0.DispatchAllowed {
+				t.Fatalf("denied child step unexpectedly allowed: %+v", decision)
+			}
+		})
 	}
 }
 

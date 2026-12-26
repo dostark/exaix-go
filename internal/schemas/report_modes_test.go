@@ -69,9 +69,9 @@ func reportSection(t *testing.T, decoded any, section string) Field[Value] {
 func TestNormalizeShapeUnionUsesTheMatchingOption(t *testing.T) {
 	t.Parallel()
 
-	union := oneOfShape(
-		objectShape(required("a", stringShape())),
-		objectShape(required("b", stringShape())),
+	union := checkAnyOf(
+		checkObject(false, reqField("a", checkString)),
+		checkObject(false, reqField("b", checkString)),
 	)
 	cases := map[string]struct{ input, want string }{
 		"first option":  {`{"a":"x","extra":1}`, `{"a":"x"}`},
@@ -84,10 +84,11 @@ func TestNormalizeShapeUnionUsesTheMatchingOption(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if issues := validateShape(val, nil, union); len(issues) > 0 {
+			norm, issues := union(val, nil)
+			if len(issues) > 0 {
 				t.Fatalf("the union must accept %s: %v", tc.input, issues)
 			}
-			got, _ := json.Marshal(valueToAny(normalizeShape(val, union)))
+			got, _ := json.Marshal(valueToAny(norm))
 			if string(got) != tc.want {
 				t.Errorf("normalized %s = %s, want %s", tc.input, got, tc.want)
 			}

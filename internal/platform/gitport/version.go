@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 const (
@@ -79,11 +79,11 @@ func CheckVersion(version Version) error {
 }
 
 // ReadVersion runs `git --version` with the hardened environment and parses its output.
-func ReadVersion(ctx context.Context, runner l1.ProcessRecorder) (Version, error) {
+func ReadVersion(ctx context.Context, runner gitRunner) (Version, error) {
 	if runner == nil {
 		return Version{}, ErrGitVersionUnsupported
 	}
-	raw, err := runner.Run(ctx, l1.ProcessRequest{
+	raw, err := runner.Run(ctx, oci.ProcessRequest{
 		Executable:     gitExecutableName,
 		Args:           versionArgs(),
 		Environment:    HardenedGitEnvironment(),

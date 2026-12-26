@@ -801,17 +801,8 @@ func assertWritersUseOpLimit(t *testing.T) {
 	t.Helper()
 	writers := map[string]func(net.Conn, controlOpContext, daemon.ControlResponse){
 		"default": writeControlResponse,
-		"timeout": func(conn net.Conn, op controlOpContext, resp daemon.ControlResponse) {
-			writeControlResponseWithLimit(conn, op, resp, time.Second)
-		},
-		"portal": func(conn net.Conn, op controlOpContext, resp daemon.ControlResponse) {
-			writePortalControlResponse(t.Context(), conn, op, resp)
-		},
-		"plan": func(conn net.Conn, op controlOpContext, resp daemon.ControlResponse) {
-			writePlanControlResponse(t.Context(), conn, op, resp)
-		},
 		"deadline": func(conn net.Conn, op controlOpContext, resp daemon.ControlResponse) {
-			writeControlResponseAt(conn, op, resp, time.Now())
+			writeControlFrameAt(conn, resp, time.Now(), controlResponseLimitForOp(op))
 		},
 	}
 	over := sizedResponse(t, maxControlRespBytes+1)

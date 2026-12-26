@@ -329,3 +329,10 @@ func CanonicalWorkPath(raw string) (string, bool) {
 	}
 	return raw, true
 }
+
+// ToolResult is the outcome of one tool call.
+type ToolResult struct {
+	Success bool            `json:"success"`
+	Data    json.RawMessage `json:"data,omitzero"`
+	Error   *string         `json:"error,omitzero"`
+}

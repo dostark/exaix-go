@@ -66,12 +66,6 @@ func permissionSetFlags() []string { return []string{"-P", "--permission-set"} }
 
 func permissionShortFlags() string { return "ARWNESIP" }
 
-func registerPortalVerificationDecoders(registry map[string]Decoder) {
-	registry["portal_verification.DenoLintCheckSchema"] = yamlStructuredDecoder(decodeDenoLintCheckValue)
-	registry["portal_verification.VerificationCheckSchema"] = yamlStructuredDecoder(decodeVerificationCheckValue)
-	registry["portal_verification.PortalVerificationSchema"] = yamlStructuredDecoder(decodePortalVerificationValue)
-}
-
 // isConfinedRelativePath accepts a relative path that stays inside its base directory.
 func isConfinedRelativePath(p string) bool {
 	if strings.HasPrefix(p, "/") {

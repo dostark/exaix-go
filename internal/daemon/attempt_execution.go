@@ -70,7 +70,7 @@ func (h *attemptHandler) ExecutionTurn(
 	if journalErr := h.journalParseErrors(ctx, parseErrors); journalErr != nil {
 		return l0.ProviderRoundResponse{}, journalErr
 	}
-	response, err := h.coordinator.startup.Provider.CompleteRound(ctx, AdmittedRound{
+	response, err := h.coordinator.cfg.Provider.CompleteRound(ctx, AdmittedRound{
 		AttemptID: h.run.attemptID, TraceID: h.run.traceID, Mode: attempt.WorkerModeSandboxed,
 		Task: AttemptTaskExecuteStep, Classification: leaf.DataClassificationInternal, Request: call,
 	})
@@ -91,7 +91,7 @@ func (h *attemptHandler) executionTurnReady(ctx context.Context) (attempt.Execut
 	if ctx.Err() != nil {
 		return attempt.ExecutionTask{}, providerReasonErr(leaf.ProviderCancelled)
 	}
-	if h.coordinator.startup.Provider == nil {
+	if h.coordinator.cfg.Provider == nil {
 		return attempt.ExecutionTask{}, providerReasonErr(leaf.ProviderScopeDenied)
 	}
 	task := h.run.req.ExecuteStep.Task
@@ -355,4 +355,11 @@ func approvedStepToolNames(actions []attempt.ExecutionAction) []string {
 	}
 	slices.Sort(tools)
 	return tools
+}
+
+// workerResult holds what one worker reported and the last provider refusal that it received.
+type workerResult struct {
+	report         *attempt.WorkerReport
+	reportRejected bool
+	refusal        leaf.ProviderReason
 }

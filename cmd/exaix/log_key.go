@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"slices"
 
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/credential"
@@ -27,13 +26,6 @@ const (
 
 type logKeyInitOptions struct {
 	configPath string
-}
-
-func logKeyInitWords() []string { return []string{logCommandWord, logKeyWord, logKeyInitWord} }
-
-func isLogKeyInit(args []string) bool {
-	words := logKeyInitWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
 func parseLogKeyInitOptions(args []string) (logKeyInitOptions, bool) {

@@ -544,7 +544,7 @@ func TestSecretServiceRealSessionBusAuth(t *testing.T) {
 	if euid < 0 {
 		t.Fatalf("invalid euid %d", euid)
 	}
-	src := keychainSource{boot: boot, uid: uint32(euid), timeout: DefaultCredentialLookupTimeout}
+	src := &Keychain{boot: boot, uid: uint32(euid), timeout: DefaultCredentialLookupTimeout}
 	conn, err := src.openPrivateConn(t.Context(), socketPath)
 	if err != nil {
 		t.Fatalf("real dbus-daemon rejected openPrivateConn(%q): %v", addr, err)
@@ -578,7 +578,7 @@ func TestSigningSeedLookupUsesWorkspaceAttributes(t *testing.T) {
 	assertUnavailableAttributeSourcesRefused(t, workspace)
 }
 
-func assertNamedKeychainLookupUnchanged(t *testing.T, src KeychainSource) {
+func assertNamedKeychainLookupUnchanged(t *testing.T, src *Keychain) {
 	t.Helper()
 	named, err := src.Lookup(t.Context(), EnvOpenAIAPIKey)
 	if err != nil || named.Source != SourceKeychain {
@@ -587,7 +587,7 @@ func assertNamedKeychainLookupUnchanged(t *testing.T, src KeychainSource) {
 }
 
 func assertAttributeLookupTrimsSeed(
-	t *testing.T, src KeychainSource, bus *fakeSecretBus, workspace, encoded string,
+	t *testing.T, src *Keychain, bus *fakeSecretBus, workspace, encoded string,
 ) {
 	t.Helper()
 	res, err := src.LookupAttributes(t.Context(), AttributeQuery{
@@ -622,7 +622,7 @@ func assertAttributeLookupTrimsSeed(
 	}
 }
 
-func assertJournalSignerVerifies(t *testing.T, src KeychainSource, workspace string) {
+func assertJournalSignerVerifies(t *testing.T, src *Keychain, workspace string) {
 	t.Helper()
 	signer, err := NewJournalSigner(t.Context(), src, workspace)
 	if err != nil {
@@ -646,7 +646,7 @@ func assertJournalSignerVerifies(t *testing.T, src KeychainSource, workspace str
 	}
 }
 
-func assertInvalidAttributeQueriesRefused(t *testing.T, src KeychainSource, workspace string) {
+func assertInvalidAttributeQueriesRefused(t *testing.T, src *Keychain, workspace string) {
 	t.Helper()
 	queries := []AttributeQuery{
 		{Application: "other", Purpose: JournalSigningPurpose, Workspace: workspace},
@@ -665,7 +665,7 @@ func assertInvalidAttributeQueriesRefused(t *testing.T, src KeychainSource, work
 }
 
 func assertMalformedSeedsRefused(
-	t *testing.T, src KeychainSource, bus *fakeSecretBus, workspace string,
+	t *testing.T, src *Keychain, bus *fakeSecretBus, workspace string,
 ) {
 	t.Helper()
 	shortSeed := base64.StdEncoding.EncodeToString([]byte("short"))
@@ -684,17 +684,11 @@ func assertMalformedSeedsRefused(
 func assertUnavailableAttributeSourcesRefused(t *testing.T, workspace string) {
 	t.Helper()
 	if _, err := NewJournalSigner(
-		t.Context(), unavailableTestAttributeSource{}, workspace,
+		t.Context(), NewKeychainSource(platform.BootEnvironment{}, testBootUID), workspace,
 	); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("unavailable source = %v, want ErrUnavailable", err)
 	}
 	if _, err := NewJournalSigner(t.Context(), nil, workspace); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("nil source = %v, want ErrUnavailable", err)
 	}
-}
-
-type unavailableTestAttributeSource struct{}
-
-func (unavailableTestAttributeSource) LookupAttributes(context.Context, AttributeQuery) (LookupResult, error) {
-	return LookupResult{Source: SourceKeychain}, ErrUnavailable
 }

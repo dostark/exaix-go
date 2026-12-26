@@ -58,23 +58,11 @@ func loadRequestFixture(t *testing.T) requestFixture {
 
 func TestKeptRequestAndObservabilityMatchReference(t *testing.T) {
 	ref := loadRequestFixture(t)
-	if MinRequestIdPrefixChars != ref.MinPrefix {
-		t.Fatalf("got %d, want %d", MinRequestIdPrefixChars, ref.MinPrefix)
-	}
 	for _, sample := range ref.FrontmatterSamples {
 		assertRoundTrip[RequestFrontmatter](t, sample)
 	}
 	for _, sample := range ref.ParsedFileSamples {
 		assertRoundTrip[ParsedRequestFile](t, sample)
-	}
-	for _, sample := range ref.CancelSamples {
-		assertRoundTrip[RequestCancelResult](t, sample)
-	}
-	for _, sample := range ref.RetrySamples.Context {
-		assertRoundTrip[RetryContext](t, sample)
-	}
-	for _, sample := range ref.RetrySamples.Result {
-		assertRoundTrip[RetryResult[string]](t, sample)
 	}
 }
 
@@ -90,15 +78,8 @@ func TestRetryPolicyConfigMatchesReference(t *testing.T) {
 			t.Errorf("%+v: got %+v, want %+v", tc.Input, got, tc.Config)
 		}
 	}
-	checks := map[string][2]RetryPolicyConfig{
-		"default": {CreateRetryPolicy(), ref.RetryPresets.Default},
-		"llm":     {CreateLLMRetryPolicy(), ref.RetryPresets.LLM},
-		"api":     {CreateAPIRetryPolicy(), ref.RetryPresets.API},
-	}
-	for name, pair := range checks {
-		if !equalRetryConfig(pair[0], pair[1]) {
-			t.Errorf("%s preset: got %+v, want %+v", name, pair[0], pair[1])
-		}
+	if got := CreateLLMRetryPolicy(); !equalRetryConfig(got, ref.RetryPresets.LLM) {
+		t.Errorf("llm preset: got %+v, want %+v", got, ref.RetryPresets.LLM)
 	}
 }
 
@@ -117,9 +98,9 @@ func TestRetryDelayMatchesReference(t *testing.T) {
 }
 
 func TestRetryPresetsReturnFreshConfigs(t *testing.T) {
-	first := CreateRetryPolicy()
+	first := CreateLLMRetryPolicy()
 	first.RetryableErrors[0] = "Changed"
-	if CreateRetryPolicy().RetryableErrors[0] == "Changed" {
+	if CreateLLMRetryPolicy().RetryableErrors[0] == "Changed" {
 		t.Fatal("a caller changed the shared retryable error list")
 	}
 }

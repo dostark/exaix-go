@@ -37,11 +37,15 @@ type writeTx struct {
 // WithWriteTx runs fn inside one immediate transaction and returns the ack after COMMIT.
 // An error from fn or from any JournalTx call, a panic or runtime.Goexit leaves no row and no lock.
 func (s *Store) WithWriteTx(ctx context.Context, fn func(l1.JournalTx) error) (l1.JournalAck, error) {
+	return s.withWriteTx(ctx, "", fn)
+}
+
+func (s *Store) withWriteTx(ctx context.Context, traceID string, fn func(l1.JournalTx) error) (l1.JournalAck, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
 	}
-	view := &writeTx{ctx: ctx, tx: tx, records: s.records}
+	view := &writeTx{ctx: ctx, tx: tx, records: s.records, traceID: traceID}
 	returned := false
 	defer func() {
 		_ = tx.Rollback() // no effect after COMMIT
@@ -51,13 +55,13 @@ func (s *Store) WithWriteTx(ctx context.Context, fn func(l1.JournalTx) error) (l
 	}()
 	if err = checkSchema(ctx, tx); err != nil {
 		returned = true
-		s.records.refusedSchema(err, "")
+		s.records.refusedSchema(err, traceID)
 		return l1.JournalAck{}, err
 	}
 	head, err := chainHead(ctx, tx)
 	if err != nil {
 		returned = true
-		return l1.JournalAck{}, s.records.headFailure(ctx, err, "")
+		return l1.JournalAck{}, s.records.headFailure(ctx, err, traceID)
 	}
 	view.head = head
 	err = fn(view)
@@ -84,10 +88,14 @@ func (s *Store) WithWriteTx(ctx context.Context, fn func(l1.JournalTx) error) (l
 }
 
 func causeFor(err error) string {
-	if errors.Is(err, l0.ErrDecisionAlreadyConsumed) {
+	switch {
+	case errors.Is(err, l0.ErrDecisionAlreadyConsumed):
 		return causeAlreadyConsumed
+	case KindOf(err) == StoreWriteFailed:
+		return causeWriteFailed
+	default:
+		return causeCallbackError
 	}
-	return causeCallbackError
 }
 
 // trace is the run the transaction is bound to, or the trace of its last row.
@@ -200,41 +208,11 @@ func (v *writeTx) refuseConsumedDecision(event schemas.FactoryEvent) error {
 
 // RunEvents returns the run transition events in rowid order.
 func (v *writeTx) RunEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error) {
-	events, err := v.runEvents(runID)
-	return events, v.keep(err)
-}
-
-func (v *writeTx) runEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error) {
 	if err := v.bindRun(runID); err != nil {
-		return nil, err
+		return nil, v.keep(err)
 	}
-	query, args := runEventsQuery(runID)
-	rows, err := v.tx.QueryContext(v.ctx, query, args...)
-	if err != nil {
-		return nil, failure(v.ctx, err, StoreWriteFailed)
-	}
-	defer func() { _ = rows.Close() }()
-	events := make([]schemas.FactoryEvent, 0)
-	for rows.Next() {
-		var action, payload string
-		if err = rows.Scan(&action, &payload); err != nil {
-			return nil, failure(v.ctx, err, StoreWriteFailed)
-		}
-		event, decodeErr := schemas.DecodeFactoryEvent([]byte(payload), schemas.DefaultLimits())
-		if decodeErr != nil {
-			v.records.refused(causeRowMismatch, string(runID))
-			return nil, decodeErr
-		}
-		if string(event.Type) != action {
-			v.records.refused(causeRowMismatch, string(runID))
-			return nil, l1.ErrJournalRowMismatch
-		}
-		events = append(events, event)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, failure(v.ctx, err, StoreWriteFailed)
-	}
-	return events, nil
+	events, err := queryRunEvents(v.ctx, v.tx, runID, StoreWriteFailed, false, &v.records)
+	return events, v.keep(err)
 }
 
 // runEventsQuery builds the indexed transition-event query and its arguments.

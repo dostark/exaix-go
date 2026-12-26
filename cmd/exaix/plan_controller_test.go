@@ -17,7 +17,6 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
-	"github.com/dostark/exaix-go/internal/platform/journalstore"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -26,10 +25,6 @@ const (
 	planControllerRequest = leaf.RequestID("request-11111111")
 	planControllerView    = "request-11111111_plan.md"
 )
-
-type staticPlanningSource struct{ snapshot daemon.PlanningConfigSnapshot }
-
-func (s staticPlanningSource) Current() daemon.PlanningConfigSnapshot { return s.snapshot }
 
 // seedPlanRun stores what a planned portal run leaves behind and returns the stored plan digest.
 func seedPlanRun(t *testing.T, s *planningSetup, runs daemon.RunDirectoryFactory) leaf.Digest {
@@ -102,7 +97,7 @@ func seedPlanJournal(t *testing.T, s *planningSetup, digest leaf.Digest) {
 }
 
 // seedPlanStates appends the state events that leave a run in awaiting_plan_approval with this plan.
-func seedPlanStates(t *testing.T, journal daemonPlanningJournal, runID leaf.RunID, digest leaf.Digest) {
+func seedPlanStates(t *testing.T, journal *checkpointedJournal, runID leaf.RunID, digest leaf.Digest) {
 	t.Helper()
 	_, err := journal.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
 		events := []schemas.FactoryEvent{}
@@ -142,10 +137,7 @@ func TestPlanControllerOverDaemonStores(t *testing.T) {
 	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
 		return l1.NewRunDirectory(string(runID), runRoot)
 	}
-	store, ok := s.journal.(*journalstore.Store)
-	if !ok {
-		t.Fatalf("journal = %T", s.journal)
-	}
+	store := s.journal.Store
 	digest := seedPlanRun(t, s, runs)
 	const stale = "grant-aaaaaaaa-0000-4000-8000-000000000000"
 	publishPlanSlot(t, runs, l1.RunSlotGrant, stale, []byte("leftover"))
@@ -154,11 +146,14 @@ func TestPlanControllerOverDaemonStores(t *testing.T) {
 		t.Fatal(err)
 	}
 	controller, err := daemon.NewPlanController(daemon.PlanControllerConfig{
-		Journal: store, State: store, Approvals: store, Submissions: store, Runs: runs,
-		Views: files, Clock: time.Now, NewID: newUUIDv4, Logger: slog.New(slog.DiscardHandler),
-		Config: staticPlanningSource{daemon.PlanningConfigSnapshot{
-			Config: schemas.Config{Portals: []schemas.PortalPermissions{{Alias: "app"}}},
-		}},
+		Journal: store, Store: store, Runs: runs,
+		PublishApproved: files.PublishApproved, Clock: time.Now, NewID: newUUIDv4,
+		Logger: slog.New(slog.DiscardHandler),
+		Config: func() daemon.PlanningConfigSnapshot {
+			return daemon.PlanningConfigSnapshot{
+				Config: schemas.Config{Portals: []schemas.PortalPermissions{{Alias: "app"}}},
+			}
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +162,7 @@ func TestPlanControllerOverDaemonStores(t *testing.T) {
 	requireOneGrantAndView(t, runs, files)
 }
 
-func approveAndShow(t *testing.T, controller daemon.PlanController, digest leaf.Digest) {
+func approveAndShow(t *testing.T, controller *daemon.PlanController, digest leaf.Digest) {
 	t.Helper()
 	req := daemon.ControlRequest{Version: daemon.ControlProtocolVersion, RunID: planControllerRunID}
 	before := controller.Show(t.Context(), req)
@@ -230,10 +225,7 @@ func TestApprovalHookReturnsHandoffError(t *testing.T) {
 	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
 		return l1.NewRunDirectory(string(runID), runRoot)
 	}
-	store, ok := s.journal.(*journalstore.Store)
-	if !ok {
-		t.Fatalf("journal = %T", s.journal)
-	}
+	store := s.journal.Store
 	digest := seedPlanRun(t, s, runs)
 	if err = files.plansRoot.WriteFile(
 		planControllerView, []byte("---\nstatus: review\n---\n\nPlan.\n"), 0o600,
@@ -252,9 +244,9 @@ func TestApprovalHookReturnsHandoffError(t *testing.T) {
 		t.Fatal(err)
 	}
 	controller, err := newDaemonPlanController(
-		store, runs, files, staticPlanningSource{daemon.PlanningConfigSnapshot{
+		s.journal, runs, files, fixedPlanningConfig(daemon.PlanningConfigSnapshot{
 			Config: schemas.Config{Portals: []schemas.PortalPermissions{{Alias: "app"}}},
-		}}, 0, logger, daemonExecution{handoff: handoff},
+		}), 0, logger, daemonExecution{handoff: handoff},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -274,4 +266,9 @@ func TestApprovalHookReturnsHandoffError(t *testing.T) {
 	if hookErr := approvalHook(handoff)(t.Context(), planControllerRunID); !errors.Is(hookErr, noIDs) {
 		t.Fatalf("approval hook = %v, want the handoff error", hookErr)
 	}
+}
+
+// fixedPlanningConfig returns a planning config source that never changes.
+func fixedPlanningConfig(snapshot daemon.PlanningConfigSnapshot) func() daemon.PlanningConfigSnapshot {
+	return func() daemon.PlanningConfigSnapshot { return snapshot }
 }

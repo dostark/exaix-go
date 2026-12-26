@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -27,13 +25,6 @@ type configReloadOutput struct {
 	Event      string `json:"event"`
 	Status     string `json:"status"`
 	Generation string `json:"generation,omitempty"`
-}
-
-func configReloadWords() []string { return []string{configWord, configReloadWord} }
-
-func isConfigReload(args []string) bool {
-	words := configReloadWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
 func loadDaemonStartupConfigAtPath(
@@ -143,24 +134,15 @@ func runConfigReload(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
 	defer cancel()
-	startup, configDir, err := loadDaemonStartupConfig(ctx, opts.configPath, rand.Text(), nil)
+	startup, root, err := loadWorkspaceDaemonStartup(ctx, opts.configPath)
 	if err != nil {
 		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
 	}
-	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
-	if err != nil {
-		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
-	}
-	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, startup.Config.Paths.Runtime)
+	client, closeClient, err := dialWorkspaceDaemon(ctx, root, startup.Config.Paths.Runtime)
 	if err != nil {
 		return writeLine(stderr, daemonControlErrPrefix+daemonHostReason(err), exitFailure)
 	}
-	defer func() { _ = rtDir.Close() }()
-	client, err := rtDir.Dial(ctx)
-	if err != nil {
-		return writeLine(stderr, daemonControlErrPrefix+daemonHostReason(err), exitFailure)
-	}
-	defer func() { _ = client.Close() }()
+	defer closeClient()
 	resp, err := client.ConfigReload(ctx)
 	if err != nil {
 		return writeLine(stderr, daemonControlErrPrefix+reloadControlReason(err), exitFailure)

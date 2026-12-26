@@ -26,35 +26,11 @@ const runTestID = "run-1"
 
 func newRunDirectory(t *testing.T, dir string) *l1.RunDirectory {
 	t.Helper()
-	roots := platform.NewScopedRoots()
-	t.Cleanup(func() { _ = roots.Close() })
-	grant := platform.RootGrant{
-		Tenant: "tenant-1", Resource: "run-1", RootID: "run-root-1",
-		Operations: []platform.Operation{
-			platform.OperationRead, platform.OperationList, platform.OperationPublish,
-		},
-		Generation: 1, Profile: platform.QualifiedProfile("private-fixture"),
-	}
-	if err := roots.Activate(grant, dir); err != nil {
-		t.Fatal(err)
-	}
-	request := platform.AccessRequest{Tenant: "tenant-1", Resource: "run-1", Generation: 1}
-	reader, err := roots.Reader(request)
+	store, err := platform.OpenRunRoot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lister, err := roots.Lister(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	publisher, err := roots.Publisher(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := platform.NewRunRoot(reader, lister, publisher)
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { _ = store.Close() })
 	run, err := l1.NewRunDirectory(runTestID, store)
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +135,7 @@ func TestRunContentRejectsConflictingAndOversizedContent(t *testing.T) {
 	before := runTreeDigest(t, dir)
 
 	_, err := run.PublishRunContent(t.Context(), slot, []byte("other plan"))
-	if category, describeErr := l1.DescribeRunError(err); describeErr != nil || category != l1.RunErrorConflict {
+	if category, describeErr := describeRunError(err); describeErr != nil || category != l1.RunErrorConflict {
 		t.Fatalf("got %v, want a conflict", err)
 	}
 	if !sameRunTree(before, runTreeDigest(t, dir)) {
@@ -168,7 +144,7 @@ func TestRunContentRejectsConflictingAndOversizedContent(t *testing.T) {
 
 	oversized := make([]byte, l1.MaxRunContentBytes+1)
 	_, err = run.PublishRunContent(t.Context(), slot, oversized)
-	if category, _ := l1.DescribeRunError(err); category != l1.RunErrorTooLarge {
+	if category, _ := describeRunError(err); category != l1.RunErrorTooLarge {
 		t.Fatalf("got %v, want the size refusal", err)
 	}
 	if !sameRunTree(before, runTreeDigest(t, dir)) {
@@ -180,7 +156,7 @@ func TestRunContentRejectsConflictingAndOversizedContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = run.ReadRunContent(t.Context(), missingSlot)
-	if category, _ := l1.DescribeRunError(err); category != l1.RunErrorMissing {
+	if category, _ := describeRunError(err); category != l1.RunErrorMissing {
 		t.Fatalf("got %v, want a missing slot", err)
 	}
 }
@@ -201,7 +177,7 @@ func TestRunContentReadRejectsACorruptObject(t *testing.T) {
 		t.Fatal(writeErr)
 	}
 	_, err = run.ReadRunContent(t.Context(), slot)
-	if category, _ := l1.DescribeRunError(err); category != l1.RunErrorCorrupt {
+	if category, _ := describeRunError(err); category != l1.RunErrorCorrupt {
 		t.Fatalf("got %v, want a corrupt object", err)
 	}
 }
@@ -266,10 +242,6 @@ func TestParkRunPublishesEscalationBeforeRelease(t *testing.T) {
 	got, err := run.ParkForEscalation(t.Context(), runDigest, events, changed, "dec-1", "policy-1")
 	if err == nil || got.RunEvent.Type != "" {
 		t.Fatalf("released a conflicting escalation: %+v %v", got, err)
-	}
-	recovered, err := run.RecoverRunContent(t.Context(), nil)
-	if err != nil || len(recovered.Orphans) != 0 || len(recovered.Incomplete) != 0 {
-		t.Fatalf("recovery: %+v %v", recovered, err)
 	}
 	object := filepath.Join(dir, "runs", runTestID, "objects", contentHashForTest(raw))
 	if err = os.WriteFile(object, changed, 0o600); err != nil {
@@ -350,7 +322,7 @@ func TestRunDirectoryPublishesRequestAndRunSlots(t *testing.T) {
 		}
 		if _, err = run.PublishRunContent(t.Context(), slot, []byte("different")); err == nil {
 			t.Fatalf("%s accepted different bytes", test.kind)
-		} else if category, detail := l1.DescribeRunError(err); detail != nil || category != l1.RunErrorConflict {
+		} else if category, detail := describeRunError(err); detail != nil || category != l1.RunErrorConflict {
 			t.Fatalf("%s conflict = %q, %v", test.kind, category, detail)
 		}
 	}
@@ -362,35 +334,11 @@ func TestRunContentUsesSingleRunPrefix(t *testing.T) {
 	if err := os.Mkdir(runsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	roots := platform.NewScopedRoots()
-	t.Cleanup(func() { _ = roots.Close() })
-	grant := platform.RootGrant{
-		Tenant: "tenant-1", Resource: "run-1", RootID: "run-root-1",
-		Operations: []platform.Operation{
-			platform.OperationRead, platform.OperationList, platform.OperationPublish,
-		},
-		Generation: 1, Profile: platform.QualifiedProfile("private-fixture"),
-	}
-	if err := roots.Activate(grant, runsDir); err != nil {
-		t.Fatal(err)
-	}
-	request := platform.AccessRequest{Tenant: "tenant-1", Resource: "run-1", Generation: 1}
-	reader, err := roots.Reader(request)
+	store, err := platform.OpenRunRoot(runsDir, l1.MapRunStoreName)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lister, err := roots.Lister(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	publisher, err := roots.Publisher(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := platform.NewRunRoot(reader, lister, publisher, l1.MapRunStoreName)
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { _ = store.Close() })
 	run, err := l1.NewRunDirectory("run-1", store)
 	if err != nil {
 		t.Fatal(err)
@@ -632,7 +580,7 @@ func TestHeldChangeSlotLifecycleAndRecovery(t *testing.T) {
 	run := newRunDirectory(t, dir)
 	content := []byte(`{"schema_version":1}`)
 	first := assertHeldChangePublishAndRead(t, run, slot, content)
-	assertHeldChangeRecoveryAndRemove(t, dir, run, slot, first.Digest)
+	assertHeldChangeListAndRemove(t, dir, run, slot, first.Digest)
 }
 
 func assertHeldChangeSlotValidation(t *testing.T, attemptID string) l1.RunSlot {
@@ -675,18 +623,13 @@ func assertHeldChangePublishAndRead(
 	return first
 }
 
-func assertHeldChangeRecoveryAndRemove(
+func assertHeldChangeListAndRemove(
 	t *testing.T, dir string, run *l1.RunDirectory, slot l1.RunSlot, digest string,
 ) {
 	t.Helper()
 	listed, err := run.ListRunContent(t.Context(), l1.RunSlotHeldChange)
 	if err != nil || !slices.Equal(listed, []l1.RunSlot{slot}) {
 		t.Fatalf("list held-change = %+v, %v", listed, err)
-	}
-	recovered, err := run.RecoverRunContent(t.Context(), recoveryJournal{})
-	if err != nil || len(recovered.Orphans) != 0 || len(recovered.Incomplete) != 0 ||
-		len(recovered.IncompleteJournal) != 0 {
-		t.Fatalf("recovery with held-change slot = %+v, %v", recovered, err)
 	}
 	if err = run.RemoveRunContent(t.Context(), slot); err != nil {
 		t.Fatalf("RemoveRunContent(held-change) = %v", err)
@@ -707,3 +650,16 @@ type failingRemoveRunStore struct {
 }
 
 func (s failingRemoveRunStore) RemoveRunFile(context.Context, string) error { return s.err }
+
+func describeRunError(err error) (string, error) {
+	rejected, ok := errors.AsType[*l1.RunDirectoryError](err)
+	if !ok {
+		return "", err
+	}
+	return rejected.Category, nil
+}
+
+func isRunCategory(err error, want string) bool {
+	got, describeErr := describeRunError(err)
+	return describeErr == nil && got == want
+}

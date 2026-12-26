@@ -63,10 +63,6 @@ type configUpdatedPayload struct {
 	HistoryID int64  `json:"history_id"`
 }
 
-func isConfigWrite(args []string, verb string) bool {
-	return len(args) >= 2 && args[0] == configWord && args[1] == verb
-}
-
 func runConfigSet(args []string, out, stderr io.Writer) int {
 	opts, valid := parseConfigWrite(args, configSetWord)
 	if !valid {
@@ -389,22 +385,14 @@ func appendConfigJournalEvent(
 
 // applyConfigOverride asks a running daemon to reload. An absent daemon leaves the write committed.
 func applyConfigOverride(ctx context.Context, startup l1.StartupConfig, root string) error {
-	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, startup.Config.Paths.Runtime)
+	client, closeClient, err := dialWorkspaceDaemon(ctx, root, startup.Config.Paths.Runtime)
 	if errors.Is(err, daemonhost.ErrNotRunning) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	defer func() { _ = rtDir.Close() }()
-	client, err := rtDir.Dial(ctx)
-	if errors.Is(err, daemonhost.ErrNotRunning) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer func() { _ = client.Close() }()
+	defer closeClient()
 	resp, err := client.ConfigReload(ctx)
 	if err != nil {
 		return err

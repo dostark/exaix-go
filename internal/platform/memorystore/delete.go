@@ -3,15 +3,14 @@ package memorystore
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"strings"
 
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -20,7 +19,6 @@ const (
 	globalLearningsPath = "Global/learnings.json"
 	globalDirPath       = "Global"
 	tempFilePrefix      = ".tmp-"
-	tempRandomBytes     = 8
 	memoryFileMode      = 0o600
 
 	rawStatusKey       = "status"
@@ -119,28 +117,7 @@ func findRawLearning(document map[string]any, id string) map[string]any {
 }
 
 func (s *Store) removeIndexEligibility(ctx context.Context, id, deletedAt, reason string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	var rowid int64
-	err = tx.QueryRowContext(ctx, "SELECT rowid FROM main.memory_entries WHERE id = ?", id).Scan(&rowid)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM main.memory_fts WHERE rowid = ?", rowid); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx,
-		"UPDATE main.memory_entries SET status = 'deleted', body = '', deleted_at = ?, delete_reason = ? "+
-			"WHERE rowid = ?", deletedAt, reason, rowid); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.applyTombstones(ctx, []tombstoneRow{{id: id, deletedAt: deletedAt, deleteReason: reason}})
 }
 
 type tombstoneRow struct {
@@ -154,17 +131,17 @@ func (s *Store) reconcileDeleted(ctx context.Context) error {
 		return nil
 	}
 	data, err := readOptionalFile(s.root, globalLearningsPath)
-	if err != nil {
+	if err != nil || data == nil {
 		return err
-	}
-	if data == nil {
-		return nil
 	}
 	document, err := decodeRawGlobal(data)
 	if err != nil {
 		return err
 	}
-	tombstones := rawTombstones(document)
+	return s.applyTombstones(ctx, rawTombstones(document))
+}
+
+func (s *Store) applyTombstones(ctx context.Context, tombstones []tombstoneRow) error {
 	if len(tombstones) == 0 {
 		return nil
 	}
@@ -220,49 +197,5 @@ func writeRootFile(root *os.Root, rel string, data []byte) error {
 	if root == nil {
 		return ErrPathRefused
 	}
-	dir := globalDirPath
-	suffix, err := randomSuffix()
-	if err != nil {
-		return err
-	}
-	temp := dir + "/" + tempFilePrefix + suffix
-	file, err := root.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, memoryFileMode)
-	if err != nil {
-		return err
-	}
-	if _, err = file.Write(data); err != nil {
-		_ = file.Close()
-		_ = root.Remove(temp)
-		return err
-	}
-	if err = file.Sync(); err != nil {
-		_ = file.Close()
-		_ = root.Remove(temp)
-		return err
-	}
-	if err = file.Close(); err != nil {
-		_ = root.Remove(temp)
-		return err
-	}
-	if err = root.Rename(temp, rel); err != nil {
-		_ = root.Remove(temp)
-		return err
-	}
-	dirHandle, err := root.Open(dir)
-	if err != nil {
-		return err
-	}
-	if err = dirHandle.Sync(); err != nil {
-		_ = dirHandle.Close()
-		return err
-	}
-	return dirHandle.Close()
-}
-
-func randomSuffix() (string, error) {
-	var raw [tempRandomBytes]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(raw[:]), nil
+	return platform.WriteRootFileAtomic(root, globalDirPath, rel, tempFilePrefix, memoryFileMode, data, true)
 }

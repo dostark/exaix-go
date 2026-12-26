@@ -60,11 +60,6 @@ var (
 	ErrRequestWriteFailed = errors.New("request_write_failed")
 )
 
-// RequestFileReplacer replaces one request file when its digest still equals expected.
-type RequestFileReplacer interface {
-	ReplaceRequestFile(ctx context.Context, name string, data []byte, expected leaf.Digest) error
-}
-
 // clarifyRefusalRecord is the payload of a request.clarification.refused row.
 type clarifyRefusalRecord struct {
 	RequestID  leaf.RequestID `json:"request_id,omitempty"`
@@ -177,7 +172,7 @@ func (c *RunController) answerClarification(
 		if appendErr := tx.AppendInputs([]l1.JournalInput{row}); appendErr != nil {
 			return appendErr
 		}
-		replaceErr = c.cfg.Replacer.ReplaceRequestFile(ctx, name, decision.content, decision.held)
+		replaceErr = c.cfg.Replacer(ctx, name, decision.content, decision.held)
 		return replaceErr
 	})
 	if replaceErr != nil {

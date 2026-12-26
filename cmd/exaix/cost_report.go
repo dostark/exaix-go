@@ -37,7 +37,6 @@ const (
 	costUnknown        = "unknown"
 	costSourceEstimate = "estimate"
 	costSourceReleased = "released"
-	costSourceUnknown  = "unknown"
 	costReportPrefix   = "cost report error: "
 
 	costRecordHeader = "Timestamp\tTrace\tPortal\tProvider/Model\tService\tTokens (P/C/T)\t" +
@@ -90,33 +89,33 @@ type costPortalPayload struct {
 }
 
 type costRecord struct {
-	Timestamp           string   `json:"timestamp"`
-	TraceID             string   `json:"trace_id"`
-	Portal              string   `json:"portal"`
-	Provider            string   `json:"provider"`
-	Model               string   `json:"model"`
-	Service             string   `json:"service"`
-	PromptTokens        int64    `json:"prompt_tokens"`
-	CompletionTokens    int64    `json:"completion_tokens"`
-	Tokens              int64    `json:"tokens"`
-	CacheReadTokens     *int64   `json:"cache_read_tokens"`
-	CacheCreationTokens *int64   `json:"cache_creation_tokens"`
-	EstimatedCostUSD    *float64 `json:"estimated_cost_usd"`
-	CostSource          string   `json:"cost_source"`
+	Timestamp           string
+	TraceID             string
+	Portal              string
+	Provider            string
+	Model               string
+	Service             string
+	PromptTokens        int64
+	CompletionTokens    int64
+	Tokens              int64
+	CacheReadTokens     *int64
+	CacheCreationTokens *int64
+	EstimatedCostUSD    *float64
+	CostSource          string
 	timestampValue      time.Time
 	rowIndex            int
 }
 
 type costGroup struct {
-	Group               string             `json:"group"`
-	Calls               int                `json:"calls"`
-	PromptTokens        int64              `json:"promptTokens"`
-	CompletionTokens    int64              `json:"completionTokens"`
-	CacheReadTokens     int64              `json:"cacheReadTokens"`
-	CacheCreationTokens int64              `json:"cacheCreationTokens"`
-	EstimatedCostUSD    *float64           `json:"estimatedCostUsd"`
-	CostBySource        map[string]float64 `json:"costBySource"`
-	UnpricedCalls       int                `json:"unpricedCalls"`
+	Group               string
+	Calls               int
+	PromptTokens        int64
+	CompletionTokens    int64
+	CacheReadTokens     int64
+	CacheCreationTokens int64
+	EstimatedCostUSD    *float64
+	CostBySource        map[string]float64
+	UnpricedCalls       int
 }
 
 type costReport struct {
@@ -128,10 +127,6 @@ type costReport struct {
 type usageItem struct {
 	record costRecord
 	key    string
-}
-
-func isCostReport(args []string) bool {
-	return len(args) >= 2 && args[0] == costCommandWord && args[1] == costReportWord
 }
 
 func runCostReport(args []string, out, stderr io.Writer) int {
@@ -401,7 +396,7 @@ func nextSettlement(outcomes []string, counters map[string]int, key string) (str
 func resolveCost(record *costRecord, outcome string, hasSettlement bool) {
 	if record.Provider == costUnknown || record.Model == costUnknown || record.Portal == costUnknown {
 		record.EstimatedCostUSD = nil
-		record.CostSource = costSourceUnknown
+		record.CostSource = costUnknown
 		return
 	}
 	if hasSettlement {
@@ -414,12 +409,12 @@ func resolveCost(record *costRecord, outcome string, hasSettlement bool) {
 		case l0.SettlementCharged:
 		default:
 			record.EstimatedCostUSD = nil
-			record.CostSource = costSourceUnknown
+			record.CostSource = costUnknown
 			return
 		}
 	}
 	if record.EstimatedCostUSD == nil {
-		record.CostSource = costSourceUnknown
+		record.CostSource = costUnknown
 		return
 	}
 	record.CostSource = costSourceEstimate

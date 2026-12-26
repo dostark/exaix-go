@@ -152,7 +152,7 @@ func networkReachableNonNetlink(interfaces []string, err error) bool {
 }
 
 func prepareWorkerIsolation(
-	mountinfoPath, netDevPath string, expectedMounts []string, apply func() error,
+	mountinfoPath, netDevPath string, expectedMounts []string,
 ) (workerInputs, error) {
 	mounts, err := captureMountVerification(mountinfoPath, expectedMounts)
 	if err != nil {
@@ -164,11 +164,6 @@ func prepareWorkerIsolation(
 	}
 	if networkReachableNonNetlink(interfaces, nil) {
 		return workerInputs{}, errWorkerNetworkReachable
-	}
-	if apply != nil {
-		if applyErr := apply(); applyErr != nil {
-			return workerInputs{}, applyErr
-		}
 	}
 	if err := verifyMountSet(mounts, expectedMounts); err != nil {
 		return workerInputs{}, err
@@ -186,7 +181,7 @@ func (p agentCompletePaths) prepareAndConfine() (agentCompletePaths, agentConfin
 		netdev = agentNetDevPath
 	}
 	expected := p.resolvedExpectedMounts()
-	inputs, err := prepareWorkerIsolation(mountinfo, netdev, expected, nil)
+	inputs, err := prepareWorkerIsolation(mountinfo, netdev, expected)
 	if err != nil {
 		if errors.Is(err, ErrStaleMountVerification) {
 			return p, agentConfinementMounts

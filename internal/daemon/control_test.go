@@ -270,7 +270,7 @@ func TestDecodeAttemptRunCallSite(t *testing.T) {
 	}
 	got, ok := DecodeControlRequest([]byte(complete(`,"call_site":` + site)))
 	want := attempt.CallSite{ScenarioID: "smoke", StepID: "plan", CallIndex: 3}
-	if !ok || got.Attempt == nil || !attempt.SameCallSite(got.Attempt.CallSite, &want) {
+	if !ok || got.Attempt == nil || got.Attempt.CallSite == nil || *got.Attempt.CallSite != want {
 		t.Fatalf("decode call site: got %+v, %t", got.Attempt, ok)
 	}
 	if got, ok := DecodeControlRequest([]byte(complete(""))); !ok || got.Attempt.CallSite != nil {

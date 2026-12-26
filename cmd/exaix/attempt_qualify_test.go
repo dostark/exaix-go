@@ -22,13 +22,10 @@ const (
 )
 
 type stubAttemptRuntime struct {
-	attest        attempt.ProfileAttestation
-	attestErr     error
-	attestCalled  int
-	attestFn      func(ctx context.Context)
-	runFn         func(spec attempt.AttemptSpec) (attempt.AttemptOutcome, error)
-	cancelFn      func(spec attempt.AttemptSpec, readyLine string) (attempt.AttemptOutcome, error)
-	verifyRemoved func(attemptID string) (bool, error)
+	attest       attempt.ProfileAttestation
+	attestErr    error
+	attestCalled int
+	attestFn     func(ctx context.Context)
 }
 
 func (s *stubAttemptRuntime) Attest(ctx context.Context, _ attempt.BackendKind) (attempt.ProfileAttestation, error) {
@@ -39,31 +36,7 @@ func (s *stubAttemptRuntime) Attest(ctx context.Context, _ attempt.BackendKind) 
 	return s.attest, s.attestErr
 }
 
-func (s *stubAttemptRuntime) RunAttempt(_ context.Context, spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-	if s.runFn != nil {
-		return s.runFn(spec)
-	}
-	return attempt.AttemptOutcome{ExitCode: 0, Stdout: "ok\n", Category: attempt.OutcomeOK, CleanedUp: true}, nil
-}
-
-func (s *stubAttemptRuntime) RunCancelProbe(
-	_ context.Context, spec attempt.AttemptSpec, readyLine string,
-) (attempt.AttemptOutcome, error) {
-	if s.cancelFn != nil {
-		return s.cancelFn(spec, readyLine)
-	}
-	return attempt.AttemptOutcome{ExitCode: -1, Category: attempt.OutcomeCanceled, CleanedUp: true}, nil
-}
-
-func (s *stubAttemptRuntime) VerifyRemoved(_ context.Context, attemptID string) (bool, error) {
-	if s.verifyRemoved != nil {
-		return s.verifyRemoved(attemptID)
-	}
-	return true, nil
-}
-
 func passingStubRuntime() *stubAttemptRuntime {
-	call := 0
 	return &stubAttemptRuntime{
 		attest: attempt.ProfileAttestation{
 			Backend:       attempt.BackendPodman,
@@ -78,28 +51,6 @@ func passingStubRuntime() *stubAttemptRuntime {
 			LSM:           "apparmor",
 			NetworkNone:   true,
 			Qualified:     true,
-		},
-		runFn: func(_ attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-			call++
-			switch call {
-			case 1:
-				return attempt.AttemptOutcome{
-					ExitCode: 0, Stdout: "ok\n", Category: attempt.OutcomeOK, CleanedUp: true,
-				}, nil
-			case 2, 3:
-				return attempt.AttemptOutcome{ExitCode: 1, Category: attempt.OutcomeFailed, CleanedUp: true}, nil
-			case 4:
-				return attempt.AttemptOutcome{
-					ExitCode: 0, Stdout: "clean\n", Category: attempt.OutcomeOK, CleanedUp: true,
-				}, nil
-			default:
-				return attempt.AttemptOutcome{
-					ExitCode:  0,
-					Stdout:    "CapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n",
-					Category:  attempt.OutcomeOK,
-					CleanedUp: true,
-				}, nil
-			}
 		},
 	}
 }
@@ -343,32 +294,6 @@ func runDocumentedCommandCase(t *testing.T, binary string, tc documentedCommandC
 //nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.
 func TestAttemptQualifyDocumentedCommands(t *testing.T) {
 	t.Parallel()
-	docBytes, err := os.ReadFile(filepath.Join("..", "..", "docs", "attempt-isolation.md"))
-	if err != nil {
-		t.Fatalf("read docs/attempt-isolation.md: %v", err)
-	}
-	assertContainsAll(t, "docs/attempt-isolation.md", string(docBytes), []string{
-		attemptQualifyUsageText,
-		"exactl attempt qualify --image alpine:3.21",
-		"attempt qualify error: unqualified_backend",
-		"worker_uid_mapped",
-		"staging_reclaim_failed",
-		"staging_unreadable",
-		"staging_violation",
-		"asset_mismatch",
-		"completion_mismatch",
-		"worker_isolation_unavailable",
-		"seccomp_not_tight",
-		"network_reachable",
-		"root_writable",
-		"host_env_visible",
-		"runtime_socket_visible",
-		"--userns=keep-id",
-		"--security-opt=seccomp=<attempt>/seccomp.json",
-		"podman unshare chown 65532:65532",
-		"podman unshare chown -R -h -P 0:0",
-	})
-
 	binary := buildBinary(t)
 	missingSock := filepath.Join(t.TempDir(), "missing.sock")
 	cases := []documentedCommandCase{

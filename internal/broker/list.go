@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -33,11 +32,6 @@ type PortalEntry struct {
 	IsDir bool
 }
 
-// PortalLister lists one directory of an activated portal root.
-type PortalLister interface {
-	List(ctx context.Context, dir string) ([]PortalEntry, error)
-}
-
 // ListRequest asks for the relative names below one portal directory.
 type ListRequest struct {
 	Alias   string
@@ -54,95 +48,39 @@ func (b *Broker) List(ctx context.Context, uid uint32, req ListRequest) Reply {
 	}
 	req.TraceID = audit.traceID
 	sc := contextForPeer(uid)
-	payload, decision, grant := b.prepareRead(sc, ReadRequest{
-		Alias: req.Alias, GrantID: req.GrantID, Path: req.Dir, Action: leaf.ActionKindRead,
-	})
-	payload.Op = listOp
-	if !decision.Allowed {
-		return b.deny(ctx, audit, EventListDenied, payload, decision.Reason)
-	}
-	return b.releaseList(ctx, audit, sc, req, payload, grant)
-}
-
-func (b *Broker) releaseList(
-	ctx context.Context, audit portalAudit, sc SecurityContext, req ListRequest, payload portalPayload, grant Grant,
-) Reply {
-	payload.Outcome = outcomeAllowed
-	input, err := b.journalInput(audit, EventListAllowed, payload)
-	if err != nil {
-		return b.auditUnavailable(audit.traceID, EventListAllowed)
-	}
-	record, err := l1.EncodeJournalRecord(input, l1.JournalChainGenesis)
-	if err != nil {
-		return b.auditUnavailable(audit.traceID, EventListAllowed)
-	}
-	lease := &portalListLease{broker: b, security: sc, req: req, grant: grant}
+	readReq := ReadRequest{Alias: req.Alias, GrantID: req.GrantID, Path: req.Dir, Action: leaf.ActionKindRead}
 	var names []string
-	receipt, err := l1.ReleaseScopedAfterAudit(ctx, l1.ScopedRelease{
-		Record: record, OperationRef: listOperationRef(audit, payload, sc), Lease: lease,
-		Apply: func(ctx context.Context) error {
+	res := b.executeAuthorized(ctx, sc, readReq, 0,
+		func(rowID string, payload portalPayload, _ Grant, _ PortalState) (l1.JournalInput, error) {
+			payload.PathDigest = digestPath(req.Dir)
+			payload.Op = listOp
+			payload.Outcome = outcomeAllowed
+			return b.journalInputWithID(rowID, audit, EventListAllowed, payload)
+		},
+		func(ctx context.Context, fsys PortalFS) error {
+			dir := req.Dir
+			if dir == "" {
+				dir = "."
+			}
 			var listErr error
-			names, listErr = lease.list(ctx, req)
+			names, listErr = walkPortalList(ctx, fsys, dir, 1)
 			return listErr
 		},
-	}, portalPermitSink{sink: b.cfg.Journal})
-	if receipt.Sequence == 0 {
-		return b.listBeforePermitFailure(ctx, audit, payload, err)
+	)
+	res.payload.PathDigest = digestPath(req.Dir)
+	res.payload.Op = listOp
+	if res.denied != "" {
+		return b.deny(ctx, audit, EventListDenied, res.payload, res.denied)
 	}
-	return b.finishList(ctx, audit, payload, names, err)
-}
-
-func listOperationRef(audit portalAudit, payload portalPayload, sc SecurityContext) string {
-	return strings.Join([]string{
-		string(sc.TenantID), portalResourcePrefix + payload.Portal, audit.traceID,
-		strconv.FormatUint(payload.Generation, 10), payload.PolicyRevision, string(payload.GrantID), payload.PathDigest,
-		listOp,
-	}, "|")
-}
-
-type portalListLease struct {
-	broker   *Broker
-	security SecurityContext
-	req      ListRequest
-	grant    Grant
-}
-
-func (lease *portalListLease) Hold(ctx context.Context, fn func() error) error {
-	b := lease.broker
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
-		return err
+	if !res.permitted {
+		return b.beforePermitFailure(ctx, audit, EventListDenied, EventListAllowed, res.payload, res.err)
 	}
-	_, portal := b.portalState(lease.req.Alias)
-	grant := b.grants[lease.req.GrantID]
-	decision := AuthorizePortalRead(lease.security, ReadRequest{
-		Alias: lease.req.Alias, GrantID: lease.req.GrantID, Action: leaf.ActionKindRead,
-	}, grant, portal, b.cfg.Policy, b.cfg.Clock())
-	if !decision.Allowed {
-		return &ReadError{Reason: decision.Reason}
-	}
-	if grant.Grant != lease.grant {
-		return &ReadError{Reason: ReasonStaleGeneration}
-	}
-	return fn()
-}
-
-func (lease *portalListLease) list(ctx context.Context, req ListRequest) ([]string, error) {
-	lister, err := lease.broker.cfg.Roots.Lister(req.Alias, lease.grant.Generation)
-	if err != nil {
-		return nil, err
-	}
-	dir := req.Dir
-	if dir == "" {
-		dir = "."
-	}
-	return walkPortalList(ctx, lister, dir, 1)
+	return b.finishList(ctx, audit, res.payload, names, res.err)
 }
 
 //nolint:gocognit // depth and entry caps are one walk contract.
-func walkPortalList(ctx context.Context, lister PortalLister, dir string, depth int) ([]string, error) {
-	entries, err := lister.List(ctx, dir)
+func walkPortalList(ctx context.Context, fsys PortalFS, dir string, depth int) ([]string, error) {
+	entries, err := fsys.List(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +96,7 @@ func walkPortalList(ctx context.Context, lister PortalLister, dir string, depth 
 			return names, nil
 		}
 		if entry.IsDir && depth < MaxPortalListDepth {
-			nested, nestedErr := walkPortalList(ctx, lister, name, depth+1)
+			nested, nestedErr := walkPortalList(ctx, fsys, name, depth+1)
 			if nestedErr != nil {
 				return nil, nestedErr
 			}
@@ -189,18 +127,6 @@ func portalEntryName(dir string, entry PortalEntry) (string, bool) {
 		return entry.Name, true
 	}
 	return strings.TrimSuffix(dir, "/") + "/" + entry.Name, true
-}
-
-func (b *Broker) listBeforePermitFailure(
-	ctx context.Context, audit portalAudit, payload portalPayload, err error,
-) Reply {
-	if denied, ok := errors.AsType[*ReadError](err); ok {
-		return b.deny(ctx, audit, EventListDenied, payload, denied.Reason)
-	}
-	if errors.Is(err, context.Canceled) {
-		return b.appendDenial(context.WithoutCancel(ctx), audit, EventListDenied, payload, ReasonCanceled)
-	}
-	return b.auditUnavailable(audit.traceID, EventListAllowed)
 }
 
 func (b *Broker) finishList(

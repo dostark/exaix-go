@@ -146,7 +146,7 @@ func (b *providerBroker) reserveAdmission(
 // A failed or missing ledger read refuses the call before any permit.
 func (a *providerAdmission) checkPaid(
 	ctx context.Context, now time.Time, reservation *providerReservation, priced bool,
-	target admissionTarget, ledger UsageReader,
+	target admissionTarget, ledger func(ctx context.Context, day string, from, to time.Time) (l0.DailyUsage, error),
 ) leaf.ProviderReason {
 	date, from, to := localDay(now)
 	if a.day == nil || date > a.day.date {
@@ -164,7 +164,7 @@ func (a *providerAdmission) checkPaid(
 	if ledger == nil {
 		return leaf.ProviderAuditUnavailable
 	}
-	usage, err := ledger.DailyUsage(ctx, date, from, to)
+	usage, err := ledger(ctx, date, from, to)
 	if err != nil {
 		return leaf.ProviderAuditUnavailable
 	}

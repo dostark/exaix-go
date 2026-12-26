@@ -9,8 +9,7 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
-	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 func ignoreFile(path, content string) l0.TreeEntry {
@@ -89,16 +88,16 @@ func TestIgnoreCheckerFollowsGitSemantics(t *testing.T) {
 }
 
 // ignoreCaseRunner sets core.ignorecase in the scratch repository after each git init.
-type ignoreCaseRunner struct{ *hostexec.Runner }
+type ignoreCaseRunner struct{ *oci.ProcessRunner }
 
-func (r ignoreCaseRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
-	raw, err := r.Runner.Run(ctx, req)
+func (r ignoreCaseRunner) Run(ctx context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
+	raw, err := r.ProcessRunner.Run(ctx, req)
 	if err != nil || raw.ExitCode != 0 || !slices.Contains(req.Args, "init") {
 		return raw, err
 	}
 	setCase := req
 	setCase.Args = []string{"-C", req.Cwd, "config", "core.ignorecase", "true"}
-	return r.Runner.Run(ctx, setCase)
+	return r.ProcessRunner.Run(ctx, setCase)
 }
 
 func checkIgnoreMatchesCase(t *testing.T) {
@@ -332,8 +331,8 @@ func TestFixIgnoreCheckerAcceptsOverOneMiBOfIgnoredPaths(t *testing.T) {
 		total += len(path) + 1
 		queries = append(queries, l0.IgnoreQuery{Path: path})
 	}
-	if total <= l1.MaxProcessOutputBytes {
-		t.Fatalf("query bytes = %d, want over %d", total, l1.MaxProcessOutputBytes)
+	if total <= oci.MaxProcessOutputBytes {
+		t.Fatalf("query bytes = %d, want over %d", total, oci.MaxProcessOutputBytes)
 	}
 	ignored, err := checkIgnored(t, map[string]string{".gitignore": "node_modules/\n"}, queries...)
 	if err != nil {

@@ -12,9 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 	"github.com/dostark/exaix-go/internal/platform/trustedbin"
 )
 
@@ -142,14 +141,14 @@ func newTestGitRepo(t *testing.T) string {
 	return dir
 }
 
-func newTestGitRunner(t *testing.T, trustedDirs []string) *hostexec.Runner {
+func newTestGitRunner(t *testing.T, trustedDirs []string) *oci.ProcessRunner {
 	t.Helper()
 	resolved, ok := trustedbin.Resolve("git", trustedDirs)
 	if !ok {
 		t.Fatal("test git wrapper did not resolve")
 	}
-	runner, err := hostexec.NewRunner(
-		l1.ProcessPolicy{Approved: []string{"git"}},
+	runner, err := oci.NewProcessRunner(
+		oci.ProcessPolicy{Approved: []string{"git"}},
 		map[string]string{"git": resolved},
 	)
 	if err != nil {
@@ -199,8 +198,8 @@ func testPortalAdapter(t *testing.T) *daemonPortalAdapter {
 	if err != nil {
 		t.Fatalf("resolve host git: %v", err)
 	}
-	runner, err := hostexec.NewRunner(
-		l1.ProcessPolicy{Approved: []string{"git"}}, map[string]string{"git": resolved},
+	runner, err := oci.NewProcessRunner(
+		oci.ProcessPolicy{Approved: []string{"git"}}, map[string]string{"git": resolved},
 	)
 	if err != nil {
 		t.Fatalf("new git runner: %v", err)

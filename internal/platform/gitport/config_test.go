@@ -8,8 +8,7 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
-	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 func configTestPort(t *testing.T, output []byte) *Port {
@@ -22,19 +21,19 @@ func configTestPortWithResult(
 ) *Port {
 	t.Helper()
 	runner := &fakeGitRunner{
-		runStream: func(_ context.Context, req hostexec.StreamRequest) (l1.RawProcessOutput, error) {
+		runStream: func(_ context.Context, req oci.StreamRequest) (oci.RawProcessOutput, error) {
 			if !containsCommand(req.Args, "config") {
-				return l1.RawProcessOutput{ExitCode: 1}, nil
+				return oci.RawProcessOutput{ExitCode: 1}, nil
 			}
 			if runErr != nil {
-				return l1.RawProcessOutput{}, runErr
+				return oci.RawProcessOutput{}, runErr
 			}
 			if req.OnStdout != nil && len(output) > 0 {
 				if err := req.OnStdout(output); err != nil {
-					return l1.RawProcessOutput{ExitCode: -1}, err
+					return oci.RawProcessOutput{ExitCode: -1}, err
 				}
 			}
-			return l1.RawProcessOutput{ExitCode: exitCode}, nil
+			return oci.RawProcessOutput{ExitCode: exitCode}, nil
 		},
 	}
 	port, err := NewPort("/repo/.git", nil)
@@ -201,7 +200,7 @@ func checkConfigExactCap(t *testing.T) {
 func checkConfigStreamOutputLimit(t *testing.T) {
 	t.Helper()
 	t.Parallel()
-	port := configTestPortWithResult(t, 0, nil, hostexec.ErrStreamOutputLimit)
+	port := configTestPortWithResult(t, 0, nil, oci.ErrStreamOutputLimit)
 	err := port.CheckConfig(context.Background())
 	if !errors.Is(err, l0.ErrPortalGitConfigUnsafe) {
 		t.Fatalf("CheckConfig(output limit) = %v, want %v", err, l0.ErrPortalGitConfigUnsafe)

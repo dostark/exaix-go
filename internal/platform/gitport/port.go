@@ -12,8 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
-	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 // ErrBaseRefInvalid reports a malformed, oversized or option-like base ref.
@@ -27,8 +26,8 @@ var (
 const gitRefAbsentExitCode = 1
 
 type gitRunner interface {
-	Run(context.Context, l1.ProcessRequest) (l1.RawProcessOutput, error)
-	RunStream(context.Context, hostexec.StreamRequest) (l1.RawProcessOutput, error)
+	Run(context.Context, oci.ProcessRequest) (oci.RawProcessOutput, error)
+	RunStream(context.Context, oci.StreamRequest) (oci.RawProcessOutput, error)
 }
 
 // Port runs hardened read-only Git plumbing for one repository directory.
@@ -39,7 +38,7 @@ type Port struct {
 
 // NewPort creates a port for the absolute repository Git directory and runner.
 // The Git directory must be a real directory and not a symlink or other file.
-func NewPort(gitDir string, runner *hostexec.Runner) (*Port, error) {
+func NewPort(gitDir string, runner *oci.ProcessRunner) (*Port, error) {
 	if runner == nil || !validGitDir(gitDir) || !realGitDir(gitDir) {
 		return nil, errInvalidPort
 	}
@@ -93,7 +92,7 @@ func (p *Port) ListTree(ctx context.Context, commit l0.GitOID) ([]l0.GitTreeEntr
 		return nil, commitErr
 	}
 	parser := &treeStreamParser{format: format}
-	streamReq := hostexec.StreamRequest{
+	streamReq := oci.StreamRequest{
 		ProcessRequest: p.runArgs(listTreeArgs(p.gitDir, commit), maxTreeOutputBytes),
 		OnStdout:       parser.consume,
 	}

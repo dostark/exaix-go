@@ -1,7 +1,6 @@
 package l0
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -54,11 +53,6 @@ func TestDeriveIngressKeyIsStableAndSeparated(t *testing.T) {
 		TenantID: base.TenantID, Source: base.Source, AdapterID: "a", EventID: "bc",
 	}) {
 		t.Error("a shifted field boundary kept the key")
-	}
-
-	effectKey, err := DeriveIdempotencyKey("run-1", "op-1", leaf.EffectKindMerge, leaf.Digest(strings.Repeat("a", 64)))
-	if err != nil || effectKey == key {
-		t.Errorf("ingress key %q shares the effect key %q: %v", key, effectKey, err)
 	}
 
 	for name, invalid := range map[string]IngressIdentity{

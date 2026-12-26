@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
@@ -163,7 +162,7 @@ func requestAnalyzedPayload(text string, analysis schemas.RequestAnalysis) map[s
 		"taskType":           string(analysis.TaskType),
 		"actionabilityScore": analysis.ActionabilityScore,
 		"durationMs":         analysis.Metadata.DurationMs,
-		"requestLength":      len(utf16.Encode([]rune(text))),
+		"requestLength":      utf8.RuneCountInString(text),
 	}
 }
 
