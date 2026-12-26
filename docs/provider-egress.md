@@ -398,6 +398,21 @@ routes after it, and the last route can use all the time that is left. The check
 reserves nothing. Each hop admission repeats it, so a budget or rate-window refusal of the hop is
 found only then.
 
+Quality-gate and request-analysis calls have a limit of 600 s, not 60 s. Their share is so large that
+a connection setup can use the full send limit and the primary uses both of its sends. If a
+compatible primary drops connections or stalls in the setup, one such call with the default limits
+waits about one minute before the hop: two setups of 30 s and a backoff of about 1 s.
+
+With the default gates, one request can make up to four of these calls before its plan call:
+assessment, enrichment, analysis and analysis review. The first request in such an outage can thus
+take several minutes before it completes through the chain. With all four calls, the waits alone are
+four to five minutes. This is an order of size, not a limit: the time depends on the calls that the
+request needs, on your settings and on the speed of the hop.
+
+Each of these calls counts one failure of the primary. After the fifth failure the
+[circuit](#circuit-breaker) is open, and later calls use the chain without the wait. After each open
+wait, the call that is the half-open probe can wait for the setup again.
+
 Each hop is admitted in one order: request
 restriction, target support and route resolution, OpenRouter privacy pins, request build,
 destination registry, `allow_net`, purpose and ceiling, credential availability, circuit, then
@@ -699,12 +714,12 @@ linked or extra staged file quarantines the attempt. See
 
 ## Retries and unknown outcomes
 
-A compatible `openai-chat` route retries only HTTP `429` and a connection that failed before the
-request was written. Each retry journals a new `broker.egress.allowed` row with the next
-`ordinal`. The default is 3 attempts and a 1,000 ms backoff base. `max_attempts = 1` disables
-retries. `[ai_retry.providers.openrouter]` and `[ai_retry.providers.openai-chat]` override
-attempts and backoff per provider. The global `max_attempts` stays the limit for the whole call,
-as [Fallback rules](#fallback-rules) describes.
+A compatible `openai-chat` route retries only HTTP `429` and a connection setup that failed with
+`provider_error` before the request was written. Each retry journals a new `broker.egress.allowed`
+row with the next `ordinal`. The default is 3 attempts and a 1,000 ms backoff base. `max_attempts =
+1` disables retries. `[ai_retry.providers.openrouter]` and `[ai_retry.providers.openai-chat]`
+override attempts and backoff per provider. The global `max_attempts` stays the limit for the whole
+call, as [Fallback rules](#fallback-rules) describes.
 
 An OpenRouter route also retries a routing refusal on HTTP `503` and retries HTTP `429`. It does
 not retry `408`, other `5xx` statuses, other `4xx` statuses or an invalid `200` reply. A `503`
@@ -729,6 +744,7 @@ backoff delay and writes no `provider.retry` log.
 | `503` routing refusal | `provider_error` | not counted | yes, unchanged request body | after the retries of the primary within its share of the budget |
 | `200` error envelope, `finish_reason: "error"`, model mismatch, truncation, invalid UTF-8 | `response_invalid` | not counted | no | no |
 | Connection setup failure: failed dial, DNS timeout, TLS timeout or reset | `provider_error` | counted | yes | after the retries of the primary within its share of the budget |
+| Connection setup refusal: host name not found, certificate failure, or a private, special or mixed address | `address_not_allowed` | not counted | no | at once, when a send of the budget is left and a hop can take the call |
 | Post-write timeout, lost reply or cancellation | `outcome_unknown` | counted | no | no |
 | Cancellation before send: the caller or a daemon stop ended the call | `cancelled` | not counted | no | no |
 
@@ -753,11 +769,12 @@ After the request is written, a lost reply, a timeout or an HTTP `5xx` answer en
 `outcome_unknown`. The provider may have done the work and charged for it. The daemon does not
 send the request again. Check the provider account before you run the attempt again.
 
-This has an effect when a provider answers each request with a counted `5xx` status. The first five
-calls fail with `outcome_unknown`, because the provider may have done the work. The fifth failure
-opens the circuit. The next calls then use the active fallback chain, as
-[Fallback rules](#fallback-rules) describes. After each open wait, the half-open probe goes to the
-primary route and can fail one more call.
+This has an effect when a provider answers each request with a counted `5xx` status. A connection
+that closes after the request, or a provider that never answers, has the same effect. A call without
+an answer ends at the send limit. The first five calls fail with `outcome_unknown`, because the
+provider may have done the work. The fifth failure opens the circuit. The next calls then use the
+active fallback chain, as [Fallback rules](#fallback-rules) describes. After each open wait, the
+half-open probe goes to the primary route and can fail one more call.
 
 ## Refusal reasons
 
@@ -776,7 +793,7 @@ A refusal exits 1 and prints the reason in the result.
 | `profile_mismatch` | The model, endpoint, headers or key variable do not match the profile. | Remove the overrides, or use the profile's own values. |
 | `credential_missing` | The key variable is empty and the Secret Service has no item. | Set the variable before you start the daemon, or store the key. |
 | `credential_unavailable` | The key is not valid, or the Secret Service is locked, absent or slow. | Check the key format, unlock the collection or set the variable. |
-| `address_not_allowed` | The host resolved to a private, special or mixed address. | Check DNS for the provider host. |
+| `address_not_allowed` | The connection setup was refused before the send. The host name was not found or its lookup failed without a timeout, the host resolved to a private, special or mixed address, or the TLS certificate failed verification. | For a name or address problem, check the DNS of the daemon host for the provider host. For a certificate failure, check the system clock, the system CA certificates and any proxy that intercepts TLS. |
 | `redirect_refused` | The provider answered with a redirect. | Use the final endpoint in the configuration. |
 | `response_too_large` | The response is larger than the response limit. | Lower `ai.max_tokens` or raise `max_response_bytes`. |
 | `response_invalid` | The response does not parse, holds an error envelope or the key, has a model mismatch, or exceeds a completion limit. | Check the endpoint and the model output size. |

@@ -119,10 +119,10 @@ Retries use `[ai_retry]` (`max_attempts`, `backoff_base_ms`, `timeout_per_reques
 base; `max_attempts = 1` disables retries. The global `max_attempts` limits all physical sends of
 one call; a provider override limits only that provider and never raises the global limit. A
 compatible `openai-chat` route retries only HTTP `429` and confirmed pre-send connection setup
-failures, and each retry journals a new `broker.egress.allowed` ordinal before sending. An
-OpenRouter route also retries HTTP `503` routing refusals; neither route retries HTTP `408` or
-another `5xx`. A failure after a request write may have begun with no valid answer stops with
-`outcome_unknown`. Each send uses the smallest positive timeout among
+failures with reason `provider_error`, and each retry journals a new `broker.egress.allowed` ordinal
+before sending. An OpenRouter route also retries HTTP `503` routing refusals; neither route retries
+HTTP `408` or another `5xx`. A failure after a request write may have begun with no valid answer
+stops with `outcome_unknown`. Each send uses the smallest positive timeout among
 `ai_retry.timeout_per_request_ms`, `[ai_timeout]` (`providers.openai-chat` or `default_ms`),
 `[ai].timeout_ms` (capped at 300,000 ms) and the remaining attempt budget. A
 `[models.<name>].timeout_ms` of the route target takes the place of `[ai].timeout_ms` in this rule,
