@@ -1,4 +1,4 @@
-package l1
+package oci
 
 import (
 	"context"
@@ -44,7 +44,5 @@ type RawProcessOutput struct {
 	Stderr   string
 }
 
-// ProcessRecorder runs one approved child process.
-type ProcessRecorder interface {
-	Run(ctx context.Context, request ProcessRequest) (RawProcessOutput, error)
-}
+// ProcessRunFunc runs one approved child process.
+type ProcessRunFunc func(ctx context.Context, request ProcessRequest) (RawProcessOutput, error)

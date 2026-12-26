@@ -249,7 +249,9 @@ func Qualify(ctx context.Context, rt Runtime, cfg QualifyConfig) (QualificationR
 		slog.String(fieldBackend, string(cfg.Backend)),
 	)
 
-	profile, attestErr := rt.Attest(ctx, cfg.Backend)
+	attestCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	defer cancel()
+	profile, attestErr := rt.Attest(attestCtx, cfg.Backend)
 	attestCheck := evaluateAttestation(profile, attestErr)
 	logCheckResult(logger, qualifyID, string(profile.Backend), attestCheck)
 	logger.Info(LogBackendAttested,
@@ -312,9 +314,6 @@ func logCheckResult(logger *slog.Logger, qualifyID, backend string, res CheckRes
 		slog.String(fieldCheck, res.Name),
 		slog.String(fieldStatus, res.Status),
 		slog.String(fieldReason, res.Reason),
-	}
-	if res.AttemptID != "" {
-		attrs = append(attrs, slog.String(fieldAttemptID, res.AttemptID))
 	}
 	if res.Passed {
 		logger.Info(LogCheckFinished, attrs...)

@@ -55,8 +55,6 @@ const (
 	ReasonUnsupportedProfile = "unsupported_profile"
 	// ReasonImageNotPresent reports a missing local digest-pinned image under --pull=never.
 	ReasonImageNotPresent = "image_not_present"
-	// ReasonQuarantined reports that container removal could not be verified.
-	ReasonQuarantined = "quarantined"
 	// ReasonRuntimeError reports an unexpected runtime execution error.
 	ReasonRuntimeError = "runtime_error"
 
@@ -69,8 +67,6 @@ const (
 	LogBackendAttested = "attempt.backend.attested"
 	// LogCheckFinished is the slog record emitted after each qualification check.
 	LogCheckFinished = "attempt.check.finished"
-	// LogCleanupQuarantined is the slog record emitted when container removal cannot be verified.
-	LogCleanupQuarantined = "attempt.cleanup.quarantined"
 	// LogQualifyFinished is the slog record emitted when qualification completes.
 	LogQualifyFinished = "attempt.qualify.finished"
 
@@ -140,11 +136,10 @@ type AttemptOutcome struct {
 
 // CheckResult records the outcome of one qualification check.
 type CheckResult struct {
-	Name      string `json:"name"`
-	Passed    bool   `json:"passed"`
-	Status    string `json:"status"`
-	Reason    string `json:"reason"`
-	AttemptID string `json:"attempt_id,omitempty"`
+	Name   string `json:"name"`
+	Passed bool   `json:"passed"`
+	Status string `json:"status"`
+	Reason string `json:"reason"`
 }
 
 // QualificationReport is the complete JSON and text report emitted by Qualify.

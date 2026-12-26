@@ -330,6 +330,20 @@ func TestEveryFactoryEventHasJournalRecord(t *testing.T) {
 	}
 }
 
+func encodeSecurityEventForTest(
+	event schemas.SecurityEvent, envelope l1.JournalEnvelope,
+) (l1.JournalActivity, error) {
+	input, err := l1.SecurityJournalInput(event)
+	if err != nil {
+		return l1.JournalActivity{}, err
+	}
+	input.ID = envelope.ID
+	input.TraceID = envelope.TraceID
+	input.Actor = envelope.Actor
+	input.Timestamp = envelope.Timestamp
+	return l1.EncodeJournalRecord(input, genesisHash)
+}
+
 func TestSecurityEventHasJournalRecord(t *testing.T) {
 	for _, name := range []string{"factory.security.evaluated", "factory.security.evaluated.no_effect"} {
 		t.Run(name, func(t *testing.T) {
@@ -338,7 +352,7 @@ func TestSecurityEventHasJournalRecord(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the authored fixture is not a valid event: %v", err)
 			}
-			got, err := l1.EncodeSecurityJournalEvent(event, factoryEnvelope(), genesisHash)
+			got, err := encodeSecurityEventForTest(event, factoryEnvelope())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -367,7 +381,7 @@ func TestFactoryEventEncodingRejectsIncompleteEvents(t *testing.T) {
 	if _, err := l1.EncodeFactoryJournalEvent(run, factoryEnvelope(), genesisHash); err == nil {
 		t.Error("a run event without its state was accepted")
 	}
-	if _, err := l1.EncodeSecurityJournalEvent(schemas.SecurityEvent{}, factoryEnvelope(), genesisHash); err == nil {
+	if _, err := encodeSecurityEventForTest(schemas.SecurityEvent{}, factoryEnvelope()); err == nil {
 		t.Error("an empty security event was accepted")
 	}
 }
@@ -553,12 +567,12 @@ func TestEncodeSecurityRefusesARewrittenIdentity(t *testing.T) {
 		Outcome: schemas.SecurityOutcomeApproved, Cause: "allowed",
 	}
 	envelope := l1.JournalEnvelope{ID: "row-1", TraceID: "run-1", Actor: "system", Timestamp: releaseTime()}
-	if _, err := l1.EncodeSecurityJournalEvent(valid, envelope, ""); err != nil {
+	if _, err := encodeSecurityEventForTest(valid, envelope); err != nil {
 		t.Fatal(err)
 	}
 	cause := valid
 	cause.Cause = "cause \xff"
-	if _, err := l1.EncodeSecurityJournalEvent(cause, envelope, ""); err != nil {
+	if _, err := encodeSecurityEventForTest(cause, envelope); err != nil {
 		t.Fatalf("a free-text cause was refused: %v", err)
 	}
 	rewritten := schemas.Set(leaf.EffectID("e-\xff"))
@@ -571,7 +585,7 @@ func TestEncodeSecurityRefusesARewrittenIdentity(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			event := valid
 			change(&event)
-			_, err := l1.EncodeSecurityJournalEvent(event, envelope, "")
+			_, err := encodeSecurityEventForTest(event, envelope)
 			if !errors.Is(err, l1.ErrInvalidJournalInput) {
 				t.Fatalf("returned %v", err)
 			}
@@ -585,7 +599,7 @@ func TestSecurityJournalInputMatchesEncodedEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	activity, err := l1.EncodeSecurityJournalEvent(event, factoryEnvelope(), genesisHash)
+	activity, err := encodeSecurityEventForTest(event, factoryEnvelope())
 	if err != nil {
 		t.Fatal(err)
 	}

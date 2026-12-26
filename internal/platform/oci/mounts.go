@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/attempt"
-	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
 )
 
@@ -247,14 +246,14 @@ func (a *Adapter) RunWorker(ctx context.Context, spec attempt.WorkerRunSpec) (at
 	if err != nil {
 		return attempt.AttemptOutcome{}, err
 	}
-	req := l1.ProcessRequest{
+	req := ProcessRequest{
 		Executable:     string(backend),
 		Args:           args,
 		Environment:    a.hostEnvCopy(),
-		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		MaxOutputBytes: MaxProcessOutputBytes,
 		Timeout:        spec.Timeout,
 	}
-	raw, runErr := a.runner.Run(ctx, req)
+	raw, runErr := a.run(ctx, req)
 	return a.finalizeAttempt(ctx, backend, spec.AttemptID, raw, runErr)
 }
 

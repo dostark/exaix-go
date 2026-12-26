@@ -131,19 +131,7 @@ func (b *Broker) toolJournalInputWithID(
 	if payload.PolicyRevision == "" {
 		payload.PolicyRevision = b.cfg.Policy.Revision()
 	}
-	encoded, err := l1.MarshalJournalPayload(payload)
-	if err != nil {
-		return l1.JournalInput{}, err
-	}
-	var target *string
-	if payload.Alias != "" {
-		resource := portalResourcePrefix + payload.Alias
-		target = &resource
-	}
-	return l1.JournalInput{
-		ID: rowID, TraceID: audit.traceID, Actor: string(audit.principal), ActionType: action, Target: target,
-		Payload: encoded, Timestamp: b.cfg.Clock().UTC(),
-	}, nil
+	return b.buildJournalInput(rowID, audit, action, payload.Alias, payload)
 }
 
 func (b *Broker) appendToolRow(
@@ -153,13 +141,8 @@ func (b *Broker) appendToolRow(
 	if err != nil {
 		return err
 	}
-	appendCtx, cancel := context.WithTimeout(ctx, MaxPortalJournalWait)
-	defer cancel()
-	ack, err := b.cfg.Journal.AppendInputs(appendCtx, []l1.JournalInput{input})
-	if err != nil || ack.Rows != 1 {
-		return errMissingJournalAck
-	}
-	return nil
+	_, err = b.appendSingleInput(ctx, input)
+	return err
 }
 
 func (state *toolRunState) run(

@@ -9,15 +9,18 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"math"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+const (
+	guardrailScreenTimeoutKey     = "guardrail.screen_timeout_ms"
+	guardrailScreenTimeoutDefault = 10_000
 )
 
 type fakeEnv map[string]string
@@ -33,46 +36,43 @@ func mustRegisterGuardrail(t *testing.T) *l1.ConfigRegistry {
 }
 
 func guardrailOverride(value string) l1.ConfigOverride {
-	return l1.ConfigOverride{Key: l1.GuardrailScreenTimeoutKey, Value: &value}
+	return l1.ConfigOverride{Key: guardrailScreenTimeoutKey, Value: &value}
 }
 
 func TestConfigRegistryRejectsDuplicateKey(t *testing.T) {
 	registry := mustRegisterGuardrail(t)
-	definition, found := registry.Definition(l1.GuardrailScreenTimeoutKey)
+	definition, found := registry.Definition(guardrailScreenTimeoutKey)
 	if !found {
 		t.Fatal("guardrail definition missing")
 	}
 	err := registry.Register(definition)
 	var duplicate *l1.DuplicateConfigKeyError
-	if !errors.As(err, &duplicate) || duplicate.Key != l1.GuardrailScreenTimeoutKey {
+	if !errors.As(err, &duplicate) || duplicate.Key != guardrailScreenTimeoutKey {
 		t.Fatalf("got %v, want a duplicate key error", err)
 	}
-	definition, found = registry.Definition(l1.GuardrailScreenTimeoutKey)
+	definition, found = registry.Definition(guardrailScreenTimeoutKey)
 	if !found || definition.Description == "" {
 		t.Fatal("the first definition was replaced")
 	}
-	value, resolveErr := registry.Resolve(l1.GuardrailScreenTimeoutKey, l1.ConfigSources{})
+	value, resolveErr := registry.Resolve(guardrailScreenTimeoutKey, l1.ConfigSources{})
 	if resolveErr != nil {
 		t.Fatal(resolveErr)
 	}
-	if milliseconds, ok := value.Int(); !ok || milliseconds != l1.GuardrailScreenTimeoutDefault {
+	if value.Kind != l1.ConfigValueNumber || value.Number != guardrailScreenTimeoutDefault {
 		t.Errorf("got %v, want the first default", value)
 	}
 }
 
 func TestConfigRegistryResolvesGuardrailTimeout(t *testing.T) {
 	registry := mustRegisterGuardrail(t)
-	definition, _ := registry.Definition(l1.GuardrailScreenTimeoutKey)
+	definition, _ := registry.Definition(guardrailScreenTimeoutKey)
 	if definition.Swap != l1.SwapRestart {
 		t.Errorf("swap %q, want restart", definition.Swap)
-	}
-	if tier := registry.ResolveTier(l1.GuardrailScreenTimeoutKey); tier != l1.ConfigTierDangerous {
-		t.Errorf("tier %q, want dangerous", tier)
 	}
 	tests := []struct {
 		name    string
 		sources l1.ConfigSources
-		want    int
+		want    float64
 	}{
 		{"default", l1.ConfigSources{}, 10_000},
 		{"override", l1.ConfigSources{Overrides: []l1.ConfigOverride{
@@ -84,43 +84,15 @@ func TestConfigRegistryResolvesGuardrailTimeout(t *testing.T) {
 		{"maximum", l1.ConfigSources{Overrides: []l1.ConfigOverride{
 			guardrailOverride("60000"),
 		}}, 60_000},
-		{"toml is not a bound source", l1.ConfigSources{
-			TOML: map[string]l1.ConfigValue{l1.GuardrailScreenTimeoutKey: l1.NumberValue(9999)},
-		}, l1.GuardrailScreenTimeoutDefault},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			value, err := registry.Resolve(l1.GuardrailScreenTimeoutKey, tt.sources)
+			value, err := registry.Resolve(guardrailScreenTimeoutKey, tt.sources)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, ok := value.Int(); !ok || got != tt.want {
-				t.Errorf("got %v, want %d", value, tt.want)
-			}
-		})
-	}
-}
-
-func TestGuardrailConfigOverrideReachesConsumer(t *testing.T) {
-	registry := mustRegisterGuardrail(t)
-	tests := []struct {
-		name    string
-		sources l1.ConfigSources
-		want    time.Duration
-	}{
-		{"default", l1.ConfigSources{}, 10 * time.Second},
-		{"typed override", l1.ConfigSources{Overrides: []l1.ConfigOverride{
-			guardrailOverride("2500"),
-		}}, 2500 * time.Millisecond},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			settings, err := l1.ResolveGuardrailSettings(registry, tt.sources)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if settings.ScreenTimeout != tt.want {
-				t.Errorf("got %s, want %s", settings.ScreenTimeout, tt.want)
+			if value.Kind != l1.ConfigValueNumber || value.Number != tt.want {
+				t.Errorf("got %v, want %v", value, tt.want)
 			}
 		})
 	}
@@ -130,18 +102,18 @@ func TestConfigRegistryAcceptsDecimalTextOnly(t *testing.T) {
 	registry := mustRegisterGuardrail(t)
 	for _, test := range []struct {
 		raw  string
-		want time.Duration
+		want float64
 	}{
-		{"  +2500 ", 2500 * time.Millisecond},
-		{"25.00e+2", 2500 * time.Millisecond},
-		{"250000E-2", 2500 * time.Millisecond},
-		{"0100", 100 * time.Millisecond},
-		{"60000.0", 60 * time.Second},
+		{"  +2500 ", 2500},
+		{"25.00e+2", 2500},
+		{"250000E-2", 2500},
+		{"0100", 100},
+		{"60000.0", 60_000},
 	} {
 		t.Run(test.raw, func(t *testing.T) {
-			settings, err := l1.ResolveGuardrailSettings(registry, guardrailSources(test.raw))
-			if err != nil || settings.ScreenTimeout != test.want {
-				t.Fatalf("got %s, %v, want %s", settings.ScreenTimeout, err, test.want)
+			value, err := registry.Resolve(guardrailScreenTimeoutKey, guardrailSources(test.raw))
+			if err != nil || value.Number != test.want {
+				t.Fatalf("got %+v, %v, want %v", value, err, test.want)
 			}
 		})
 	}
@@ -169,14 +141,14 @@ func TestConfigRegistryRejectsInvalidGuardrailTimeout(t *testing.T) {
 		{"NaN", l1.ConfigValueNotANumber},
 	} {
 		t.Run(test.raw, func(t *testing.T) {
-			_, err := l1.ResolveGuardrailSettings(registry, guardrailSources(test.raw))
+			_, err := registry.Resolve(guardrailScreenTimeoutKey, guardrailSources(test.raw))
 			expectTimeoutError(t, err, test.want)
 		})
 	}
-	_, boundsErr := registry.Resolve(l1.GuardrailScreenTimeoutKey, guardrailSources("99"))
+	_, boundsErr := registry.Resolve(guardrailScreenTimeoutKey, guardrailSources("99"))
 	expectTimeoutError(t, boundsErr, l1.ConfigValueOutOfRange)
-	_, err := l1.ResolveGuardrailSettings(registry, l1.ConfigSources{
-		Overrides: []l1.ConfigOverride{{Key: l1.GuardrailScreenTimeoutKey}},
+	_, err := registry.Resolve(guardrailScreenTimeoutKey, l1.ConfigSources{
+		Overrides: []l1.ConfigOverride{{Key: guardrailScreenTimeoutKey}},
 	})
 	expectTimeoutError(t, err, l1.ConfigValueNull)
 }
@@ -188,10 +160,10 @@ func guardrailSources(raw string) l1.ConfigSources {
 func expectTimeoutError(t *testing.T, err error, want string) {
 	t.Helper()
 	var invalid *l1.ConfigValueError
-	if !errors.As(err, &invalid) || invalid.Key != l1.GuardrailScreenTimeoutKey || invalid.Category != want {
+	if !errors.As(err, &invalid) || invalid.Key != guardrailScreenTimeoutKey || invalid.Category != want {
 		t.Fatalf("got %v, want config value error %q", err, want)
 	}
-	expected := (&l1.ConfigValueError{Key: l1.GuardrailScreenTimeoutKey, Category: want}).Error()
+	expected := (&l1.ConfigValueError{Key: guardrailScreenTimeoutKey, Category: want}).Error()
 	if err.Error() != expected {
 		t.Fatalf("got %q, want redacted %q", err, expected)
 	}
@@ -199,7 +171,7 @@ func expectTimeoutError(t *testing.T, err error, want string) {
 
 func TestConfigOverrideCannotChangeDecoderLimits(t *testing.T) {
 	registry := mustRegisterGuardrail(t)
-	_, err := registry.Resolve(l1.GuardrailScreenTimeoutKey, l1.ConfigSources{Overrides: []l1.ConfigOverride{
+	_, err := registry.Resolve(guardrailScreenTimeoutKey, l1.ConfigSources{Overrides: []l1.ConfigOverride{
 		guardrailOverride("2000"),
 	}})
 	if err != nil {
@@ -400,77 +372,16 @@ func TestResolveEffectiveBudgetPolicyPrecedence(t *testing.T) {
 	}
 }
 
-func TestConfigRegistryTypedSourcesAndTiers(t *testing.T) {
-	registry := mustRegisterGuardrail(t)
-	textDefinition := l1.ConfigDefinition{
-		Key: "ui.theme", Description: "Theme name", Value: l1.TextValue("dark"),
-		Allowed: []string{"dark", "light"}, Swap: l1.SwapHot, Sources: l1.SourceAuthoredTOML,
-	}
-	if err := registry.Register(textDefinition); err != nil {
-		t.Fatal(err)
-	}
-	value, err := registry.Resolve("ui.theme", l1.ConfigSources{TOML: map[string]l1.ConfigValue{
-		"ui.theme": l1.TextValue("light"),
-	}})
-	if err != nil || value.Text != "light" {
-		t.Errorf("got %v, %v, want the authored text", value, err)
-	}
-	if _, rejectedErr := registry.Resolve("ui.theme", l1.ConfigSources{TOML: map[string]l1.ConfigValue{
-		"ui.theme": l1.TextValue("neon"),
-	}}); rejectedErr == nil {
-		t.Error("a value outside the allowed list was accepted")
-	}
-	booleanDefinition := l1.ConfigDefinition{
-		Key: "feature.enabled", Description: "Feature switch", Value: l1.BoolValue(false),
-		Swap: l1.SwapHot, Sources: l1.SourceBootEnvironment, EnvKey: "EXA_FEATURE",
-	}
-	if registerErr := registry.Register(booleanDefinition); registerErr != nil {
-		t.Fatal(registerErr)
-	}
-	enabled, err := registry.Resolve("feature.enabled", l1.ConfigSources{Environment: fakeEnv{"EXA_FEATURE": "true"}})
-	if err != nil || !enabled.Boolean {
-		t.Errorf("got %v, %v, want the environment boolean", enabled, err)
-	}
-	if _, envErr := registry.Resolve("feature.enabled", l1.ConfigSources{Environment: fakeEnv{
-		"EXA_FEATURE": "maybe",
-	}}); envErr == nil {
-		t.Error("a non-boolean environment value was accepted")
-	}
-
-	if _, found := registry.Definition(l1.GuardrailScreenTimeoutKey); !found {
-		t.Error("the guardrail definition is missing")
-	}
-	const fallbackTier l1.ConfigTier = "leaf"
-	if tier := registry.ResolveTier("unknown.key"); tier != fallbackTier {
-		t.Errorf("unknown tier %q, want leaf", tier)
-	}
-	if tier := registry.ResolveTier("ui.theme"); tier != l1.ConfigTierLeaf {
-		t.Errorf("hot tier %q, want leaf", tier)
-	}
-	if _, unknownErr := registry.Resolve("missing.key", l1.ConfigSources{}); unknownErr == nil {
-		t.Error("an unknown key resolved")
-	} else if _, ok := errors.AsType[*l1.ConfigKeyNotFoundError](unknownErr); !ok {
-		t.Errorf("got %v, want a key-not-found error", unknownErr)
-	}
-}
-
-func TestConfigRegistryPreservesNullableTOMLAndRejectsNaN(t *testing.T) {
+func TestConfigRegistryTypedOverrides(t *testing.T) {
 	registry := l1.NewConfigRegistry()
 	defs := []l1.ConfigDefinition{
 		{
-			Key: "budget.cap", Description: "Optional numeric cap",
-			Value: l1.NumberValue(10), Nullable: true, HasBounds: true, Min: 1, Max: 100,
-			Sources: l1.SourceAuthoredTOML,
+			Key: "ui.theme", Description: "Theme name", Value: l1.TextValue("dark"),
+			Allowed: []string{"dark", "light"}, Swap: l1.SwapHot, Sources: l1.SourceExplicitOverride,
 		},
 		{
-			Key: "ui.accent", Description: "Optional accent",
-			Value: l1.TextValue("blue"), Nullable: true, Allowed: []string{"blue", "green"},
-			Sources: l1.SourceAuthoredTOML,
-		},
-		{
-			Key: "budget.required", Description: "Non-nullable bounded number",
-			Value: l1.NumberValue(5), HasBounds: true, Min: 1, Max: 10,
-			Sources: l1.SourceAuthoredTOML,
+			Key: "feature.enabled", Description: "Feature switch", Value: l1.BoolValue(false),
+			Swap: l1.SwapHot, Sources: l1.SourceExplicitOverride,
 		},
 	}
 	for _, def := range defs {
@@ -478,33 +389,68 @@ func TestConfigRegistryPreservesNullableTOMLAndRejectsNaN(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	nullNum := l1.ConfigValue{Kind: l1.ConfigValueNumber, Null: true}
-	numSources := l1.ConfigSources{TOML: map[string]l1.ConfigValue{"budget.cap": nullNum}}
-	gotNum, err := registry.Resolve("budget.cap", numSources)
+	light := "light"
+	if value, err := registry.Resolve("ui.theme", l1.ConfigSources{
+		Overrides: []l1.ConfigOverride{{Key: "ui.theme", Value: &light}},
+	}); err != nil || value.Text != "light" {
+		t.Errorf("got %v, %v, want light", value, err)
+	}
+	neon := "neon"
+	if _, err := registry.Resolve("ui.theme", l1.ConfigSources{
+		Overrides: []l1.ConfigOverride{{Key: "ui.theme", Value: &neon}},
+	}); err == nil {
+		t.Error("a value outside the allowed list was accepted")
+	}
+	yes := "true"
+	if enabled, err := registry.Resolve("feature.enabled", l1.ConfigSources{
+		Overrides: []l1.ConfigOverride{{Key: "feature.enabled", Value: &yes}},
+	}); err != nil || !enabled.Boolean {
+		t.Errorf("got %v, %v, want true", enabled, err)
+	}
+	maybe := "maybe"
+	if _, err := registry.Resolve("feature.enabled", l1.ConfigSources{
+		Overrides: []l1.ConfigOverride{{Key: "feature.enabled", Value: &maybe}},
+	}); err == nil {
+		t.Error("a non-boolean override was accepted")
+	}
+}
+
+func TestConfigRegistryNullabilityAndUnknownKey(t *testing.T) {
+	registry := l1.NewConfigRegistry()
+	defs := []l1.ConfigDefinition{
+		{
+			Key: "budget.cap", Description: "Optional numeric cap",
+			Value: l1.NumberValue(10), Nullable: true, HasBounds: true, Min: 1, Max: 100,
+			Sources: l1.SourceExplicitOverride,
+		},
+		{
+			Key: "budget.required", Description: "Non-nullable bounded number",
+			Value: l1.NumberValue(5), HasBounds: true, Min: 1, Max: 10,
+			Sources: l1.SourceExplicitOverride,
+		},
+	}
+	for _, def := range defs {
+		if err := registry.Register(def); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gotNum, err := registry.Resolve("budget.cap", l1.ConfigSources{
+		Overrides: []l1.ConfigOverride{{Key: "budget.cap"}},
+	})
 	if err != nil || !gotNum.Null || gotNum.Kind != l1.ConfigValueNumber {
 		t.Errorf("nullable number = %+v, err = %v; want Null number", gotNum, err)
 	}
-	nullText := l1.ConfigValue{Kind: l1.ConfigValueText, Null: true}
-	textSources := l1.ConfigSources{TOML: map[string]l1.ConfigValue{"ui.accent": nullText}}
-	gotText, err := registry.Resolve("ui.accent", textSources)
-	if err != nil || !gotText.Null || gotText.Kind != l1.ConfigValueText {
-		t.Errorf("nullable text = %+v, err = %v; want Null text", gotText, err)
-	}
 	if _, nullErr := registry.Resolve("budget.required", l1.ConfigSources{
-		TOML: map[string]l1.ConfigValue{"budget.required": nullNum},
+		Overrides: []l1.ConfigOverride{{Key: "budget.required"}},
 	}); nullErr == nil {
 		t.Error("non-nullable null was accepted")
 	} else if valErr, ok := errors.AsType[*l1.ConfigValueError](nullErr); !ok || valErr.Category != l1.ConfigValueNull {
 		t.Errorf("non-nullable null error = %v; want category %q", nullErr, l1.ConfigValueNull)
 	}
-	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		_, badErr := registry.Resolve("budget.required", l1.ConfigSources{
-			TOML: map[string]l1.ConfigValue{"budget.required": l1.NumberValue(bad)},
-		})
-		valErr, ok := errors.AsType[*l1.ConfigValueError](badErr)
-		if !ok || valErr.Category != l1.ConfigValueNotANumber {
-			t.Errorf("value %v error = %v; want category %q", bad, badErr, l1.ConfigValueNotANumber)
-		}
+	if _, unknownErr := registry.Resolve("missing.key", l1.ConfigSources{}); unknownErr == nil {
+		t.Error("an unknown key resolved")
+	} else if _, ok := errors.AsType[*l1.ConfigKeyNotFoundError](unknownErr); !ok {
+		t.Errorf("got %v, want a key-not-found error", unknownErr)
 	}
 }
 
@@ -524,16 +470,13 @@ func TestZeroValueConfigRegistryRegisterDoesNotPanic(t *testing.T) {
 
 func TestGuardrailHasOneRegistryDefinition(t *testing.T) {
 	registry := l1.NewAdminConfigRegistry()
-	definition, found := registry.Definition(l1.GuardrailScreenTimeoutKey)
+	definition, found := registry.Definition(guardrailScreenTimeoutKey)
 	if !found || definition.Swap != l1.SwapRestart {
 		t.Fatalf("guardrail definition = %+v, found = %v", definition, found)
 	}
-	if tier := registry.ResolveTier(l1.GuardrailScreenTimeoutKey); tier != l1.ConfigTierDangerous {
-		t.Fatalf("guardrail tier = %q, want dangerous", tier)
-	}
 	err := registry.Register(definition)
 	var duplicate *l1.DuplicateConfigKeyError
-	if !errors.As(err, &duplicate) || duplicate.Key != l1.GuardrailScreenTimeoutKey {
+	if !errors.As(err, &duplicate) || duplicate.Key != guardrailScreenTimeoutKey {
 		t.Fatalf("second guardrail registration = %v, want duplicate key error", err)
 	}
 }

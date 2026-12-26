@@ -834,18 +834,20 @@ func TestPlanningOfferNarrowsGrant(t *testing.T) {
 	if !seenDefault || !seenSenior {
 		t.Fatal("default or senior-coder declarations were not replayed")
 	}
-	if _, err := l1.ResolveBlueprintAccess(&l1.LoadedBlueprint{
+	_, err := l1.ResolveBlueprintAccess(&l1.LoadedBlueprint{
 		AgentRole: "other", Frontmatter: schemas.RuntimeBlueprintFrontmatter{
 			PermittedTools: schemas.Set([]string{"read_file"}),
 		},
-	}, grant); !l1.IsBlueprintAccessError(err) {
+	}, grant)
+	if _, ok := errors.AsType[*l1.BlueprintAccessError](err); !ok {
 		t.Fatalf("role mismatch error = %v", err)
 	}
-	if _, err := l1.ResolveBlueprintAccess(&l1.LoadedBlueprint{
+	_, err = l1.ResolveBlueprintAccess(&l1.LoadedBlueprint{
 		AgentRole: "coder", Frontmatter: schemas.RuntimeBlueprintFrontmatter{
 			PermittedTools: schemas.Set([]string{"not_a_tool"}),
 		},
-	}, grant); !l1.IsBlueprintAccessError(err) {
+	}, grant)
+	if _, ok := errors.AsType[*l1.BlueprintAccessError](err); !ok {
 		t.Fatalf("unknown name error = %v", err)
 	}
 	emptyGrant := grant

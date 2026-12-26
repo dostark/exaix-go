@@ -25,17 +25,11 @@ type fakeBlueprintSource struct {
 	content string
 }
 
-func (s fakeBlueprintSource) ScopeKey() string { return "fake" }
-
 func (s fakeBlueprintSource) ReadBlueprint(_ context.Context, role string) ([]byte, error) {
 	if role != s.role {
 		return nil, context.Canceled
 	}
 	return []byte(s.content), nil
-}
-
-func (s fakeBlueprintSource) ListBlueprints(context.Context) ([]string, error) {
-	return []string{s.role}, nil
 }
 
 type fakeSkills struct {

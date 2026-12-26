@@ -44,33 +44,23 @@ func checkStartupSourcePrecedence(t *testing.T) {
 	t.Helper()
 	registry := l1.NewConfigRegistry()
 	const key = "sample.setting"
-	const envKey = "EXA_SAMPLE_SETTING"
 	err := registry.Register(l1.ConfigDefinition{
-		Key: key, Description: "Sample setting", EnvKey: envKey, Value: l1.TextValue("registered"),
-		Sources: l1.SourceExplicitOverride | l1.SourceBootEnvironment | l1.SourceAuthoredTOML,
+		Key: key, Description: "Sample setting", Value: l1.TextValue("registered"),
+		Sources: l1.SourceExplicitOverride,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	explicit := "explicit"
 	sources := l1.ConfigSources{
-		Overrides:   []l1.ConfigOverride{{Key: key, Value: &explicit}},
-		Environment: fakeEnv{envKey: "environment"},
-		TOML:        map[string]l1.ConfigValue{key: l1.TextValue("toml")},
+		Overrides: []l1.ConfigOverride{{Key: key, Value: &explicit}},
 	}
-	for _, want := range []string{"explicit", "environment", "toml", "registered"} {
+	for _, want := range []string{"explicit", "registered"} {
 		got, resolveErr := registry.Resolve(key, sources)
 		if resolveErr != nil || got.Kind != l1.ConfigValueText || got.Text != want {
 			t.Fatalf("resolved value = %+v, error = %v; want %q", got, resolveErr, want)
 		}
-		switch want {
-		case "explicit":
-			sources.Overrides = nil
-		case "environment":
-			sources.Environment = nil
-		case "toml":
-			sources.TOML = nil
-		}
+		sources.Overrides = nil
 	}
 }
 

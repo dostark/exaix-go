@@ -1,7 +1,6 @@
 package attempt
 
 import (
-	"errors"
 	"strings"
 	"unicode/utf8"
 
@@ -20,9 +19,6 @@ const (
 	// MaxPlanningContentBytes bounds the planning reply content.
 	MaxPlanningContentBytes = leaf.MaxPlanningReplyBytes
 )
-
-// ErrInvalidCompletion indicates that a completion fails its format or bounds.
-var ErrInvalidCompletion = errors.New("completion_invalid")
 
 // ProviderCompletion is the final text result returned from a provider call.
 type ProviderCompletion struct {
@@ -49,16 +45,13 @@ func validCompletionText(value string, limit int) bool {
 	return len(value) <= limit && utf8.ValidString(value) && strings.TrimSpace(value) != ""
 }
 
-// ProviderReason is the shared provider protocol refusal or failure code.
-type ProviderReason = leaf.ProviderReason
-
 // ProviderError holds a validated, printable provider reason.
 type ProviderError struct {
-	reason ProviderReason
+	reason leaf.ProviderReason
 }
 
 // NewProviderError builds a typed error only for a declared provider reason.
-func NewProviderError(reason ProviderReason) (*ProviderError, bool) {
+func NewProviderError(reason leaf.ProviderReason) (*ProviderError, bool) {
 	if !reason.Valid() {
 		return nil, false
 	}
@@ -66,7 +59,7 @@ func NewProviderError(reason ProviderReason) (*ProviderError, bool) {
 }
 
 // Reason returns the closed provider refusal or failure code.
-func (err ProviderError) Reason() ProviderReason {
+func (err ProviderError) Reason() leaf.ProviderReason {
 	if err.reason == "" {
 		return leaf.ProviderErrorReason
 	}

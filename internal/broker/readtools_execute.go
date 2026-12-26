@@ -79,11 +79,6 @@ func contextErrorText(err error) string {
 	}
 }
 
-type readKindError interface {
-	error
-	ReadKind() string
-}
-
 func toolErrorText(label string, err error) string {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return contextErrorText(err)
@@ -97,16 +92,6 @@ func toolErrorText(label string, err error) string {
 		case ReasonFileTooLarge:
 			return label + " too large"
 		default:
-		}
-	}
-	if kindError, ok := errors.AsType[readKindError](err); ok {
-		switch kindError.ReadKind() {
-		case "invalid_name", "symlink", "not_regular", "not_directory", "unsupported":
-			return PathDeniedMessage
-		case "missing":
-			return label + " not found"
-		case "too_large":
-			return label + " too large"
 		}
 	}
 	return err.Error()

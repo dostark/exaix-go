@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/attempt"
-	"github.com/dostark/exaix-go/internal/core/l1"
 )
 
 const (
@@ -98,14 +97,14 @@ func backendCandidates(preferred attempt.BackendKind) []attempt.BackendKind {
 }
 
 func (a *Adapter) probeBackend(ctx context.Context, backend attempt.BackendKind) (attempt.ProfileAttestation, bool) {
-	req := l1.ProcessRequest{
+	req := ProcessRequest{
 		Executable:     string(backend),
 		Args:           []string{"info", "--format", "json"},
 		Environment:    a.hostEnvCopy(),
-		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		MaxOutputBytes: MaxProcessOutputBytes,
 		Timeout:        attempt.DefaultQualifyTimeout,
 	}
-	out, err := a.runner.Run(ctx, req)
+	out, err := a.run(ctx, req)
 	if err != nil || out.ExitCode != 0 || strings.TrimSpace(out.Stdout) == "" {
 		return attempt.ProfileAttestation{}, false
 	}

@@ -13,9 +13,8 @@ import (
 )
 
 const (
-	maxReadFileBytes = 8 << 20
-	pathParamKey     = "path"
-	binarySearchDiv  = 2
+	pathParamKey    = "path"
+	binarySearchDiv = 2
 )
 
 type readFileData struct {
@@ -45,7 +44,7 @@ func executeReadFile(
 	if !valid || name == "." {
 		return toolFailure(call.ID, PathDeniedMessage)
 	}
-	data, err := fsys.Read(ctx, name, maxReadFileBytes)
+	data, err := fsys.Read(ctx, name, MaxSearchFileBytes)
 	if err != nil {
 		return toolFailure(call.ID, toolErrorText("File: "+rawPath, err))
 	}
@@ -91,15 +90,9 @@ func executeListDirectory(
 	slices.SortFunc(out, func(left, right listEntryData) int {
 		return strings.Compare(left.Name, right.Name)
 	})
-	out = truncateEntries(out, maxResultBytes)
-	encoded, err := marshalData(listDirectoryData{Entries: out})
-	if err != nil {
-		return toolFailure(call.ID, err.Error())
-	}
-	if maxResultBytes > 0 && len(encoded) > maxResultBytes {
-		return toolFailure(call.ID, resultTooLargeMessage)
-	}
-	return l0.ToolCallResult{ID: call.ID, Success: true, Data: encoded}
+	return encodeTruncatedSlice(call.ID, out, maxResultBytes, func(items []listEntryData) any {
+		return listDirectoryData{Entries: items}
+	})
 }
 
 func callPath(call l0.ProviderToolCall, fallback string) (string, bool) {
@@ -174,24 +167,6 @@ func truncateContent(content string, maxBytes int) string {
 
 func fitsReadFile(content string, maxBytes int) bool {
 	encoded, err := marshalData(readFileData{Content: content})
-	return err == nil && len(encoded) <= maxBytes
-}
-
-func truncateEntries(entries []listEntryData, maxBytes int) []listEntryData {
-	if maxBytes <= 0 {
-		return entries
-	}
-	if fitsEntries(entries, maxBytes) {
-		return entries
-	}
-	best := longestPrefix(len(entries), func(middle int) bool {
-		return fitsEntries(entries[:middle], maxBytes)
-	})
-	return entries[:best]
-}
-
-func fitsEntries(entries []listEntryData, maxBytes int) bool {
-	encoded, err := marshalData(listDirectoryData{Entries: entries})
 	return err == nil && len(encoded) <= maxBytes
 }
 

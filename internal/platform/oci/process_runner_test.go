@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
@@ -30,7 +29,7 @@ func shPath(t *testing.T) string {
 func newShRunner(t *testing.T) *oci.ProcessRunner {
 	t.Helper()
 	runner, err := oci.NewProcessRunner(
-		l1.ProcessPolicy{Approved: []string{"sh"}},
+		oci.ProcessPolicy{Approved: []string{"sh"}},
 		map[string]string{"sh": shPath(t)},
 	)
 	if err != nil {
@@ -44,38 +43,38 @@ func TestRunnerEnforcesAllowlistAndExplicitEnv(t *testing.T) {
 	runner := newShRunner(t)
 
 	t.Run("unapproved executable rejected", func(t *testing.T) {
-		_, err := runner.Run(context.Background(), l1.ProcessRequest{
+		_, err := runner.Run(context.Background(), oci.ProcessRequest{
 			Executable:     "bash",
 			Args:           []string{"-c", "echo hi"},
 			MaxOutputBytes: 1024,
 			Timeout:        5 * time.Second,
 		})
-		if !errors.Is(err, l1.ErrUnknownExecutable) {
-			t.Fatalf("err = %v, want %v", err, l1.ErrUnknownExecutable)
+		if !errors.Is(err, oci.ErrUnknownExecutable) {
+			t.Fatalf("err = %v, want %v", err, oci.ErrUnknownExecutable)
 		}
 	})
 
 	t.Run("approved but unresolved executable rejected", func(t *testing.T) {
-		r, err := oci.NewProcessRunner(l1.ProcessPolicy{Approved: []string{"podman"}}, map[string]string{})
+		r, err := oci.NewProcessRunner(oci.ProcessPolicy{Approved: []string{"podman"}}, map[string]string{})
 		if err != nil {
 			t.Fatalf("NewRunner: %v", err)
 		}
-		_, err = r.Run(context.Background(), l1.ProcessRequest{
+		_, err = r.Run(context.Background(), oci.ProcessRequest{
 			Executable:     "podman",
 			Args:           []string{"version"},
 			MaxOutputBytes: 1024,
 			Timeout:        5 * time.Second,
 		})
-		if !errors.Is(err, l1.ErrUnknownExecutable) {
-			t.Fatalf("err = %v, want %v", err, l1.ErrUnknownExecutable)
+		if !errors.Is(err, oci.ErrUnknownExecutable) {
+			t.Fatalf("err = %v, want %v", err, oci.ErrUnknownExecutable)
 		}
 	})
 
 	t.Run("parent env does not leak", func(t *testing.T) {
-		out, err := runner.Run(context.Background(), l1.ProcessRequest{
+		out, err := runner.Run(context.Background(), oci.ProcessRequest{
 			Executable:     "sh",
 			Args:           []string{"-c", "printf '%s|%s' \"$EXA_PARENT_SECRET_SENTINEL\" \"$EXPLICIT_VAR\""},
-			Environment:    []l1.ProcessEnvironment{{Key: "EXPLICIT_VAR", Value: "visible"}},
+			Environment:    []oci.ProcessEnvironment{{Key: "EXPLICIT_VAR", Value: "visible"}},
 			MaxOutputBytes: 1024,
 			Timeout:        5 * time.Second,
 		})
@@ -94,7 +93,7 @@ func TestRunnerNonZeroExitAndTimeout(t *testing.T) {
 
 	t.Run("normal non-zero exit returns output and nil error", func(t *testing.T) {
 		t.Parallel()
-		out, err := runner.Run(context.Background(), l1.ProcessRequest{
+		out, err := runner.Run(context.Background(), oci.ProcessRequest{
 			Executable:     "sh",
 			Args:           []string{"-c", "printf 'out'; printf 'err' >&2; exit 7"},
 			MaxOutputBytes: 1024,
@@ -110,7 +109,7 @@ func TestRunnerNonZeroExitAndTimeout(t *testing.T) {
 
 	t.Run("expired req.Timeout returns DeadlineExceeded", func(t *testing.T) {
 		t.Parallel()
-		out, err := runner.Run(context.Background(), l1.ProcessRequest{
+		out, err := runner.Run(context.Background(), oci.ProcessRequest{
 			Executable:     "sh",
 			Args:           []string{"-c", "sleep 30"},
 			MaxOutputBytes: 1024,
@@ -132,7 +131,7 @@ func TestRunnerBoundsOutputAndKillsProcessGroup(t *testing.T) {
 	t.Run("caps stdout to MaxOutputBytes", func(t *testing.T) {
 		t.Parallel()
 		const limit = 256
-		out, err := runner.Run(context.Background(), l1.ProcessRequest{
+		out, err := runner.Run(context.Background(), oci.ProcessRequest{
 			Executable:     "sh",
 			Args:           []string{"-c", "head -c 4096 /dev/zero | tr '\\0' 'x'"},
 			MaxOutputBytes: limit,
@@ -151,7 +150,7 @@ func TestRunnerBoundsOutputAndKillsProcessGroup(t *testing.T) {
 		pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer cancel()
-		_, err := runner.Run(ctx, l1.ProcessRequest{
+		_, err := runner.Run(ctx, oci.ProcessRequest{
 			Executable:     "sh",
 			Args:           []string{"-c", `sleep 60 & echo $! > "$1"; wait`, "sh", pidFile},
 			MaxOutputBytes: 1024,

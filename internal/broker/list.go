@@ -73,7 +73,7 @@ func (b *Broker) List(ctx context.Context, uid uint32, req ListRequest) Reply {
 		return b.deny(ctx, audit, EventListDenied, res.payload, res.denied)
 	}
 	if !res.permitted {
-		return b.listBeforePermitFailure(ctx, audit, res.payload, res.err)
+		return b.beforePermitFailure(ctx, audit, EventListDenied, EventListAllowed, res.payload, res.err)
 	}
 	return b.finishList(ctx, audit, res.payload, names, res.err)
 }
@@ -127,18 +127,6 @@ func portalEntryName(dir string, entry PortalEntry) (string, bool) {
 		return entry.Name, true
 	}
 	return strings.TrimSuffix(dir, "/") + "/" + entry.Name, true
-}
-
-func (b *Broker) listBeforePermitFailure(
-	ctx context.Context, audit portalAudit, payload portalPayload, err error,
-) Reply {
-	if denied, ok := errors.AsType[*ReadError](err); ok {
-		return b.deny(ctx, audit, EventListDenied, payload, denied.Reason)
-	}
-	if errors.Is(err, context.Canceled) {
-		return b.appendDenial(context.WithoutCancel(ctx), audit, EventListDenied, payload, ReasonCanceled)
-	}
-	return b.auditUnavailable(audit.traceID, EventListAllowed)
 }
 
 func (b *Broker) finishList(

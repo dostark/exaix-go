@@ -101,8 +101,7 @@ func TestLiveAttemptCompleteLocalTest(t *testing.T) {
 	}
 	assertCompletionJournal(t, d, out.TraceID)
 	assertLiveJournalVerifies(t, d)
-	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman),
-		[]attempt.CheckResult{{AttemptID: out.AttemptID}})
+	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman), []string{out.AttemptID})
 	t.Logf("receipt: exit=%d category=%s trace=%s model=%s content=%q requests=%d log_verify=ok",
 		got.code, out.Category, out.TraceID, out.Completion.Model, out.Completion.Content, fixture.hits.Load())
 }
@@ -148,8 +147,7 @@ func TestLiveAttemptCompleteKeepsKeyOutOfWorker(t *testing.T) {
 	assertDirectDialFailed(t, inspection.DirectDial, hostAddr)
 	assertHostHoldsNoSentinel(t, d, got, out.KeptDir, sentinel)
 	assertLiveJournalVerifies(t, d)
-	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman),
-		[]attempt.CheckResult{{AttemptID: out.AttemptID}})
+	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman), []string{out.AttemptID})
 	t.Logf("receipt: category=%s trace=%s requests=%d env_names=%d files=%d direct_dial=%q sentinel_seen=false",
 		out.Category, out.TraceID, fixture.hits.Load(), len(inspection.Environ), len(inspection.Files),
 		inspection.DirectDial)
@@ -225,8 +223,7 @@ func TestLiveAttemptCompleteDeepSeek(t *testing.T) {
 	assertCompletionJournalWithout(t, d, out.TraceID, key)
 	assertHostHoldsNoSentinel(t, d, got, "", key)
 	assertLiveJournalVerifies(t, d)
-	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman),
-		[]attempt.CheckResult{{AttemptID: out.AttemptID}})
+	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman), []string{out.AttemptID})
 	content := out.Completion.Content
 	if len(content) > liveContentReceiptSize {
 		content = content[:liveContentReceiptSize]

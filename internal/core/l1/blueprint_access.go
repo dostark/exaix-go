@@ -1,7 +1,6 @@
 package l1
 
 import (
-	"errors"
 	"slices"
 	"strings"
 
@@ -99,28 +98,40 @@ func canonicalTools(tools []string) ([]string, error) {
 	return sortedUnique(out), nil
 }
 
+//nolint:gochecknoglobals // Immutable canonical tool lookup table.
+var canonicalToolNames = map[string]string{
+	"read":                    string(leaf.ToolReadFile),
+	"read_file":               string(leaf.ToolReadFile),
+	"list":                    string(leaf.ToolListDirectory),
+	"list_directory":          string(leaf.ToolListDirectory),
+	"search":                  string(leaf.ToolSearchFiles),
+	"search_files":            string(leaf.ToolSearchFiles),
+	"grep":                    string(leaf.ToolGrepSearch),
+	"grep_search":             string(leaf.ToolGrepSearch),
+	"search_text":             string(leaf.ToolGrepSearch),
+	"git_info":                string(leaf.ToolGitInfo),
+	"git_status":              string(leaf.ToolGitInfo),
+	"git_log":                 string(leaf.MCPToolGitLog),
+	"search_memory":           string(leaf.ToolSearchMemory),
+	"write":                   string(leaf.ToolWriteFile),
+	"write_file":              string(leaf.ToolWriteFile),
+	"patch_file":              string(leaf.ToolPatchFile),
+	"fetch_url":               string(leaf.ToolFetchURL),
+	"query_relationships":     string(leaf.ToolQueryRelationships),
+	"find_dependents":         string(leaf.ToolWhoDependsOn),
+	"query_symbols":           string(leaf.ToolQuerySymbols),
+	"get_module_dependencies": string(leaf.ToolGetModuleDependencies),
+	"create_directory":        string(leaf.ToolCreateDirectory),
+	"run_command":             string(leaf.ToolRunCommand),
+	"run_deno_task":           string(leaf.ToolDenoTask),
+	"move_file":               string(leaf.ToolMoveFile),
+	"git_commit":              string(leaf.ToolGitCommit),
+	"git_create_branch":       string(leaf.ToolGitCreateBranch),
+}
+
 func canonicalTool(tool string) (string, bool) {
-	trimmed := strings.TrimSpace(tool)
-	aliases := map[string]string{
-		"read": string(leaf.ToolReadFile), "read_file": string(leaf.ToolReadFile),
-		"list": string(leaf.ToolListDirectory), "list_directory": string(leaf.ToolListDirectory),
-		"search": string(leaf.ToolSearchFiles), "search_files": string(leaf.ToolSearchFiles),
-		"grep": string(leaf.ToolGrepSearch), "grep_search": string(leaf.ToolGrepSearch),
-		"search_text": string(leaf.ToolGrepSearch),
-		"git_info":    string(leaf.ToolGitInfo), "git_status": string(leaf.ToolGitInfo),
-		"git_log": string(leaf.MCPToolGitLog), "search_memory": string(leaf.ToolSearchMemory),
-		"write": string(leaf.ToolWriteFile), "write_file": string(leaf.ToolWriteFile),
-		"patch_file": string(leaf.ToolPatchFile), "fetch_url": string(leaf.ToolFetchURL),
-		"query_relationships":     string(leaf.ToolQueryRelationships),
-		"find_dependents":         string(leaf.ToolWhoDependsOn),
-		"query_symbols":           string(leaf.ToolQuerySymbols),
-		"get_module_dependencies": string(leaf.ToolGetModuleDependencies),
-		"create_directory":        string(leaf.ToolCreateDirectory), "run_command": string(leaf.ToolRunCommand),
-		"run_deno_task": string(leaf.ToolDenoTask), "move_file": string(leaf.ToolMoveFile),
-		"git_commit": string(leaf.ToolGitCommit), "git_create_branch": string(leaf.ToolGitCreateBranch),
-	}
-	name, ok := aliases[strings.ToLower(trimmed)]
-	return name, ok
+	canonical, ok := canonicalToolNames[strings.ToLower(strings.TrimSpace(tool))]
+	return canonical, ok
 }
 
 func intersect(items, base []string) []string {
@@ -137,10 +148,4 @@ func sortedUnique(items []string) []string {
 	out := slices.Clone(items)
 	slices.Sort(out)
 	return slices.Compact(out)
-}
-
-// IsBlueprintAccessError reports whether err is a refused blueprint access.
-func IsBlueprintAccessError(err error) bool {
-	var rejected *BlueprintAccessError
-	return errors.As(err, &rejected)
 }

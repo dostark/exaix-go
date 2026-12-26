@@ -11,8 +11,6 @@ import (
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/dostark/exaix-go/internal/core/l1"
 )
 
 const (
@@ -20,16 +18,14 @@ const (
 	waitDelayDuration = 2 * time.Second
 )
 
-// ProcessRunner implements l1.ProcessRecorder with explicit env, bounded pipes, and process-group teardown.
+// ProcessRunner executes allowlisted host processes with explicit env, bounded pipes, and process-group teardown.
 type ProcessRunner struct {
 	approved      []string
 	resolvedPaths map[string]string
 }
 
-var _ l1.ProcessRecorder = (*ProcessRunner)(nil)
-
 // NewProcessRunner returns a Runner restricted to policy.Approved executables and their resolved absolute paths.
-func NewProcessRunner(policy l1.ProcessPolicy, resolvedPaths map[string]string) (*ProcessRunner, error) {
+func NewProcessRunner(policy ProcessPolicy, resolvedPaths map[string]string) (*ProcessRunner, error) {
 	clonedPaths := make(map[string]string, len(resolvedPaths))
 	maps.Copy(clonedPaths, resolvedPaths)
 	return &ProcessRunner{
@@ -39,10 +35,10 @@ func NewProcessRunner(policy l1.ProcessPolicy, resolvedPaths map[string]string) 
 }
 
 // Run executes one approved host process and returns bounded stdout/stderr and exit status.
-func (r *ProcessRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+func (r *ProcessRunner) Run(ctx context.Context, req ProcessRequest) (RawProcessOutput, error) {
 	execPath, err := r.resolveExecutable(req.Executable)
 	if err != nil {
-		return l1.RawProcessOutput{}, err
+		return RawProcessOutput{}, err
 	}
 	limit := effectiveOutputLimit(req.MaxOutputBytes)
 	runCtx := ctx
@@ -50,7 +46,7 @@ func (r *ProcessRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawP
 	timeout := req.Timeout
 	if timeout <= 0 {
 		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-			timeout = l1.MaxProcessTimeout
+			timeout = MaxProcessTimeout
 		}
 	}
 	if timeout > 0 {
@@ -58,7 +54,7 @@ func (r *ProcessRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawP
 		defer cancel()
 	}
 
-	// #nosec G204 -- Executable is allowlisted by l1.ProcessPolicy and resolved to an absolute path.
+	// #nosec G204 -- Executable is allowlisted by ProcessPolicy and resolved to an absolute path.
 	cmd := exec.CommandContext(runCtx, execPath, req.Args...)
 	configureProcessGroup(cmd)
 	cmd.Cancel = func() error { return killProcessGroup(cmd) }
@@ -76,7 +72,7 @@ func (r *ProcessRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawP
 	cmd.Stderr = stderrBuf
 
 	runErr := cmd.Run()
-	raw := l1.RawProcessOutput{
+	raw := RawProcessOutput{
 		Stdout: stdoutBuf.String(),
 		Stderr: stderrBuf.String(),
 	}
@@ -85,23 +81,23 @@ func (r *ProcessRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawP
 
 func (r *ProcessRunner) resolveExecutable(name string) (string, error) {
 	if name == "" || !slices.Contains(r.approved, name) {
-		return "", l1.ErrUnknownExecutable
+		return "", ErrUnknownExecutable
 	}
 	resolved, ok := r.resolvedPaths[name]
 	if !ok || resolved == "" || !filepath.IsAbs(resolved) {
-		return "", l1.ErrUnknownExecutable
+		return "", ErrUnknownExecutable
 	}
 	return resolved, nil
 }
 
 func effectiveOutputLimit(requested int) int {
-	if requested <= 0 || requested > l1.MaxProcessOutputBytes {
-		return l1.MaxProcessOutputBytes
+	if requested <= 0 || requested > MaxProcessOutputBytes {
+		return MaxProcessOutputBytes
 	}
 	return requested
 }
 
-func buildEnvSlice(entries []l1.ProcessEnvironment) []string {
+func buildEnvSlice(entries []ProcessEnvironment) []string {
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		out = append(out, entry.Key+"="+entry.Value)
@@ -110,8 +106,8 @@ func buildEnvSlice(entries []l1.ProcessEnvironment) []string {
 }
 
 func classifyProcessResult(
-	runCtx context.Context, raw l1.RawProcessOutput, runErr error,
-) (l1.RawProcessOutput, error) {
+	runCtx context.Context, raw RawProcessOutput, runErr error,
+) (RawProcessOutput, error) {
 	if ctxErr := runCtx.Err(); ctxErr != nil {
 		raw.ExitCode = canceledExitCode
 		return raw, ctxErr

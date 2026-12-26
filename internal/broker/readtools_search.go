@@ -21,7 +21,6 @@ const (
 	// MaxSearchFileBytes bounds the bytes one search tool scans per file.
 	MaxSearchFileBytes = 8 << 20
 
-	defaultGrepResults     = 50
 	patternParamKey        = "pattern"
 	caseSensitiveParamKey  = "case_sensitive"
 	patternRequiredMessage = "pattern is required"
@@ -42,7 +41,6 @@ type searchWalker struct {
 	ctx         context.Context
 	fsys        PortalFS
 	root        string
-	globRe      *regexp.Regexp
 	excludeDirs []string
 	maxResults  int
 	entries     int
@@ -76,46 +74,58 @@ func executeSearchFiles(
 	if err != nil {
 		return toolFailure(call.ID, err.Error())
 	}
-	walker := searchWalker{ctx: ctx, fsys: fsys, root: root, globRe: globRe}
-	if err := walker.walkFiles(root, "", 0); err != nil {
+	walker := searchWalker{ctx: ctx, fsys: fsys, root: root}
+	err = walker.walk(root, "", 0, func(childRelative string) error {
+		if globRe.MatchString(childRelative) {
+			walker.files = append(walker.files, joinResultPath(walker.root, childRelative))
+		}
+		return nil
+	})
+	if err != nil {
 		return searchWalkFailure(call.ID, rawPath, err)
 	}
 	slices.Sort(walker.files)
-	return encodeSearchFiles(call.ID, walker.files, limits.MaxResultBytes)
+	return encodeTruncatedSlice(call.ID, walker.files, limits.MaxResultBytes, func(items []string) any {
+		return searchFilesData{Files: items}
+	})
 }
 
-func (w *searchWalker) walkFiles(dir, relative string, depth int) error {
+func (w *searchWalker) walk(dir, relative string, depth int, visit func(relative string) error) error {
 	entries, err := w.list(dir, depth)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		if w.limit {
+		if w.stopWalking() || !w.beginEntry() {
 			return nil
 		}
-		if !w.beginEntry() {
-			return nil
-		}
-		if err := w.visitFileEntry(dir, relative, depth, entry); err != nil {
+		if err := w.visitEntry(dir, relative, depth, entry, visit); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (w *searchWalker) visitFileEntry(dir, relative string, depth int, entry PortalEntry) error {
+func (w *searchWalker) stopWalking() bool {
+	if w.limit || (w.maxResults > 0 && len(w.matches) >= w.maxResults) {
+		w.limit = true
+		return true
+	}
+	return false
+}
+
+func (w *searchWalker) visitEntry(
+	dir, relative string, depth int, entry PortalEntry, visit func(relative string) error,
+) error {
 	if !validEntryName(entry.Name) {
 		return nil
 	}
 	childRelative := joinSearchPath(relative, entry.Name)
-	if entry.IsDir {
-		if depth < MaxWalkDepth && !excludedDir(entry.Name, w.excludeDirs) {
-			return w.walkFiles(joinSearchPath(dir, entry.Name), childRelative, depth+1)
-		}
-		return nil
+	if !entry.IsDir {
+		return visit(childRelative)
 	}
-	if w.globRe.MatchString(childRelative) {
-		w.files = append(w.files, joinResultPath(w.root, childRelative))
+	if depth < MaxWalkDepth && !excludedDir(entry.Name, w.excludeDirs) {
+		return w.walk(joinSearchPath(dir, entry.Name), childRelative, depth+1, visit)
 	}
 	return nil
 }
@@ -192,17 +202,20 @@ func patternEscapes(pattern string) bool {
 	return slices.Contains(segments, "..")
 }
 
-func encodeSearchFiles(id string, files []string, maxBytes int) l0.ToolCallResult {
-	if files == nil {
-		files = []string{}
+func encodeTruncatedSlice[T any](id string, items []T, maxBytes int, wrap func([]T) any) l0.ToolCallResult {
+	if items == nil {
+		items = []T{}
 	}
-	encoded, err := marshalData(searchFilesData{Files: files})
+	encoded, err := marshalData(wrap(items))
 	if err != nil {
 		return toolFailure(id, err.Error())
 	}
 	if maxBytes > 0 && len(encoded) > maxBytes {
-		files = truncateSearchFiles(files, maxBytes)
-		encoded, err = marshalData(searchFilesData{Files: files})
+		best := longestPrefix(len(items), func(middle int) bool {
+			candidate, marshalErr := marshalData(wrap(items[:middle]))
+			return marshalErr == nil && len(candidate) <= maxBytes
+		})
+		encoded, err = marshalData(wrap(items[:best]))
 		if err != nil {
 			return toolFailure(id, err.Error())
 		}
@@ -211,17 +224,6 @@ func encodeSearchFiles(id string, files []string, maxBytes int) l0.ToolCallResul
 		return toolFailure(id, resultTooLargeMessage)
 	}
 	return l0.ToolCallResult{ID: id, Success: true, Data: encoded}
-}
-
-func truncateSearchFiles(files []string, maxBytes int) []string {
-	if len(files) == 0 || maxBytes <= 0 {
-		return files
-	}
-	best := longestPrefix(len(files), func(middle int) bool {
-		encoded, err := marshalData(searchFilesData{Files: files[:middle]})
-		return err == nil && len(encoded) <= maxBytes
-	})
-	return files[:best]
 }
 
 func executeSearchText(
@@ -252,53 +254,22 @@ func executeSearchText(
 	}
 	maxResults := limits.GrepMaxResults
 	if maxResults <= 0 {
-		maxResults = defaultGrepResults
+		maxResults = defaultToolGrepResults
 	}
 	walker := searchWalker{
 		ctx: ctx, fsys: fsys, root: root, excludeDirs: limits.GrepExcludeDirs,
 		maxResults: maxResults, matches: []searchTextMatch{},
 	}
-	if err := walker.walkText(root, "", 0, re); err != nil {
+	err = walker.walk(root, "", 0, func(childRelative string) error {
+		return walker.scanFile(joinResultPath(walker.root, childRelative), re)
+	})
+	if err != nil {
 		return searchWalkFailure(call.ID, rawPath, err)
 	}
 	slices.SortFunc(walker.matches, compareSearchMatch)
-	return encodeSearchMatches(call.ID, walker.matches, limits.MaxResultBytes)
-}
-
-func (w *searchWalker) walkText(dir, relative string, depth int, re *regexp.Regexp) error {
-	entries, err := w.list(dir, depth)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if w.limit || len(w.matches) >= w.maxResults {
-			w.limit = true
-			return nil
-		}
-		if !w.beginEntry() {
-			return nil
-		}
-		if err := w.visitTextEntry(dir, relative, depth, re, entry); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (w *searchWalker) visitTextEntry(
-	dir, relative string, depth int, re *regexp.Regexp, entry PortalEntry,
-) error {
-	if !validEntryName(entry.Name) {
-		return nil
-	}
-	childRelative := joinSearchPath(relative, entry.Name)
-	if entry.IsDir {
-		if depth < MaxWalkDepth && !excludedDir(entry.Name, w.excludeDirs) {
-			return w.walkText(joinSearchPath(dir, entry.Name), childRelative, depth+1, re)
-		}
-		return nil
-	}
-	return w.scanFile(joinResultPath(w.root, childRelative), re)
+	return encodeTruncatedSlice(call.ID, walker.matches, limits.MaxResultBytes, func(items []searchTextMatch) any {
+		return items
+	})
 }
 
 func (w *searchWalker) scanFile(name string, re *regexp.Regexp) error {
@@ -345,38 +316,6 @@ func compareSearchMatch(left, right searchTextMatch) int {
 	return left.Line - right.Line
 }
 
-func encodeSearchMatches(id string, matches []searchTextMatch, maxBytes int) l0.ToolCallResult {
-	if matches == nil {
-		matches = []searchTextMatch{}
-	}
-	encoded, err := marshalData(matches)
-	if err != nil {
-		return toolFailure(id, err.Error())
-	}
-	if maxBytes > 0 && len(encoded) > maxBytes {
-		matches = truncateSearchMatches(matches, maxBytes)
-		encoded, err = marshalData(matches)
-		if err != nil {
-			return toolFailure(id, err.Error())
-		}
-	}
-	if maxBytes > 0 && len(encoded) > maxBytes {
-		return toolFailure(id, resultTooLargeMessage)
-	}
-	return l0.ToolCallResult{ID: id, Success: true, Data: encoded}
-}
-
-func truncateSearchMatches(matches []searchTextMatch, maxBytes int) []searchTextMatch {
-	if len(matches) == 0 || maxBytes <= 0 {
-		return matches
-	}
-	best := longestPrefix(len(matches), func(middle int) bool {
-		encoded, err := marshalData(matches[:middle])
-		return err == nil && len(encoded) <= maxBytes
-	})
-	return matches[:best]
-}
-
 func callStringParam(call l0.ProviderToolCall, key string) (string, bool) {
 	for _, param := range call.Input {
 		if param.Key != key {
@@ -418,9 +357,6 @@ func searchContextError(ctx context.Context, err error) error {
 func searchWalkFailure(id, rawPath string, err error) l0.ToolCallResult {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return toolFailure(id, contextErrorText(err))
-	}
-	if err.Error() == unsupportedGlobSyntax {
-		return toolFailure(id, err.Error())
 	}
 	return toolFailure(id, toolErrorText("Directory: "+rawPath, err))
 }

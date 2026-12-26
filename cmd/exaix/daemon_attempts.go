@@ -84,14 +84,14 @@ func openDaemonAttemptSeams(
 		return nil
 	}
 	runner, err := oci.NewProcessRunner(
-		l1.ProcessPolicy{Approved: []string{string(attempt.BackendPodman), string(attempt.BackendDocker)}},
+		oci.ProcessPolicy{Approved: []string{string(attempt.BackendPodman), string(attempt.BackendDocker)}},
 		resolved,
 	)
 	if err != nil {
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, err.Error())
 		return nil
 	}
-	adapter, err := oci.NewAdapter(runner, attempt.BackendAuto)
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendAuto)
 	if err != nil {
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, err.Error())
 		return nil

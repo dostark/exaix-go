@@ -33,12 +33,8 @@ var ErrBlueprintAbsent = errors.New("blueprint absent")
 // BlueprintSource reads the blueprint files of one agents directory.
 // The platform owns the root, the file checks and the byte limit.
 type BlueprintSource interface {
-	// ScopeKey names the tenant, the directory and the generation of the source. A loader cache never mixes keys.
-	ScopeKey() string
 	// ReadBlueprint returns the bytes of the file of one role. A missing file satisfies fs.ErrNotExist.
 	ReadBlueprint(ctx context.Context, role string) ([]byte, error)
-	// ListBlueprints returns the roles that have a file, in sorted order. It returns an empty list for none.
-	ListBlueprints(ctx context.Context) ([]string, error)
 }
 
 // BlueprintRejectionKind names why a blueprint was rejected.

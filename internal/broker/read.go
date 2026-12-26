@@ -59,21 +59,9 @@ func (b *Broker) Read(ctx context.Context, uid uint32, req ReadRequest) Reply {
 		return b.deny(ctx, audit, EventReadDenied, res.payload, res.denied)
 	}
 	if !res.permitted {
-		return b.readBeforePermitFailure(ctx, audit, res.payload, res.err)
+		return b.beforePermitFailure(ctx, audit, EventReadDenied, EventReadAllowed, res.payload, res.err)
 	}
 	return b.finishRead(ctx, audit, res.payload, content, res.err)
-}
-
-func (b *Broker) readBeforePermitFailure(
-	ctx context.Context, audit portalAudit, payload portalPayload, err error,
-) Reply {
-	if denied, ok := errors.AsType[*ReadError](err); ok {
-		return b.deny(ctx, audit, EventReadDenied, payload, denied.Reason)
-	}
-	if readCanceled(err) {
-		return b.appendDenial(context.WithoutCancel(ctx), audit, EventReadDenied, payload, ReasonCanceled)
-	}
-	return b.auditUnavailable(audit.traceID, EventReadAllowed)
 }
 
 func (b *Broker) finishRead(

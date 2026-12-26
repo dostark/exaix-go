@@ -269,20 +269,6 @@ func checkStoredEvent(payload []byte, wire factoryWire) error {
 	return nil
 }
 
-// EncodeSecurityJournalEvent builds the activity row for a security event under JournalActionSecurityEvaluated.
-// An absent effect reference stays out of the payload.
-func EncodeSecurityJournalEvent(
-	event schemas.SecurityEvent,
-	envelope JournalEnvelope,
-	prevHash string,
-) (JournalActivity, error) {
-	payload, err := securityPayload(event)
-	if err != nil {
-		return JournalActivity{}, err
-	}
-	return EncodeJournalRecord(envelopeInput(envelope, JournalActionSecurityEvaluated, payload), prevHash)
-}
-
 // SecurityJournalInput builds the journal input for one security event. The caller supplies identity and time.
 func SecurityJournalInput(event schemas.SecurityEvent) (JournalInput, error) {
 	payload, err := securityPayload(event)
@@ -399,33 +385,4 @@ func requireWire(wire factoryWire, complete bool) (factoryWire, error) {
 func isReachabilityEvent(eventType schemas.FactoryEventType) bool {
 	return eventType == schemas.FactoryEventReachabilityRecorded ||
 		eventType == schemas.FactoryEventReachabilityWired
-}
-
-// ValidateJournalActivity checks a row that a sink will link to the chain head.
-// The timestamp must use the stored journal layout, and the payload must be one bounded JSON object.
-func ValidateJournalActivity(record JournalActivity) error {
-	for name, value := range map[string]string{
-		"id": record.ID, "trace id": record.TraceID, journalFieldActor: record.Actor, "action type": record.ActionType,
-	} {
-		if value == "" {
-			return invalidJournal("%s is empty", name)
-		}
-	}
-	input := JournalInput{
-		PromptTokens: record.PromptTokens, CompletionTokens: record.CompletionTokens,
-		CacheReadTokens: record.CacheReadTokens, CacheCreationTokens: record.CacheCreationTokens,
-	}
-	if err := validateJournalNumbers(input); err != nil {
-		return err
-	}
-	if record.CostUSD != nil {
-		cost := *record.CostUSD
-		if cost < 0 || math.IsNaN(cost) || math.IsInf(cost, 0) {
-			return invalidJournal("cost must be a finite number that is not negative")
-		}
-	}
-	if _, err := time.Parse(journalTimeLayout, record.Timestamp); err != nil {
-		return invalidJournal("timestamp is not the stored journal layout")
-	}
-	return validateJournalPayload([]byte(record.Payload))
 }

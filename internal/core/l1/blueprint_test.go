@@ -28,8 +28,6 @@ type memorySource struct {
 	reads int
 }
 
-func (m *memorySource) ScopeKey() string { return m.key }
-
 func (m *memorySource) ReadBlueprint(_ context.Context, role string) ([]byte, error) {
 	m.reads++
 	content, found := m.files[role]
@@ -37,15 +35,6 @@ func (m *memorySource) ReadBlueprint(_ context.Context, role string) ([]byte, er
 		return nil, &fs.PathError{Op: "open", Path: role, Err: fs.ErrNotExist}
 	}
 	return []byte(content), nil
-}
-
-func (m *memorySource) ListBlueprints(context.Context) ([]string, error) {
-	roles := make([]string, 0, len(m.files))
-	for role := range m.files {
-		roles = append(roles, role)
-	}
-	slices.Sort(roles)
-	return roles, nil
 }
 
 type blueprintInput struct {
@@ -418,9 +407,7 @@ func TestBlueprintLoaderMapsReadFailures(t *testing.T) {
 
 type failingSource struct{ err error }
 
-func (failingSource) ScopeKey() string                                        { return "failing" }
 func (f failingSource) ReadBlueprint(context.Context, string) ([]byte, error) { return nil, f.err }
-func (f failingSource) ListBlueprints(context.Context) ([]string, error)      { return nil, f.err }
 
 func TestBlueprintLoaderDoesNotFollowASymlinkOutsideItsDirectory(t *testing.T) {
 	dir, outside := t.TempDir(), t.TempDir()

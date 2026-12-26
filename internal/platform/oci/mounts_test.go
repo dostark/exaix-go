@@ -324,7 +324,7 @@ func assertRunWorkerRefusesUnadmitted(t *testing.T, fx workerFixture) {
 	if _, err := docker.RunWorker(t.Context(), fx.spec(fx.mounts)); !errors.Is(err, attempt.ErrUnsupportedProfile) {
 		t.Fatalf("docker RunWorker error = %v, want ErrUnsupportedProfile", err)
 	}
-	unattested, err := oci.NewAdapter(podmanCleanupRunner(), attempt.BackendPodman)
+	unattested, err := oci.NewAdapter(podmanCleanupRunner().Run, attempt.BackendPodman)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestRunWorkerAdmitsRootlessPodmanAndValidatedMounts(t *testing.T) {
 	assertRunWorkerRefusesUnadmitted(t, fx)
 
 	runner := podmanCleanupRunner()
-	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
 	if err != nil {
 		t.Fatal(err)
 	}

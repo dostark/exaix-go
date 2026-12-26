@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
-	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 )
@@ -75,13 +74,13 @@ func runAttemptQualifyWithDirs(args []string, stdout, stderr io.Writer, trustedD
 	}
 	resolved := oci.DiscoverTrustedBinaries(trustedDirs)
 	runner, err := oci.NewProcessRunner(
-		l1.ProcessPolicy{Approved: []string{string(attempt.BackendPodman), string(attempt.BackendDocker)}},
+		oci.ProcessPolicy{Approved: []string{string(attempt.BackendPodman), string(attempt.BackendDocker)}},
 		resolved,
 	)
 	if err != nil {
 		return writeFailedQualification(stdout, stderr, opts, attempt.ReasonUnqualifiedBackend)
 	}
-	adapter, err := oci.NewAdapter(runner, opts.backend)
+	adapter, err := oci.NewAdapter(runner.Run, opts.backend)
 	if err != nil {
 		return writeFailedQualification(stdout, stderr, opts, attempt.ReasonUnqualifiedBackend)
 	}

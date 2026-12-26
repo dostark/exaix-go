@@ -20,11 +20,13 @@ const (
 )
 
 type fakeRuntime struct {
-	attest    attempt.ProfileAttestation
-	attestErr error
+	attest      attempt.ProfileAttestation
+	attestErr   error
+	hadDeadline bool
 }
 
-func (f *fakeRuntime) Attest(_ context.Context, _ attempt.BackendKind) (attempt.ProfileAttestation, error) {
+func (f *fakeRuntime) Attest(ctx context.Context, _ attempt.BackendKind) (attempt.ProfileAttestation, error) {
+	_, f.hadDeadline = ctx.Deadline()
 	return f.attest, f.attestErr
 }
 
@@ -256,5 +258,18 @@ func TestQualifyRejectsInvalidConfig(t *testing.T) {
 				t.Fatalf("Qualify(%s) succeeded, want error", tc.name)
 			}
 		})
+	}
+}
+
+func TestQualifyAppliesTimeoutToAttest(t *testing.T) {
+	t.Parallel()
+	rt := &fakeRuntime{attest: qualifiedProfile()}
+	cfg := baseConfig()
+	cfg.Timeout = 7 * time.Second
+	if _, err := attempt.Qualify(context.Background(), rt, cfg); err != nil {
+		t.Fatalf("Qualify: %v", err)
+	}
+	if !rt.hadDeadline {
+		t.Fatal("Qualify did not attach a deadline from cfg.Timeout to rt.Attest")
 	}
 }

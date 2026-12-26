@@ -94,23 +94,42 @@ func (b *Broker) journalInput(audit portalAudit, action string, payload portalPa
 	return b.journalInputWithID(rowID, audit, action, payload)
 }
 
-func (b *Broker) journalInputWithID(
-	rowID string, audit portalAudit, action string, payload portalPayload,
+func (b *Broker) buildJournalInput(
+	rowID string, audit portalAudit, action, alias string, body any,
 ) (l1.JournalInput, error) {
-	payload.InstanceID, payload.PrincipalID = b.cfg.InstanceID, audit.principal
-	encoded, err := l1.MarshalJournalPayload(payload)
+	encoded, err := l1.MarshalJournalPayload(body)
 	if err != nil {
 		return l1.JournalInput{}, err
 	}
 	var target *string
-	if payload.Portal != "" {
-		resource := portalResourcePrefix + payload.Portal
+	if alias != "" {
+		resource := portalResourcePrefix + alias
 		target = &resource
 	}
 	return l1.JournalInput{
 		ID: rowID, TraceID: audit.traceID, Actor: string(audit.principal), ActionType: action, Target: target,
 		Payload: encoded, Timestamp: b.cfg.Clock().UTC(),
 	}, nil
+}
+
+func (b *Broker) journalInputWithID(
+	rowID string, audit portalAudit, action string, payload portalPayload,
+) (l1.JournalInput, error) {
+	payload.InstanceID, payload.PrincipalID = b.cfg.InstanceID, audit.principal
+	return b.buildJournalInput(rowID, audit, action, payload.Portal, payload)
+}
+
+func (b *Broker) appendSingleInput(ctx context.Context, input l1.JournalInput) (l1.JournalAck, error) {
+	appendCtx, cancel := context.WithTimeout(ctx, MaxPortalJournalWait)
+	defer cancel()
+	ack, err := b.cfg.Journal.AppendInputs(appendCtx, []l1.JournalInput{input})
+	if err != nil {
+		return l1.JournalAck{}, err
+	}
+	if ack.Rows != 1 {
+		return l1.JournalAck{}, errMissingJournalAck
+	}
+	return ack, nil
 }
 
 func (b *Broker) appendOutcome(ctx context.Context, audit portalAudit, action string, payload portalPayload) error {
@@ -125,16 +144,19 @@ func (b *Broker) appendOutcomeAck(
 	if err != nil {
 		return l1.JournalAck{}, err
 	}
-	appendCtx, cancel := context.WithTimeout(ctx, MaxPortalJournalWait)
-	defer cancel()
-	ack, err := b.cfg.Journal.AppendInputs(appendCtx, []l1.JournalInput{input})
-	if err != nil {
-		return l1.JournalAck{}, err
+	return b.appendSingleInput(ctx, input)
+}
+
+func (b *Broker) beforePermitFailure(
+	ctx context.Context, audit portalAudit, deniedAction, allowedAction string, payload portalPayload, err error,
+) Reply {
+	if denied, ok := errors.AsType[*ReadError](err); ok {
+		return b.deny(ctx, audit, deniedAction, payload, denied.Reason)
 	}
-	if ack.Rows != 1 {
-		return l1.JournalAck{}, errMissingJournalAck
+	if readCanceled(err) {
+		return b.appendDenial(context.WithoutCancel(ctx), audit, deniedAction, payload, ReasonCanceled)
 	}
-	return ack, nil
+	return b.auditUnavailable(audit.traceID, allowedAction)
 }
 
 // deny records a refusal. An ended context records ReasonCanceled without its cancellation.
