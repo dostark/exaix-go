@@ -19,6 +19,11 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
+const (
+	portalInstanceOld = "aaaaaaaa-0000-4000-8000-0000000000a1"
+	portalInstanceNow = "bbbbbbbb-0000-4000-8000-0000000000b2"
+)
+
 // executorPortals holds the binding of the run. The journal store test proves how rows produce it.
 type executorPortals struct {
 	mu       sync.Mutex
@@ -28,10 +33,16 @@ type executorPortals struct {
 	intended map[leaf.EffectID]uint64
 }
 
+// ActivePortal reports the instance of the binding, so the scheduler sees a run of this daemon process.
+func (*executorPortals) ActivePortal(string) (broker.PortalActivation, bool) {
+	return broker.PortalActivation{InstanceID: portalInstanceNow}, true
+}
+
 func newExecutorPortals() *executorPortals {
 	return &executorPortals{
 		binding: l1.RunPortalBinding{
 			Alias: planAlias, RepositoryID: "portal/" + planAlias, Generation: planGeneration,
+			InstanceID: portalInstanceNow,
 		},
 		intended: map[leaf.EffectID]uint64{},
 	}

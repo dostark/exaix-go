@@ -154,7 +154,15 @@ type wiringGitResolver struct {
 
 func (r *wiringGitResolver) Git(broker.PortalRef) (broker.PortalGit, error) { return r.git, nil }
 
+// wiringActivePortals names the running daemon process. Its instance owns the binding of the seeded run.
+type wiringActivePortals struct{ instance string }
+
+func (p wiringActivePortals) ActivePortal(string) (broker.PortalActivation, bool) {
+	return broker.PortalActivation{InstanceID: p.instance}, true
+}
+
 type executionWiringHarness struct {
+	portals daemon.ActivePortalReader
 	setup   *planningSetup
 	store   *journalstore.Store
 	runs    daemon.RunDirectoryFactory
@@ -205,7 +213,8 @@ func newExecutionWiringHarness(t *testing.T) *executionWiringHarness {
 	}
 	store.SetRunSlotReader(daemon.NewEffectSlotReader(runs))
 	return &executionWiringHarness{
-		setup: s, store: store, runs: runs, config: cfg, coord: coord,
+		portals: wiringActivePortals{instance: seedInstanceA},
+		setup:   s, store: store, runs: runs, config: cfg, coord: coord,
 		git: &wiringPortalGit{}, reclaim: &wiringReclaimer{}, closeFn: closeFn,
 	}
 }
@@ -217,7 +226,8 @@ func (h *executionWiringHarness) resources() executionResources {
 		IgnoreCheck: func(context.Context, []l0.TreeEntry, []l0.IgnoreQuery) (map[string]struct{}, error) {
 			return nil, nil
 		},
-		Lease: wiringLease{}, Attempts: h.coord, Runtime: h.reclaim,
+		ActivePortals: h.portals,
+		Lease:         wiringLease{}, Attempts: h.coord, Runtime: h.reclaim,
 		ProviderSelection: l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock", ID: "mock"},
 		Image:             wiringWorkerImage, Clock: time.Now, NewID: newUUIDv4,
 		Logger: slog.New(slog.DiscardHandler),
@@ -319,6 +329,7 @@ func TestBuiltDaemonWiresExecutionScheduler(t *testing.T) {
 			"missing config": func(r *executionResources) { r.Config = nil },
 			"missing git":    func(r *executionResources) { r.Git = nil },
 			"missing broker": func(r *executionResources) { r.Broker = nil },
+			"missing portal": func(r *executionResources) { r.ActivePortals = nil },
 		} {
 			t.Run(name, func(t *testing.T) {
 				res := h.resources()
@@ -375,6 +386,9 @@ func testPlanningExecutionApprovedHook(t *testing.T) {
 		t.Fatalf("openDaemonPlanning: %v", err)
 	}
 	requirePlanningExecutionWired(t, planning)
+	if s.portal.scheduler != planning.execution.scheduler {
+		t.Fatal("a portal activation does not reach the execution scheduler")
+	}
 	digest := seedPlanRun(t, s, planning.runs)
 	shown := planning.planControl.Show(t.Context(), daemon.ControlRequest{
 		Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanShow,
@@ -414,11 +428,12 @@ func testOpenExecutionHandoffNotifyAndParks(t *testing.T, generation uint64) {
 	h.seedApprovedRun(t)
 	if generation != 1 {
 		if _, err := h.store.AppendInputs(t.Context(), []l1.JournalInput{
-			portalActivatedInput(t, seedInstanceB, "app", "/app", int(generation)),
+			portalActivatedInput(t, seedInstanceB, "/app", int(generation)),
 			portalReboundInput(t, planControllerRunID, "app", "/app", generation),
 		}); err != nil {
 			t.Fatal(err)
 		}
+		h.portals = wiringActivePortals{instance: seedInstanceB}
 	}
 	resolveCalled := make(chan broker.PortalRef, 1)
 	h.git.onResolve = func(

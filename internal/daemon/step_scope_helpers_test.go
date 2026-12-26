@@ -213,6 +213,7 @@ func newRestartSchedulerFixture(t *testing.T, f *planFixture, progress l1.StepPr
 		ExecutionRuntime: testExecutionRuntime(f, nil),
 		Parks:            parks, State: state, Progress: prog,
 		Handoff: handoff, Executor: exec, Runtime: runtime,
+		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 	})
 	if err != nil {
 		t.Fatal(err)

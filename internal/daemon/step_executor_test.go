@@ -2020,6 +2020,7 @@ func TestScopeRefusalParksAndStops(t *testing.T) {
 		ExecutionRuntime: testExecutionRuntime(f.f, nil),
 		Parks:            f.parks, State: state, Progress: f.prog,
 		Handoff: handoff, Executor: execWrapper, Runtime: f.h.runtime,
+		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 	})
 	if err != nil {
 		t.Fatal(err)

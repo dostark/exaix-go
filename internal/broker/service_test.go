@@ -720,3 +720,28 @@ func assertRevokeAndDeactivateRefusals(t *testing.T) {
 		t.Errorf("ineligible portal: %+v", got)
 	}
 }
+
+func TestActivePortalReportsHeldActivation(t *testing.T) {
+	f := newManagementFixture(t, nil)
+	inactive := PortalActivation{InstanceID: f.broker.cfg.InstanceID, PolicyRevision: soloPolicyRev}
+	check := func(name, alias string, want PortalActivation, active bool) {
+		t.Helper()
+		rows := len(f.journal.inputs)
+		if got, ok := f.broker.ActivePortal(alias); ok != active || got != want {
+			t.Errorf("%s: activation = %+v, %v, want %+v, %v", name, got, ok, want, active)
+		}
+		if len(f.journal.inputs) != rows {
+			t.Errorf("%s: the read wrote a row", name)
+		}
+	}
+	check("before", "docs", inactive, false)
+	mustPortalReply(t, f.broker.Activate(t.Context(), 42, "docs"))
+	reply := mustPortalReply(t, f.broker.Activate(t.Context(), 42, "docs"))
+	want := inactive
+	want.Alias, want.RepositoryID, want.Generation = "docs", "portal/docs", reply.Generation
+	want.TargetDigest = leaf.Digest(digestPath("/private/target"))
+	check("active", "docs", want, true)
+	check("unknown", "other", inactive, false)
+	mustPortalReply(t, f.broker.Deactivate(t.Context(), 42, "docs"))
+	check("after", "docs", inactive, false)
+}

@@ -193,6 +193,7 @@ func newCommitDelegateScheduler(
 		ExecutionRuntime: testExecutionRuntime(rf.f, nil),
 		Parks:            rf.parks, State: state, Progress: rf.prog,
 		Handoff: handoff, Executor: executor, Runtime: rf.h.runtime,
+		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -296,6 +297,7 @@ func newSchedulerFixture(t *testing.T, handoffErr error) *schedulerFixture {
 		ExecutionRuntime: testExecutionRuntime(f, nil),
 		Parks:            parks, State: state, Progress: progress,
 		Handoff: handoff, Executor: executor, Runtime: runtime,
+		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 	})
 	if err != nil {
 		t.Fatalf("NewStepScheduler: %v", err)
@@ -1605,6 +1607,7 @@ func newRealExecutorSchedulerFixture(t *testing.T) *realExecutorSchedulerFixture
 		ExecutionRuntime: testExecutionRuntime(f.f, nil),
 		Parks:            f.parks, State: state, Progress: f.prog,
 		Handoff: handoff, Executor: f.exec, Runtime: f.h.runtime,
+		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1903,6 +1906,7 @@ func TestStartupRemovesOrphanEffectSlotWithoutIntent(t *testing.T) {
 			ExecutionRuntime: testExecutionRuntime(f.f, nil),
 			Parks:            f.parks, State: state, Progress: f.prog,
 			Handoff: handoff, Executor: f.exec, Runtime: f.h.runtime,
+			Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -1948,6 +1952,7 @@ func TestStartupRemovesOrphanEffectSlotWithoutIntent(t *testing.T) {
 			ExecutionRuntime: testExecutionRuntime(f.f, nil),
 			Parks:            f.parks, State: state, Progress: f.prog,
 			Handoff: handoff, Executor: f.exec, Runtime: f.h.runtime,
+			Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -2078,6 +2083,7 @@ func TestStartupExecutingRunReconcilesEffect(t *testing.T) {
 				ExecutionRuntime: testExecutionRuntime(f.f, nil),
 				Parks:            f.parks, State: state, Progress: f.prog,
 				Handoff: handoff, Executor: f.exec, Runtime: f.h.runtime,
+				Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 			})
 			if err != nil {
 				t.Fatal(err)

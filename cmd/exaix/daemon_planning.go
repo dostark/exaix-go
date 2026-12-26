@@ -255,7 +255,7 @@ func openDaemonPlanningWith(
 	reclaimer, _ := attempts.Runtime.(daemon.AttemptReclaimer)
 	execution, err := openExecution(executionResources{
 		Journal: execJournal, Runs: runs, Blueprints: agents, Config: configSource,
-		Git: portal, Broker: portal.broker, IgnoreCheck: ignoreCheck, Lease: e.lease,
+		Git: portal, Broker: portal.broker, ActivePortals: portal.broker, IgnoreCheck: ignoreCheck, Lease: e.lease,
 		Attempts: coordinator, Runtime: reclaimer,
 		ProviderSelection: selection, Image: image, Clock: time.Now, NewID: newUUIDv4, Logger: logger,
 	})
@@ -263,6 +263,7 @@ func openDaemonPlanningWith(
 		return failed(err)
 	}
 	e.execution = execution
+	portal.scheduler = execution.scheduler
 	planControl, err := newDaemonPlanController(
 		journal, runs, requests, configSource, ownerUID, logger, execution,
 	)

@@ -7,6 +7,7 @@ import (
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -61,12 +62,15 @@ func (s *stepExecutor) runPortalRef(
 	if err != nil {
 		return broker.PortalRef{}, false, err
 	}
-	alias, ok := l0.RepositoryAlias(grant.RepositoryID)
-	if !found || !ok || binding.Alias != alias || binding.RepositoryID != grant.RepositoryID ||
-		binding.Generation == 0 {
+	if !found || !bindingMatchesGrant(binding, grant) {
 		return broker.PortalRef{}, false, nil
 	}
 	return broker.PortalRef{
-		Alias: alias, Generation: binding.Generation, RepositoryID: binding.RepositoryID,
+		Alias: binding.Alias, Generation: binding.Generation, RepositoryID: binding.RepositoryID,
 	}, true, nil
+}
+
+func bindingMatchesGrant(binding l1.RunPortalBinding, grant schemas.ApprovalGrant) bool {
+	alias, ok := l0.RepositoryAlias(grant.RepositoryID)
+	return ok && binding.Alias == alias && binding.RepositoryID == grant.RepositoryID && binding.Generation > 0
 }

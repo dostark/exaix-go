@@ -130,6 +130,24 @@ func (b *Broker) RejectRequest(ctx context.Context, uid uint32, op string, reaso
 	return b.deny(ctx, audit, EventRequestDenied, payload, reason)
 }
 
+// ActivePortal returns the activation of the alias that this broker holds now. The instance and the policy
+// revision are always set; the other fields are set only when the result is true. It writes no row.
+func (b *Broker) ActivePortal(alias string) (PortalActivation, bool) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	activation := PortalActivation{
+		InstanceID: b.cfg.InstanceID, PolicyRevision: leaf.Digest(b.cfg.Policy.Revision()),
+	}
+	entry, state := b.portalState(alias)
+	if !state.Active {
+		return activation, false
+	}
+	activation.Alias, activation.Generation = alias, state.Generation
+	activation.RepositoryID = leaf.ResourceID(portalResourcePrefix + alias)
+	activation.TargetDigest = leaf.Digest(digestPath(entry.TargetPath))
+	return activation, true
+}
+
 // portalState returns the configuration scope and current generation while the broker lock is held.
 func (b *Broker) portalState(alias string) (schemas.PortalPermissions, PortalState) {
 	entry, state := PortalEligibility(b.cfg.Portals, alias)

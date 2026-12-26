@@ -72,6 +72,15 @@ func (d *durableRun) RunStepProgress(ctx context.Context, runID leaf.RunID) (l1.
 		progress.Head, progress.Tree = commit.Commit, commit.Tree
 		progress.PendingStep = commit.Step + 1
 	}
+	for _, row := range d.f.journal.rowsOf(daemon.EventExecutionBaseExported) {
+		var base struct {
+			Commit string `json:"commit"`
+		}
+		if err := json.Unmarshal(row.Payload, &base); err != nil {
+			return l1.StepProgress{}, err
+		}
+		progress.ExportedBase = base.Commit
+	}
 	d.extendRounds(&progress)
 	return d.withEffect(ctx, runID, progress)
 }
@@ -136,6 +145,8 @@ type failureFixture struct {
 	refMoved  bool
 	// wrap replaces the real executor of the scheduler when it is set.
 	wrap func(daemon.StepExecutor) daemon.StepExecutor
+	// world replaces the fixed portal binding when a test needs activations and restarts.
+	world *portalWorld
 }
 
 func newFailureFixture(t *testing.T, edits ...func(*executorOptions)) *failureFixture {
@@ -171,6 +182,9 @@ func newFailureFixture(t *testing.T, edits ...func(*executorOptions)) *failureFi
 func (f *failureFixture) restart(t *testing.T) {
 	t.Helper()
 	f.cfg.Progress = f.run
+	if f.world != nil {
+		f.cfg.Portals, f.cfg.Git = f.world, f.world.workGit()
+	}
 	exec, err := daemon.NewStepExecutor(f.cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -180,11 +194,16 @@ func (f *failureFixture) restart(t *testing.T) {
 	if f.wrap != nil {
 		executor = f.wrap(exec)
 	}
-	f.scheduler, err = daemon.NewStepScheduler(daemon.StepSchedulerConfig{
+	cfg := daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f.f, nil),
 		Parks:            f.parks, State: f.run, Progress: f.run,
 		Handoff: newTestHandoff(t, f.f, nil, nil), Executor: executor, Runtime: f.h.runtime,
-	})
+		Portals: f.portals, ActivePortals: f.portals, Git: &executorGitResolver{},
+	}
+	if f.world != nil {
+		cfg.Portals, cfg.ActivePortals, cfg.Git = f.world, f.world, f.world.checkGit()
+	}
+	f.scheduler, err = daemon.NewStepScheduler(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -672,7 +691,7 @@ func TestStepSchedulerSettlesUnchangedTreeByCommit(t *testing.T) {
 				unchanged := candidateForAction(t, format, "hello")
 				configureScopeAttempt(t, f.executorFixture, unchanged, unchanged, nil, nil)
 				first := testHexOID(format, 'c')
-				appendCommitRowForTest(t, f.f, 1, 1, first, f.tree)
+				appendCommitRowForTest(t, f.f, first, f.tree)
 				f.broker.commitFn = func(context.Context, broker.CommitRequest) (broker.CommitResult, error) {
 					if !tc.moved {
 						return broker.CommitResult{}, broker.ErrCommitFailed
@@ -720,14 +739,20 @@ func TestStepSchedulerSettlesUnchangedTreeByCommit(t *testing.T) {
 	}
 }
 
+// appendCommitRowForTest records the first round of the first step as committed.
 func appendCommitRowForTest(
-	t *testing.T, f *planFixture, step, round int, commit, tree l0.GitOID,
+	t *testing.T, f *planFixture, commit, tree l0.GitOID,
 ) {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{
-		"run_id": planRunIDValue, "step": step, "round": round,
+	appendRowForTest(t, f, daemon.EventGitCommitCreated, map[string]any{
+		"run_id": planRunIDValue, "step": 1, "round": 1,
 		"commit": string(commit), "tree": string(tree),
 	})
+}
+
+func appendRowForTest(t *testing.T, f *planFixture, action string, payload map[string]any) {
+	t.Helper()
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -737,7 +762,7 @@ func appendCommitRowForTest(
 	}
 	_, err = f.journal.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
 		return tx.AppendInputs([]l1.JournalInput{{
-			ID: id, TraceID: planRunIDValue, Actor: "system", ActionType: daemon.EventGitCommitCreated,
+			ID: id, TraceID: planRunIDValue, Actor: "system", ActionType: action,
 			Payload: raw, Timestamp: planClockValue(),
 		}})
 	})

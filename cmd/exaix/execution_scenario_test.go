@@ -385,7 +385,7 @@ func seedScenarioPortalBound(t *testing.T, store *journalstore.Store, target str
 	if err != nil {
 		t.Fatal(err)
 	}
-	activated := portalActivatedInput(t, seedInstanceA, execScenarioAlias, target, 1)
+	activated := portalActivatedInput(t, seedInstanceA, target, 1)
 	if _, err = store.AppendInputs(t.Context(), []l1.JournalInput{activated, {
 		ID: "portal-bound-" + string(execScenarioRunID), TraceID: string(execScenarioRunID), Actor: "local-operator",
 		ActionType: daemon.EventRequestPortalBound, Payload: payload, Timestamp: time.Now().UTC(),

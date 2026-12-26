@@ -30,18 +30,18 @@ func portalTargetDigest(target string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// portalActivatedInput returns the row that the broker writes for one activation.
-func portalActivatedInput(t *testing.T, instance, alias, target string, generation int) l1.JournalInput {
+// portalActivatedInput returns the row that the broker writes for one activation of the alias app.
+func portalActivatedInput(t *testing.T, instance, target string, generation int) l1.JournalInput {
 	t.Helper()
 	payload, err := json.Marshal(map[string]any{
-		"instance_id": instance, "principal_id": "uid:1000", "reason": "", "outcome": "ok", "portal": alias,
+		"instance_id": instance, "principal_id": "uid:1000", "reason": "", "outcome": "ok", "portal": "app",
 		"portal_generation": generation, "policy_revision": broker.SoloPortalPolicy().ExpectedRevision,
 		"target_digest": portalTargetDigest(target), "op": "portal.activate",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	resource := "portal/" + alias
+	resource := "portal/app"
 	return l1.JournalInput{
 		ID: "portal-activated-" + instance, TraceID: instance, Actor: "uid:1000",
 		ActionType: broker.EventPortalActivated, Target: &resource,

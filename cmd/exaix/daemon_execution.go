@@ -29,6 +29,7 @@ type executionResources struct {
 	Config            daemon.PlanningConfigSource
 	Git               daemon.PortalGitResolver
 	Broker            daemon.BrokerPort
+	ActivePortals     daemon.ActivePortalReader
 	IgnoreCheck       l0.IgnoreCheck
 	Lease             l1.EffectLease
 	Attempts          *daemon.AttemptCoordinator
@@ -89,6 +90,7 @@ func openExecution(res executionResources) (daemonExecution, error) {
 	scheduler, err = daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 		ExecutionRuntime: rt, Parks: parks, State: res.Journal, Progress: res.Journal,
 		Handoff: handoff, Executor: executor, Runtime: res.Runtime,
+		Portals: res.Journal, ActivePortals: res.ActivePortals, Git: res.Git,
 	})
 	if err != nil {
 		return daemonExecution{}, err

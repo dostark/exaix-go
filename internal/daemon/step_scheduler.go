@@ -59,6 +59,10 @@ type StepSchedulerConfig struct {
 	Handoff  *ExecutionHandoff
 	Executor StepExecutor
 	Runtime  AttemptReclaimer
+	Portals  l1.RunPortalReader
+	// ActivePortals and Git serve only the binding check before a run uses Git.
+	ActivePortals ActivePortalReader
+	Git           PortalGitResolver
 }
 
 // StepScheduler runs one execute-step attempt at a time and recovers durable runs.
@@ -68,6 +72,7 @@ type StepScheduler struct {
 	mu              sync.Mutex
 	pending         map[leaf.RunID]struct{}
 	repairs         map[leaf.RunID]struct{}
+	waiting         map[leaf.RunID]string // the portal alias that each run waits for
 	ready           chan struct{}
 	readyOnce       *sync.Once
 	reconciling     bool
@@ -84,13 +89,15 @@ type StepScheduler struct {
 // NewStepScheduler validates the scheduler dependencies and requires a park writer.
 func NewStepScheduler(cfg StepSchedulerConfig) (*StepScheduler, error) {
 	if cfg.Parks == nil || !cfg.valid(false) || cfg.State == nil || cfg.Progress == nil ||
-		cfg.Handoff == nil || cfg.Executor == nil {
+		cfg.Handoff == nil || cfg.Executor == nil ||
+		cfg.Portals == nil || cfg.ActivePortals == nil || cfg.Git == nil {
 		return nil, ErrInvalidStartup
 	}
 	cfg.ExecutionRuntime = cfg.withDefaultLogger()
 	return &StepScheduler{
 		cfg: cfg, pending: map[leaf.RunID]struct{}{}, repairs: map[leaf.RunID]struct{}{},
-		ready: make(chan struct{}), readyOnce: &sync.Once{}, reconciling: true,
+		waiting: map[leaf.RunID]string{},
+		ready:   make(chan struct{}), readyOnce: &sync.Once{}, reconciling: true,
 		wake: make(chan struct{}, 1), stop: make(chan struct{}),
 	}, nil
 }
@@ -230,6 +237,7 @@ func (s *StepScheduler) releaseReady(ready chan struct{}, once *sync.Once, faile
 		s.reconcileFailed = failed
 		if failed {
 			clear(s.pending)
+			clear(s.waiting)
 		}
 	}
 	s.mu.Unlock()
@@ -239,17 +247,42 @@ func (s *StepScheduler) releaseReady(ready chan struct{}, once *sync.Once, faile
 	}
 }
 
+// reconcileRun recovers one run. A damaged slot or plan parks only this run.
 func (s *StepScheduler) reconcileRun(ctx context.Context, runID leaf.RunID) error {
 	grant, valid, err := s.readGrant(ctx, runID)
-	if err != nil {
+	switch {
+	case err != nil:
+	case !valid:
+		err = s.parkUnbound(ctx, runID, schemas.ApprovalGrant{})
+	default:
+		err = s.recoverRun(ctx, runID, grant)
+	}
+	if !runDamaged(err) {
 		return err
 	}
-	if !valid {
-		s.removePending(runID)
-		return s.cfg.Parks.ParkStepRun(
-			ctx, runID, PlanReasonApprovalBindingMissing, schemas.ApprovalGrant{}, nil,
-		)
+	if _, parked := errors.AsType[*parkWriteError](err); !parked {
+		err = s.parkUnbound(ctx, runID, grant)
 	}
+	if runDamaged(err) {
+		// The damage also prevents the park. The run stays executing and the next start tries again.
+		s.logParkFailed(runID, err)
+		s.removePending(runID)
+		return nil
+	}
+	return err
+}
+
+// runDamaged reports a slot or plan of one run that cannot be used. A failed read is not damage.
+func runDamaged(err error) bool {
+	if _, ok := errors.AsType[*executionBindingError](err); ok {
+		return true
+	}
+	return slotListRefusal(err)
+}
+
+func (s *StepScheduler) recoverRun(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+) error {
 	progress, state, err := s.progressAndState(ctx, runID)
 	if err != nil {
 		return s.reconcileError(ctx, runID, grant, err)
@@ -266,24 +299,9 @@ func (s *StepScheduler) reconcileRun(ctx context.Context, runID leaf.RunID) erro
 	if err != nil {
 		return err
 	}
-	if progress.EffectIntent != nil {
-		outcome, reconcileErr := s.cfg.Executor.ReconcilePendingEffect(ctx, runID)
-		if reconcileErr != nil {
-			return s.reconcileError(ctx, runID, grant, reconcileErr)
-		}
-		if outcome.Parked {
-			s.removePending(runID)
-			return nil
-		}
-		progress = outcome.Progress
-	}
-	done, completeErr := s.parkIfPlanDone(ctx, runID, grant, progress)
-	if completeErr != nil {
-		return completeErr
-	}
-	if done {
-		s.removePending(runID)
-		return nil
+	progress, ready, err := s.openRecoveredRun(ctx, runID, grant, progress)
+	if err != nil || !ready {
+		return err
 	}
 	if err := s.recordResume(
 		ctx, runID, progress.PendingStep, progress.PendingRound, reason,
@@ -292,6 +310,36 @@ func (s *StepScheduler) reconcileRun(ctx context.Context, runID leaf.RunID) erro
 	}
 	s.addPending(runID)
 	return nil
+}
+
+// openRecoveredRun opens the portal of a recovered run and settles its pending effect. It returns false when
+// the run waits or is parked. Only a plan without an effect can be complete before the portal is open.
+func (s *StepScheduler) openRecoveredRun(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, progress l1.StepProgress,
+) (l1.StepProgress, bool, error) {
+	hasEffect := progress.EffectIntent != nil
+	if !hasEffect {
+		if done, err := s.parkIfPlanDone(ctx, runID, grant, progress); err != nil || done {
+			s.removePending(runID)
+			return progress, false, err
+		}
+	}
+	if gate, err := s.openPortal(ctx, runID, grant, progress); err != nil || gate == portalClosed || !hasEffect {
+		return progress, err == nil && gate != portalClosed, err
+	}
+	outcome, err := s.cfg.Executor.ReconcilePendingEffect(ctx, runID)
+	if err != nil {
+		return progress, false, s.reconcileError(ctx, runID, grant, err)
+	}
+	if outcome.Parked {
+		s.removePending(runID)
+		return progress, false, nil
+	}
+	done, err := s.parkIfPlanDone(ctx, runID, grant, outcome.Progress)
+	if err != nil || done {
+		s.removePending(runID)
+	}
+	return outcome.Progress, err == nil && !done, err
 }
 
 func (s *StepScheduler) progressAndState(
@@ -403,10 +451,10 @@ func (s *StepScheduler) reclaimStaleAttempt(
 			ctx, runID, parkReasonEffectReconciliation, grant, nil,
 		)
 		s.removePending(runID)
-		if parkErr != nil {
+		if parkErr != nil && !runDamaged(parkErr) {
 			return "", parkErr
 		}
-		return "", err
+		return "", err // a container that remains stops the start, also when the run is damaged
 	}
 	return resumeReasonStaleAttemptReclaimed, nil
 }
@@ -507,15 +555,6 @@ func (s *StepScheduler) runStep(ctx context.Context, runID leaf.RunID) {
 	if !ok {
 		return
 	}
-	done, err := s.parkIfPlanDone(ctx, runID, grant, progress)
-	if err != nil {
-		s.failRun(ctx, runID, grant, err)
-		return
-	}
-	if done {
-		s.removePending(runID)
-		return
-	}
 	selection, ok := s.selectStepExecution(runID, progress)
 	if !ok {
 		s.failRun(ctx, runID, grant, l1.ErrStepNotPending)
@@ -529,8 +568,8 @@ func (s *StepScheduler) runStep(ctx context.Context, runID leaf.RunID) {
 	s.finishSelectedStep(ctx, runID, grant, selection, progress, outcome)
 }
 
-// prepareStep reads the progress of a run that can execute and settles its pending effect.
-// It returns false when the run is not executing, is parked now or failed.
+// prepareStep reads the progress of a run that can execute, opens its portal and settles its pending
+// effect. It returns false when the run is not executing, waits, is parked now or failed.
 func (s *StepScheduler) prepareStep(
 	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
 ) (l1.StepProgress, bool) {
@@ -548,10 +587,43 @@ func (s *StepScheduler) prepareStep(
 		s.removePending(runID)
 		return l1.StepProgress{}, false
 	}
-	if progress.EffectIntent == nil {
-		return progress, true
+	return s.openStep(ctx, runID, grant, progress)
+}
+
+// openStep settles a pending effect, parks a complete plan and opens the portal of the next step. It writes
+// the resume row of a run that took its generation now.
+func (s *StepScheduler) openStep(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, progress l1.StepProgress,
+) (l1.StepProgress, bool) {
+	var gate portalGate
+	if progress.EffectIntent != nil {
+		var settled bool
+		if progress, gate, settled = s.settleEffect(ctx, runID, grant); !settled {
+			return l1.StepProgress{}, false
+		}
 	}
-	return s.settleEffect(ctx, runID, grant)
+	done, err := s.parkIfPlanDone(ctx, runID, grant, progress)
+	if err == nil && done {
+		s.removePending(runID)
+		return l1.StepProgress{}, false
+	}
+	if err == nil && gate == portalClosed {
+		gate, err = s.openPortal(ctx, runID, grant, progress)
+	}
+	if err == nil && gate == portalRebound {
+		err = s.recordResume(ctx, runID, progress.PendingStep, progress.PendingRound, resumeReason(progress))
+	}
+	if err != nil {
+		s.failRun(ctx, runID, grant, err)
+	}
+	return progress, err == nil && gate != portalClosed
+}
+
+func resumeReason(progress l1.StepProgress) string {
+	if progress.AttemptID != "" {
+		return resumeReasonStaleAttemptReclaimed
+	}
+	return resumeReasonExecutingRun
 }
 
 // failRun parks a run after an execution error. It settles a pending Git effect first, so that a run
@@ -559,31 +631,38 @@ func (s *StepScheduler) prepareStep(
 func (s *StepScheduler) failRun(
 	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, err error,
 ) {
-	if progress, ok := s.settleEffect(ctx, runID, grant); ok {
+	if progress, _, ok := s.settleEffect(ctx, runID, grant); ok {
 		s.parkFailure(ctx, runID, grant, err, executionFailureReason(progress, err))
 	}
 }
 
-// settleEffect reads the progress and reconciles its effect once. It returns false when the run is
-// parked, cancelled or cannot be settled. Unreadable progress can hide a moved ref.
+// settleEffect reads the progress and reconciles its effect once. It returns false when the run waits,
+// is parked, cancelled or cannot be settled. Unreadable progress can hide a moved ref. The gate stays
+// closed when no effect needed the portal.
 func (s *StepScheduler) settleEffect(
 	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
-) (l1.StepProgress, bool) {
+) (l1.StepProgress, portalGate, bool) {
+	gate := portalClosed
 	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
+	if err == nil && progress.EffectIntent != nil {
+		if gate, err = s.openPortal(ctx, runID, grant, progress); err == nil && gate == portalClosed {
+			return l1.StepProgress{}, portalClosed, false
+		}
+	}
 	if err == nil && progress.EffectIntent != nil {
 		var outcome ReconcileOutcome
 		outcome, err = s.cfg.Executor.ReconcilePendingEffect(ctx, runID)
 		if err == nil && outcome.Parked {
 			s.removePending(runID)
-			return l1.StepProgress{}, false
+			return l1.StepProgress{}, portalClosed, false
 		}
 		progress = outcome.Progress
 	}
 	if err != nil {
 		s.parkFailure(ctx, runID, grant, err, parkReasonEffectReconciliation)
-		return l1.StepProgress{}, false
+		return l1.StepProgress{}, portalClosed, false
 	}
-	return progress, true
+	return progress, gate, true
 }
 
 // parkFailure parks once with a bounded reason. A failed park is logged and never replaced by another
@@ -598,6 +677,11 @@ func (s *StepScheduler) parkFailure(
 	if _, ok := errors.AsType[*parkWriteError](err); ok {
 		s.logParkFailed(runID, err)
 		s.removePending(runID)
+		return
+	}
+	if _, ok := errors.AsType[*waitRecordError](err); ok {
+		s.cfg.Logger.Error(RecordExecutionPortalWaiting,
+			fieldRunID, string(runID), fieldReason, string(StopReasonJournalFailed))
 		return
 	}
 	s.parkRun(ctx, runID, grant, reason)
@@ -724,7 +808,7 @@ func (s *StepScheduler) settleCommitError(
 	s.cfg.Logger.Warn(RecordExecutionStepCommitFailed,
 		fieldRunID, string(runID), fieldStep, selection.step,
 		fieldReason, commitFailureReason(commitErr))
-	progress, ok := s.settleEffect(ctx, runID, grant)
+	progress, _, ok := s.settleEffect(ctx, runID, grant)
 	if !ok {
 		return CommitStepOutcome{}, false
 	}
@@ -828,10 +912,11 @@ func (s *StepScheduler) planComplete(
 	}
 	plan, err := schemas.DecodePlan(raw, schemas.DefaultLimits())
 	if err != nil {
-		return false, err
+		return false, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
 	if !plan.Steps.IsSet() || len(plan.Steps.Value) == 0 {
-		return false, ErrExecutionConfig
+		return false, errors.Join(ErrExecutionConfig,
+			&executionBindingError{reason: PlanReasonApprovalBindingMissing})
 	}
 	return progress.Committed >= len(plan.Steps.Value), nil
 }
@@ -875,7 +960,7 @@ func (s *StepScheduler) RequestRepair(runID leaf.RunID) {
 		return
 	}
 	s.repairs[runID] = struct{}{}
-	s.pending[runID] = struct{}{}
+	s.queueLocked(runID)
 	s.mu.Unlock()
 	s.signalWake()
 }
@@ -890,9 +975,16 @@ func (s *StepScheduler) Notify(runID leaf.RunID) {
 		s.mu.Unlock()
 		return
 	}
-	s.pending[runID] = struct{}{}
+	s.queueLocked(runID)
 	s.mu.Unlock()
 	s.signalWake()
+}
+
+// queueLocked queues a run that does not wait for its portal. Only an activation ends that wait.
+func (s *StepScheduler) queueLocked(runID leaf.RunID) {
+	if _, waits := s.waiting[runID]; !waits {
+		s.pending[runID] = struct{}{}
+	}
 }
 
 // Wait stops accepting work, cancels the worker and waits for it to exit.

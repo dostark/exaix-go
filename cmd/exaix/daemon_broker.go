@@ -32,6 +32,8 @@ type portalGitKey struct {
 type daemonPortalAdapter struct {
 	broker      *broker.Broker
 	portalRoots *daemonPortalRoots
+	// scheduler is set before the control endpoint serves. It stays nil when the daemon does not execute plans.
+	scheduler *daemon.StepScheduler
 }
 
 func openDaemonPortal(
@@ -126,6 +128,9 @@ func (a *daemonPortalAdapter) HandlePortal(ctx context.Context, req daemon.Contr
 	switch req.Op {
 	case daemon.ControlOpPortalActivate:
 		reply = a.broker.Activate(ctx, req.Peer.UID, req.Portal)
+		if reply.Reason == "" {
+			a.scheduler.PortalActivated(req.Portal)
+		}
 	case daemon.ControlOpPortalDeactivate:
 		reply = a.broker.Deactivate(ctx, req.Peer.UID, req.Portal)
 	case daemon.ControlOpPortalGrantIssue:
