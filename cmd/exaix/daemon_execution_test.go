@@ -335,7 +335,11 @@ func TestBuiltDaemonWiresExecutionScheduler(t *testing.T) {
 	})
 
 	t.Run("openExecution wires handoff notify into scheduler, executor and shared park writer", func(t *testing.T) {
-		testOpenExecutionHandoffNotifyAndParks(t)
+		testOpenExecutionHandoffNotifyAndParks(t, 1)
+	})
+
+	t.Run("executor reads the rebound generation from the store", func(t *testing.T) {
+		testOpenExecutionHandoffNotifyAndParks(t, 3)
 	})
 
 	t.Run("daemon.Run reconciles execution scheduler and drains before daemon.stopped", func(t *testing.T) {
@@ -404,10 +408,18 @@ func requirePlanningExecutionWired(t *testing.T, planning daemonPlanning) {
 	}
 }
 
-func testOpenExecutionHandoffNotifyAndParks(t *testing.T) {
+func testOpenExecutionHandoffNotifyAndParks(t *testing.T, generation uint64) {
 	t.Helper()
 	h := newExecutionWiringHarness(t)
 	h.seedApprovedRun(t)
+	if generation != 1 {
+		if _, err := h.store.AppendInputs(t.Context(), []l1.JournalInput{
+			portalActivatedInput(t, seedInstanceB, "app", "/app", int(generation)),
+			portalReboundInput(t, planControllerRunID, "app", "/app", generation),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	resolveCalled := make(chan broker.PortalRef, 1)
 	h.git.onResolve = func(
 		_ context.Context, ref broker.PortalRef, _ string,
@@ -430,8 +442,8 @@ func testOpenExecutionHandoffNotifyAndParks(t *testing.T) {
 	// ReconcileApproved transitions the approved run to executing and notifies the scheduler.
 	select {
 	case ref := <-resolveCalled:
-		if ref.Alias != "app" || ref.RepositoryID != "portal/app" {
-			t.Fatalf("resolved ref = %+v, want portal/app", ref)
+		if ref.Alias != "app" || ref.RepositoryID != "portal/app" || ref.Generation != generation {
+			t.Fatalf("resolved ref = %+v, want portal/app under %d", ref, generation)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("handoff Notify did not wake scheduler and invoke executor")

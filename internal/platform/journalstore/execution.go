@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"unicode"
@@ -20,6 +21,7 @@ import (
 const (
 	gitCommitCreatedAction     = "git.commit.created"
 	executionStartedAction     = "execution.step.started"
+	executionExportedAction    = "execution.base.exported"
 	executionQuarantinedAction = "execution.step.quarantined"
 	attemptFinishedAction      = "attempt.finished"
 	attemptQuarantinedAct      = "attempt.quarantined"
@@ -48,6 +50,16 @@ type executionStartedPayload struct {
 	Round      int    `json:"round"`
 	AttemptID  string `json:"attempt_id"`
 	BaseCommit string `json:"base_commit"`
+}
+
+type baseExportedPayload struct {
+	RunID        string `json:"run_id"`
+	Step         int    `json:"step"`
+	Round        int    `json:"round"`
+	Commit       string `json:"commit"`
+	ObjectFormat string `json:"object_format"`
+	Entries      int    `json:"entries"`
+	Bytes        int64  `json:"bytes"`
 }
 
 type attemptFinishedPayload struct {
@@ -221,6 +233,9 @@ func (s *Store) RunStepProgress(ctx context.Context, runID leaf.RunID) (l1.StepP
 	if err := s.readCommitProgress(ctx, runID, &progress, commitRounds); err != nil {
 		return l1.StepProgress{}, err
 	}
+	if err := s.readExportedBase(ctx, runID, &progress); err != nil {
+		return l1.StepProgress{}, err
+	}
 	startedRounds, err := s.readAttemptProgress(ctx, runID, &progress)
 	if err != nil {
 		return l1.StepProgress{}, err
@@ -270,6 +285,26 @@ func (s *Store) readCommitProgress(
 	if err = rows.Err(); err != nil {
 		return failure(ctx, err, StoreNotJournal)
 	}
+	return nil
+}
+
+func (s *Store) readExportedBase(ctx context.Context, runID leaf.RunID, progress *l1.StepProgress) error {
+	_, raw, err := s.runRowBefore(ctx, runID, executionExportedAction, math.MaxInt64)
+	if errors.Is(err, errPortalRowsInvalid) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var payload baseExportedPayload
+	if decodeErr := schemas.DecodeJSONStruct(raw, &payload, schemas.DefaultLimits(), true); decodeErr != nil {
+		return failure(ctx, decodeErr, StoreNotJournal)
+	}
+	if _, oidErr := l0.ParseGitOID(l0.GitObjectFormat(payload.ObjectFormat), payload.Commit); oidErr != nil ||
+		payload.RunID != string(runID) || payload.Step < 1 || payload.Round < 1 {
+		return failure(ctx, errors.New("invalid execution.base.exported payload"), StoreNotJournal)
+	}
+	progress.ExportedBase = payload.Commit
 	return nil
 }
 

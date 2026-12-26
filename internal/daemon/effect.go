@@ -85,8 +85,12 @@ func (s *stepExecutor) IssueEffectIntent(
 	if reason != "" {
 		return s.parkIssueBinding(ctx, runID, grant, progress, reason)
 	}
+	portalRef, bound, err := s.runPortalRef(ctx, runID, grant)
+	if err != nil {
+		return EffectIntentState{}, err
+	}
 	approvedAt, parseErr := time.Parse(time.RFC3339Nano, approval.ApprovedAt)
-	if parseErr != nil {
+	if parseErr != nil || !bound {
 		return s.parkIssueBinding(ctx, runID, grant, progress, PlanReasonApprovalBindingMissing)
 	}
 	format := outcome.Base.ObjectFormat
@@ -118,7 +122,7 @@ func (s *stepExecutor) IssueEffectIntent(
 	pinnedDate := approvedAt.UTC().Format(time.RFC3339)
 	preconditions := effectPreconditions(
 		baseCommit, candidateTree, expectedOld, grant.PlanDigest,
-		grant.PortalGeneration, grant.RepositoryID, effectTargetRefPrefix+string(runID),
+		portalRef.Generation, grant.RepositoryID, effectTargetRefPrefix+string(runID),
 	)
 	intent := schemas.EffectIntent{
 		EffectID: effectID, RunID: runID, OperationID: operationID,
@@ -148,6 +152,7 @@ func (s *stepExecutor) IssueEffectIntent(
 		}
 		return EffectIntentState{}, err
 	}
+	state.Portal = portalRef
 	state.Progress = withEffectIntent(progress, intent, state.Status)
 	return state, nil
 }
@@ -856,7 +861,7 @@ func (s *stepExecutor) reconcileUnknownFailure(
 	}, nil
 }
 
-//nolint:revive,gocyclo // Validation returns parsed state, grant, park reason and error.
+//nolint:revive,gocognit,gocyclo // Validation returns parsed state, grant, park reason and error.
 func (s *stepExecutor) validateReconcileEffect(
 	ctx context.Context, directory *l1.RunDirectory, runID leaf.RunID,
 	intent schemas.EffectIntent, progress l1.StepProgress,
@@ -884,6 +889,14 @@ func (s *stepExecutor) validateReconcileEffect(
 	if reason != "" {
 		return effectValidation{}, binding.grant, reason, nil
 	}
+	portalRef, bound, err := s.runPortalRef(ctx, runID, binding.grant)
+	if err != nil {
+		return effectValidation{}, binding.grant, "", err
+	}
+	if !bound {
+		return effectValidation{}, binding.grant, PlanReasonApprovalBindingMissing, nil
+	}
+	binding.portalRef = portalRef
 	events, eventsErr := s.readRunEvents(ctx, runID)
 	if eventsErr != nil {
 		return effectValidation{}, binding.grant, "", eventsErr
@@ -901,8 +914,12 @@ func (s *stepExecutor) validateReconcileEffect(
 		//nolint:nilerr // Object-format refusal returns a park reason instead of an error.
 		return effectValidation{}, binding.grant, parkReasonEffectReconciliation, nil
 	}
-	parsed, ok := validateReconcilePreconditions(intent, binding, runID, format)
-	if !ok {
+	generation, known, err := s.cfg.Portals.EffectPortalGeneration(ctx, runID, intent.EffectID)
+	if err != nil {
+		return effectValidation{}, binding.grant, "", err
+	}
+	parsed, ok := validateReconcilePreconditions(intent, binding, runID, format, generation)
+	if !known || !ok {
 		return effectValidation{}, binding.grant, parkReasonEffectReconciliation, nil
 	}
 	parsed.intent = intent
@@ -936,7 +953,7 @@ func reconcileIntentMatchesJournal(
 
 func validateReconcilePreconditions(
 	intent schemas.EffectIntent, binding reconcileBinding, runID leaf.RunID,
-	format l0.GitObjectFormat,
+	format l0.GitObjectFormat, generation uint64,
 ) (effectValidation, bool) {
 	values, ok := preconditionValues(intent)
 	if !ok {
@@ -955,8 +972,7 @@ func validateReconcilePreconditions(
 		return effectValidation{}, false
 	}
 	if values[effectPlanDigestName] != string(binding.grant.PlanDigest) ||
-		values[effectPortalGenerationName] != strconv.FormatUint(
-			binding.approval.PortalGeneration, 10) ||
+		values[effectPortalGenerationName] != strconv.FormatUint(generation, 10) ||
 		values[effectRepositoryIDName] != string(binding.approval.RepositoryID) ||
 		values[effectTargetRefName] != effectTargetRefPrefix+string(runID) {
 		return effectValidation{}, false
@@ -1027,9 +1043,6 @@ func (s *stepExecutor) loadReconcileBinding(
 	if !found || submission.RequestID != string(run.RequestID) ||
 		submission.TraceID != string(runID) || submission.Alias != alias {
 		return binding, PlanReasonApprovalBindingMissing, nil
-	}
-	binding.portalRef = broker.PortalRef{
-		Alias: alias, Generation: approval.PortalGeneration, RepositoryID: approval.RepositoryID,
 	}
 	binding.decisionRef = leaf.DecisionID(effectDecisionPrefix + string(grant.GrantID))
 	binding.policyRevision = grant.PolicyRevision

@@ -115,6 +115,7 @@ var (
 	_ l1.ApprovalReader         = (*Store)(nil)
 	_ l1.PortalSubmissionReader = (*Store)(nil)
 	_ l1.RunStateReader         = (*Store)(nil)
+	_ l1.RunPortalReader        = (*Store)(nil)
 	_ l1.JournalTx              = (*writeTx)(nil)
 )
 

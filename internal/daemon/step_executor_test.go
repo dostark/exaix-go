@@ -36,6 +36,7 @@ type executorPortalGit struct {
 	resolveErr error
 	refs       []broker.PortalRef
 	baseRefs   []string
+	commits    map[string]l0.GitOID
 }
 
 func (g *executorPortalGit) ObjectFormat(context.Context, broker.PortalRef) (l0.GitObjectFormat, error) {
@@ -49,6 +50,9 @@ func (g *executorPortalGit) ResolveBase(
 	g.baseRefs = append(g.baseRefs, baseRef)
 	if g.resolveErr != nil {
 		return "", "", g.resolveErr
+	}
+	if commit, ok := g.commits[baseRef]; ok {
+		return g.format, commit, nil
 	}
 	return g.format, g.resolved, nil
 }
@@ -248,6 +252,7 @@ const executorBlueprintRaw = "---\nagent_role: \"coder\"\nname: \"Coder\"\n" +
 	"capabilities: [read_file, write_file]\n---\n\nYou are careful.\n"
 
 type executorFixture struct {
+	portals *executorPortals
 	f       *planFixture
 	h       *harness
 	git     *executorPortalGit
@@ -313,10 +318,11 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 	progress := &executorProgress{progress: opts.progress}
 	blue := &executorBlueprints{role: "coder", raw: []byte(opts.blueprint)}
 	parks := newTestParkWriter(t, f)
+	portals := newExecutorPortals()
 	cfg := daemon.StepExecutorConfig{
 		ExecutionRuntime: testExecutionRuntime(f, nil),
 		Parks:            parks, Progress: progress, Approvals: f.journal,
-		Submissions: f.journal, Lease: &executorLease{},
+		Submissions: f.journal, Portals: portals, Lease: &executorLease{},
 		Git: resolver, Broker: exportBroker, IgnoreCheck: testIgnoreCheck, Attempts: h.coord, Blueprints: blue,
 		Config:            f.config,
 		ProviderSelection: l0.ProviderSelection{Provider: opts.provider, Model: "mock", ID: "mock"},
@@ -328,7 +334,7 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 	}
 	return &executorFixture{
 		f: f, h: h, git: git, res: resolver, broker: exportBroker, prog: progress,
-		blue: blue, parks: parks, grant: grant, opts: opts,
+		blue: blue, parks: parks, portals: portals, grant: grant, opts: opts,
 		cfg: cfg, exec: exec, timeout: time.Duration(opts.timeoutSec * float64(time.Second)),
 	}
 }

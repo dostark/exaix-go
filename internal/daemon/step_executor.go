@@ -88,6 +88,7 @@ type EffectIntentState struct {
 	Parked         bool
 	Reason         string
 	Security       *schemas.SecurityEvent
+	Portal         broker.PortalRef // the reference that the intent records
 }
 
 // CommitStepOutcome carries the effect outcome and progress after one broker commit.
@@ -133,6 +134,7 @@ type StepExecutorConfig struct {
 	Progress          l1.StepProgressReader
 	Approvals         l1.ApprovalReader
 	Submissions       l1.PortalSubmissionReader
+	Portals           l1.RunPortalReader
 	Lease             l1.EffectLease
 	Git               PortalGitResolver
 	Broker            BrokerPort
@@ -165,7 +167,7 @@ func supportedExecutionProvider(provider leaf.ProviderType) bool {
 
 func hasExecutionDependencies(cfg StepExecutorConfig) bool {
 	return cfg.valid(false) && cfg.Progress != nil && cfg.Approvals != nil &&
-		cfg.Submissions != nil && cfg.Lease != nil &&
+		cfg.Submissions != nil && cfg.Portals != nil && cfg.Lease != nil &&
 		cfg.Git != nil && cfg.Broker != nil && cfg.IgnoreCheck != nil && cfg.Attempts != nil &&
 		cfg.Blueprints != nil && cfg.Config != nil
 }
@@ -283,8 +285,12 @@ func (s *stepExecutor) prepareRunContext(
 	if !timeoutOK {
 		return executionContext{round: round}, AttemptReasonAttemptTimeout, nil
 	}
-	portalRef := broker.PortalRef{
-		Alias: binding.alias, Generation: grant.PortalGeneration, RepositoryID: grant.RepositoryID,
+	portalRef, bound, err := s.runPortalRef(ctx, runID, grant)
+	if err != nil {
+		return executionContext{}, "", err
+	}
+	if !bound {
+		return executionContext{}, PlanReasonApprovalBindingMissing, nil
 	}
 	format, baseCommit, err := s.resolveBase(ctx, binding, round, progress, portalRef)
 	if err != nil {
@@ -571,18 +577,25 @@ func (s *stepExecutor) resolveBase(
 	if err != nil {
 		return "", "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
-	format, resolved, err := git.ResolveBase(ctx, portalRef, binding.run.Repository.BaseRef)
+	firstRound := binding.step.Step == 1 && round == 1
+	baseRef := binding.run.Repository.BaseRef
+	recorded := firstRound && progress.ExportedBase != ""
+	if recorded {
+		baseRef = progress.ExportedBase // the branch can move after the first export
+	}
+	format, resolved, err := git.ResolveBase(ctx, portalRef, baseRef)
 	if err != nil {
 		return "", "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
-	if _, parseErr := l0.ParseGitOID(format, string(resolved)); parseErr != nil {
+	if _, parseErr := l0.ParseGitOID(format, string(resolved)); parseErr != nil ||
+		(recorded && string(resolved) != progress.ExportedBase) {
 		return "", "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
 	format, baseCommit, err := resolveFirstRound(format, resolved, binding.grant.BaseRevision)
 	if err != nil {
 		return "", "", err
 	}
-	if binding.step.Step == 1 && round == 1 {
+	if firstRound {
 		return format, baseCommit, nil
 	}
 	previous, err := l0.ParseGitOID(format, progress.Head)
@@ -1049,11 +1062,7 @@ func (s *stepExecutor) executeAcceptedCommit(
 	}
 	req := broker.CommitRequest{
 		RunID: runID, RequestID: run.RequestID, Step: step, Subject: subject,
-		StepTitle: planStep.Title,
-		Portal: broker.PortalRef{
-			Alias: portalAliasForGrant(grant), Generation: grant.PortalGeneration,
-			RepositoryID: grant.RepositoryID,
-		},
+		StepTitle: planStep.Title, Portal: state.Portal,
 		Base: outcome.Base, Candidate: outcome.Candidate, Changes: kept,
 		Content:           WorkspaceTreeContent{Workspace: outcome.Workspace, Proof: outcome.Proof},
 		PinnedCommitDate:  state.Intent.PinnedCommitDate.Value,
@@ -1106,11 +1115,6 @@ func expectedOldFromIntent(
 		return "", errEffectPreconditionsMismatch
 	}
 	return parsed, nil
-}
-
-func portalAliasForGrant(grant schemas.ApprovalGrant) string {
-	alias, _ := l0.RepositoryAlias(grant.RepositoryID)
-	return alias
 }
 
 func (s *stepExecutor) recordCommitSuccess(

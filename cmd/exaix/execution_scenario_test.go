@@ -369,23 +369,25 @@ func (f *execScenarioFixture) seedRun(t *testing.T, plan schemas.Plan) {
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotRequest, "ingress", reqRaw)
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotPlan, daemon.PlanSlotItem, planRaw)
 		seedPlanStates(t, store, execScenarioRunID, f.digest)
-		seedScenarioPortalBound(t, store, execScenarioRunID, execScenarioRequestID)
+		seedScenarioPortalBound(t, store, f.repo)
 	})
 }
 
-func seedScenarioPortalBound(t *testing.T, store *journalstore.Store, runID leaf.RunID, reqID leaf.RequestID) {
+func seedScenarioPortalBound(t *testing.T, store *journalstore.Store, target string) {
 	t.Helper()
 	payload, err := json.Marshal(map[string]any{
 		"alias": execScenarioAlias, "generation": 1,
 		"grant_id":    "grant-11111111-1111-4111-8111-111111111111",
 		"expires_at":  time.Now().UTC().Add(time.Hour).Format(time.RFC3339),
-		"file_sha256": strings.Repeat("a", 64), "request_id": string(reqID), "trace_id": string(runID),
+		"file_sha256": strings.Repeat("a", 64), "request_id": string(execScenarioRequestID),
+		"trace_id": string(execScenarioRunID),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.AppendInputs(t.Context(), []l1.JournalInput{{
-		ID: "portal-bound-" + string(runID), TraceID: string(runID), Actor: "local-operator",
+	activated := portalActivatedInput(t, seedInstanceA, execScenarioAlias, target, 1)
+	if _, err = store.AppendInputs(t.Context(), []l1.JournalInput{activated, {
+		ID: "portal-bound-" + string(execScenarioRunID), TraceID: string(execScenarioRunID), Actor: "local-operator",
 		ActionType: daemon.EventRequestPortalBound, Payload: payload, Timestamp: time.Now().UTC(),
 	}}); err != nil {
 		t.Fatal(err)

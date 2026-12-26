@@ -832,6 +832,11 @@ func TestCommitAcceptedStepHoldsEffectLease(t *testing.T) {
 		t.Fatalf("NewStepExecutor nil submissions error = %v, want ErrInvalidStartup", err)
 	}
 	cfg = f.cfg
+	cfg.Portals = nil
+	if _, err := daemon.NewStepExecutor(cfg); !errors.Is(err, daemon.ErrInvalidStartup) {
+		t.Fatalf("NewStepExecutor nil portals error = %v, want ErrInvalidStartup", err)
+	}
+	cfg = f.cfg
 	cfg.Parks = nil
 	if _, err := daemon.NewStepExecutor(cfg); !errors.Is(err, daemon.ErrInvalidStartup) {
 		t.Fatalf("NewStepExecutor nil parks error = %v, want ErrInvalidStartup", err)

@@ -90,7 +90,8 @@ func seedPlanJournal(t *testing.T, s *planningSetup, digest leaf.Digest) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.journal.AppendInputs(t.Context(), []l1.JournalInput{{
+	activated := portalActivatedInput(t, seedInstanceA, "app", "/app", 1)
+	_, err = s.journal.AppendInputs(t.Context(), []l1.JournalInput{activated, {
 		ID: "portal-row", TraceID: string(planControllerRunID), Actor: "local-operator",
 		ActionType: daemon.EventRequestPortalBound, Payload: submission, Timestamp: time.Now(),
 	}})

@@ -851,6 +851,10 @@ func TestResolveBaseRejectsOptionLikeRef(t *testing.T) {
 	if err != nil || format != l0.GitObjectFormatSHA1 || string(resolved) != commit {
 		t.Fatalf("ResolveBase(HEAD) = %q, %q, %v, want sha1 and %q", format, resolved, err, commit)
 	}
+	if _, recorded, err := port.ResolveBase(t.Context(), commit); err != nil ||
+		string(recorded) != commit {
+		t.Fatalf("ResolveBase(%s) = %q, %v, want the same commit", commit, recorded, err)
+	}
 	if _, _, err := port.ResolveBase(t.Context(), "refs/heads/missing"); err == nil {
 		t.Fatal("ResolveBase accepted an unknown ref")
 	}
