@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 )
@@ -420,4 +421,70 @@ func TestSearchToolsStopAtDeadlineAndBudget(t *testing.T) {
 			}
 		}
 	})
+}
+
+func searchMatches(t *testing.T, fsys PortalFS, limits ToolLimits) []searchTextMatch {
+	t.Helper()
+	call := boundedCall(t, searchTextTool, `{"pattern":"needle"}`)
+	result := ExecuteTool(t.Context(), fsys, call, limits)
+	var matches []searchTextMatch
+	if err := json.Unmarshal(result.Data, &matches); err != nil {
+		t.Fatalf("matches: %v (error %v)", err, result.Error)
+	}
+	return matches
+}
+
+func TestSearchTextSkipsOverConfiguredCap(t *testing.T) {
+	const mib = 1 << 20
+	large := boundedFS{name: "large.txt", bytes: append([]byte("needle\n"), bytes.Repeat([]byte("a"), 2*mib)...)}
+	if got := searchMatches(t, large, ToolLimits{MaxFileBytes: mib}); len(got) != 0 {
+		t.Errorf("a file over the bound matched: %d", len(got))
+	}
+	if got := searchMatches(t, large, ToolLimits{MaxFileBytes: 4 * mib}); len(got) != 1 || got[0].Content != "needle" {
+		t.Errorf("a file under the bound = %+v", got)
+	}
+	over := boundedFS{name: "over.txt", bytes: bytes.Repeat([]byte("needle\n"), 2*mib)}
+	if got := searchMatches(t, over, ToolLimits{MaxFileBytes: 32 * mib}); len(got) != 0 {
+		t.Errorf("a file over the search bound matched: %d", len(got))
+	}
+
+	line := boundedFS{name: "line.txt", bytes: []byte("needle" + strings.Repeat("é", 4*mib-3))}
+	bounded := searchMatches(t, line, ToolLimits{MaxContentBytes: mib})
+	if len(bounded) != 1 || utf8.RuneCountInString(bounded[0].Content) != 4096 {
+		t.Errorf("a bounded line = %d matches", len(bounded))
+	}
+	if whole := searchMatches(t, line, ToolLimits{}); len(whole) != 1 || len(whole[0].Content) != len(line.bytes) {
+		t.Errorf("an unbounded line = %d matches", len(whole))
+	}
+
+	row := "needle" + strings.Repeat("x", 4090) + "\n"
+	rows := boundedFS{name: "rows.txt", bytes: []byte(strings.Repeat(row, 400))}
+	limits := ToolLimits{MaxContentBytes: mib, GrepMaxResults: 400}
+	if got := searchMatches(t, rows, limits); len(got) != mib/4096 {
+		t.Errorf("bounded rows = %d, want %d", len(got), mib/4096)
+	}
+	limits.MaxContentBytes = 0
+	if got := searchMatches(t, rows, limits); len(got) != 400 || got[399].Line != 400 {
+		t.Errorf("unbounded rows = %d, want 400", len(got))
+	}
+}
+
+func TestSearchTextKeepsLineNumbers(t *testing.T) {
+	for content, want := range map[string][]int{
+		"": {1}, "\n": {1}, "a": {1}, "a\n": {1}, "a\n\n": {1, 2}, "a\nb\n": {1, 2}, "\n\nb": {1, 2, 3},
+	} {
+		fsys := boundedFS{name: "a.txt", bytes: []byte(content)}
+		result := ExecuteTool(t.Context(), fsys, boundedCall(t, searchTextTool, `{"pattern":".*"}`), ToolLimits{})
+		var matches []searchTextMatch
+		if err := json.Unmarshal(result.Data, &matches); err != nil {
+			t.Fatal(err)
+		}
+		lines := make([]int, len(matches))
+		for index, match := range matches {
+			lines[index] = match.Line
+		}
+		if !slices.Equal(lines, want) {
+			t.Errorf("lines of %q = %v, want %v", content, lines, want)
+		}
+	}
 }

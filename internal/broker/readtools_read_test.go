@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -21,6 +22,7 @@ const (
 	portalTreeRoot = "portal"
 	readFileTool   = "read_file"
 	listDirTool    = "list_directory"
+	searchTextTool = "search_text"
 )
 
 // portalTree builds the recorded portal fixtures in memory so the Go repository stays free of
@@ -231,5 +233,69 @@ func checkOversizedTruncation(t *testing.T, base PortalFS) {
 	}
 	if decoded.Content == "" || len(decoded.Content) >= len(big) || !strings.HasPrefix(big, decoded.Content) {
 		t.Fatalf("content was not truncated to a prefix: %q", decoded.Content)
+	}
+}
+
+// boundedFS serves one file and refuses it over the read limit, as a leased file system does.
+type boundedFS struct {
+	name  string
+	bytes []byte
+}
+
+func (f boundedFS) Read(_ context.Context, name string, limit int) ([]byte, error) {
+	switch {
+	case name != f.name:
+		return nil, &ReadError{Reason: ReasonFileMissing}
+	case len(f.bytes) > limit:
+		return nil, &ReadError{Reason: ReasonFileTooLarge}
+	default:
+		return f.bytes, nil
+	}
+}
+
+func (f boundedFS) List(context.Context, string) ([]PortalEntry, error) {
+	return []PortalEntry{{Name: f.name}}, nil
+}
+
+func boundedCall(t *testing.T, tool, params string) l0.ProviderToolCall {
+	t.Helper()
+	call := l0.ProviderToolCall{ID: "bounded", Name: tool}
+	if err := json.Unmarshal([]byte(params), &call.Input); err != nil {
+		t.Fatal(err)
+	}
+	return call
+}
+
+func TestReadFileRefusesOverConfiguredCap(t *testing.T) {
+	const mib = 1 << 20
+	fsys := boundedFS{name: "big.txt", bytes: bytes.Repeat([]byte("é"), 5*mib)}
+	call := boundedCall(t, readFileTool, `{"path":"big.txt"}`)
+	read := func(limits ToolLimits) l0.ToolCallResult { return ExecuteTool(t.Context(), fsys, call, limits) }
+
+	for name, limits := range map[string]ToolLimits{"4 MiB": {MaxFileBytes: 4 * mib}, "zero": {}} {
+		result := read(limits)
+		if result.Success || result.Error == nil || *result.Error != "File: big.txt too large" {
+			t.Errorf("%s result success = %v, error = %v", name, result.Success, result.Error)
+		}
+	}
+	for name, tt := range map[string]struct{ limit, want int }{
+		"whole file":     {limit: 0, want: 10 * mib},
+		"rune boundary":  {limit: mib + 1, want: mib},
+		"exact boundary": {limit: mib, want: mib},
+	} {
+		result := read(ToolLimits{MaxFileBytes: 16 * mib, MaxContentBytes: tt.limit})
+		var data readFileData
+		if err := json.Unmarshal(result.Data, &data); err != nil {
+			t.Fatalf("%s: %v (error %v)", name, err, result.Error)
+		}
+		if len(data.Content) != tt.want || strings.ContainsRune(data.Content, '\ufffd') {
+			t.Errorf("%s content = %d bytes, want %d whole runes", name, len(data.Content), tt.want)
+		}
+	}
+	invalid := boundedFS{name: "big.txt", bytes: bytes.Repeat([]byte{0xff}, 2*mib)}
+	result := ExecuteTool(t.Context(), invalid, call, ToolLimits{MaxFileBytes: 4 * mib, MaxContentBytes: mib})
+	var data readFileData
+	if err := json.Unmarshal(result.Data, &data); err != nil || len(data.Content) > mib {
+		t.Errorf("invalid UTF-8 content = %d bytes, %v; want at most %d", len(data.Content), err, mib)
 	}
 }

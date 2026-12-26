@@ -25,6 +25,7 @@ const (
 	caseSensitiveParamKey  = "case_sensitive"
 	patternRequiredMessage = "pattern is required"
 	invalidPatternMessage  = "invalid search pattern"
+	maxBoundedLineRunes    = 4096
 )
 
 type searchFilesData struct {
@@ -43,6 +44,9 @@ type searchWalker struct {
 	root        string
 	excludeDirs []string
 	maxResults  int
+	maxFile     int
+	maxContent  int
+	content     int
 	entries     int
 	limit       bool
 	files       []string
@@ -259,6 +263,7 @@ func executeSearchText(
 	walker := searchWalker{
 		ctx: ctx, fsys: fsys, root: root, excludeDirs: limits.GrepExcludeDirs,
 		maxResults: maxResults, matches: []searchTextMatch{},
+		maxFile: min(limits.readBytes(), MaxSearchFileBytes), maxContent: limits.MaxContentBytes,
 	}
 	err = walker.walk(root, "", 0, func(childRelative string) error {
 		return walker.scanFile(joinResultPath(walker.root, childRelative), re)
@@ -276,37 +281,52 @@ func (w *searchWalker) scanFile(name string, re *regexp.Regexp) error {
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
-	data, err := w.fsys.Read(w.ctx, name, MaxSearchFileBytes)
+	data, err := w.fsys.Read(w.ctx, name, w.maxFile)
 	if err != nil {
 		if ctxErr := searchContextError(w.ctx, err); ctxErr != nil {
 			return ctxErr
 		}
 		return nil
 	}
-	if len(data) > MaxSearchFileBytes {
-		data = data[:MaxSearchFileBytes]
+	if len(data) > w.maxFile {
+		data = data[:w.maxFile]
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
 		return nil
 	}
-	text := replaceInvalidUTF8(data)
-	lines := strings.Split(text, "\n")
-	for index, line := range lines {
-		if index == len(lines)-1 && line == "" && strings.HasSuffix(text, "\n") {
-			break
-		}
-		if !re.MatchString(line) {
-			continue
-		}
-		w.matches = append(w.matches, searchTextMatch{
-			File: name, Line: index + 1, Content: strings.TrimSpace(line),
-		})
-		if len(w.matches) >= w.maxResults {
+	number := 0
+	for line := range strings.SplitSeq(strings.TrimSuffix(replaceInvalidUTF8(data), "\n"), "\n") {
+		number++
+		if re.MatchString(line) && !w.keep(name, number, strings.TrimSpace(line)) {
 			w.limit = true
 			return nil
 		}
 	}
 	return nil
+}
+
+// keep records one match and reports whether the walker has room for more. It copies the line, so that a
+// match does not hold the text of its whole file.
+func (w *searchWalker) keep(name string, number int, line string) bool {
+	if w.maxContent > 0 {
+		line = firstRunes(line, maxBoundedLineRunes)
+		if w.content += len(line); w.content > w.maxContent {
+			return false
+		}
+	}
+	w.matches = append(w.matches, searchTextMatch{File: name, Line: number, Content: strings.Clone(line)})
+	return len(w.matches) < w.maxResults
+}
+
+func firstRunes(text string, limit int) string {
+	count := 0
+	for offset := range text {
+		if count == limit {
+			return text[:offset]
+		}
+		count++
+	}
+	return text
 }
 
 func compareSearchMatch(left, right searchTextMatch) int {

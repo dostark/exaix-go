@@ -1027,3 +1027,51 @@ func TestFixRunPreparedSetsCompletionActiveForDrainLimit(t *testing.T) {
 		t.Fatalf("drainLimit after RunPrepared = %v, want %v", got, baseLimit)
 	}
 }
+
+func TestRefusedPatchKeepsReportValid(t *testing.T) {
+	refused := []attempt.RefusedCall{
+		{Tool: "patch_file", Path: "src/a.txt"},
+		{Tool: "move_file", Path: "src/b.txt"},
+		{Tool: "copy_file", Path: "src/c.txt"},
+	}
+	journal := &executionTestJournal{}
+	coordinator := newExecutionJudgeCoordinator(journal)
+	run := executionJudgeRun()
+	resultDigest := executionDigest([]byte("result"))
+	report := executionJudgeReport(t, run, resultDigest)
+	report.RefusedCalls = refused
+	workspace := &executionTestWorkspace{report: attempt.StagingReport{
+		OK: true,
+		Entries: []attempt.StagingEntry{{
+			RelPath: attempt.StepResultFilename, Kind: attempt.EntryKindRegular,
+			Size: 6, Links: 1, SHA256: resultDigest,
+		}},
+	}}
+	outcome := attempt.AttemptOutcome{Category: attempt.OutcomeOK, CleanedUp: true}
+	response := coordinator.judge(t.Context(), run, workspace, outcome, nil, workerResult{report: &report})
+	if response.Category != AttemptCategoryCompleted {
+		t.Fatalf("response = %+v, want completed", response)
+	}
+	rows := 0
+	for _, action := range journal.actions() {
+		if action == EventHitlWriteRefused {
+			rows++
+		}
+	}
+	if rows != len(refused) {
+		t.Fatalf("refused write rows = %d, want %d", rows, len(refused))
+	}
+	first := journal.payload(t, EventHitlWriteRefused)
+	if first["tool"] != "patch_file" || first["path"] != "src/a.txt" {
+		t.Fatalf("first refused row = %v", first)
+	}
+	for _, tool := range []string{"read_file", "search_text", "run_command"} {
+		handler := newExecutionTestHandler(t, &executionTestJournal{}, &executionTestProvider{}, 10)
+		err := handler.ReportResult(t.Context(), attempt.WorkerReport{
+			RefusedCalls: []attempt.RefusedCall{{Tool: tool, Path: "src/a.txt"}},
+		})
+		if !errors.Is(err, attempt.ErrInvalidWorkerReport) {
+			t.Errorf("refused %s error = %v, want ErrInvalidWorkerReport", tool, err)
+		}
+	}
+}

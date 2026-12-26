@@ -356,13 +356,13 @@ func (l *reactLoop) executeActions(actions []l0.ReactAction) (bool, *attempt.Ste
 			return false, &result
 		}
 		result := executeCoreTool(l.ctx, l.executor, l0.ProviderToolCall{
-			ID: fmt.Sprintf("call-%d", l.toolCalls+1), Name: canonical.Name, Input: canonical.Params,
+			ID: fmt.Sprintf("call-%d", l.toolCalls+1), Name: action.Tool, Input: action.Params,
 		})
 		l.toolCalls++
 		if !result.Success {
 			allSucceeded = false
 		}
-		l.recordAction(canonical, result)
+		l.recordAction(action, canonical, result)
 		if l.ctx.Err() != nil {
 			failure := l.finish(execOutcomeFailed, coreContextErrorText(l.ctx.Err()))
 			return false, &failure
@@ -371,13 +371,11 @@ func (l *reactLoop) executeActions(actions []l0.ReactAction) (bool, *attempt.Ste
 	return allSucceeded, nil
 }
 
-func (l *reactLoop) recordAction(canonical l0.CanonicalizedToolCall, result l0.ToolResult) {
-	if canonical.Name == string(leaf.ToolWriteFile) && result.Success {
-		if rawPath, ok := coreToolStringParam(canonical.Params, coreToolPathParam); ok {
-			if path, ok := l0.CanonicalWorkPath(rawPath); ok {
-				l.written[path] = struct{}{}
-			}
-		}
+func (l *reactLoop) recordAction(
+	action l0.ReactAction, canonical l0.CanonicalizedToolCall, result l0.ToolResult,
+) {
+	if result.Success {
+		l.recordWrittenFile(action)
 	}
 	paramsJSON, _ := json.Marshal(canonical.Params)
 	l.history = append(l.history, l0.HistoryEntry{
@@ -390,6 +388,19 @@ func (l *reactLoop) recordAction(canonical l0.CanonicalizedToolCall, result l0.T
 			canonical.Name, executionToolResultContent(result), l.task.ToolResultHistoryMaxChars,
 		),
 	})
+}
+
+// recordWrittenFile adds the file that a successful write, patch, move or copy made or changed.
+func (l *reactLoop) recordWrittenFile(action l0.ReactAction) {
+	write, ok, err := l0.ExecutionWriteCallOf(action.Tool, action.Params)
+	if err != nil || !ok {
+		return
+	}
+	switch write.Tool {
+	case string(leaf.ToolWriteFile), string(leaf.ToolPatchFile),
+		string(leaf.ToolMoveFile), string(leaf.ToolCopyFile):
+		l.written[write.Target] = struct{}{}
+	}
 }
 
 func executionToolResultContent(result l0.ToolResult) string {

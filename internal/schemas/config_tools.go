@@ -22,6 +22,7 @@ const (
 	keyMaxCallArgumentBytes = "max_call_argument_bytes"
 	keyMaxRoundReplayBytes  = "max_round_replay_bytes"
 	keyMaxResultTokens      = "max_result_tokens"
+	keyMaxFileBytes         = "max_file_bytes"
 	keyFetchURL             = "fetch_url"
 	keyGrepSearch           = "grep_search"
 	keyConfirmationTimeoutS = "confirmation_timeout_s"
@@ -64,6 +65,9 @@ const (
 	defaultToolsMaxResultTokens  = 2048
 	minToolsResultTokens         = 128
 	maxToolsResultTokens         = 16384
+	defaultToolsMaxFileBytes     = 4 << 20
+	minToolsFileBytes            = 1024
+	maxToolsFileBytes            = 32 << 20
 
 	// Web fetch and search.
 	defaultFetchMaxRespKB = 50.0
@@ -105,6 +109,7 @@ type ToolsConfig struct {
 	MaxCallArgumentBytes int
 	MaxRoundReplayBytes  int
 	MaxResultTokens      int
+	MaxFileBytes         int
 	FetchURL             FetchURLConfig
 	GrepSearch           GrepSearchConfig
 	ConfirmationTimeoutS Field[float64]
@@ -169,6 +174,11 @@ func defaultLintSettings() LintSettings {
 	}
 }
 
+// DefaultGrepExcludeDirs returns the directories that a text search does not enter by default.
+func DefaultGrepExcludeDirs() []string {
+	return []string{gitDirName, "node_modules", "dist", "coverage"}
+}
+
 func defaultToolsConfig() ToolsConfig {
 	return ToolsConfig{
 		StrictParams:         defaultToolsStrictParams,
@@ -179,6 +189,7 @@ func defaultToolsConfig() ToolsConfig {
 		MaxCallArgumentBytes: defaultToolsMaxArgBytes,
 		MaxRoundReplayBytes:  defaultToolsMaxReplayBytes,
 		MaxResultTokens:      defaultToolsMaxResultTokens,
+		MaxFileBytes:         defaultToolsMaxFileBytes,
 		FetchURL: FetchURLConfig{
 			Enabled:           false,
 			AllowedDomains:    []string{"deno.land", "docs.deno.com", "npmjs.com", "github.com", "stackoverflow.com"},
@@ -187,7 +198,7 @@ func defaultToolsConfig() ToolsConfig {
 		},
 		GrepSearch: GrepSearchConfig{
 			MaxResults:  defaultGrepMaxResults,
-			ExcludeDirs: []string{gitDirName, "node_modules", "dist", "coverage"},
+			ExcludeDirs: DefaultGrepExcludeDirs(),
 		},
 	}
 }
@@ -196,7 +207,7 @@ func decodeToolsConfigValue(val Value, base Path) (ToolsConfig, error) {
 	known := []string{
 		keyStrictParams, keyParallelCalls, keyMaxCallsPerTurn, keyMaxConcurrentCalls,
 		keyMaxResponseCalls, keyMaxCallArgumentBytes, keyMaxRoundReplayBytes,
-		keyMaxResultTokens, keyFetchURL, keyGrepSearch, keyConfirmationTimeoutS,
+		keyMaxResultTokens, keyMaxFileBytes, keyFetchURL, keyGrepSearch, keyConfirmationTimeoutS,
 	}
 	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
 	if val.Kind != KindMap {
@@ -229,6 +240,9 @@ func decodeToolsConfigValue(val Value, base Path) (ToolsConfig, error) {
 	out.MaxResultTokens, issues = optionalIntDefault(
 		kept, keyMaxResultTokens, out.MaxResultTokens, rangeInt(minToolsResultTokens, maxToolsResultTokens), base,
 		issues,
+	)
+	out.MaxFileBytes, issues = optionalIntDefault(
+		kept, keyMaxFileBytes, out.MaxFileBytes, rangeInt(minToolsFileBytes, maxToolsFileBytes), base, issues,
 	)
 	if fv, ok := kept[keyFetchURL]; ok {
 		out.FetchURL, issues = decodeFetchURLConfig(fv, out.FetchURL, base.Append(KeySeg(keyFetchURL)), issues)

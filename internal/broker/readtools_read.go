@@ -34,7 +34,7 @@ func executeReadFile(
 	ctx context.Context,
 	fsys PortalFS,
 	call l0.ProviderToolCall,
-	maxResultBytes int,
+	limits ToolLimits,
 ) l0.ToolCallResult {
 	rawPath, ok := callPath(call, "")
 	if !ok || rawPath == "" {
@@ -44,22 +44,45 @@ func executeReadFile(
 	if !valid || name == "." {
 		return toolFailure(call.ID, PathDeniedMessage)
 	}
-	data, err := fsys.Read(ctx, name, MaxSearchFileBytes)
+	data, err := fsys.Read(ctx, name, limits.readBytes())
 	if err != nil {
 		return toolFailure(call.ID, toolErrorText("File: "+rawPath, err))
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return toolFailure(call.ID, contextErrorText(ctxErr))
 	}
-	content := truncateContent(replaceInvalidUTF8(data), maxResultBytes)
+	content := truncateContent(readContent(data, limits.MaxContentBytes), limits.MaxResultBytes)
 	encoded, err := marshalData(readFileData{Content: content})
 	if err != nil {
 		return toolFailure(call.ID, err.Error())
 	}
-	if maxResultBytes > 0 && len(encoded) > maxResultBytes {
+	if limits.MaxResultBytes > 0 && len(encoded) > limits.MaxResultBytes {
 		return toolFailure(call.ID, resultTooLargeMessage)
 	}
 	return l0.ToolCallResult{ID: call.ID, Success: true, Data: encoded}
+}
+
+// readContent returns valid text of at most maxBytes bytes, cut on a rune boundary. It cuts the bytes before
+// the copy to text, so that a large file does not exist twice in memory. Zero sets no bound.
+func readContent(data []byte, maxBytes int) string {
+	if maxBytes <= 0 {
+		return replaceInvalidUTF8(data)
+	}
+	content := replaceInvalidUTF8(data[:runeBoundary(data, maxBytes)])
+	return content[:runeBoundary(content, maxBytes)]
+}
+
+// runeBoundary returns the largest offset up to limit that does not split a rune.
+func runeBoundary[T string | []byte](text T, limit int) int {
+	if len(text) <= limit {
+		return len(text)
+	}
+	for back := 0; back < utf8.UTFMax && back <= limit; back++ {
+		if utf8.RuneStart(text[limit-back]) {
+			return limit - back
+		}
+	}
+	return limit
 }
 
 func executeListDirectory(

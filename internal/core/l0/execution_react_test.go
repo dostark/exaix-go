@@ -144,13 +144,14 @@ func TestParseReActResponseCoreCases(t *testing.T) {
 		},
 		{
 			name: "invalid action dropped and valid action kept",
-			response: "```toml\n[[actions]]\ntool = \"search_files\"\n\n" +
+			response: "```toml\n[[actions]]\ntool = \"run_command\"\n\n" +
 				"[[actions]]\ntool = \"read_file\"\n[actions.params]\npath = \"ok.txt\"\n```",
 			wantActions: []ReactAction{
 				reactAction("read_file", nil, testToolParam("path", `"ok.txt"`)),
 			},
 			wantErrors: []string{
-				"tool must be one of read_file, write_file, list_directory, create_directory, delete_file",
+				"tool must be one of read_file, write_file, list_directory, search_files, " +
+					"create_directory, search_text, move_file, copy_file, delete_file, patch_file",
 			},
 		},
 		{
@@ -182,8 +183,8 @@ func TestParseReActResponseCoreExactErrors(t *testing.T) {
 	t.Parallel()
 
 	const (
-		toolMessage = "tool must be one of read_file, write_file, list_directory, " +
-			"create_directory, delete_file"
+		toolMessage = "tool must be one of read_file, write_file, list_directory, search_files, " +
+			"create_directory, search_text, move_file, copy_file, delete_file, patch_file"
 		paramsMessage = "ReAct action params must be an object"
 	)
 	tests := []struct {
@@ -204,7 +205,7 @@ func TestParseReActResponseCoreExactErrors(t *testing.T) {
 		},
 		{
 			name:       "deferred tool",
-			response:   "```toml\n[[actions]]\ntool = \"search_files\"\n```",
+			response:   "```toml\n[[actions]]\ntool = \"run_command\"\n```",
 			wantErrors: []string{toolMessage},
 		},
 		{
@@ -235,7 +236,7 @@ func TestParseReActResponseCoreExactErrors(t *testing.T) {
 		},
 		{
 			name: "multiple issues joined",
-			response: "```toml\n[[actions]]\ntool = \"search_files\"\nparams = \"x\"\n" +
+			response: "```toml\n[[actions]]\ntool = \"run_command\"\nparams = \"x\"\n" +
 				"description = 5\n```",
 			wantErrors: []string{
 				toolMessage + "; " + paramsMessage + "; ReAct action description must be a string",
@@ -244,7 +245,7 @@ func TestParseReActResponseCoreExactErrors(t *testing.T) {
 		{
 			name: "errors from separate blocks in order",
 			response: "```toml\n[[actions]\n```\n" +
-				"```toml\n[[actions]]\ntool = \"search_files\"\n```",
+				"```toml\n[[actions]]\ntool = \"run_command\"\n```",
 			wantErrors: []string{"invalid TOML action block", toolMessage},
 		},
 		{

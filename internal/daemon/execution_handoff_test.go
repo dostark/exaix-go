@@ -26,12 +26,9 @@ func (s *handoffScanner) ApprovedUnexecutedRuns(context.Context) ([]leaf.RunID, 
 
 func handoffClock() time.Time { return time.Date(2026, 4, 5, 6, 7, 8, 0, time.UTC) }
 
-func corePlanFixture(t *testing.T, tools ...string) *planFixture {
+func corePlanFixture(t *testing.T) *planFixture {
 	t.Helper()
-	if len(tools) == 0 {
-		tools = []string{"read_file", "write_file"}
-	}
-	return newPlanFixture(t, func(s *planFixtureSpec) { s.plan = planWithTools(tools...) })
+	return newPlanFixture(t, func(s *planFixtureSpec) { s.plan = planWithTools("read_file", "write_file") })
 }
 
 func newTestHandoff(
@@ -227,12 +224,29 @@ func editGrant(t *testing.T, f *planFixture, edit func(*schemas.ApprovalGrant)) 
 	f.replaceSlot(l1.RunSlotGrant, item, raw)
 }
 
+// swapApprovedPlan replaces the plan of an approved run and binds the approval to the new digest. Approval
+// refuses such a plan, so this is the state of a run that another build approved.
+func swapApprovedPlan(t *testing.T, f *planFixture, plan schemas.Plan) {
+	t.Helper()
+	raw := f.encodePlan(plan)
+	previous, digest := f.planDigest, daemon.PlanReplyDigest(raw)
+	f.replaceSlot(l1.RunSlotPlan, daemon.PlanSlotItem, raw)
+	editGrant(t, f, func(grant *schemas.ApprovalGrant) { grant.PlanDigest, grant.ContentDigest = digest, digest })
+	editApprovalRow(t, f, func(state *l1.PlanApprovalState) { state.PlanDigest = digest })
+	for index := range f.journal.events {
+		if f.journal.events[index].ContentDigest == previous {
+			f.journal.events[index].ContentDigest = digest
+		}
+	}
+}
+
 //nolint:gocognit // The test checks every deferred tool refusal.
 func TestExecutionHandoffRejectsDeferredPlanTool(t *testing.T) {
-	for _, tool := range []string{"search_files", "move_file", "copy_file", "patch_file", "search_text"} {
+	for _, tool := range []string{"run_command", "fetch_url", "git_info"} {
 		t.Run(tool, func(t *testing.T) {
-			f := corePlanFixture(t, tool)
+			f := corePlanFixture(t)
 			f.approved()
+			swapApprovedPlan(t, f, planWithTools(tool))
 			before := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged))
 			scanner := &handoffScanner{runs: []leaf.RunID{planRunIDValue}}
 			handoff := newTestHandoff(t, f, scanner, nil)

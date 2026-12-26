@@ -18,6 +18,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -37,6 +38,8 @@ const (
 	coreToolNotFoundFmt     = "File: %s not found"
 	coreToolCanceledText    = "canceled"
 	coreToolDeadlineText    = "deadline_exceeded"
+	// The content limit bounds the file text of one read result, for the memory limit of the worker.
+	coreToolMaxContentBytes = 1 << 20
 )
 
 // workFS exposes the rooted execute-step work tree to the read tools.
@@ -74,16 +77,14 @@ func (f workFS) Read(ctx context.Context, name string, limit int) ([]byte, error
 	if statErr != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 		return nil, &platform.FileReadError{Name: name, Kind: platform.FileReadUnreadable}
 	}
-	data, readErr := io.ReadAll(io.LimitReader(file, int64(limit)+1))
-	if readErr != nil {
+	// One buffer of the known size keeps the peak memory at one copy of the file. The extra byte finds a
+	// file that grows during the read.
+	data := make([]byte, info.Size()+1)
+	count, readErr := io.ReadFull(file, data)
+	if !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) || int64(count) != info.Size() {
 		return nil, &platform.FileReadError{Name: name, Kind: platform.FileReadUnreadable}
 	}
-	if len(data) > limit {
-		return nil, &platform.FileReadError{Name: name, Kind: platform.FileReadTooLarge}
-	}
-	if int64(len(data)) != info.Size() {
-		return nil, &platform.FileReadError{Name: name, Kind: platform.FileReadUnreadable}
-	}
+	data = data[:count]
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
@@ -215,13 +216,13 @@ type coreToolCall struct {
 	Params l0.ToolParams
 }
 
-// coreToolExecutor runs the five core execution tools over one work root.
+// coreToolExecutor runs the execution tools over one work root.
 type coreToolExecutor struct {
 	root           *os.Root
 	fsys           workFS
 	maxFileBytes   int64
 	enforceHITL    bool
-	approvedWrites map[string]struct{}
+	approvedWrites map[l0.ExecutionWriteCall]struct{}
 	refusedCalls   []attempt.RefusedCall
 	refusedSeen    map[string]struct{}
 }
@@ -240,50 +241,48 @@ func newCoreToolExecutorWithActions(root *os.Root, actions []attempt.ExecutionAc
 	return executor
 }
 
-func approvedWriteSet(actions []attempt.ExecutionAction) map[string]struct{} {
-	approved := make(map[string]struct{}, len(actions))
+func approvedWriteSet(actions []attempt.ExecutionAction) map[l0.ExecutionWriteCall]struct{} {
+	approved := make(map[l0.ExecutionWriteCall]struct{}, len(actions))
 	for _, action := range actions {
 		var params l0.ToolParams
 		if json.Unmarshal(action.Params, &params) != nil {
 			continue
 		}
-		canonical, err := l0.CanonicalizeCoreExecutionCall(action.Tool, params)
-		if err != nil || !isHITLWriteTool(canonical.Name) {
+		write, ok, err := l0.ExecutionWriteCallOf(action.Tool, params)
+		if err != nil || !ok || !canonicalWritePaths(write) {
 			continue
 		}
-		rawPath, ok := coreToolStringParam(canonical.Params, coreToolPathParam)
-		if !ok {
-			continue
-		}
-		path, ok := l0.CanonicalWorkPath(rawPath)
-		if !ok {
-			continue
-		}
-		approved[canonical.Name+"\x00"+path] = struct{}{}
+		approved[write] = struct{}{}
 	}
 	return approved
 }
 
-func isHITLWriteTool(tool string) bool {
-	return tool == string(leaf.ToolWriteFile) ||
-		tool == string(leaf.ToolCreateDirectory) ||
-		tool == string(leaf.ToolDeleteFile)
+func isTwoPathTool(tool string) bool {
+	return tool == string(leaf.ToolMoveFile) || tool == string(leaf.ToolCopyFile)
+}
+
+func canonicalWritePaths(write l0.ExecutionWriteCall) bool {
+	_, targetOK := l0.CanonicalWorkPath(write.Target)
+	if !isTwoPathTool(write.Tool) {
+		return targetOK
+	}
+	_, sourceOK := l0.CanonicalWorkPath(write.Source)
+	return targetOK && sourceOK
 }
 
 func (e *coreToolExecutor) RefusedCalls() []attempt.RefusedCall {
 	return slices.Clone(e.refusedCalls)
 }
 
-func (e *coreToolExecutor) checkWriteHITL(tool, canonicalPath string) string {
+func (e *coreToolExecutor) checkWriteHITL(write l0.ExecutionWriteCall) string {
 	if !e.enforceHITL {
 		return ""
 	}
-	key := tool + "\x00" + canonicalPath
-	if _, ok := e.approvedWrites[key]; ok {
+	if _, ok := e.approvedWrites[write]; ok {
 		return ""
 	}
-	e.recordRefusedCall(tool, canonicalPath)
-	return fmt.Sprintf(coreToolHITLDeniedFmt, tool)
+	e.recordRefusedCall(write.Tool, write.Target)
+	return fmt.Sprintf(coreToolHITLDeniedFmt, write.Tool)
 }
 
 func (e *coreToolExecutor) recordRefusedCall(tool, canonicalPath string) {
@@ -320,22 +319,47 @@ func executeCoreTool(ctx context.Context, executor *coreToolExecutor, call l0.Pr
 	if message, invalid := l0.CoreExecutionToolParamError(canonical.Tool, canonical.Params); invalid {
 		return coreToolFailure(message)
 	}
-	if err := ctx.Err(); err != nil {
-		return coreToolFailure(coreContextErrorText(err))
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return coreToolFailure(coreContextErrorText(ctxErr))
 	}
-	switch canonical.Tool {
-	case string(leaf.ToolReadFile):
+	write, isWrite, err := l0.ExecutionWriteCallOf(call.Name, call.Input)
+	if err != nil {
+		return coreToolFailure(err.Error())
+	}
+	if isWrite {
+		return executeCoreWrite(ctx, executor, canonical, write)
+	}
+	if canonical.Tool == string(leaf.ToolReadFile) {
 		return executeCoreReadFile(ctx, executor, call.ID, canonical)
+	}
+	return executeCoreDirectoryRead(ctx, executor, call.ID, canonical)
+}
+
+// executeCoreWrite checks the paths and the approval of one write and runs it.
+func executeCoreWrite(
+	ctx context.Context, executor *coreToolExecutor, canonical coreToolCall, write l0.ExecutionWriteCall,
+) l0.ToolResult {
+	if !canonicalWritePaths(write) {
+		return coreToolFailure(l0.ExecutionPathTraversalMessage)
+	}
+	if denied := executor.checkWriteHITL(write); denied != "" {
+		return coreToolFailure(denied)
+	}
+	switch write.Tool {
 	case string(leaf.ToolWriteFile):
-		return executeCoreWriteFile(ctx, executor, canonical)
-	case string(leaf.ToolListDirectory):
-		return executeCoreListDirectory(ctx, executor, call.ID, canonical)
+		return executeCoreWriteFile(ctx, executor, canonical, write.Target)
 	case string(leaf.ToolCreateDirectory):
-		return executeCoreCreateDirectory(ctx, executor, canonical)
+		return executeCoreCreateDirectory(ctx, executor, write.Target)
 	case string(leaf.ToolDeleteFile):
-		return executeCoreDeleteFile(ctx, executor, canonical)
+		return executeCoreDeleteFile(ctx, executor, write.Target)
+	case string(leaf.ToolPatchFile):
+		return executeCorePatchFile(ctx, executor, canonical, write.Target)
+	case string(leaf.ToolMoveFile):
+		return executeCoreMoveFile(ctx, executor, write)
+	case string(leaf.ToolCopyFile):
+		return executeCoreCopyFile(ctx, executor, write)
 	default:
-		return coreToolFailure(fmt.Sprintf(coreToolUnsupportedFmt, call.Name))
+		return coreToolFailure(fmt.Sprintf(coreToolUnsupportedFmt, write.Tool))
 	}
 }
 
@@ -347,12 +371,13 @@ func executeCoreReadFile(
 	if !ok {
 		return coreToolFailure(l0.ExecutionPathTraversalMessage)
 	}
-	return coreRunReadTool(ctx, executor.fsys, l0.ProviderToolCall{
+	return coreRunReadTool(ctx, executor, l0.ProviderToolCall{
 		ID: id, Name: canonical.Tool, Input: replaceCoreToolParam(canonical.Params, coreToolPathParam, path),
 	})
 }
 
-func executeCoreListDirectory(
+// executeCoreDirectoryRead runs a tool whose optional path selects a directory.
+func executeCoreDirectoryRead(
 	ctx context.Context, executor *coreToolExecutor, id string, canonical coreToolCall,
 ) l0.ToolResult {
 	raw, present, valid := coreToolListPathParam(canonical.Params)
@@ -374,7 +399,7 @@ func executeCoreListDirectory(
 		}
 		input = replaceCoreToolParam(canonical.Params, coreToolPathParam, path)
 	}
-	return coreRunReadTool(ctx, executor.fsys, l0.ProviderToolCall{
+	return coreRunReadTool(ctx, executor, l0.ProviderToolCall{
 		ID: id, Name: canonical.Tool, Input: input,
 	})
 }
@@ -401,8 +426,11 @@ func coreToolListPathParam(params l0.ToolParams) (value string, present, valid b
 	return value, true, true
 }
 
-func coreRunReadTool(ctx context.Context, fsys broker.PortalFS, call l0.ProviderToolCall) l0.ToolResult {
-	result := broker.ExecuteTool(ctx, workToolFS{inner: fsys}, call, broker.ToolLimits{})
+func coreRunReadTool(ctx context.Context, executor *coreToolExecutor, call l0.ProviderToolCall) l0.ToolResult {
+	result := broker.ExecuteTool(ctx, workToolFS{inner: executor.fsys}, call, broker.ToolLimits{
+		MaxFileBytes: int(executor.maxFileBytes), MaxContentBytes: coreToolMaxContentBytes,
+		GrepExcludeDirs: schemas.DefaultGrepExcludeDirs(),
+	})
 	if !result.Success && result.Error != nil && *result.Error == broker.PathDeniedMessage {
 		denied := l0.ExecutionPathAccessDeniedMessage
 		result.Error = &denied
@@ -410,74 +438,54 @@ func coreRunReadTool(ctx context.Context, fsys broker.PortalFS, call l0.Provider
 	return l0.ToolResult{Success: result.Success, Data: result.Data, Error: result.Error}
 }
 
-func executeCoreWriteFile(ctx context.Context, executor *coreToolExecutor, canonical coreToolCall) l0.ToolResult {
-	path, _ := coreToolStringParam(canonical.Params, coreToolPathParam)
+func executeCoreWriteFile(
+	ctx context.Context, executor *coreToolExecutor, canonical coreToolCall, path string,
+) l0.ToolResult {
 	content, _ := coreToolStringParam(canonical.Params, coreToolContentParam)
-	canonicalPath, ok := l0.CanonicalWorkPath(path)
-	if !ok {
-		return coreToolFailure(l0.ExecutionPathTraversalMessage)
-	}
-	if denied := executor.checkWriteHITL(canonical.Tool, canonicalPath); denied != "" {
-		return coreToolFailure(denied)
-	}
 	if int64(len(content)) > executor.maxFileBytes {
-		return coreToolFailure(fmt.Sprintf(coreToolTooLargeFmt, canonicalPath))
+		return coreToolFailure(fmt.Sprintf(coreToolTooLargeFmt, path))
 	}
-	if failure := executor.prepareTarget(canonicalPath, false); failure != "" {
+	if failure := executor.prepareTarget(path, false); failure != "" {
 		return coreToolFailure(failure)
 	}
-	if err := executor.writeFileAtomic(ctx, canonicalPath, []byte(content)); err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return coreToolFailure(coreContextErrorText(ctxErr))
-		}
-		return coreToolFailure(l0.ExecutionPathAccessDeniedMessage)
+	if err := executor.writeFileAtomic(ctx, path, []byte(content)); err != nil {
+		return coreWriteFailure(ctx)
 	}
-	return coreToolPathSuccess(canonicalPath)
+	return coreToolPathSuccess(path)
 }
 
-func executeCoreCreateDirectory(ctx context.Context, executor *coreToolExecutor, canonical coreToolCall) l0.ToolResult {
-	path, _ := coreToolStringParam(canonical.Params, coreToolPathParam)
-	canonicalPath, ok := l0.CanonicalWorkPath(path)
-	if !ok {
-		return coreToolFailure(l0.ExecutionPathTraversalMessage)
-	}
-	if denied := executor.checkWriteHITL(canonical.Tool, canonicalPath); denied != "" {
-		return coreToolFailure(denied)
-	}
-	if failure := executor.prepareTarget(canonicalPath, true); failure != "" {
+func executeCoreCreateDirectory(ctx context.Context, executor *coreToolExecutor, path string) l0.ToolResult {
+	if failure := executor.prepareTarget(path, true); failure != "" {
 		return coreToolFailure(failure)
 	}
-	if err := executor.ensureWorkDirectories(ctx, strings.Split(canonicalPath, "/")); err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return coreToolFailure(coreContextErrorText(ctxErr))
-		}
-		return coreToolFailure(l0.ExecutionPathAccessDeniedMessage)
+	if err := executor.ensureWorkDirectories(ctx, strings.Split(path, "/")); err != nil {
+		return coreWriteFailure(ctx)
 	}
-	return coreToolPathSuccess(canonicalPath)
+	return coreToolPathSuccess(path)
 }
 
-func executeCoreDeleteFile(ctx context.Context, executor *coreToolExecutor, canonical coreToolCall) l0.ToolResult {
-	path, _ := coreToolStringParam(canonical.Params, coreToolPathParam)
-	canonicalPath, ok := l0.CanonicalWorkPath(path)
-	if !ok {
-		return coreToolFailure(l0.ExecutionPathTraversalMessage)
-	}
-	if denied := executor.checkWriteHITL(canonical.Tool, canonicalPath); denied != "" {
-		return coreToolFailure(denied)
-	}
-	if failure := executor.prepareTarget(canonicalPath, false); failure != "" {
+func executeCoreDeleteFile(ctx context.Context, executor *coreToolExecutor, path string) l0.ToolResult {
+	if failure := executor.prepareTarget(path, false); failure != "" {
 		return coreToolFailure(failure)
 	}
 	if err := ctx.Err(); err != nil {
 		return coreToolFailure(coreContextErrorText(err))
 	}
-	if err := executor.root.Remove(canonicalPath); err != nil {
+	if err := executor.root.Remove(path); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return coreToolFailure(fmt.Sprintf(coreToolNotFoundFmt, canonicalPath))
+			return coreToolFailure(fmt.Sprintf(coreToolNotFoundFmt, path))
 		}
 		return coreToolFailure(l0.ExecutionPathAccessDeniedMessage)
 	}
-	return coreToolPathSuccess(canonicalPath)
+	return coreToolPathSuccess(path)
+}
+
+// coreWriteFailure hides the host error of a failed write, but reports a canceled call.
+func coreWriteFailure(ctx context.Context) l0.ToolResult {
+	if err := ctx.Err(); err != nil {
+		return coreToolFailure(coreContextErrorText(err))
+	}
+	return coreToolFailure(l0.ExecutionPathAccessDeniedMessage)
 }
 
 func (e *coreToolExecutor) checkParents(parts []string) string {
@@ -564,16 +572,27 @@ func (e *coreToolExecutor) replacementFileMode(path string) (fs.FileMode, error)
 }
 
 func (e *coreToolExecutor) writeFileAtomic(ctx context.Context, path string, data []byte) error {
-	parts := strings.Split(path, "/")
-	if err := e.ensureWorkDirectories(ctx, parts[:len(parts)-1]); err != nil {
-		return err
-	}
 	mode, err := e.replacementFileMode(path)
 	if err != nil {
 		return err
 	}
+	return e.replaceFile(ctx, path, mode, func(file io.Writer) error {
+		_, writeErr := file.Write(data)
+		return writeErr
+	})
+}
+
+// replaceFile fills a temporary file beside path and renames it over path. A failure removes the
+// temporary file and leaves path unchanged.
+func (e *coreToolExecutor) replaceFile(
+	ctx context.Context, path string, mode fs.FileMode, fill func(io.Writer) error,
+) error {
+	parts := strings.Split(path, "/")
+	if err := e.ensureWorkDirectories(ctx, parts[:len(parts)-1]); err != nil {
+		return err
+	}
 	suffix := make([]byte, coreToolWriteTempBytes)
-	if _, err = rand.Read(suffix); err != nil {
+	if _, err := rand.Read(suffix); err != nil {
 		return err
 	}
 	tempName := coreToolWriteTempPrefix + hex.EncodeToString(suffix)
@@ -592,7 +611,7 @@ func (e *coreToolExecutor) writeFileAtomic(ctx context.Context, path string, dat
 		cleanup()
 		return err
 	}
-	if _, err = file.Write(data); err != nil {
+	if err = fill(file); err != nil {
 		cleanup()
 		return err
 	}
@@ -653,13 +672,9 @@ func replaceCoreToolParam(params l0.ToolParams, key, value string) l0.ToolParams
 }
 
 func coreToolPathSuccess(path string) l0.ToolResult {
-	data, err := json.Marshal(struct {
+	return coreToolDataSuccess(struct {
 		Path string `json:"path"`
-	}{Path: path})
-	if err != nil {
-		return coreToolFailure(err.Error())
-	}
-	return l0.ToolResult{Success: true, Data: data}
+	}{path})
 }
 
 func coreToolFailure(message string) l0.ToolResult {

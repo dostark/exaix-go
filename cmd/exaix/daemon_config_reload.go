@@ -111,7 +111,7 @@ func loadDaemonStartupConfigWithOverrides(
 	defer func() { _ = reader.Close() }()
 	return l1.LoadStartupConfigWithOverrides(
 		ctx, reader, filepath.Base(path), source, traceID, logger,
-		l1.NewAdminConfigRegistry(), overrides,
+		l1.NewAdminConfigRegistryWithGoOnly(), overrides,
 	)
 }
 

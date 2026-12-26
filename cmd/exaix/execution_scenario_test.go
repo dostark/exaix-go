@@ -2167,34 +2167,32 @@ func assertScenarioRestartCommits(
 	}
 }
 
+// runDeferredApproval approves a plan with an unsupported tool two times. Each approval refuses.
 func runDeferredApproval(t *testing.T, f *execScenarioFixture) {
 	t.Helper()
 	f.activatePortal(t)
-	f.createRequest(t, "Search files.")
+	f.createRequest(t, "Run a command.")
 	f.waitEvent(t, daemon.EventRequestPlanned, 0)
 	shown := f.showPlan(t)
 	if shown.State != leaf.RunStateAwaitingPlanApproval || shown.PlanDigest == "" {
 		t.Fatalf("plan show = %+v", shown)
 	}
 	f.digest = shown.PlanDigest
-	approved := f.approveWith(t, "approve-deferred-1", f.digest)
-	if approved.Outcome != "approved" || approved.State != leaf.RunStateAwaitingPlanApproval ||
-		approved.ApprovalGrantID == "" {
-		t.Fatalf("approved = %+v", approved)
+	for range 2 {
+		got := runExactl(t, f.binary, "plan", "approve", string(execScenarioRunID),
+			"--plan-digest", string(f.digest), "--request-id", "approve-deferred-1",
+			"--config", f.config, "-o", "json")
+		if got.code == exitOK || !strings.Contains(got.stdout+got.stderr, daemon.PlanReasonUnsupportedExecutionTool) {
+			t.Fatalf("plan approve = %+v, want an unsupported_execution_tool refusal", got)
+		}
 	}
-	replayed := f.approveWith(t, "approve-deferred-1", f.digest)
-	if replayed.Outcome != "approved" || replayed.State != leaf.RunStateAwaitingPlanApproval ||
-		replayed.ApprovalGrantID != approved.ApprovalGrantID || replayed.ApprovedAt != approved.ApprovedAt {
-		t.Fatalf("replayed approval = %+v, want %+v", replayed, approved)
-	}
-	afterReplay := f.showPlan(t)
-	if afterReplay.State != leaf.RunStateAwaitingPlanApproval || afterReplay.PlanDigest != f.digest ||
-		afterReplay.Outcome != "approved" {
-		t.Fatalf("plan show after replay = %+v", afterReplay)
+	after := f.showPlan(t)
+	if after.State != leaf.RunStateAwaitingPlanApproval || after.PlanDigest != f.digest || after.Outcome == "approved" {
+		t.Fatalf("plan show after the refusals = %+v", after)
 	}
 }
 
-func assertDeferredNeverStarted(t *testing.T, f *execScenarioFixture, rows []daemonActivityRow) {
+func assertDeferredNeverStarted(t *testing.T, rows []daemonActivityRow) {
 	t.Helper()
 	states, _ := scenarioRunStateRows(t, rows)
 	if !slices.Equal(states, []leaf.RunState{
@@ -2222,27 +2220,8 @@ func assertDeferredNeverStarted(t *testing.T, f *execScenarioFixture, rows []dae
 			t.Fatalf("deferred plan started an execute-step attempt: %s", row.Payload)
 		}
 	}
-	approvalState := scenarioParseApprovalState(t, rows)
-	if approvalState.RequestID != execScenarioRequestID || approvalState.PlanDigest != f.digest ||
-		approvalState.Outcome != "approved" {
-		t.Fatalf("approval state = %+v", approvalState)
-	}
-}
-
-func assertDeferredRefusalLogs(t *testing.T, logs string) {
-	t.Helper()
-	records := scenarioLogRecords(logs, daemon.RecordExecutionHandoffFailed)
-	refusals := 0
-	for _, record := range records {
-		if record["run_id"] == string(execScenarioRunID) && record["reason"] == "unsupported_execution_tool" {
-			refusals++
-		}
-	}
-	if refusals != 2 {
-		t.Fatalf("handoff refusal records = %d, want one per approval and replay: %v", refusals, records)
-	}
-	if started := scenarioLogRecords(logs, daemon.RecordExecutionRunStarted); len(started) != 0 {
-		t.Fatalf("deferred plan logged execution.run.started: %v", started)
+	if found := scenarioRowsOfAction(rows, daemon.EventPlanApproved); len(found) != 0 {
+		t.Fatalf("deferred plan wrote %d approval rows", len(found))
 	}
 }
 
@@ -2250,9 +2229,9 @@ func TestExecutionDeferredToolNeverStarts(t *testing.T) {
 	planJSON := scenarioPlanJSON(t, scenarioPlanSpec{
 		Title: "Deferred tool plan", Description: "Use a deferred execution tool.",
 		Steps: []scenarioStepSpec{{
-			Step: 1, Title: "Search", Description: "Search with a deferred tool",
+			Step: 1, Title: "Run", Description: "Run a deferred tool",
 			Actions: []scenarioPlanAction{{
-				Tool: "search_files", Params: map[string]string{"pattern": "a"},
+				Tool: "run_command", Params: map[string]string{"command": "ls"},
 			}},
 		}},
 	})
@@ -2270,7 +2249,9 @@ func TestExecutionDeferredToolNeverStarts(t *testing.T) {
 	d.stop()
 	stopped = true
 	rows := f.runRows(t)
-	assertDeferredNeverStarted(t, f, rows)
-	assertDeferredRefusalLogs(t, d.logs.String())
+	assertDeferredNeverStarted(t, rows)
+	if started := scenarioLogRecords(d.logs.String(), daemon.RecordExecutionRunStarted); len(started) != 0 {
+		t.Fatalf("deferred plan logged execution.run.started: %v", started)
+	}
 	scenarioLogVerifyOK(t, f)
 }

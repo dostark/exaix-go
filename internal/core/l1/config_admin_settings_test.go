@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -206,5 +207,40 @@ func TestAdminConfigSettingsCount(t *testing.T) {
 	guardrail, ok := registry.Definition("guardrail.screen_timeout_ms")
 	if !ok || guardrail.Value.Number != 10_000 {
 		t.Fatalf("guardrail definition = %+v, want default 10000", guardrail)
+	}
+}
+
+func TestGoOnlyAdminSettingsRegistered(t *testing.T) {
+	const key = "tools.max_file_bytes"
+	if _, found := l1.NewAdminConfigRegistry().Definition(key); found {
+		t.Fatalf("the generated registry has the Go-only key %s", key)
+	}
+	registry := l1.NewAdminConfigRegistryWithGoOnly()
+	definition, found := registry.Definition(key)
+	if !found {
+		t.Fatalf("%s is not registered", key)
+	}
+	if definition.Swap != l1.SwapRestart || definition.Sources != l1.SourceExplicitOverride ||
+		!definition.HasBounds || definition.Min != 1024 || definition.Max != 33554432 {
+		t.Fatalf("definition = %+v", definition)
+	}
+	value, err := registry.Resolve(key, l1.ConfigSources{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(value, l1.NumberValue(4194304)) {
+		t.Fatalf("default = %+v, want 4194304", value)
+	}
+	for _, raw := range []string{"1023", "33554433", "2048.5"} {
+		if _, err := registry.Resolve(key, l1.ConfigSources{
+			Overrides: []l1.ConfigOverride{{Key: key, Value: &raw}},
+		}); err == nil {
+			t.Errorf("override %s was accepted", raw)
+		}
+	}
+	for _, kept := range loadAdminRegistryFixture(t).Output.Settings {
+		if _, ok := registry.Definition(kept.Key); !ok {
+			t.Errorf("the wrapper lacks the kept key %s", kept.Key)
+		}
 	}
 }

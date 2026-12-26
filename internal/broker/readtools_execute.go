@@ -35,6 +35,17 @@ type ToolLimits struct {
 	GrepMaxResults  int
 	GrepExcludeDirs []string
 	CallDeadline    time.Duration
+	// MaxFileBytes bounds one file read. Zero keeps MaxSearchFileBytes.
+	MaxFileBytes int
+	// MaxContentBytes bounds the file text of one result before encoding. Zero sets no bound.
+	MaxContentBytes int
+}
+
+func (l ToolLimits) readBytes() int {
+	if l.MaxFileBytes > 0 {
+		return l.MaxFileBytes
+	}
+	return MaxSearchFileBytes
 }
 
 // ExecuteTool runs one canonical, confined planning tool call over the leased portal view.
@@ -52,7 +63,7 @@ func ExecuteTool(ctx context.Context, fsys PortalFS, call l0.ProviderToolCall, l
 	}
 	switch call.Name {
 	case string(leaf.ToolReadFile):
-		return executeReadFile(ctx, fsys, call, limits.MaxResultBytes)
+		return executeReadFile(ctx, fsys, call, limits)
 	case string(leaf.ToolListDirectory):
 		return executeListDirectory(ctx, fsys, call, limits.MaxResultBytes)
 	case string(leaf.ToolSearchFiles):

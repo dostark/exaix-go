@@ -230,6 +230,7 @@ type executorOptions struct {
 	provider      leaf.ProviderType
 	progress      l1.StepProgress
 	step          int
+	maxFileBytes  int
 }
 
 func executorPlan() schemas.Plan {
@@ -276,6 +277,7 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		format: l0.GitObjectFormatSHA1, resolved: executorBaseSHA1,
 		image: executorImage, provider: leaf.ProviderMock,
 		progress: l1.StepProgress{PendingStep: 1, PendingRound: 1}, step: 1,
+		maxFileBytes: int(attempt.DefaultExecutionMaxFileBytes),
 	}
 	for _, edit := range edits {
 		edit(&opts)
@@ -291,6 +293,7 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		snap.Config.Agents = schemas.AgentsConfig{
 			DefaultModel: "mock", MaxIterations: opts.maxIterations, TimeoutSec: opts.timeoutSec,
 		}
+		snap.Config.Tools.MaxFileBytes = opts.maxFileBytes
 	})
 	factoryRequest := schemas.FactoryRequest{
 		RequestID: planRequestID, Deliverable: leaf.DeliverablePlan, Objective: opts.objective,
@@ -1143,6 +1146,57 @@ func TestOutOfScopeChangeQuarantines(t *testing.T) {
 	}
 	if len(f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 {
 		t.Fatal("out_of_scope_change park wrote a security row")
+	}
+}
+
+func TestReadOnlyStepChangeQuarantines(t *testing.T) {
+	f := newExecutorFixture(t, func(o *executorOptions) {
+		text := func(value string) schemas.Value { return schemas.Value{Kind: schemas.KindString, Text: value} }
+		o.plan.Steps.Value[0].Actions = schemas.Set([]schemas.PlanAction{
+			{Tool: "read_file", Params: map[string]schemas.Value{"path": text("src/app/a.go")}},
+			{Tool: "list_directory", Params: map[string]schemas.Value{"path": text(".")}},
+			{Tool: "search_text", Params: map[string]schemas.Value{"pattern": text("x"), "path": text("src")}},
+		})
+	})
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/app/new.go", 0o100644, "package app"),
+	)
+	configureScopeAttempt(t, f, scopeManifest(t), candidate, nil, nil)
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if !outcome.Quarantined || outcome.RefusalReason != "out_of_scope_change" ||
+		len(outcome.ScopeDecision.Outside) != 1 || outcome.ScopeDecision.Outside[0].Path != "src/app/new.go" {
+		t.Fatalf("outcome = %+v, want quarantined out_of_scope_change", outcome)
+	}
+	if got := lastParkRunState(f.f); got != leaf.RunStateParked {
+		t.Fatalf("run state = %q, want parked", got)
+	}
+	if len(f.broker.commitReqs) != 0 || len(f.f.journal.rowsOf("git.commit.created")) != 0 {
+		t.Fatal("a read-only step made a commit")
+	}
+}
+
+func TestExecutionTaskPropagatesMaxFileBytes(t *testing.T) {
+	for name, want := range map[string]int{"default": 4 << 20, "configured": 2 << 20} {
+		t.Run(name, func(t *testing.T) {
+			f := newExecutorFixture(t, func(o *executorOptions) { o.maxFileBytes = want })
+			if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err != nil {
+				t.Fatalf("ExecuteStep: %v", err)
+			}
+			task, err := attempt.DecodeExecutionTask(f.h.workspaces.lastAssets(t).Files[attempt.ExecutionTaskPath])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if task.MaxFileBytes != int64(want) {
+				t.Fatalf("task max_file_bytes = %d, want %d", task.MaxFileBytes, want)
+			}
+		})
+	}
+	cfg, err := schemas.DecodeConfig([]byte("[system]\n"), schemas.DefaultLimits())
+	if err != nil || int64(cfg.Tools.MaxFileBytes) != attempt.DefaultExecutionMaxFileBytes {
+		t.Fatalf("default config max_file_bytes = %d, %v", cfg.Tools.MaxFileBytes, err)
 	}
 }
 

@@ -46,8 +46,12 @@ func assertCoreToolSchema(
 			t.Errorf("%s property %q is absent", tool.Name, name)
 			continue
 		}
-		if property.Type != schemaTypeString {
-			t.Errorf("%s property %q type = %q, want %q", tool.Name, name, property.Type, schemaTypeString)
+		wantType := schemaTypeString
+		if name == "overwrite" || name == "case_sensitive" {
+			wantType = schemaTypeBoolean
+		}
+		if property.Type != wantType {
+			t.Errorf("%s property %q type = %q, want %q", tool.Name, name, property.Type, wantType)
 		}
 		if property.Description == nil || *property.Description != wantDescription {
 			t.Errorf("%s property %q description = %v, want %q",
@@ -59,13 +63,13 @@ func assertCoreToolSchema(
 	}
 }
 
-func TestCoreExecutionToolsAreFiveCanonicalSchemas(t *testing.T) {
+func TestExecutionToolsAreTheTenCanonicalSchemas(t *testing.T) {
 	t.Parallel()
 
 	names := CoreExecutionToolNames()
 	wantNames := []string{
-		string(leaf.ToolReadFile), string(leaf.ToolWriteFile), string(leaf.ToolListDirectory),
-		string(leaf.ToolCreateDirectory), string(leaf.ToolDeleteFile),
+		"read_file", "write_file", "list_directory", "search_files", "create_directory",
+		"search_text", "move_file", "copy_file", "delete_file", "patch_file",
 	}
 	if !slices.Equal(names, wantNames) {
 		t.Fatalf("CoreExecutionToolNames() = %v, want %v", names, wantNames)
@@ -76,7 +80,9 @@ func TestCoreExecutionToolsAreFiveCanonicalSchemas(t *testing.T) {
 	}
 	wantScopes := []leaf.ToolSideEffectScope{
 		leaf.ToolSideEffectNone, leaf.ToolSideEffectPortal, leaf.ToolSideEffectNone,
-		leaf.ToolSideEffectPortal, leaf.ToolSideEffectPortal,
+		leaf.ToolSideEffectNone, leaf.ToolSideEffectPortal, leaf.ToolSideEffectNone,
+		leaf.ToolSideEffectPortal, leaf.ToolSideEffectPortal, leaf.ToolSideEffectPortal,
+		leaf.ToolSideEffectPortal,
 	}
 	for index, name := range wantNames {
 		tool := tools[index]
@@ -85,6 +91,9 @@ func TestCoreExecutionToolsAreFiveCanonicalSchemas(t *testing.T) {
 		}
 		if tool.SideEffectScope == nil || *tool.SideEffectScope != wantScopes[index] {
 			t.Errorf("%s side-effect scope = %v, want %q", name, tool.SideEffectScope, wantScopes[index])
+		}
+		if got := IsExecutionWriteTool(name); got != (wantScopes[index] == leaf.ToolSideEffectPortal) {
+			t.Errorf("IsExecutionWriteTool(%q) = %v", name, got)
 		}
 	}
 	assertCoreToolSchema(t, coreToolByName(t, tools, "read_file"),
@@ -127,6 +136,63 @@ func TestCoreExecutionToolsAreFiveCanonicalSchemas(t *testing.T) {
 		map[string]string{"path": "Path to file to delete"},
 		[]string{"path"},
 	)
+	assertRemainingToolSchemas(t, tools)
+}
+
+func assertRemainingToolSchemas(t *testing.T, tools []Tool) {
+	t.Helper()
+	assertCoreToolSchema(t, coreToolByName(t, tools, "search_files"),
+		"Find files matching a glob pattern (e.g. '**/*.ts') under a directory. Use when you need to locate "+
+			"files by name pattern; for searching file contents use search_text; for listing all items use "+
+			"list_directory. Returns data.files as an array of absolute file paths.",
+		map[string]string{
+			"pattern": "Glob pattern to match (e.g., '*.ts', '**/*.md')",
+			"path":    "Directory to search in (optional, defaults to the workspace root)",
+		},
+		[]string{"pattern"},
+	)
+	assertCoreToolSchema(t, coreToolByName(t, tools, "search_text"),
+		"Search files under a directory for a string or regex pattern and return line-level matches. Use for "+
+			"code and text search within the workspace; prefer over read_file when scanning many files for a "+
+			"specific pattern. Returns an array of { file, line, content } match objects up to the configured "+
+			"max_results limit.",
+		map[string]string{
+			"pattern":        "Regex or literal string to search for",
+			"path":           "Root directory to search in (relative to workspace or portal)",
+			"case_sensitive": "Case sensitive search (default: true)",
+		},
+		[]string{"pattern", "path"},
+	)
+	assertCoreToolSchema(t, coreToolByName(t, tools, "move_file"),
+		"Move or rename a file from one path to another. Use when you need to relocate or rename a file; for "+
+			"duplicating a file without removing the original use copy_file. Returns data.from and data.to on "+
+			"success. Fails if destination exists and overwrite is false.",
+		map[string]string{
+			"from": "Source path", "to": "Destination path", "overwrite": "Overwrite existing file (default: false)",
+		},
+		[]string{"from", "to"},
+	)
+	assertCoreToolSchema(t, coreToolByName(t, tools, "copy_file"),
+		"Copy a file from source to destination, leaving the original in place. Use when you need to duplicate "+
+			"a file; for renaming or relocating without keeping the original use move_file. Returns data.source "+
+			"and data.destination on success. Fails if destination exists and overwrite is false.",
+		map[string]string{
+			"source": "Source path", "destination": "Destination path",
+			"overwrite": "Overwrite existing file (default: false)",
+		},
+		[]string{"source", "destination"},
+	)
+	assertCoreToolSchema(t, coreToolByName(t, tools, "patch_file"),
+		"Apply a targeted search-and-replace patch to an existing file without full replacement. Use for "+
+			"targeted edits to a file; for complete file replacement use write_file. Returns data.path on "+
+			"success. Fails if the search string is not found, or found more than once (ambiguous).",
+		map[string]string{
+			"path":    "Path to file to patch",
+			"search":  "Exact string to find in the file (including whitespace/indentation). Must match exactly once.",
+			"replace": "Replacement string. Use empty string to delete the matched section.",
+		},
+		[]string{"path", "search", "replace"},
+	)
 }
 
 func testCorePlan(steps ...schemas.PlanStep) schemas.Plan {
@@ -148,11 +214,14 @@ func assertCorePlansAccepted(t *testing.T) {
 	corePlan := testCorePlan(
 		testPlanStep(1, "read_file", "write_file", "list_directory"),
 		testPlanStep(2, "create_directory", "delete_file"),
+		testPlanStep(3, "search_files", "search_text", "move_file", "copy_file", "patch_file"),
 	)
 	if err := ValidateCoreExecutionPlan(corePlan); err != nil {
 		t.Errorf("core plan refused: %v", err)
 	}
-	aliasPlan := testCorePlan(testPlanStep(1, "read", "write", "ls", "mkdir", "rm"))
+	aliasPlan := testCorePlan(testPlanStep(1,
+		"read", "write", "ls", "mkdir", "rm", "glob", "edit", "mv", "cp", "grep",
+	))
 	if err := ValidateCoreExecutionPlan(aliasPlan); err != nil {
 		t.Errorf("canonical aliases refused: %v", err)
 	}
@@ -164,9 +233,8 @@ func assertCorePlansAccepted(t *testing.T) {
 func assertUnsupportedCoreToolsRefused(t *testing.T) {
 	t.Helper()
 	deferred := []string{
-		"search_files", "run_command", "fetch_url", "search_text", "move_file", "copy_file", "git_info",
-		"run_deno_task", "patch_file", "query_relationships", "find_dependents", "query_symbols",
-		"get_module_dependencies", "remember_fact", "search_memory", "glob", "edit", "mv", "cp", "grep",
+		"run_command", "fetch_url", "git_info", "run_deno_task", "query_relationships", "find_dependents",
+		"query_symbols", "get_module_dependencies", "remember_fact", "search_memory",
 	}
 	for _, tool := range deferred {
 		err := ValidateCoreExecutionPlan(testCorePlan(testPlanStep(1, tool)))
@@ -333,7 +401,7 @@ func assertCanonicalCoreParamWins(t *testing.T) {
 
 func assertUnsupportedCoreCallsRefuse(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"search_files", "glob", "edit", "unknown_tool"} {
+	for _, name := range []string{"run_command", "fetch_url", "unknown_tool"} {
 		if _, err := CanonicalizeCoreExecutionCall(name, nil); !errors.Is(err, ErrUnsupportedExecutionTool) {
 			t.Errorf("CanonicalizeCoreExecutionCall(%q) error = %v, want ErrUnsupportedExecutionTool", name, err)
 		}
@@ -357,6 +425,14 @@ func TestCoreToolParamErrorExact(t *testing.T) {
 		writeMsg  = "write_file requires 'path' and 'content' string params"
 		createMsg = "create_directory requires 'path' string param"
 		deleteMsg = "delete_file requires 'path' string param"
+		searchMsg = "search_files requires 'pattern' string param"
+		textMsg   = "search_text requires 'pattern' string param"
+		moveMsg   = "move_file requires 'from' and 'to' string params — the retired {source, destination} shape " +
+			"is no longer accepted"
+		copyMsg  = "copy_file requires 'source' and 'destination' string params"
+		patchMsg = "patch_file requires 'search' and 'replace' string params — the retired {patches: [...]} " +
+			"array shape is no longer accepted"
+		patchPathMsg = "patch_file requires 'path' string param"
 	)
 	pathParam := ToolParams{testToolParam("path", `"a.txt"`)}
 	contentParam := ToolParams{testToolParam("content", `"text"`)}
@@ -401,6 +477,27 @@ func TestCoreToolParamErrorExact(t *testing.T) {
 		{"delete null path", "delete_file", ToolParams{testToolParam("path", `null`)}, deleteMsg, true},
 		{"delete present", "delete_file", pathParam, "", false},
 		{"list optional", "list_directory", nil, "", false},
+		{"search files missing", "search_files", nil, searchMsg, true},
+		{"search files present", "search_files", ToolParams{testToolParam("pattern", `"*.go"`)}, "", false},
+		{"search text missing", "search_text", pathParam, textMsg, true},
+		{"search text without path", "search_text", ToolParams{testToolParam("pattern", `"x"`)}, "", false},
+		{"move one path", "move_file", ToolParams{testToolParam("from", `"a"`)}, moveMsg, true},
+		{"move present", "move_file", ToolParams{
+			testToolParam("from", `"a"`), testToolParam("to", `"b"`),
+		}, "", false},
+		{"copy one path", "copy_file", ToolParams{testToolParam("destination", `"a"`)}, copyMsg, true},
+		{"copy present", "copy_file", ToolParams{
+			testToolParam("source", `"a"`), testToolParam("destination", `"b"`),
+		}, "", false},
+		{"patch without path", "patch_file", ToolParams{
+			testToolParam("search", `"a"`), testToolParam("replace", `""`),
+		}, patchPathMsg, true},
+		{"patch array shape", "patch_file", ToolParams{
+			testToolParam("path", `"a"`), testToolParam("patches", `[]`),
+		}, patchMsg, true},
+		{"patch present", "patch_file", ToolParams{
+			testToolParam("path", `"a"`), testToolParam("search", `"a"`), testToolParam("replace", `""`),
+		}, "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -409,6 +506,74 @@ func TestCoreToolParamErrorExact(t *testing.T) {
 			if gotMsg != tt.wantMsg || gotErr != tt.wantErr {
 				t.Errorf("CoreExecutionToolParamError(%q) = (%q, %v), want (%q, %v)",
 					tt.tool, gotMsg, gotErr, tt.wantMsg, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestExecutionWriteCallOf(t *testing.T) {
+	t.Parallel()
+
+	move := ExecutionWriteCall{Tool: "move_file", Source: "a", Target: "b"}
+	forced := ExecutionWriteCall{Tool: "copy_file", Source: "a", Target: "b", Overwrite: true}
+	tests := []struct {
+		name, tool, params string
+		want               ExecutionWriteCall
+		wantOK, wantErr    bool
+	}{
+		{name: "read", tool: "read_file", params: `{"path":"a"}`},
+		{name: "search with two aliases", tool: "search_text", params: `{"query":"a","regex":"b"}`},
+		{
+			name: "write", tool: "write_file", params: `{"path":"a","content":"x"}`,
+			want: ExecutionWriteCall{Tool: "write_file", Target: "a"}, wantOK: true,
+		},
+		{
+			name: "write alias", tool: "write", params: `{"file_path":"a","content":"x"}`,
+			want: ExecutionWriteCall{Tool: "write_file", Target: "a"}, wantOK: true,
+		},
+		{
+			name: "canonical key wins", tool: "write_file", params: `{"file_path":"b","path":"a","content":"x"}`,
+			want: ExecutionWriteCall{Tool: "write_file", Target: "a"}, wantOK: true,
+		},
+		{
+			name: "write overwrite is not a parameter", tool: "write_file", params: `{"path":"a","overwrite":true}`,
+			want: ExecutionWriteCall{Tool: "write_file", Target: "a"}, wantOK: true,
+		},
+		{name: "move", tool: "move_file", params: `{"from":"a","to":"b"}`, want: move, wantOK: true},
+		{
+			name: "move alias", tool: "mv", params: `{"source":"a","destination":"b","overwrite":false}`,
+			want: move, wantOK: true,
+		},
+		{
+			name: "move null overwrite", tool: "mv", params: `{"from":"a","to":"b","overwrite":null}`,
+			want: move, wantOK: true,
+		},
+		{
+			name: "copy overwrite", tool: "cp", params: `{"from":"a","to":"b","overwrite":true}`,
+			want: forced, wantOK: true,
+		},
+		{name: "two aliases", tool: "write_file", params: `{"file_path":"a","filepath":"b"}`, wantErr: true},
+		{
+			name: "two patch aliases", tool: "patch_file",
+			params: `{"path":"a","old_string":"x","old_text":"y","replace":""}`, wantErr: true,
+		},
+		{name: "duplicate canonical key", tool: "delete_file", params: `{"path":"a","path":"b"}`, wantErr: true},
+		{name: "missing path", tool: "delete_file", params: `{}`, wantErr: true},
+		{name: "missing destination", tool: "copy_file", params: `{"source":"a"}`, wantErr: true},
+		{name: "number path", tool: "write_file", params: `{"path":1}`, wantErr: true},
+		{name: "text overwrite", tool: "move_file", params: `{"from":"a","to":"b","overwrite":"yes"}`, wantErr: true},
+		{name: "unsupported tool", tool: "run_command", params: `{"path":"a"}`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var params ToolParams
+			if err := json.Unmarshal([]byte(tt.params), &params); err != nil {
+				t.Fatal(err)
+			}
+			got, ok, err := ExecutionWriteCallOf(tt.tool, params)
+			if got != tt.want || ok != tt.wantOK || (err != nil) != tt.wantErr {
+				t.Fatalf("ExecutionWriteCallOf = %+v, %v, %v", got, ok, err)
 			}
 		})
 	}

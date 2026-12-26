@@ -32,8 +32,12 @@ const (
 	MaxStepResultBytes int64 = 256 << 10
 	// DefaultExecutionMaxToolCalls is the fixed core tool-call budget.
 	DefaultExecutionMaxToolCalls = 100
-	// DefaultExecutionMaxFileBytes is the fixed core file byte bound.
-	DefaultExecutionMaxFileBytes int64 = 8 << 20
+	// DefaultExecutionMaxFileBytes is the default byte bound of one file.
+	DefaultExecutionMaxFileBytes int64 = 4 << 20
+	// MinExecutionMaxFileBytes is the smallest file byte bound of a task.
+	MinExecutionMaxFileBytes int64 = 1024
+	// MaxExecutionMaxFileBytes is the largest file byte bound of a task.
+	MaxExecutionMaxFileBytes int64 = 32 << 20
 	// MaxRefusedCalls bounds the refused write-call entries of one report.
 	MaxRefusedCalls = 16
 	// MaxRefusedPathBytes bounds the canonical path of one refused call.
@@ -410,7 +414,7 @@ func validateExecutionTaskBounds(task ExecutionTask) error {
 		return ErrInvalidExecutionTask
 	}
 	if task.MaxToolCalls != DefaultExecutionMaxToolCalls ||
-		task.MaxFileBytes != DefaultExecutionMaxFileBytes ||
+		task.MaxFileBytes < MinExecutionMaxFileBytes || task.MaxFileBytes > MaxExecutionMaxFileBytes ||
 		task.ToolResultHistoryMaxChars != leaf.ReactToolResultHistoryMax {
 		return ErrInvalidExecutionTask
 	}

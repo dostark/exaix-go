@@ -19,6 +19,11 @@ const (
 	providerOptionsField = "ProviderOptions"
 )
 
+// goOnlyLeafPaths lists the settings of a shared section that the reference implementation does not have.
+func goOnlyLeafPaths() []string {
+	return []string{"tools.maxfilebytes"}
+}
+
 // goOnlyTopLevelSections lists top-level blocks owned by Go security and policy redesigns.
 func goOnlyTopLevelSections() []string { return []string{"policy", "security"} }
 
@@ -258,6 +263,9 @@ func diffFlattened(got, want map[string]any, divergences map[string]string) []st
 		}
 	}
 	for _, path := range slices.Sorted(maps.Keys(got)) {
+		if slices.Contains(goOnlyLeafPaths(), path) {
+			continue
+		}
 		if _, ok := want[path]; !ok && !isZeroLeaf(got[path]) {
 			diffs = append(diffs, fmt.Sprintf("%s: decoded %v has no reference value", path, got[path]))
 		}

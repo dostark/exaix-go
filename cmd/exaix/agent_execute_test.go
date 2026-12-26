@@ -352,6 +352,55 @@ func TestReactLoopRunsToolsAndFinishes(t *testing.T) {
 	}
 }
 
+func TestExecuteStepRemainingToolsAndCap(t *testing.T) {
+	task := execTestTask()
+	task.Actions = []attempt.ExecutionAction{
+		{Tool: "patch_file", Params: json.RawMessage(`{"path":"src/a.txt","search":"one","replace":"two"}`)},
+		{Tool: "copy_file", Params: json.RawMessage(`{"source":"src/a.txt","destination":"src/b.txt"}`)},
+		{Tool: "move_file", Params: json.RawMessage(`{"from":"src/old.txt","to":"lib/new.txt"}`)},
+	}
+	action := func(tool, params string) string {
+		return "[[actions]]\ntool = \"" + tool + "\"\n[actions.params]\n" + params + "\n\n"
+	}
+	handler := &execTestHandler{replies: []string{
+		"THOUGHT: search\n```toml\n" + action("search_text", "pattern = \"one\"") +
+			action("search_files", "pattern = \"**/*.txt\"") + action("read_file", "path = \"big.txt\"") + "```",
+		"THOUGHT: change\n```toml\n" +
+			action("patch_file", "path = \"src/a.txt\"\nsearch = \"one\"\nreplace = \"two\"") +
+			action("copy_file", "source = \"src/a.txt\"\ndestination = \"src/b.txt\"") +
+			action("mv", "source = \"src/old.txt\"\ndestination = \"lib/new.txt\"") + "```",
+		"THOUGHT: done\nSTATUS: COMPLETE\nSUMMARY: changed files",
+	}}
+	fixture := newExecTestFixture(t, execTestTaskFiles(t, task), handler)
+	requireNoError(t, os.Mkdir(filepath.Join(fixture.work, "src"), 0o700))
+	over := strings.Repeat("x", int(task.MaxFileBytes)+1)
+	for name, content := range map[string]string{"src/a.txt": "one", "src/old.txt": "old", "big.txt": over} {
+		requireNoError(t, os.WriteFile(filepath.Join(fixture.work, name), []byte(content), 0o600))
+	}
+	run := fixture.run()
+	if run.code != exitOK || !run.hasResult || run.result.ToolCalls != 6 || len(run.report.RefusedCalls) != 0 {
+		t.Fatalf("code=%d result=%+v report=%+v stderr=%q", run.code, run.result, run.report, fixture.stderr.String())
+	}
+	if want := []string{"lib/new.txt", "src/a.txt", "src/b.txt"}; !slices.Equal(run.result.Files, want) {
+		t.Fatalf("written files = %v, want %v", run.result.Files, want)
+	}
+	requireFileContent(t, fixture.work, "src/a.txt", "two")
+	requireFileContent(t, fixture.work, "src/b.txt", "two")
+	requireFileContent(t, fixture.work, "lib/new.txt", "old")
+	assertDirectoryEntries(t, filepath.Join(fixture.work, "src"), "a.txt", "b.txt")
+	prompt := handler.turnsSnapshot()[2].call.Prompt
+	for _, want := range []string{
+		`search_text result: [{"file":"src/a.txt","line":1,"content":"one"}]`,
+		`search_files result: {"files":["big.txt","src/a.txt","src/old.txt"]}`,
+		"read_file result: File: big.txt too large",
+		`move_file result: {"from":"src/old.txt","to":"lib/new.txt"}`,
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt history lacks %q", want)
+		}
+	}
+}
+
 func TestReactLoopStopsAtIterationCap(t *testing.T) {
 	task := execTestTask()
 	task.MaxIterations = 2
@@ -453,7 +502,7 @@ func TestMalformedTurnJournalsParseErrorAndFails(t *testing.T) {
 	task := execTestTask()
 	handler := &execTestHandler{replies: []string{
 		"THOUGHT: broken\n```toml\n[[actions]\ntool = \"write_file\"\n```\n" +
-			"```toml\n[[actions]]\ntool = \"search_files\"\n[actions.params]\npath = \".\"\n```",
+			"```toml\n[[actions]]\ntool = \"run_command\"\n[actions.params]\npath = \".\"\n```",
 	}}
 	fixture := newExecTestFixture(t, execTestTaskFiles(t, task), handler)
 	run := fixture.run()
@@ -467,7 +516,8 @@ func TestMalformedTurnJournalsParseErrorAndFails(t *testing.T) {
 	if len(run.report.ParseErrors) != 2 || run.report.ParseErrors[0].Iteration != 1 ||
 		run.report.ParseErrors[0].Error != "invalid TOML action block" ||
 		run.report.ParseErrors[1].Error != "tool must be one of "+
-			"read_file, write_file, list_directory, create_directory, delete_file" {
+			"read_file, write_file, list_directory, search_files, create_directory, search_text, "+
+			"move_file, copy_file, delete_file, patch_file" {
 		t.Fatalf("report parse errors = %+v", run.report.ParseErrors)
 	}
 	if entries, err := os.ReadDir(fixture.work); err != nil || len(entries) != 0 {

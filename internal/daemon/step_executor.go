@@ -653,7 +653,7 @@ func buildCoreExecutionTask(
 			Portal: alias, TraceID: string(runID),
 		},
 		Actions: actions, AllowedTools: allowedTools, MaxIterations: maxIterations,
-		MaxToolCalls: attempt.DefaultExecutionMaxToolCalls, MaxFileBytes: attempt.DefaultExecutionMaxFileBytes,
+		MaxToolCalls: attempt.DefaultExecutionMaxToolCalls, MaxFileBytes: int64(snapshot.Config.Tools.MaxFileBytes),
 		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax,
 		Temperature:               leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
 	}

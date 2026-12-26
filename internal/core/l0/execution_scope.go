@@ -1,8 +1,7 @@
 package l0
 
 import (
-	"errors"
-	"fmt"
+	"encoding/json"
 	pathpkg "path"
 	"slices"
 	"sort"
@@ -13,8 +12,6 @@ import (
 )
 
 const (
-	scopeParamPath = "path"
-
 	sensitiveDirGitHub    = ".github"
 	sensitiveDirWorkflows = "workflows"
 	codeWorkspaceSuffix   = ".code-workspace"
@@ -36,7 +33,9 @@ type ScopeDecision struct {
 	IgnoredDropped    []string
 }
 
-// StepScopeOf returns the exact paths and widened parent directories of a plan step.
+// StepScopeOf returns the paths and widened directories that the write actions of a plan step permit.
+// A read-only action permits no change. A move permits exactly its two paths and a copy exactly its
+// destination. Every other write also permits new files in its parent directory below the root.
 func StepScopeOf(step schemas.PlanStep) (StepScope, error) {
 	if !step.Actions.IsSet() {
 		return StepScope{}, nil
@@ -44,60 +43,56 @@ func StepScopeOf(step schemas.PlanStep) (StepScope, error) {
 	paths := make(map[string]struct{})
 	dirs := make(map[string]struct{})
 	for _, action := range step.Actions.Value {
-		tool := CanonicalizeToolName(action.Tool)
-		if tool == string(leaf.ToolMoveFile) || tool == string(leaf.ToolCopyFile) {
-			return StepScope{}, &PlanApprovalError{Reason: PlanApprovalReasonUnsupportedExecutionTool}
-		}
-		actionPath, ok, err := scopeActionPath(action.Params)
+		call, ok, err := planActionWrite(action)
 		if err != nil {
 			return StepScope{}, err
 		}
 		if !ok {
 			continue
 		}
-		paths[actionPath] = struct{}{}
-		if slash := strings.LastIndexByte(actionPath, '/'); slash > 0 {
-			dirs[actionPath[:slash]] = struct{}{}
+		paths[call.Target] = struct{}{}
+		switch call.Tool {
+		case string(leaf.ToolMoveFile):
+			paths[call.Source] = struct{}{}
+		case string(leaf.ToolCopyFile):
+		default:
+			if slash := strings.LastIndexByte(call.Target, '/'); slash > 0 {
+				dirs[call.Target[:slash]] = struct{}{}
+			}
 		}
 	}
 	return StepScope{Paths: sortedMapKeys(paths), Dirs: sortedMapKeys(dirs)}, nil
 }
 
-func scopeActionPath(params map[string]schemas.Value) (path string, ok bool, err error) {
-	if len(params) == 0 {
-		return "", false, nil
+func planActionWrite(action schemas.PlanAction) (call ExecutionWriteCall, ok bool, err error) {
+	if ValidateCoreExecutionAction(action) != nil {
+		return call, false, &PlanApprovalError{Reason: PlanApprovalReasonUnsupportedExecutionTool}
 	}
-	if value, found := params[scopeParamPath]; found {
-		return scopePathValue(scopeParamPath, value)
+	if !IsExecutionWriteTool(CanonicalizeToolName(action.Tool)) {
+		return call, false, nil
 	}
-	aliases := make([]string, 0)
-	for alias, target := range leaf.CommonParamAliases() {
-		if target != scopeParamPath {
-			continue
+	raw, err := PlanParamsJSON(action.Params)
+	if err != nil {
+		return call, false, err
+	}
+	var params ToolParams
+	if decodeErr := json.Unmarshal(raw, &params); decodeErr != nil {
+		return call, false, decodeErr
+	}
+	call, ok, err = ExecutionWriteCallOf(action.Tool, params)
+	if err != nil {
+		return ExecutionWriteCall{}, false, err
+	}
+	paths := []string{call.Target}
+	if call.Tool == string(leaf.ToolMoveFile) || call.Tool == string(leaf.ToolCopyFile) {
+		paths = append(paths, call.Source)
+	}
+	for _, path := range paths {
+		if pathErr := validateTreePath(path); pathErr != nil {
+			return ExecutionWriteCall{}, false, pathErr
 		}
-		if _, found := params[alias]; found {
-			aliases = append(aliases, alias)
-		}
 	}
-	switch len(aliases) {
-	case 0:
-		return "", false, nil
-	case 1:
-		return scopePathValue(aliases[0], params[aliases[0]])
-	default:
-		sort.Strings(aliases)
-		return "", false, errors.New("multiple path parameters in one action")
-	}
-}
-
-func scopePathValue(key string, value schemas.Value) (path string, ok bool, err error) {
-	if value.Kind != schemas.KindString {
-		return "", false, fmt.Errorf("action path parameter %q must be a string", key)
-	}
-	if validateErr := validateTreePath(value.Text); validateErr != nil {
-		return "", false, validateErr
-	}
-	return value.Text, true, nil
+	return call, ok, nil
 }
 
 func sortedMapKeys(values map[string]struct{}) []string {

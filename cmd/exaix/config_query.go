@@ -60,7 +60,7 @@ func runConfigGet(args []string, out, stderr io.Writer) int {
 }
 
 func checkConfigKey(key string, stderr io.Writer) (registry *l1.ConfigRegistry, status int) {
-	registry = l1.NewAdminConfigRegistry()
+	registry = l1.NewAdminConfigRegistryWithGoOnly()
 	if _, found := registry.Definition(key); !found {
 		return nil, writeLine(stderr, configKeyNotFound, exitConfigKeyNotFound)
 	}

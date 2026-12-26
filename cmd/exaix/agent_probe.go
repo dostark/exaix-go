@@ -113,6 +113,7 @@ func runAgent(args []string, stderr io.Writer) int {
 		return writeLine(stderr, "usage: "+agentSyntax, exitUsage)
 	}
 	if args[0] == agentExecuteWord {
+		limitWorkerMemory()
 		return runAgentExecute(context.Background(), executionAgentPaths(), stderr)
 	}
 	return runAgentProbe(context.Background(), agentProbePaths{

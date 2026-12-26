@@ -76,19 +76,10 @@ func ValidateApprovalPlan(plan schemas.Plan) error {
 				continue
 			}
 			canonical := CanonicalizeToolName(action.Tool)
-			if !slices.Contains(offeredExecutionTools(), canonical) {
+			if !slices.Contains(CoreExecutionToolNames(), canonical) {
 				return &PlanApprovalError{Reason: PlanApprovalReasonUnsupportedExecutionTool}
 			}
 		}
 	}
 	return nil
-}
-
-func offeredExecutionTools() []string {
-	return []string{
-		string(leaf.ToolReadFile), string(leaf.ToolWriteFile), string(leaf.ToolListDirectory),
-		string(leaf.ToolSearchFiles), string(leaf.ToolCreateDirectory), string(leaf.ToolGrepSearch),
-		string(leaf.ToolMoveFile), string(leaf.ToolCopyFile), string(leaf.ToolDeleteFile),
-		string(leaf.ToolPatchFile),
-	}
 }

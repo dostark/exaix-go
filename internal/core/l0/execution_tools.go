@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -19,11 +20,25 @@ const (
 )
 
 const (
-	toolParamContent             = "content"
-	readFileRequiresPath         = "read_file requires 'path' string param"
-	writeFileRequiresParams      = "write_file requires 'path' and 'content' string params"
-	createDirectoryRequiresPath  = "create_directory requires 'path' string param"
-	deleteFileRequiresPath       = "delete_file requires 'path' string param"
+	toolParamContent            = "content"
+	toolParamSearch             = "search"
+	toolParamReplace            = "replace"
+	toolParamTo                 = "to"
+	toolParamSource             = "source"
+	toolParamDestination        = "destination"
+	toolParamOverwrite          = "overwrite"
+	readFileRequiresPath        = "read_file requires 'path' string param"
+	writeFileRequiresParams     = "write_file requires 'path' and 'content' string params"
+	createDirectoryRequiresPath = "create_directory requires 'path' string param"
+	deleteFileRequiresPath      = "delete_file requires 'path' string param"
+	searchFilesRequiresPattern  = "search_files requires 'pattern' string param"
+	searchTextRequiresPattern   = "search_text requires 'pattern' string param"
+	moveFileRequiresParams      = "move_file requires 'from' and 'to' string params — the retired " +
+		"{source, destination} shape is no longer accepted"
+	copyFileRequiresParams  = "copy_file requires 'source' and 'destination' string params"
+	patchFileRequiresPath   = "patch_file requires 'path' string param"
+	patchFileRequiresParams = "patch_file requires 'search' and 'replace' string params — the retired " +
+		"{patches: [...]} array shape is no longer accepted"
 	readFileExecutionDescription = "Return the full text content of a file at the given path. Use when you " +
 		"need to read or analyze file contents; for searching within files use search_text; for finding " +
 		"files by pattern use search_files. Returns file text as a string in data.content."
@@ -39,6 +54,18 @@ const (
 	deleteFileExecutionDescription = "Permanently remove a file at the given path. Use when you need to " +
 		"delete a file; this action is irreversible. Returns data.path on success. Fails if the file does " +
 		"not exist or the path is outside allowed roots."
+	moveFileExecutionDescription = "Move or rename a file from one path to another. Use when you need to " +
+		"relocate or rename a file; for duplicating a file without removing the original use copy_file. " +
+		"Returns data.from and data.to on success. Fails if destination exists and overwrite is false."
+	copyFileExecutionDescription = "Copy a file from source to destination, leaving the original in " +
+		"place. Use when you need to duplicate a file; for renaming or relocating without keeping the " +
+		"original use move_file. Returns data.source and data.destination on success. Fails if destination " +
+		"exists and overwrite is false."
+	patchFileExecutionDescription = "Apply a targeted search-and-replace patch to an existing file without " +
+		"full replacement. Use for targeted edits to a file; for complete file replacement use write_file. " +
+		"Returns data.path on success. Fails if the search string is not found, or found more than once " +
+		"(ambiguous)."
+	overwriteDescription = "Overwrite existing file (default: false)"
 )
 
 // ErrUnsupportedExecutionTool reports a plan or call naming a tool outside the core execution offer.
@@ -60,8 +87,13 @@ func CoreExecutionToolNames() []string {
 		string(leaf.ToolReadFile),
 		string(leaf.ToolWriteFile),
 		string(leaf.ToolListDirectory),
+		string(leaf.ToolSearchFiles),
 		string(leaf.ToolCreateDirectory),
+		string(leaf.ToolGrepSearch),
+		string(leaf.ToolMoveFile),
+		string(leaf.ToolCopyFile),
 		string(leaf.ToolDeleteFile),
+		string(leaf.ToolPatchFile),
 	}
 }
 
@@ -83,59 +115,131 @@ func coreExecutionToolDef(
 	}
 }
 
-// CoreExecutionTools returns the five core execution tools with pinned schemas and scopes.
+// CoreExecutionTools returns the execution tools with pinned schemas and scopes, in offer order.
 func CoreExecutionTools() []Tool {
 	return []Tool{
-		coreExecutionToolDef(
-			string(leaf.ToolReadFile),
-			readFileExecutionDescription,
-			map[string]ToolParameterSchema{
-				toolParamPath: toolParamSchema(schemaTypeString, "Path to the file to read"),
-			},
-			[]string{toolParamPath},
-			leaf.ToolSideEffectNone,
-		),
-		coreExecutionToolDef(
-			string(leaf.ToolWriteFile),
-			writeFileExecutionDescription,
-			map[string]ToolParameterSchema{
-				toolParamPath:    toolParamSchema(schemaTypeString, "Path to the file to write"),
-				toolParamContent: toolParamSchema(schemaTypeString, "Content to write to the file"),
-			},
-			[]string{toolParamPath, toolParamContent},
-			leaf.ToolSideEffectPortal,
-		),
-		coreExecutionToolDef(
-			string(leaf.ToolListDirectory),
-			listDirectoryExecutionDescription,
-			map[string]ToolParameterSchema{
-				toolParamPath: toolParamSchema(
-					schemaTypeString,
-					"Path to the directory to list (optional, defaults to the workspace root)",
-				),
-			},
-			[]string{},
-			leaf.ToolSideEffectNone,
-		),
-		coreExecutionToolDef(
-			string(leaf.ToolCreateDirectory),
-			createDirectoryExecutionDescription,
-			map[string]ToolParameterSchema{
-				toolParamPath: toolParamSchema(schemaTypeString, "Path to the directory to create"),
-			},
-			[]string{toolParamPath},
-			leaf.ToolSideEffectPortal,
-		),
-		coreExecutionToolDef(
-			string(leaf.ToolDeleteFile),
-			deleteFileExecutionDescription,
-			map[string]ToolParameterSchema{
-				toolParamPath: toolParamSchema(schemaTypeString, "Path to file to delete"),
-			},
-			[]string{toolParamPath},
-			leaf.ToolSideEffectPortal,
-		),
+		readFileExecutionTool(),
+		writeFileExecutionTool(),
+		listDirectoryExecutionTool(),
+		searchFilesToolDef(),
+		createDirectoryExecutionTool(),
+		searchTextToolDef(),
+		moveFileExecutionTool(),
+		copyFileExecutionTool(),
+		deleteFileExecutionTool(),
+		patchFileExecutionTool(),
 	}
+}
+
+func readFileExecutionTool() Tool {
+	return coreExecutionToolDef(
+		string(leaf.ToolReadFile),
+		readFileExecutionDescription,
+		map[string]ToolParameterSchema{
+			toolParamPath: toolParamSchema(schemaTypeString, "Path to the file to read"),
+		},
+		[]string{toolParamPath},
+		leaf.ToolSideEffectNone,
+	)
+}
+
+func writeFileExecutionTool() Tool {
+	return coreExecutionToolDef(
+		string(leaf.ToolWriteFile),
+		writeFileExecutionDescription,
+		map[string]ToolParameterSchema{
+			toolParamPath:    toolParamSchema(schemaTypeString, "Path to the file to write"),
+			toolParamContent: toolParamSchema(schemaTypeString, "Content to write to the file"),
+		},
+		[]string{toolParamPath, toolParamContent},
+		leaf.ToolSideEffectPortal,
+	)
+}
+
+func listDirectoryExecutionTool() Tool {
+	return coreExecutionToolDef(
+		string(leaf.ToolListDirectory),
+		listDirectoryExecutionDescription,
+		map[string]ToolParameterSchema{
+			toolParamPath: toolParamSchema(
+				schemaTypeString,
+				"Path to the directory to list (optional, defaults to the workspace root)",
+			),
+		},
+		[]string{},
+		leaf.ToolSideEffectNone,
+	)
+}
+
+func createDirectoryExecutionTool() Tool {
+	return coreExecutionToolDef(
+		string(leaf.ToolCreateDirectory),
+		createDirectoryExecutionDescription,
+		map[string]ToolParameterSchema{
+			toolParamPath: toolParamSchema(schemaTypeString, "Path to the directory to create"),
+		},
+		[]string{toolParamPath},
+		leaf.ToolSideEffectPortal,
+	)
+}
+
+func moveFileExecutionTool() Tool {
+	return coreExecutionToolDef(
+		string(leaf.ToolMoveFile),
+		moveFileExecutionDescription,
+		map[string]ToolParameterSchema{
+			toolParamFrom:      toolParamSchema(schemaTypeString, "Source path"),
+			toolParamTo:        toolParamSchema(schemaTypeString, "Destination path"),
+			toolParamOverwrite: toolParamSchema(schemaTypeBoolean, overwriteDescription),
+		},
+		[]string{toolParamFrom, toolParamTo},
+		leaf.ToolSideEffectPortal,
+	)
+}
+
+func copyFileExecutionTool() Tool {
+	return coreExecutionToolDef(
+		string(leaf.ToolCopyFile),
+		copyFileExecutionDescription,
+		map[string]ToolParameterSchema{
+			toolParamSource:      toolParamSchema(schemaTypeString, "Source path"),
+			toolParamDestination: toolParamSchema(schemaTypeString, "Destination path"),
+			toolParamOverwrite:   toolParamSchema(schemaTypeBoolean, overwriteDescription),
+		},
+		[]string{toolParamSource, toolParamDestination},
+		leaf.ToolSideEffectPortal,
+	)
+}
+
+func deleteFileExecutionTool() Tool {
+	return coreExecutionToolDef(
+		string(leaf.ToolDeleteFile),
+		deleteFileExecutionDescription,
+		map[string]ToolParameterSchema{
+			toolParamPath: toolParamSchema(schemaTypeString, "Path to file to delete"),
+		},
+		[]string{toolParamPath},
+		leaf.ToolSideEffectPortal,
+	)
+}
+
+func patchFileExecutionTool() Tool {
+	return coreExecutionToolDef(
+		string(leaf.ToolPatchFile),
+		patchFileExecutionDescription,
+		map[string]ToolParameterSchema{
+			toolParamPath: toolParamSchema(schemaTypeString, "Path to file to patch"),
+			toolParamSearch: toolParamSchema(
+				schemaTypeString,
+				"Exact string to find in the file (including whitespace/indentation). Must match exactly once.",
+			),
+			toolParamReplace: toolParamSchema(
+				schemaTypeString, "Replacement string. Use empty string to delete the matched section.",
+			),
+		},
+		[]string{toolParamPath, toolParamSearch, toolParamReplace},
+		leaf.ToolSideEffectPortal,
+	)
 }
 
 func coreExecutionToolByName(name string) (Tool, bool) {
@@ -187,39 +291,42 @@ func CanonicalizeCoreExecutionCall(name string, params ToolParams) (Canonicalize
 	if !ok {
 		return CanonicalizedToolCall{}, ErrUnsupportedExecutionTool
 	}
-	accepted := make(map[string]struct{}, len(tool.Parameters.Properties))
-	for key := range tool.Parameters.Properties {
-		accepted[key] = struct{}{}
-	}
-	return CanonicalizeToolCall(name, params, accepted), nil
+	return CanonicalizeToolCall(name, params, toolParamNames(tool)), nil
 }
 
 // CoreExecutionToolParamError returns the exact missing-parameter message for a core tool call.
 func CoreExecutionToolParamError(tool string, params ToolParams) (string, bool) {
-	canonical := CanonicalizeToolName(tool)
-	switch canonical {
+	missing := func(keys ...string) bool {
+		return slices.ContainsFunc(keys, func(key string) bool { return !hasStringToolParam(params, key) })
+	}
+	message, invalid := "", false
+	switch CanonicalizeToolName(tool) {
 	case string(leaf.ToolReadFile):
-		if !hasStringToolParam(params, toolParamPath) {
-			return readFileRequiresPath, true
-		}
+		message, invalid = readFileRequiresPath, missing(toolParamPath)
 	case string(leaf.ToolWriteFile):
-		if !hasStringToolParam(params, toolParamPath) || !hasStringToolParam(params, toolParamContent) {
-			return writeFileRequiresParams, true
-		}
-	case string(leaf.ToolListDirectory):
-		return "", false
+		message, invalid = writeFileRequiresParams, missing(toolParamPath, toolParamContent)
 	case string(leaf.ToolCreateDirectory):
-		if !hasStringToolParam(params, toolParamPath) {
-			return createDirectoryRequiresPath, true
-		}
+		message, invalid = createDirectoryRequiresPath, missing(toolParamPath)
 	case string(leaf.ToolDeleteFile):
-		if !hasStringToolParam(params, toolParamPath) {
-			return deleteFileRequiresPath, true
+		message, invalid = deleteFileRequiresPath, missing(toolParamPath)
+	case string(leaf.ToolSearchFiles):
+		message, invalid = searchFilesRequiresPattern, missing(toolParamPattern)
+	case string(leaf.ToolGrepSearch):
+		message, invalid = searchTextRequiresPattern, missing(toolParamPattern)
+	case string(leaf.ToolMoveFile):
+		message, invalid = moveFileRequiresParams, missing(toolParamFrom, toolParamTo)
+	case string(leaf.ToolCopyFile):
+		message, invalid = copyFileRequiresParams, missing(toolParamSource, toolParamDestination)
+	case string(leaf.ToolPatchFile):
+		message, invalid = patchFileRequiresParams, missing(toolParamSearch, toolParamReplace)
+		if !invalid {
+			message, invalid = patchFileRequiresPath, missing(toolParamPath)
 		}
-	default:
+	}
+	if !invalid {
 		return "", false
 	}
-	return "", false
+	return message, true
 }
 
 func hasStringToolParam(params ToolParams, key string) bool {

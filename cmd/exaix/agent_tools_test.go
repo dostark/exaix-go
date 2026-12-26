@@ -3,12 +3,17 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -83,10 +88,45 @@ func requireToolData(t *testing.T, result l0.ToolResult, want string) {
 	}
 }
 
-func TestCoreToolsMatchRecordedResults(t *testing.T) {
+func TestExecutionToolsMatchRecordedResults(t *testing.T) {
 	root, dir := toolWorkRoot(t)
 	assertCoreReadWriteResults(t, root, dir)
+	assertRemainingToolResults(t, root, dir)
 	assertCoreListAndDeleteResults(t, root, dir)
+}
+
+func assertRemainingToolResults(t *testing.T, root *os.Root, dir string) {
+	t.Helper()
+	steps := []struct{ tool, params, want string }{
+		{"search_text", `{"pattern":"ell"}`, `[{"file":"src/a.txt","line":1,"content":"hello"}]`},
+		{
+			"search_text", `{"pattern":"HELLO","path":"src","case_sensitive":false}`,
+			`[{"file":"src/a.txt","line":1,"content":"hello"}]`,
+		},
+		{"grep", `{"query":"absent","path":"."}`, `[]`},
+		{"search_files", `{"pattern":"**/*.txt"}`, `{"files":["src/a.txt"]}`},
+		{"glob", `{"pattern":"*.txt","path":"src"}`, `{"files":["src/a.txt"]}`},
+		{
+			"copy_file", `{"source":"src/a.txt","destination":"docs/sub/b.txt"}`,
+			`{"source":"src/a.txt","destination":"docs/sub/b.txt"}`,
+		},
+		{"patch_file", `{"path":"docs/sub/b.txt","search":"hello","replace":"bye"}`, `{"path":"docs/sub/b.txt"}`},
+		{"read_file", `{"path":"docs/sub/b.txt"}`, `{"content":"bye\n"}`},
+		{
+			"move_file", `{"from":"docs/sub/b.txt","to":"new/dir/c.txt"}`,
+			`{"from":"docs/sub/b.txt","to":"new/dir/c.txt"}`,
+		},
+		{"read_file", `{"path":"new/dir/c.txt"}`, `{"content":"bye\n"}`},
+	}
+	for _, step := range steps {
+		requireToolData(t, runTool(t, root, toolCallJSON(t, step.tool, step.params)), step.want)
+	}
+	requireNoError(t, os.MkdirAll(filepath.Join(dir, "node_modules", "pkg"), 0o700))
+	requireNoError(t, os.WriteFile(filepath.Join(dir, "node_modules", "pkg", "x.txt"), []byte("hello"), 0o600))
+	requireToolData(t, runTool(t, root, toolCallJSON(t, "search_text", `{"pattern":"hello"}`)),
+		`[{"file":"src/a.txt","line":1,"content":"hello"}]`)
+	requireNoError(t, os.RemoveAll(filepath.Join(dir, "node_modules")))
+	requireNoError(t, os.RemoveAll(filepath.Join(dir, "new")))
 }
 
 func assertCoreReadWriteResults(t *testing.T, root *os.Root, dir string) {
@@ -162,6 +202,7 @@ func assertCoreTraversalRefusals(t *testing.T, root *os.Root) {
 		".GIT/config", "git~1/config", "a/./b", "",
 	}
 	for _, path := range hostilePaths {
+		assertTwoPathTraversalRefusals(t, root, path)
 		for _, tool := range []string{"write_file", "create_directory", "delete_file"} {
 			params := map[string]any{"path": path}
 			if tool == "write_file" {
@@ -175,12 +216,36 @@ func assertCoreTraversalRefusals(t *testing.T, root *os.Root) {
 	}
 }
 
+func assertTwoPathTraversalRefusals(t *testing.T, root *os.Root, path string) {
+	t.Helper()
+	calls := []l0.ProviderToolCall{
+		toolCallObject(t, "move_file", map[string]any{"from": path, "to": "moved.txt"}),
+		toolCallObject(t, "move_file", map[string]any{"from": "real.txt", "to": path, "overwrite": true}),
+		toolCallObject(t, "copy_file", map[string]any{"source": path, "destination": "copied.txt"}),
+		toolCallObject(t, "copy_file", map[string]any{"source": "real.txt", "destination": path, "overwrite": true}),
+		toolCallObject(t, "patch_file", map[string]any{"path": path, "search": "a", "replace": "b"}),
+	}
+	if path != "" {
+		calls = append(
+			calls,
+			toolCallObject(t, "search_text", map[string]any{"pattern": "secret", "path": path}),
+			toolCallObject(t, "search_files", map[string]any{"pattern": "*", "path": path}),
+		)
+	}
+	for _, call := range calls {
+		if got := toolFailureText(t, runTool(t, root, call)); got != l0.ExecutionPathTraversalMessage {
+			t.Fatalf("%s with %q error = %q, want %q", call.Name, path, got, l0.ExecutionPathTraversalMessage)
+		}
+	}
+}
+
 func assertCoreSymlinkRefusals(t *testing.T, root *os.Root) {
 	t.Helper()
-	symlinkCalls := []struct {
+	type toolCase struct {
 		name   string
 		params map[string]any
-	}{
+	}
+	symlinkCalls := append(make([]toolCase, 0, 32), []toolCase{
 		{"write_file", map[string]any{"path": "link-out/x", "content": "x"}},
 		{"write_file", map[string]any{"path": "link-in", "content": "x"}},
 		{"create_directory", map[string]any{"path": "link-out"}},
@@ -191,6 +256,23 @@ func assertCoreSymlinkRefusals(t *testing.T, root *os.Root) {
 		{"write_file", map[string]any{"path": "pipe", "content": "x"}},
 		{"delete_file", map[string]any{"path": "pipe"}},
 		{"read_file", map[string]any{"path": "pipe"}},
+		{"search_text", map[string]any{"pattern": "secret", "path": "link-out"}},
+		{"search_files", map[string]any{"pattern": "../*"}},
+	}...)
+
+	for _, name := range []string{"link-out", "link-in", "pipe", "link-out/x"} {
+		for _, two := range []struct{ tool, source, target string }{
+			{"move_file", "from", "to"}, {"copy_file", "source", "destination"},
+		} {
+			symlinkCalls = append(
+				symlinkCalls,
+				toolCase{two.tool, map[string]any{two.source: name, two.target: "taken.txt"}},
+				toolCase{two.tool, map[string]any{two.source: "real.txt", two.target: name, "overwrite": true}},
+			)
+		}
+		symlinkCalls = append(
+			symlinkCalls, toolCase{"patch_file", map[string]any{"path": name, "search": "real", "replace": "x"}},
+		)
 	}
 	for _, call := range symlinkCalls {
 		result := runTool(t, root, toolCallObject(t, call.name, call.params))
@@ -205,6 +287,11 @@ func assertCoreFilesUnchanged(t *testing.T, dir, outsideFile string) {
 	outside, readErr := os.ReadFile(outsideFile)
 	if readErr != nil || string(outside) != "secret" {
 		t.Fatalf("outside file changed to %q, %v", outside, readErr)
+	}
+	for _, name := range []string{"taken.txt", "moved.txt", "copied.txt"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("a refused call made %s: %v", name, err)
+		}
 	}
 	inside, readErr := os.ReadFile(filepath.Join(dir, "real.txt"))
 	if readErr != nil || string(inside) != "real" {
@@ -227,11 +314,12 @@ func assertNoCoreTempFiles(t *testing.T, dir string) {
 	}
 }
 
-func TestCoreToolsEnforceFileCap(t *testing.T) {
+func TestWriteToolsEnforceMaxFileBytes(t *testing.T) {
 	root, dir := toolWorkRoot(t)
 	atCap := strings.Repeat("a", int(attempt.DefaultExecutionMaxFileBytes))
 	assertCoreCapPasses(t, root, dir, atCap)
 	assertCoreCapRefusals(t, root, dir, atCap)
+	assertPatchAndCopyCaps(t, root, dir)
 	assertNoCoreTempFiles(t, dir)
 }
 
@@ -251,8 +339,9 @@ func assertCoreCapPasses(t *testing.T, root *os.Root, dir, atCap string) {
 		Content string `json:"content"`
 	}
 	if unmarshalErr := json.Unmarshal(read.Data, &readData); unmarshalErr != nil ||
-		len(readData.Content) != len(atCap) {
-		t.Fatalf("read at cap content = %d bytes, %v", len(readData.Content), unmarshalErr)
+		len(readData.Content) != coreToolMaxContentBytes {
+		t.Fatalf("read at cap content = %d bytes, %v; want %d", len(readData.Content), unmarshalErr,
+			coreToolMaxContentBytes)
 	}
 }
 
@@ -315,9 +404,7 @@ func TestCoreToolPathDenialsMatchPinnedRegistry(t *testing.T) {
 	if got := toolFailureText(t, traversalResult); got != l0.ExecutionPathTraversalMessage {
 		t.Fatalf("traversal error = %q", got)
 	}
-	for _, tool := range []string{
-		"search_files", "search_text", "move_file", "copy_file", "patch_file", "run_command",
-	} {
+	for _, tool := range []string{"run_command", "fetch_url", "git_info", "unknown_tool"} {
 		result := runTool(t, root, toolCallJSON(t, tool, `{"path":"a.txt"}`))
 		want := "Tool '" + tool + "' is not offered in execute-step"
 		if got := toolFailureText(t, result); got != want {
@@ -531,4 +618,285 @@ func TestCoreWriteFileRefusesTargetSwap(t *testing.T) {
 	}
 	assertCoreFilesUnchanged(t, dir, outsideFile)
 	assertNoCoreTempFiles(t, dir)
+}
+
+// assertPatchAndCopyCaps uses a small configured bound for the patch source, patch result and copy source.
+func assertPatchAndCopyCaps(t *testing.T, root *os.Root, dir string) {
+	t.Helper()
+	executor := newCoreToolExecutor(root)
+	executor.maxFileBytes = 1024
+	small, large := strings.Repeat("a", 1023)+"b", strings.Repeat("a", 1024)+"b"
+	for name, content := range map[string]string{"small.txt": small, "large.txt": large, "target.txt": "old"} {
+		requireNoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+	run := func(tool string, params map[string]any) l0.ToolResult {
+		return executeCoreTool(t.Context(), executor, toolCallObject(t, tool, params))
+	}
+	refusals := []struct {
+		tool   string
+		params map[string]any
+		path   string
+	}{
+		{"write_file", map[string]any{"path": "target.txt", "content": large}, "target.txt"},
+		{"patch_file", map[string]any{"path": "large.txt", "search": "b", "replace": ""}, "large.txt"},
+		{"patch_file", map[string]any{"path": "small.txt", "search": "b", "replace": "bb"}, "small.txt"},
+		{
+			"copy_file",
+			map[string]any{"source": "large.txt", "destination": "target.txt", "overwrite": true},
+			"large.txt",
+		},
+		{"read_file", map[string]any{"path": "large.txt"}, "large.txt"},
+	}
+	for _, tc := range refusals {
+		if got, want := toolFailureText(t, run(tc.tool, tc.params)), "File: "+tc.path+" too large"; got != want {
+			t.Errorf("%s error = %q, want %q", tc.tool, got, want)
+		}
+	}
+	requireFileContent(t, dir, "small.txt", small)
+	requireFileContent(t, dir, "large.txt", large)
+	requireFileContent(t, dir, "target.txt", "old")
+	requireToolSuccess(t, run("patch_file", map[string]any{"path": "small.txt", "search": "b", "replace": "c"}))
+	requireToolSuccess(t, run("copy_file", map[string]any{
+		"source": "small.txt", "destination": "target.txt", "overwrite": true,
+	}))
+	requireFileContent(t, dir, "target.txt", strings.Repeat("a", 1023)+"c")
+}
+
+func requireFileContent(t *testing.T, dir, name, want string) {
+	t.Helper()
+	got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+	if err != nil || string(got) != want {
+		t.Fatalf("%s = %d bytes %.80q, %v; want %d bytes %.80q", name, len(got), got, err, len(want), want)
+	}
+}
+
+func TestMoveCopyPatchBehaviorAndErrors(t *testing.T) {
+	root, dir := toolWorkRoot(t)
+	reset := func() {
+		t.Helper()
+		for name, content := range map[string]string{"a.txt": "one two, two", "b.txt": "other"} {
+			requireNoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+		}
+	}
+	reset()
+	requireNoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700))
+	long := strings.Repeat("é", 60)
+	refusals := []struct{ tool, params, want string }{
+		{"move_file", `{"from":"a.txt","to":"b.txt"}`, "Destination file 'b.txt' already exists (overwrite=false)"},
+		{
+			"copy_file", `{"source":"a.txt","destination":"b.txt","overwrite":false}`,
+			"Destination file 'b.txt' already exists (overwrite=false)",
+		},
+		{"move_file", `{"from":"sub","to":"moved"}`, "Failed to move file: directory"},
+		{"copy_file", `{"source":"sub","destination":"copied"}`, l0.ExecutionPathAccessDeniedMessage},
+		{"copy_file", `{"source":"none.txt","destination":"c.txt"}`, "File: none.txt not found"},
+		{"move_file", `{"from":"a.txt","to":"sub","overwrite":true}`, l0.ExecutionPathAccessDeniedMessage},
+		{"move_file", `{"from":"a.txt","to":"c.txt","overwrite":"yes"}`, "overwrite must be a boolean"},
+		{
+			"write_file", `{"file_path":"a.txt","filepath":"b.txt","content":"x"}`,
+			"ambiguous parameter aliases in one call",
+		},
+		{"patch_file", `{"path":"none.txt","search":"a","replace":"b"}`, "File: none.txt not found"},
+		{
+			"patch_file", `{"path":"a.txt","search":"three","replace":"b"}`,
+			"Search string not found in file: three...",
+		},
+		{"patch_file", `{"path":"a.txt","search":"","replace":"b"}`, "Search string not found in file: ..."},
+		{
+			"patch_file", `{"path":"a.txt","search":"two","replace":"b"}`,
+			"Search string matches 2 times in file (ambiguous — must match exactly once): two...",
+		},
+		{
+			"patch_file", `{"path":"a.txt","search":"` + long + `","replace":""}`,
+			"Search string not found in file: " + strings.Repeat("é", 50) + "...",
+		},
+	}
+	for _, tc := range refusals {
+		if got := toolFailureText(t, runTool(t, root, toolCallJSON(t, tc.tool, tc.params))); got != tc.want {
+			t.Errorf("%s(%s) error = %q, want %q", tc.tool, tc.params, got, tc.want)
+		}
+	}
+	requireFileContent(t, dir, "a.txt", "one two, two")
+	requireFileContent(t, dir, "b.txt", "other")
+	assertDirectoryEntries(t, dir, "a.txt", "b.txt", "sub")
+
+	requireToolSuccess(t, runTool(t, root, toolCallJSON(t, "patch_file",
+		`{"path":"a.txt","search":"one","replace":"$1 \\1 $&"}`)))
+	requireFileContent(t, dir, "a.txt", `$1 \1 $& two, two`)
+	requireToolSuccess(t, runTool(t, root, toolCallJSON(t, "copy_file",
+		`{"source":"a.txt","destination":"b.txt","overwrite":true}`)))
+	requireFileContent(t, dir, "b.txt", `$1 \1 $& two, two`)
+	reset()
+	requireToolSuccess(t, runTool(t, root, toolCallJSON(t, "move_file",
+		`{"from":"a.txt","to":"b.txt","overwrite":true}`)))
+	requireFileContent(t, dir, "b.txt", "one two, two")
+	repeated := runTool(t, root, toolCallJSON(t, "move_file", `{"from":"a.txt","to":"b.txt","overwrite":true}`))
+	if got := toolFailureText(t, repeated); got != "File: a.txt not found" {
+		t.Errorf("second move error = %q", got)
+	}
+	requireFileContent(t, dir, "b.txt", "one two, two")
+	assertDirectoryEntries(t, dir, "b.txt", "sub")
+	assertMoveCopyModes(t, root, dir)
+	assertFailedCopyLeavesNothing(t, root, dir)
+}
+
+func assertDirectoryEntries(t *testing.T, dir string, want ...string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	requireNoError(t, err)
+	names := make([]string, len(entries))
+	for index, entry := range entries {
+		names[index] = entry.Name()
+	}
+	if !slices.Equal(names, want) {
+		t.Fatalf("directory entries = %q, want %q", names, want)
+	}
+}
+
+func assertMoveCopyModes(t *testing.T, root *os.Root, dir string) {
+	t.Helper()
+	writeCoreModeFile(t, dir, "run.sh", 0o755)
+	writeCoreModeFile(t, dir, "plain.sh", 0o644)
+	calls := []struct{ tool, params string }{
+		{"copy_file", `{"source":"run.sh","destination":"plain.sh","overwrite":true}`},
+		{"patch_file", `{"path":"plain.sh","search":"/bin/sh","replace":"/bin/bash"}`},
+		{"move_file", `{"from":"run.sh","to":"bin/run.sh"}`},
+	}
+	for _, call := range calls {
+		requireToolSuccess(t, runTool(t, root, toolCallJSON(t, call.tool, call.params)))
+	}
+	for _, name := range []string{"plain.sh", "bin/run.sh"} {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		requireNoError(t, err)
+		if info.Mode() != 0o755 {
+			t.Errorf("%s mode = %v, want 0755", name, info.Mode())
+		}
+	}
+	requireNoError(t, os.RemoveAll(filepath.Join(dir, "bin")))
+	requireNoError(t, os.Remove(filepath.Join(dir, "plain.sh")))
+}
+
+func assertFailedCopyLeavesNothing(t *testing.T, root *os.Root, dir string) {
+	t.Helper()
+	executor := newCoreToolExecutor(root)
+	broken := errors.New("broken source")
+	err := executor.replaceFile(t.Context(), "b.txt", coreToolFileMode, func(file io.Writer) error {
+		_, writeErr := file.Write([]byte("partial"))
+		requireNoError(t, writeErr)
+		return broken
+	})
+	if !errors.Is(err, broken) {
+		t.Fatalf("replaceFile error = %v, want the fill error", err)
+	}
+	requireFileContent(t, dir, "b.txt", "one two, two")
+	assertDirectoryEntries(t, dir, "b.txt", "sub")
+}
+
+func TestTwoPathConfirmation(t *testing.T) {
+	root, dir := toolWorkRoot(t)
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		requireNoError(t, os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600))
+	}
+	executor := newCoreToolExecutorWithActions(root, []attempt.ExecutionAction{
+		{Tool: "mv", Params: json.RawMessage(`{"source":"a.txt","destination":"moved.txt"}`)},
+		{Tool: "copy_file", Params: json.RawMessage(`{"source":"b.txt","destination":"c.txt"}`)},
+		{Tool: "patch_file", Params: json.RawMessage(`{"path":"b.txt","search":"b","replace":"x"}`)},
+		{Tool: "write_file", Params: json.RawMessage(`{"file_path":"b.txt","filepath":"c.txt","content":"x"}`)},
+	})
+	run := func(tool, params string) l0.ToolResult {
+		return executeCoreTool(t.Context(), executor, toolCallJSON(t, tool, params))
+	}
+	refused := []struct{ tool, params string }{
+		{"move_file", `{"from":"moved.txt","to":"a.txt"}`},
+		{"move_file", `{"from":"a.txt","to":"other.txt"}`},
+		{"move_file", `{"from":"b.txt","to":"moved.txt"}`},
+		{"copy_file", `{"source":"b.txt","destination":"c.txt","overwrite":true}`},
+		{"copy_file", `{"source":"a.txt","destination":"moved.txt"}`},
+		{"write_file", `{"path":"b.txt","content":"x"}`},
+	}
+	for _, tc := range refused {
+		want := "Tool '" + tc.tool + "' call denied: confirmation_required"
+		if got := toolFailureText(t, run(tc.tool, tc.params)); got != want {
+			t.Errorf("%s(%s) error = %q, want %q", tc.tool, tc.params, got, want)
+		}
+	}
+	want := []attempt.RefusedCall{
+		{Tool: "move_file", Path: "a.txt"},
+		{Tool: "move_file", Path: "other.txt"},
+		{Tool: "move_file", Path: "moved.txt"},
+		{Tool: "copy_file", Path: "c.txt"},
+		{Tool: "copy_file", Path: "moved.txt"},
+		{Tool: "write_file", Path: "b.txt"},
+	}
+	if got := executor.RefusedCalls(); !slices.Equal(got, want) {
+		t.Errorf("refused calls = %+v, want %+v", got, want)
+	}
+	assertDirectoryEntries(t, dir, "a.txt", "b.txt", "c.txt")
+	requireToolSuccess(t, run("move_file", `{"from":"a.txt","to":"moved.txt","overwrite":false}`))
+	requireToolSuccess(t, run("edit", `{"path":"b.txt","old_string":"b.txt","new_string":"patched"}`))
+	requireFileContent(t, dir, "moved.txt", "a.txt")
+	requireFileContent(t, dir, "b.txt", "patched")
+}
+
+const (
+	workerMemoryChildEnv = "EXAIX_TEST_WORKER_MEMORY_DIR"
+	workerMemoryMaxFile  = 32 << 20
+	workerMemoryLimitKiB = 256 << 10
+)
+
+// TestExecutionToolsStayInsideWorkerMemory runs the largest permitted calls in a child process and reads the
+// peak resident memory that the child reports. The container limit of a worker is 256 MiB.
+func TestExecutionToolsStayInsideWorkerMemory(t *testing.T) {
+	if dir := os.Getenv(workerMemoryChildEnv); dir != "" {
+		runWorkerMemoryChild(t, dir)
+		return
+	}
+	if raceBuild {
+		t.Skip("the race detector multiplies the memory of the process")
+	}
+	dir := t.TempDir()
+	control := bytes.Repeat([]byte{1}, workerMemoryMaxFile-1)
+	requireNoError(t, os.WriteFile(filepath.Join(dir, "control.bin"), append(control, 'x'), 0o600))
+	requireNoError(t, os.WriteFile(filepath.Join(dir, "lines.txt"), bytes.Repeat([]byte("\n"), 8<<20), 0o600))
+	child := exec.CommandContext(
+		t.Context(), os.Args[0], "-test.run=^TestExecutionToolsStayInsideWorkerMemory$", "-test.v",
+	)
+	child.Env = append(os.Environ(), workerMemoryChildEnv+"="+dir)
+	output, err := child.CombinedOutput()
+	if err != nil {
+		t.Fatalf("child: %v\n%s", err, output)
+	}
+	_, text, found := strings.Cut(string(output), "VmHWM:")
+	if !found {
+		t.Fatalf("child printed no peak memory:\n%s", output)
+	}
+	peak, err := strconv.Atoi(strings.Fields(text)[0])
+	requireNoError(t, err)
+	t.Logf("peak resident memory: %d KiB", peak)
+	if peak >= workerMemoryLimitKiB {
+		t.Fatalf("peak resident memory = %d KiB, want below %d", peak, workerMemoryLimitKiB)
+	}
+}
+
+func runWorkerMemoryChild(t *testing.T, dir string) {
+	t.Helper()
+	limitWorkerMemory()
+	root, err := os.OpenRoot(dir)
+	requireNoError(t, err)
+	defer func() { _ = root.Close() }()
+	executor := newCoreToolExecutor(root)
+	executor.maxFileBytes = workerMemoryMaxFile
+	for _, call := range []l0.ProviderToolCall{
+		toolCallJSON(t, "read_file", `{"path":"control.bin"}`),
+		toolCallJSON(t, "patch_file", `{"path":"control.bin","search":"x","replace":"y"}`),
+		toolCallJSON(t, "copy_file", `{"source":"control.bin","destination":"copy.bin"}`),
+		toolCallJSON(t, "search_text", `{"pattern":"^$","path":"."}`),
+	} {
+		requireToolSuccess(t, executeCoreTool(t.Context(), executor, call))
+	}
+	status, err := os.ReadFile("/proc/self/status")
+	requireNoError(t, err)
+	_, peak, _ := strings.Cut(string(status), "VmHWM:")
+	line, _, _ := strings.Cut(peak, "\n")
+	fmt.Println("VmHWM:" + line)
 }

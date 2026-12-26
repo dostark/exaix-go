@@ -128,11 +128,11 @@ func executionTaskMutations() map[string]func(*ExecutionTask) {
 		"max iterations over":     func(task *ExecutionTask) { task.MaxIterations = 101 },
 		"tool calls below fixed":  func(task *ExecutionTask) { task.MaxToolCalls = 99 },
 		"tool calls above fixed":  func(task *ExecutionTask) { task.MaxToolCalls = 101 },
-		"file bytes below fixed": func(task *ExecutionTask) {
-			task.MaxFileBytes = DefaultExecutionMaxFileBytes - 1
+		"file bytes below minimum": func(task *ExecutionTask) {
+			task.MaxFileBytes = MinExecutionMaxFileBytes - 1
 		},
-		"file bytes above fixed": func(task *ExecutionTask) {
-			task.MaxFileBytes = DefaultExecutionMaxFileBytes + 1
+		"file bytes above maximum": func(task *ExecutionTask) {
+			task.MaxFileBytes = MaxExecutionMaxFileBytes + 1
 		},
 		"history max below fixed": func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 3999 },
 		"history max above fixed": func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 4001 },

@@ -266,7 +266,7 @@ func (w *Writer) Set(
 	if err := requireOperator(by); err != nil {
 		return OverrideRow{}, err
 	}
-	registry := l1.NewAdminConfigRegistry()
+	registry := l1.NewAdminConfigRegistryWithGoOnly()
 	if _, found := registry.Definition(path); !found {
 		return OverrideRow{}, &Error{Kind: UnknownKey}
 	}
@@ -298,7 +298,7 @@ func (w *Writer) Unset(
 	if err := requireOperator(by); err != nil {
 		return OverrideRow{}, err
 	}
-	if _, found := l1.NewAdminConfigRegistry().Definition(path); !found {
+	if _, found := l1.NewAdminConfigRegistryWithGoOnly().Definition(path); !found {
 		return OverrideRow{}, &Error{Kind: UnknownKey}
 	}
 	return w.write(ctx, path, nil, configSourceCLI, configSwapHot, opts, writeGuards{})
@@ -345,7 +345,7 @@ func validateRestoredValue(path string, value *string) error {
 	if value == nil {
 		return nil
 	}
-	registry := l1.NewAdminConfigRegistry()
+	registry := l1.NewAdminConfigRegistryWithGoOnly()
 	if _, found := registry.Definition(path); !found {
 		return nil
 	}
