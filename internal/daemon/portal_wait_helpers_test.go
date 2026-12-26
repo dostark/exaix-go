@@ -42,6 +42,7 @@ type portalWorld struct {
 	commits  map[string]bool
 	heads    map[string]l0.GitOID
 	readErr  error
+	baseErr  error // fails only the read of the commit
 	// onState runs around each state read with its number and whether the read is done.
 	onState    func(read int, done bool)
 	stateReads int
@@ -234,6 +235,9 @@ func (g *worldGit) ResolveBase(
 	}
 	g.world.mu.Lock()
 	defer g.world.mu.Unlock()
+	if g.world.baseErr != nil {
+		return "", "", g.world.baseErr
+	}
 	if !g.world.commits[name] {
 		return "", "", errors.New("git_operation_failed")
 	}

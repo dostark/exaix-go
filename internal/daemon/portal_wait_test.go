@@ -157,6 +157,15 @@ func TestPortalRebindRefusals(t *testing.T) {
 		appendCommitRowForTest(t, f.f, testHexOID(f.opts.format, 'c'), f.tree)
 		f.world.heads[head] = testHexOID(f.opts.format, 'c')
 	}
+	seedOrphanSlot := func(t *testing.T, f *failureFixture) {
+		t.Helper()
+		seedCommit(t, f)
+		first := testHexOID(f.opts.format, 'c')
+		intent := makeEffectIntent(t, planRunIDValue, 2, 1, f.grant, f.opts.format, first, f.tree,
+			first, "2026-03-04T05:06:07Z")
+		publishEffectSlotForTest(t, f.f, intent.effectID, intent.raw)
+		f.world.commits[string(first)] = true
+	}
 	for name, tc := range map[string]struct {
 		seed   func(*testing.T, *failureFixture)
 		breaks func(*portalWorld)
@@ -185,6 +194,25 @@ func TestPortalRebindRefusals(t *testing.T) {
 			breaks: func(w *portalWorld) { w.heads[head] = testHexOID(l0.GitObjectFormatSHA1, 'f') },
 			repair: func(w *portalWorld) { w.heads[head] = testHexOID(l0.GitObjectFormatSHA1, 'c') },
 			reason: reasonRepository,
+		},
+		// Without an intent row the slot is not a pending effect, so the recorded head must still match.
+		"other head with an orphan effect slot": {
+			seed:   seedOrphanSlot,
+			breaks: func(w *portalWorld) { w.heads[head] = testHexOID(l0.GitObjectFormatSHA1, 'f') },
+			repair: func(w *portalWorld) { w.heads[head] = testHexOID(l0.GitObjectFormatSHA1, 'c') },
+			reason: reasonRepository,
+		},
+		"Git timeout": {
+			seed:   seedBase,
+			breaks: func(w *portalWorld) { w.baseErr = fmt.Errorf("git: %w", context.DeadlineExceeded) },
+			repair: func(w *portalWorld) { w.baseErr = nil },
+			reason: reasonGit,
+		},
+		"Git cancellation": {
+			seed:   seedBase,
+			breaks: func(w *portalWorld) { w.baseErr = fmt.Errorf("git: %w", context.Canceled) },
+			repair: func(w *portalWorld) { w.baseErr = nil },
+			reason: reasonGit,
 		},
 		"Git failure": {
 			seed:   seedBase,

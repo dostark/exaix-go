@@ -521,6 +521,7 @@ func TestExecutionRestartTwiceWhileWaiting(t *testing.T) {
 	second, _ := f.restartWaiting(t, execScenarioRunID)
 	second.stop()
 	last, prevRowID := f.restartWaiting(t, execScenarioRunID)
+	f.assertPlanShowRefusesChangedConfig(t, last, prevRowID)
 	f.activatePortal(t)
 	f.waitRunParked(t, execScenarioRunID, prevRowID)
 	last.stop()
@@ -528,6 +529,30 @@ func TestExecutionRestartTwiceWhileWaiting(t *testing.T) {
 	f.assertRunFinished(t, execScenarioRunID, f.repo, f.head, 2, 1)
 	scenarioAssertParked(t, f, f.runRows(t))
 	scenarioLogVerifyOK(t, f)
+}
+
+// assertPlanShowRefusesChangedConfig reloads a configuration with one more comment. The run still waits, but
+// plan show no longer accepts its approval.
+func (f *execScenarioFixture) assertPlanShowRefusesChangedConfig(
+	t *testing.T, d attemptDaemon, sinceRowID int64,
+) {
+	t.Helper()
+	raw, err := os.ReadFile(f.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(f.config, append(raw, "\n# edited while the run waits\n"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = d.proc.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	f.waitEvent(t, daemon.EventConfigReloadApplied, sinceRowID)
+	got := runExactl(t, f.binary, "plan", "show", string(execScenarioRunID), "--config", f.config)
+	if got.code != 4 || !strings.Contains(got.stderr, daemon.PlanReasonApprovalBindingMissing) {
+		t.Fatalf("plan show after a configuration edit = %+v, want exit 4 and %s",
+			got, daemon.PlanReasonApprovalBindingMissing)
+	}
 }
 
 // removePlanSlot deletes the stored plan of a run, as damage to the run directory does.

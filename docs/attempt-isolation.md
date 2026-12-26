@@ -549,7 +549,7 @@ attempt run error: quarantined: cleanup_failed
 
 ### Cleaning up after a daemon crash
 
-A daemon that stops normally removes every attempt directory that it does not keep. When a removal fails, the daemon logs `attempt.release.failed` with the attempt and trace IDs. A daemon that crashed or was killed during an attempt can leave an `exaix-attempt-*` directory in the system temporary directory, and a container. The next start removes the container of a stale execute-step attempt, but it never removes a directory. The directory of an execute-step attempt can hold a full copy of the repository files in `work`, so remove it when you do not need it.
+A daemon that stops normally removes every attempt directory that it does not keep. When a removal fails, the daemon logs `attempt.release.failed` with the attempt and trace IDs. A daemon that crashed or was killed during an attempt can leave an `exaix-attempt-*` directory in the system temporary directory, and a container. The next start removes the container of a stale execute-step attempt, except when the [grant or effect slot of the run is damaged](daemon.md#runs-that-wait-for-a-portal). It never removes a directory. The directory of an execute-step attempt can hold a full copy of the repository files in `work`, so remove it when you do not need it.
 
 1. Confirm that no daemon runs: `exactl daemon status` prints `Status: Stopped`. A running daemon owns the attempt directories that exist.
 1. Remove the left containers with the [Quarantine recovery](#quarantine-recovery) commands.

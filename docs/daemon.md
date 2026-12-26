@@ -402,12 +402,20 @@ exactl portal activate <alias> --config ./exa.config.toml
 ```
 
 The first command lists the waiting rows. The daemon also logs the warning `execution.portal.waiting`.
-`plan show` prints the state `executing` for a waiting run. The activation resumes each run that waits
-for the alias. The run journals `execution.portal.rebound`, settles a pending effect and then journals
-one `execution.scheduler.resume` row. No command cancels a waiting run in this release.
+`plan show` prints the state `executing` for a waiting run only while the configuration is the approved one.
+After the daemon loads an edited configuration, the command exits 4 with `approval_binding_missing`, as
+[request planning](request-planning.md#request-ids-and-retries) explains. The run can still wait and
+resume. Use the journal to decide: a run waits when no `execution.portal.rebound` or
+`factory.run.state_changed` row of the run follows its last waiting row.
 
-The daemon writes one waiting row for each start and one for each activation that does not resume the
-run:
+The activation wakes each run that waits for the alias. When all facts match, the run journals
+`execution.portal.rebound`, settles a pending effect and then journals one `execution.scheduler.resume`
+row. A run that stopped after it recorded an effect intent and before Git updated the branch does not
+resume, also after a graceful stop. After the activation it parks with `effect_failed` and makes no
+further commit. No command cancels a waiting run in this release.
+
+The daemon writes one waiting row for each start and one for each activation that does not match the
+run. A plan from before the restart that you approve while its portal is inactive also writes one:
 
 | Wait reason | Cause | Action |
 | --- | --- | --- |
@@ -416,11 +424,20 @@ run:
 | `portal_repository_mismatch` | The recorded base commit is missing, or `factory/<run-id>` is not at the recorded commit | Restore the repository or the branch, then activate the portal again |
 | `portal_git_unavailable` | Git could not read the repository | Correct the repository, then activate the portal again |
 
+A second activation ends the authority of each run that already works under the first one, and that run
+parks. Before you activate a portal again, let the other runs of this portal finish.
+
 These cases do not wait. They park the run with `approval_binding_missing`:
 
 - The portal was deactivated, activated again or failed to activate before the restart.
 - The portal policy revision is different.
 - The portal binding of the run is missing or malformed.
+
+A run with a damaged grant slot parks with `approval_binding_missing`, and a run with a damaged effect
+slot parks with `effect_reconciliation_required`. Both park before the daemon removes a stale attempt
+container, and no later start removes it. Take the `attempt_id` from the last `execution.step.started`
+row of the run and remove only the container `exaix-attempt-<attempt-id>` with the
+[Quarantine recovery](attempt-isolation.md#quarantine-recovery) commands.
 
 The pending step and round come only from durable journal state:
 
@@ -540,8 +557,8 @@ An interrupted run is visible in the journal as a `daemon.ready` row with no mat
 
 Execution recovery starts after the restarted daemon becomes ready. An approved run without its
 `executing` transition is handed off again. An `executing` run first has its stale attempt container
-removed. It then [waits](#runs-that-wait-for-a-portal) until the owner activates its portal. After the
-activation it reconciles any pending effect and continues from durable `StepProgress`. Recovery never
+removed, unless its [grant or effect slot is damaged](#runs-that-wait-for-a-portal). It then
+[waits](#runs-that-wait-for-a-portal) until the owner activates its portal. After the activation it reconciles any pending effect and continues from durable `StepProgress`. Recovery never
 queues a held or quarantined attempt. A held or quarantined attempt completes its one durable
 park while the run is still `executing`; a held marker with no descriptor logs
 `execution.held_change_failed` with reason `held_change_missing` and preserves the kept directory.
