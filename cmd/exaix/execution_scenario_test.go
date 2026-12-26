@@ -118,6 +118,7 @@ type execScenarioFixture struct {
 	digest    leaf.Digest
 	requestID leaf.RequestID
 	format    l0.GitObjectFormat
+	env       []string // the daemon environment, or nil for the environment of the test
 }
 
 func newExecScenarioFixture(
@@ -151,17 +152,23 @@ func newExecScenarioFixture(
 type execFullScenarioOptions struct {
 	format   l0.GitObjectFormat
 	planJSON string
-	turns    []string
-	before   func(index int, r *http.Request) bool
+	// plans is the number of requests that are planned before the first turn. Zero is one.
+	plans  int
+	turns  []string
+	before func(index int, r *http.Request) bool
+	// otherRepo is the repository of a second portal with the alias restartOtherAlias.
+	otherRepo string
 }
 
 // newExecFullScenarioFixture creates a workspace and Git fixture for request-to-plan-to-execution scenarios.
+// It passes the daemon environment explicitly, so its scenarios can run in parallel.
 func newExecFullScenarioFixture(t *testing.T, opts execFullScenarioOptions) *execScenarioFixture {
 	t.Helper()
-	t.Setenv("EXA_COMPAT_TEST_API_KEY", fixtureCompletionKey)
-	unsetSelectionEnv(t)
-	responses := make([]string, 0, 1+len(opts.turns))
-	responses = append(responses, scenarioChatReply("<content>"+opts.planJSON+"</content>"))
+	plans := max(opts.plans, 1)
+	responses := make([]string, 0, plans+len(opts.turns))
+	for range plans {
+		responses = append(responses, scenarioChatReply("<content>"+opts.planJSON+"</content>"))
+	}
 	for _, turn := range opts.turns {
 		responses = append(responses, scenarioChatReply(turn))
 	}
@@ -176,13 +183,25 @@ func newExecFullScenarioFixture(t *testing.T, opts execFullScenarioOptions) *exe
 	binary, binDir := installFakeExecutePodman(t, "")
 	root := initExecFullScenarioWorkspace(t)
 	body := execScenarioConfig(httpSrv.URL, repo, execScenarioImage)
+	if opts.otherRepo != "" {
+		body += fmt.Sprintf("[[portals]]\nalias = %q\ntarget_path = %q\n", restartOtherAlias, opts.otherRepo)
+	}
 	configPath := writeDaemonConfig(t, root, body)
 	startup := openExecScenarioStartup(t, root, configPath)
 	return &execScenarioFixture{
 		binary: binary, binDir: binDir, root: root, repo: repo, head: head,
 		config: configPath, body: body, journal: filepath.Join(root, planTestRuntime, "journal.db"),
-		startup: startup, requestID: execScenarioRequestID, format: opts.format,
+		startup: startup, requestID: execScenarioRequestID, format: opts.format, env: scenarioDaemonEnv(),
 	}
+}
+
+// scenarioDaemonEnv returns the environment of the test with the fixture key and no provider selection.
+func scenarioDaemonEnv() []string {
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(l0.SelectionEnvKeys(), key)
+	})
+	return append(env, "EXA_COMPAT_TEST_API_KEY="+fixtureCompletionKey)
 }
 
 func installFakeExecutePodman(t *testing.T, injectOutside string) (binary, binDir string) {
@@ -415,12 +434,12 @@ func (f *execScenarioFixture) withStore(
 
 func (f *execScenarioFixture) start(t *testing.T) attemptDaemon {
 	t.Helper()
-	return startAttemptDaemonConfig(t, f.binary, f.root, f.body)
+	return f.startSince(t, 0)
 }
 
 func (f *execScenarioFixture) startSince(t *testing.T, sinceRowID int64) attemptDaemon {
 	t.Helper()
-	return startAttemptDaemonConfigSince(t, f.binary, f.root, f.body, sinceRowID)
+	return startAttemptDaemonEnvSince(t, f.env, f.binary, f.root, f.body, sinceRowID)
 }
 
 func (f *execScenarioFixture) maxRowID(t *testing.T) int64 {
@@ -434,7 +453,12 @@ func (f *execScenarioFixture) maxRowID(t *testing.T) int64 {
 
 func (f *execScenarioFixture) activatePortal(t *testing.T) {
 	t.Helper()
-	got := runExactl(t, f.binary, "portal", "activate", execScenarioAlias, "--config", f.config, "-o", "json")
+	f.activateAlias(t, execScenarioAlias)
+}
+
+func (f *execScenarioFixture) activateAlias(t *testing.T, alias string) {
+	t.Helper()
+	got := runExactl(t, f.binary, "portal", "activate", alias, "--config", f.config, "-o", "json")
 	if got.code != exitOK {
 		t.Fatalf("portal activate = %+v", got)
 	}
@@ -957,13 +981,18 @@ func scenarioCompleteTurn() string {
 
 func (f *execScenarioFixture) createRequest(t *testing.T, text string) {
 	t.Helper()
+	f.createRequestFor(t, execScenarioRunID, execScenarioAlias, text)
+}
+
+func (f *execScenarioFixture) createRequestFor(t *testing.T, runID leaf.RunID, alias, text string) {
+	t.Helper()
 	input := filepath.Join(t.TempDir(), "scenario-request.md")
 	if err := os.WriteFile(input, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got := runExactl(t, f.binary, "request", "create", "--config", f.config,
-		"--file", input, "--agent", "coder", "--portal", execScenarioAlias,
-		"--trace-id", string(execScenarioRunID), "-o", "json")
+		"--file", input, "--agent", "coder", "--portal", alias,
+		"--trace-id", string(runID), "-o", "json")
 	if got.code != exitOK {
 		t.Fatalf("request create = %+v", got)
 	}
@@ -971,14 +1000,19 @@ func (f *execScenarioFixture) createRequest(t *testing.T, text string) {
 	if err := json.Unmarshal([]byte(got.stdout), &created); err != nil {
 		t.Fatalf("request create JSON: %v (%+v)", err, got)
 	}
-	if created.TraceID != string(execScenarioRunID) || created.RequestID != string(execScenarioRequestID) {
+	if created.TraceID != string(runID) || created.RequestID != "request-"+string(runID)[:8] {
 		t.Fatalf("request create identities = %+v", created)
 	}
 }
 
 func (f *execScenarioFixture) showPlan(t *testing.T) daemon.PlanResult {
 	t.Helper()
-	got := runExactl(t, f.binary, "plan", "show", string(execScenarioRunID),
+	return f.showPlanOf(t, execScenarioRunID)
+}
+
+func (f *execScenarioFixture) showPlanOf(t *testing.T, runID leaf.RunID) daemon.PlanResult {
+	t.Helper()
+	got := runExactl(t, f.binary, "plan", "show", string(runID),
 		"--config", f.config, "-o", "json")
 	if got.code != exitOK {
 		t.Fatalf("plan show = %+v", got)
@@ -990,7 +1024,14 @@ func (f *execScenarioFixture) approveWith(
 	t *testing.T, requestID string, digest leaf.Digest,
 ) daemon.PlanResult {
 	t.Helper()
-	got := runExactl(t, f.binary, "plan", "approve", string(execScenarioRunID),
+	return f.approveRun(t, execScenarioRunID, requestID, digest)
+}
+
+func (f *execScenarioFixture) approveRun(
+	t *testing.T, runID leaf.RunID, requestID string, digest leaf.Digest,
+) daemon.PlanResult {
+	t.Helper()
+	got := runExactl(t, f.binary, "plan", "approve", string(runID),
 		"--plan-digest", string(digest), "--request-id", requestID,
 		"--config", f.config, "-o", "json")
 	if got.code != exitOK {
@@ -1011,10 +1052,15 @@ func (f *execScenarioFixture) waitEvent(t *testing.T, action string, sinceRowID 
 
 func (f *execScenarioFixture) runRows(t *testing.T) []daemonActivityRow {
 	t.Helper()
+	return f.rowsOf(t, execScenarioRunID)
+}
+
+func (f *execScenarioFixture) rowsOf(t *testing.T, runID leaf.RunID) []daemonActivityRow {
+	t.Helper()
 	all := readDaemonActivityRows(t, f.journal)
 	rows := make([]daemonActivityRow, 0, len(all))
 	for _, row := range all {
-		if row.TraceID == string(execScenarioRunID) {
+		if row.TraceID == string(runID) {
 			rows = append(rows, row)
 		}
 	}
@@ -1065,7 +1111,7 @@ func scenarioCommitRows(t *testing.T, rows []daemonActivityRow) []scenarioCommit
 		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
 			t.Fatal(err)
 		}
-		if payload.RunID != string(execScenarioRunID) || payload.Step < 1 || payload.Round < 1 ||
+		if payload.RunID != row.TraceID || payload.Step < 1 || payload.Round < 1 ||
 			payload.Commit == "" || payload.Tree == "" {
 			t.Fatalf("commit row payload = %+v", payload)
 		}
@@ -1100,7 +1146,7 @@ func scenarioStartedRows(t *testing.T, rows []daemonActivityRow) []scenarioStart
 		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
 			t.Fatal(err)
 		}
-		if payload.RunID != string(execScenarioRunID) || payload.Step < 1 || payload.Round < 1 ||
+		if payload.RunID != row.TraceID || payload.Step < 1 || payload.Round < 1 ||
 			payload.AttemptID == "" || payload.BaseCommit == "" {
 			t.Fatalf("step started payload = %+v", payload)
 		}
@@ -1303,9 +1349,14 @@ func scenarioParseApprovalState(t *testing.T, rows []daemonActivityRow) l1.PlanA
 
 func scenarioReadEffectSlot(t *testing.T, f *execScenarioFixture, effectID leaf.EffectID) []byte {
 	t.Helper()
+	return f.readEffectSlot(t, execScenarioRunID, effectID)
+}
+
+func (f *execScenarioFixture) readEffectSlot(t *testing.T, runID leaf.RunID, effectID leaf.EffectID) []byte {
+	t.Helper()
 	var raw []byte
 	f.withStore(t, func(_ *journalstore.Store, runs daemon.RunDirectoryFactory) {
-		directory, err := runs(execScenarioRunID)
+		directory, err := runs(runID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1928,7 +1979,7 @@ func restartWithPortalActivation(
 	return restarted
 }
 
-func assertRestartResumeRow(t *testing.T, f *execScenarioFixture, prevRowID int64) {
+func assertRestartResumeRow(t *testing.T, f *execScenarioFixture, prevRowID int64, reason string) {
 	t.Helper()
 	f.waitEvent(t, daemon.EventExecutionSchedulerResume, prevRowID)
 	rowsAfterRestart := scenarioRowsAfter(f.runRows(t), prevRowID)
@@ -1946,7 +1997,7 @@ func assertRestartResumeRow(t *testing.T, f *execScenarioFixture, prevRowID int6
 		t.Fatal(err)
 	}
 	if resumePayload.RunID != string(execScenarioRunID) || resumePayload.Step != 2 ||
-		resumePayload.Round != 1 || resumePayload.Reason != "stale_attempt_reclaimed" {
+		resumePayload.Round != 1 || resumePayload.Reason != reason {
 		t.Fatalf("resume payload = %+v", resumePayload)
 	}
 }
@@ -2035,7 +2086,6 @@ func assertRestartOutcome(
 	scenarioActiveViewApproved(t, f)
 	scenarioLogVerifyOK(t, f)
 	assertRestartStartedAttempts(t, rows, prevRowID, setup.staleAttemptID, setup.attemptOneID)
-	assertRestartReclaimFiles(t, f, setup.staleAttemptID)
 }
 
 func TestExecutionRestartResumesExecuting(t *testing.T) {
@@ -2082,11 +2132,12 @@ func TestExecutionRestartResumesExecuting(t *testing.T) {
 			restarted.stop()
 		}
 	}()
-	assertRestartResumeRow(t, f, prevRowID)
+	assertRestartResumeRow(t, f, prevRowID, "stale_attempt_reclaimed")
 	finalCommits := waitRestartCompletion(t, f, setup.firstCommit)
 	restarted.stop()
 	restartedDone = true
 	assertRestartOutcome(t, f, setup, finalCommits, prevRowID)
+	assertRestartReclaimFiles(t, f, setup.staleAttemptID)
 }
 
 func assertScenarioRestartCommits(

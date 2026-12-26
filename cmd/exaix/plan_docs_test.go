@@ -82,6 +82,7 @@ func TestPlanDocsMatchTheBinary(t *testing.T) {
 	t.Run("tools", func(t *testing.T) { assertPlanDocTools(t, docs[planDocCommands]) })
 	t.Run("request fields", func(t *testing.T) { assertPlanDocRequestFields(t, docs[planDocDaemon]) })
 	t.Run("log records", func(t *testing.T) { assertPlanDocLogRecords(t, docs[planDocDaemon]) })
+	t.Run("portal wait", assertPlanDocPortalWait)
 	t.Run("built daemon", func(t *testing.T) { assertPlanDocFlow(t, docs) })
 }
 
@@ -138,6 +139,9 @@ var (
 	planDocIntBound      = regexp.MustCompile("at most `?(\\d+)`? digits")
 	planDocStaleApproval = regexp.MustCompile(
 		`(?i)\bdoes not approve\b|\bdoes not start execution\b`)
+	planDocPhase       = regexp.MustCompile(`Phase \d|\bD-\d{3}`)
+	planDocStaleResume = regexp.MustCompile("(?i)next start resumes|restart resumes|" +
+		"`executing` run resumes from durable")
 )
 
 // planDocSpans returns the inline code spans of text that holds no fenced block.
@@ -527,6 +531,44 @@ func assertPlanDocLogRecords(t *testing.T, protocol string) {
 	}
 	assertPlanDocNames(t, "view failure row", jsonMemberNames(t, rows[index].Payload),
 		planDocSpans(planDocBetween(t, protocol, "view was not published. The payload has", "|")))
+}
+
+// assertPlanDocPortalWait requires the guides to tell the owner how to see and resume a waiting run. The restart
+// scenario compares the documented members with the written rows.
+func assertPlanDocPortalWait(t *testing.T) {
+	t.Helper()
+	guide := docSection(t, "docs/daemon.md", "### Runs that wait for a portal")
+	assertPlanDocNames(t, "wait reason", planDocColumn(t, guide, "Wait reason"), []string{
+		restartReasonInactive, "portal_target_mismatch", restartReasonRepository, "portal_git_unavailable",
+	})
+	for _, claim := range []string{
+		"exactl log list --db ./.exa/journal.db --filter " + daemon.EventExecutionPortalWaiting,
+		"exactl plan show <run-id>", "exactl portal activate <alias>",
+		"until the owner activates its portal again",
+		"`plan show` prints the state `executing` for a waiting run",
+		"journals `" + daemon.EventExecutionPortalRebound + "`",
+		"No command cancels a waiting run in this release",
+		"They park the run with `approval_binding_missing`",
+	} {
+		planDocContains(t, "daemon waiting", guide, claim)
+	}
+	lifecycle := docSection(t, "docs/daemon.md", "## Execution lifecycle and recovery")
+	planDocContains(t, "daemon lifecycle", lifecycle, "also stops this start with `journal_failed`")
+	planDocContains(t, "daemon lifecycle", lifecycle,
+		"A later activation does not settle the effect or resume the run.")
+	planDocContains(t, "daemon planning", docSection(t, "docs/daemon.md", "## Request planning"),
+		"The approved-run handoff then moves the run to `executing`")
+	planDocContains(t, "broker activations", docSection(t, "docs/portal-broker.md", "## Runs and portal activations"),
+		"A run that never exported a base has no recorded commit.")
+	for _, file := range []string{"README.md", "docs/daemon.md", "docs/factory-model.md", "docs/portal-broker.md"} {
+		page := docPage(t, file)
+		if found := planDocStaleResume.FindString(planDocFlat(page)); found != "" {
+			t.Errorf("%s states %q, and a restart alone resumes no run", file, found)
+		}
+		if found := planDocPhase.FindString(page); found != "" {
+			t.Errorf("%s names %q", file, found)
+		}
+	}
 }
 
 // lockStaleGrantSlot publishes a grant slot that no approval names and makes its directory read-only, so

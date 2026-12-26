@@ -448,9 +448,11 @@ approved runs without an execution transition, then scans runs whose folded stat
 A missing, malformed or multiple grant slot parks the run with `approval_binding_missing`. A
 held or quarantined attempt is discovered and parked once while the run is still `executing`, and
 is never queued, re-executed, reclaimed or removed. A pending attempt's stale container is reclaimed
-with `ReclaimAttempt`; a failed reclaim parks with `effect_reconciliation_required`. A pending
-effect is reconciled before the next step. A run whose committed step count reaches the plan step
-count, with no repair work pending, parks with `verification_unported`. Otherwise the scheduler
+with `ReclaimAttempt`; a failed reclaim parks with `effect_reconciliation_required` and stops the
+start. A run whose committed step count reaches the plan step count, with no repair work or effect
+pending, parks with `verification_unported`. Every other run needs a portal binding of this daemon
+instance before it uses Git, as the next section describes. A pending
+effect is then reconciled before the next step. After that the scheduler
 journals `execution.scheduler.resume` with `run_id`, `step`, `round` and reason (`executing_run` or
 `stale_attempt_reclaimed`), logs the same record, and queues the run. Teardown cancels and waits for
 the scheduler before `daemon.stopped` and journal close; a drain timeout logs
@@ -461,6 +463,29 @@ scheduler first reads the progress again and reconciles a pending effect once. A
 therefore records one commit and is never dispatched twice. Unreadable progress or a failed
 reconciliation parks with `effect_reconciliation_required`. The
 [daemon guide](daemon.md#execution-lifecycle-and-recovery) lists the reasons.
+
+### Portal binding and the waiting state
+
+The portal binding of a run is the activation that gave its generation. It is the
+`broker.portal.activated` row before the submission of the run, or the latest
+`execution.portal.rebound` row. It has the alias, repository ID, generation, daemon instance, target
+digest and portal policy revision.
+
+A binding of this daemon instance is used as it is, and the Git port refuses a generation that is no
+longer active. A binding of an earlier instance must be replaced once. Until the owner activates the
+portal and all facts match, the run waits: it stays `Executing`, journals `execution.portal.waiting`
+and holds no slot. The wait is not a run state of its own. An activation that matches journals
+`execution.portal.rebound`, and only then can the run use the new generation. A binding that ended
+before the restart, a different policy revision or an invalid binding parks the run with
+`approval_binding_missing`. The [daemon guide](daemon.md#runs-that-wait-for-a-portal) lists the wait
+reasons.
+
+No approval, grant, intent or slot is rewritten. The `portal_generation` of a new effect intent is the
+generation of the current binding. An intent that was written earlier stays valid under the generation
+that was in force at its `factory.effect.intended` row, and it is reconciled through the current
+binding. An intent with any other generation parks with `effect_reconciliation_required`.
+
+### Durable step progress
 
 `RunStepProgress` is the single producer of durable execution progress. It reads `git.commit.created`
 rows into the last committed step, its greatest round, head and tree, and folds `factory.effect.*`
@@ -482,9 +507,9 @@ event state.
 `effect-<run-id>-step-<n>-round-<r>` and `l1.OperationID` returns
 `git-commit-<run-id>-<n>-round-<r>`; round is 1-based and never zero. A repair round on a committed
 step therefore gets a distinct effect ID, operation ID, slot and idempotency key and can commit. A
-retry of the same non-terminal round keeps its round and stays idempotent. A restart between the
-started row of a repair round and its intent resumes that step and round from the durable started
-row instead of selecting the next step. `RequestRepair` marks a run with a committed step for one
+retry of the same non-terminal round keeps its round and stays idempotent. After a restart between the
+started row of a repair round and its intent, the run continues with that step and round from the
+durable started row instead of selecting the next step. `RequestRepair` marks a run with a committed step for one
 repair round and wakes the worker; it refuses a run with a held or quarantined attempt.
 
 ### Step executor, base export and `/work`
@@ -492,8 +517,10 @@ repair round and wakes the worker; it refuses a run with a held or quarantined a
 `StepExecutor` validates the committed approval, run definition, plan slot, grant slot, portal
 submission and Blueprint before it starts work. It resolves `Run.Repository.BaseRef` through the
 portal Git port into the object format and base commit. A `grant.BaseRevision` of 40 zeros or the
-format's zero OID is replaced by the resolved base commit; a non-zero revision must equal it. A
-resolution failure, malformed non-zero revision or mismatch parks `approval_binding_missing` with
+format's zero OID is replaced by the resolved base commit; a non-zero revision must equal it. When
+step 1 round 1 already exported a base, the recorded commit is resolved in place of the base ref, so a
+branch that moved does not change the base of the run. A resolution failure, malformed non-zero
+revision, mismatch or generation that is not active parks `approval_binding_missing` with
 no export or effect. For step 1 round 1 the base commit is the resolved base commit and the expected
 old ref is the format's zero OID. For a later step or a repair round the base commit and expected
 old ref are the previous committed head. The executor computes the round with `NextRound` before it
@@ -672,7 +699,7 @@ The outcome rules are exact:
 - Reconciliation compares the ref commit before the tree. A step with no net change has the same
   tree as the expected old commit, so a ref that still holds that commit is always an unchanged ref
   and never a success.
-- A pending `intended` effect at startup reconciles without a new dispatch: a moved ref with the
+- A pending `intended` effect reconciles after a restart and the portal activation, without a new dispatch: a moved ref with the
   candidate tree appends `factory.effect.finished` with status `succeeded` and `git.commit.created` if
   absent in one transaction; an unchanged expected old ref appends the failed finished row and its
   `effect_failed` park in one transaction; any other ref value or read failure records
@@ -725,6 +752,8 @@ and no host path or content.
 | `execution.step.quarantined` | `run_id`, `step`, `round`, `attempt_id`, `reason`, `paths` (sorted, capped at 20) |
 | `execution.step.finished` | `run_id`, `step`, `round`, `commit`, `tree`, `ignored_dropped` (count of ignored new paths that the commit omits) |
 | `execution.scheduler.resume` | `run_id`, `step`, `round`, `reason` |
+| `execution.portal.waiting` | `run_id`, `step`, `round`, `portal`, `portal_generation`, `reason` |
+| `execution.portal.rebound` | `run_id`, `portal`, `repository_id`, `previous_generation`, `previous_instance_id`, `portal_generation`, `instance_id`, `target_digest`, `policy_revision` |
 | `sensitive_path_change` | `run_id`, `step`, `paths` (sorted, capped at 20), `classes` |
 | `hitl.covered_by_plan` | `run_id`, `step`, `tools` (sorted unique canonical names), `refused` |
 | `hitl.write_refused` | `run_id`, `step`, `tool`, `path` |

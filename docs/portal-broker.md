@@ -69,6 +69,26 @@ in JSON mode. A refusal leaves standard output empty, prints its reason on stand
 exits `1`. A usage error exits `2`, and a control timeout exits `5`. Non-Linux hosts
 report `daemon control error: unsupported_profile`.
 
+## Runs and portal activations
+
+An `executing` run uses Git only under one activation of its portal:
+
+- **Same daemon process.** A deactivation or a second activation ends the authority of the run. Its
+  next Git call is refused and the run parks. A later activation does not restore it. A deactivation
+  during a commit can leave the effect as `outcome_unknown`, as the
+  [daemon guide](daemon.md#execution-lifecycle-and-recovery) explains.
+- **After a restart.** The run [waits](daemon.md#runs-that-wait-for-a-portal) until the owner activates
+  the alias. It then takes the new generation once and journals `execution.portal.rebound` before it
+  uses Git again. The alias, target path and policy revision must be the same. The daemon never
+  activates a portal itself.
+- **Ended before the restart.** When the portal was deactivated, activated again or failed to activate
+  before the restart, the run parks. A restart does not restore an authority that the owner ended.
+
+Before the run takes the new generation, the daemon checks that the repository has the recorded base
+commit and that the factory branch is at the recorded commit. A run that never exported a base has no
+recorded commit. Only the configured path identifies its repository, so make sure that the correct
+repository is at that path before you activate the portal.
+
 ## Verify the audit trail
 
 Activation and grant issuance acknowledge `broker.portal.activated` and
@@ -298,6 +318,8 @@ activated root after the permit, so the read records `broker.portal.read.allowed
   again or deactivated, or the daemon stops.
 - Activations and grants live in daemon memory only. A restart clears them, and the journal
   keeps the record.
+- A deactivation that is refused with `audit_unavailable` can have no journal row. A restart cannot see
+  such a deactivation, so do not activate that portal again when its runs must not continue.
 - The broker refuses symbolic links, a hard link inside a portal and a mount point inside a
   portal for every scoped read and listing. Keep hard links that lead to other data out of
   the target directory and do not rely on a portal to cross a mount boundary.

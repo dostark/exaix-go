@@ -379,6 +379,31 @@ func TestRunStepProgressRejectsInvalidEffectSlot(t *testing.T) {
 	})
 }
 
+// A slot whose content cannot be used is damage of one run. It is not a contradiction of the journal.
+func TestRunStepProgressRejectsForeignEffectSlot(t *testing.T) {
+	const runID = leaf.RunID("11111111-2222-4333-8444-555555555555")
+	otherRun := leaf.RunID("22222222-2222-4333-8444-555555555555")
+	for name, raw := range map[string][]byte{
+		"undecodable content": []byte("{"),
+		"another run":         testEffectIntentBytes(t, otherRun, 1, 1, mustEffectID(t, otherRun, 1, 1)),
+		"another effect":      testEffectIntentBytes(t, runID, 2, 1, mustEffectID(t, runID, 2, 1)),
+	} {
+		for _, journaled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, intent row %t", name, journaled), func(t *testing.T) {
+				store := createdJournal(t)
+				if journaled {
+					appendEffectIntentForTest(t, store, runID, 1, 1)
+				}
+				store.SetRunSlotReader(&testEffectSlotReader{slots: map[string][]byte{slotKey(runID, 1, 1): raw}})
+				_, err := store.RunStepProgress(t.Context(), runID)
+				if !errors.Is(err, l0.ErrEffectSlotInvalid) || errors.Is(err, l0.ErrIllegalEffectTransition) {
+					t.Fatalf("RunStepProgress error = %v, want only ErrEffectSlotInvalid", err)
+				}
+			})
+		}
+	}
+}
+
 //nolint:gocognit,gocyclo // The progress test checks round tracking and pending attempts together.
 func TestRunStepProgressTracksCommittedRounds(t *testing.T) {
 	const runID = leaf.RunID("11111111-2222-4333-8444-555555555555")

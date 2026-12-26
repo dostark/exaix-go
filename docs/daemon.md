@@ -342,12 +342,19 @@ An execution error parks the run once. The `run.parked` record and the escalatio
 | `unsupported_tree_entry` | The work tree without its ignored paths is not a valid tree |
 | `effect_failed` | Reconciliation found that the Git ref did not move |
 | `effect_reconciliation_required` | The state of a Git effect cannot be read or settled, or its slot cannot be removed |
+| `approval_binding_missing` | The approval, the stored plan or the portal binding of the run is missing, damaged or no longer valid |
 | `attempt_failed` | Any other execution error |
 
 After a commit error the scheduler settles the Git effect before it parks. When the ref already
 moved, it records the one commit and continues with the next step. A stop leaves the run in
-`executing` with no park, and the next start resumes it. When the park itself cannot be written, the
+`executing` with no park. After the next start the run
+[waits for its portal](#runs-that-wait-for-a-portal). When the park itself cannot be written, the
 daemon logs `execution.park_failed` and does not retry; the run stays in `executing` for the next start.
+
+A deactivation of the portal during a commit can leave the effect as `outcome_unknown`. The run then
+parks with `effect_reconciliation_required`, and the branch `factory/<run-id>` can have a commit that
+the journal does not record. A later activation does not settle the effect or resume the run. Compare
+the branch with the `git.commit.created` rows of the run before you use it.
 
 Startup reconciliation does these steps in order:
 
@@ -359,15 +366,61 @@ Startup reconciliation does these steps in order:
    never queued, re-run, reclaimed or removed. For a latest state that is still `executing`, recovery
    completes one idempotent park with `out_of_scope_change` or the attempt reason.
 1. Reclaims a stale attempt container of a pending attempt. A failed reclaim logs
-   `execution.scheduler.resume` with reason `reclaim_failed` and parks the run with
-   `effect_reconciliation_required`.
+   `execution.scheduler.resume` with reason `reclaim_failed`, parks the run with
+   `effect_reconciliation_required` and also stops this start with `journal_failed`. Remove the
+   container `exaix-attempt-<attempt-id>`, then start the daemon again.
+1. Parks the run with `verification_unported` when the committed step count reaches the plan step
+   count, no repair work remains and no effect is pending. Such a run does not wait for its portal.
+1. Checks the portal binding of the run. After a restart the portal is not active yet, so the run
+   [waits for its portal](#runs-that-wait-for-a-portal) and stays `executing`. The steps below then
+   follow the activation.
 1. Reconciles a selected pending effect through `ReconcilePendingEffect`. A parked outcome drops
    the run from the pending set; an active outcome updates progress and continues.
-1. Parks the run with `verification_unported` when the committed step count reaches the plan step
-   count and no repair work remains.
-1. Otherwise journals `execution.scheduler.resume` with `run_id`, `step`, `round` and reason
+1. Journals `execution.scheduler.resume` with `run_id`, `step`, `round` and reason
    (`executing_run` or `stale_attempt_reclaimed`), logs the same record at info level with `run_id`,
    `step` and `reason`, and queues the run.
+
+A damaged run does not stop the start. A missing, corrupt or undecodable stored plan parks only that
+run with `approval_binding_missing`. An effect slot that is absent for a recorded intent, does not
+decode or names another run or effect parks the run with `effect_reconciliation_required`. A run with
+a damaged plan and a pending effect waits for its portal first, so that a commit is recorded. It then
+parks once: with `attempt_failed` when the branch moved, or with `effect_failed` when it did not. An
+approved run that is not `executing` cannot park and logs `execution.handoff.failed`. A run that
+cannot be parked logs `execution.park_failed` and stays `executing`. Contradictory journal rows, a
+failed journal read and a failed container removal still stop the start.
+
+### Runs that wait for a portal
+
+A restart clears all portal activations. An `executing` run that still needs Git therefore waits until
+the owner activates its portal again. It holds no attempt slot, so other runs and planning continue. A
+stop ends at once while a run waits, and the run waits again after the next start.
+
+```bash
+exactl log list --db ./.exa/journal.db --filter execution.portal.waiting
+exactl plan show <run-id> --config ./exa.config.toml
+exactl portal activate <alias> --config ./exa.config.toml
+```
+
+The first command lists the waiting rows. The daemon also logs the warning `execution.portal.waiting`.
+`plan show` prints the state `executing` for a waiting run. The activation resumes each run that waits
+for the alias. The run journals `execution.portal.rebound`, settles a pending effect and then journals
+one `execution.scheduler.resume` row. No command cancels a waiting run in this release.
+
+The daemon writes one waiting row for each start and one for each activation that does not resume the
+run:
+
+| Wait reason | Cause | Action |
+| --- | --- | --- |
+| `portal_inactive` | The portal is not active in this daemon process | Activate the portal |
+| `portal_target_mismatch` | The alias now names another target path | Restore `target_path`, restart the daemon and activate the portal |
+| `portal_repository_mismatch` | The recorded base commit is missing, or `factory/<run-id>` is not at the recorded commit | Restore the repository or the branch, then activate the portal again |
+| `portal_git_unavailable` | Git could not read the repository | Correct the repository, then activate the portal again |
+
+These cases do not wait. They park the run with `approval_binding_missing`:
+
+- The portal was deactivated, activated again or failed to activate before the restart.
+- The portal policy revision is different.
+- The portal binding of the run is missing or malformed.
 
 The pending step and round come only from durable journal state:
 
@@ -383,7 +436,7 @@ The pending step and round come only from durable journal state:
 `progress.Round + 1` for the last committed step. A new round gets a distinct effect ID, operation
 ID, slot and idempotency key, so a repair round on a committed step can commit. A retry of the same
 non-terminal round keeps its round and stays idempotent. A started repair round keeps its step and
-round in `execution.step.started` so a restart resumes the same round, not the next step. An older
+round in `execution.step.started` so the run continues with the same round, not the next step. An older
 unmatched started row is stale and never becomes pending after a newer attempt starts.
 
 Teardown drains the execution scheduler before `daemon.stopped` and journal close in
@@ -402,6 +455,7 @@ These structured `slog` records report execution without host paths, content, to
 | `execution.run.started` | info | `run_id`, `request_id`, `plan_digest`, `step_count` |
 | `execution.handoff.failed` | warn | `run_id`, `reason` |
 | `execution.scheduler.resume` | info | `run_id`, `step`, `reason` |
+| `execution.portal.waiting` | warn | `run_id`, `step`, `portal`, `reason` |
 | `execution.scheduler.drain_timeout` | error | `operation`, `timeout_ms` |
 | `execution.step.commit_failed` | warn | `run_id`, `step`, `reason` |
 | `execution.park_failed` | warn | `run_id`, `reason` |
@@ -485,9 +539,10 @@ An interrupted run is visible in the journal as a `daemon.ready` row with no mat
 `daemon.stopped` row for that `instance_id`.
 
 Execution recovery starts after the restarted daemon becomes ready. An approved run without its
-`executing` transition is handed off again. An `executing` run resumes from durable
-`StepProgress`, reconciles any pending effect before the next step, reclaims a stale attempt, and
-never queues a held or quarantined attempt. A held or quarantined attempt completes its one durable
+`executing` transition is handed off again. An `executing` run first has its stale attempt container
+removed. It then [waits](#runs-that-wait-for-a-portal) until the owner activates its portal. After the
+activation it reconciles any pending effect and continues from durable `StepProgress`. Recovery never
+queues a held or quarantined attempt. A held or quarantined attempt completes its one durable
 park while the run is still `executing`; a held marker with no descriptor logs
 `execution.held_change_failed` with reason `held_change_missing` and preserves the kept directory.
 No restart removes a kept workspace or descriptor. A run whose plan is complete parks with
@@ -508,7 +563,8 @@ run events. Admission writes the canonical `request` and `run` objects under
 and skills, assembles the planning prompt, runs one `exaix agent plan` container under the
 configured `[planning] image`, stores the canonical plan as `plan/plan-v1`, commits
 `Planning → AwaitingPlanApproval` and renders the plan view. The [plan control
-protocol](#plan-control-protocol) records an approval and leaves the run in that state. Validation
+protocol](#plan-control-protocol) records an approval. The approved-run handoff then moves the run to
+`executing` when the execution image and worker runtime are configured. Validation
 retries, failure and parking paths are documented in [request-planning.md](request-planning.md). A restart reconciles
 existing files and journals `request.skipped` for a duplicate ingress. The daemon becomes ready
 without waiting for that backlog: one feeder queues the existing files as the controller takes

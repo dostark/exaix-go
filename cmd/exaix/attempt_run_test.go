@@ -218,15 +218,17 @@ func startAttemptDaemonAt(t *testing.T, binary, root string) attemptDaemon {
 
 func startAttemptDaemonConfig(t *testing.T, binary, root, config string) attemptDaemon {
 	t.Helper()
-	return startAttemptDaemonConfigSince(t, binary, root, config, 0)
+	return startAttemptDaemonEnvSince(t, nil, binary, root, config, 0)
 }
 
-func startAttemptDaemonConfigSince(
-	t *testing.T, binary, root, config string, sinceRowID int64,
+// startAttemptDaemonEnvSince starts the daemon with env and waits for its daemon.ready row after sinceRowID.
+// A nil env is the environment of the test.
+func startAttemptDaemonEnvSince(
+	t *testing.T, env []string, binary, root, config string, sinceRowID int64,
 ) attemptDaemon {
 	t.Helper()
 	cfg := writeDaemonConfig(t, root, config)
-	proc, scanner := startDaemonProcess(t, binary, "--config", cfg)
+	proc, scanner := startDaemonProcessEnv(t, env, binary, "--config", cfg)
 	startup := waitForDaemonStarting(t, scanner)
 	if len(startup) == 0 {
 		t.Fatal("daemon did not log its startup")

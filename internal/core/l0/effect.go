@@ -18,7 +18,7 @@ var (
 	ErrEffectNotIntended       = errors.New("effect is not in the intended state")
 	ErrEffectNotUnknown        = errors.New("effect is not in the outcome unknown state")
 	ErrIllegalEffectTransition = errors.New("illegal effect transition")
-	// ErrEffectSlotInvalid reports a missing or tampered round effect slot.
+	// ErrEffectSlotInvalid reports a missing, unreadable or tampered round effect slot, or one of another effect.
 	ErrEffectSlotInvalid = errors.New("effect_slot_invalid")
 )
 

@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -679,15 +680,51 @@ func TestReboundRowFailureStartsNoWork(t *testing.T) {
 	})
 }
 
-//nolint:gocognit // The table holds each damage and each error that still stops the daemon.
-func TestDamagedRunDoesNotStopStartup(t *testing.T) {
-	plan := slotName(l1.RunSlotPlan, daemon.PlanSlotItem)
-	damages := map[string]func(*planFixture){
+// TestDamagedRunWithPendingEffect loses the plan of a run whose ref moved. The commit is recorded before the
+// run parks.
+func TestDamagedRunWithPendingEffect(t *testing.T) {
+	for name, damage := range planDamages() {
+		for _, moved := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, ref moved %t", name, moved), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					f := newRestartedFixture(t)
+					seedPendingEffect(t, f, leaf.EffectStatusIntended)
+					commits, reason := 0, "effect_failed"
+					if moved {
+						commits, reason = 1, "attempt_failed"
+						f.refMoved = true
+						f.world.heads["refs/heads/factory/"+planRunIDValue] = f.commit
+					}
+					damage(f.f)
+					f.start(t.Context(), t)
+					f.assertWaits(t, reasonInactive)
+					f.activateAndSettle()
+					f.assertParkedOnce(t, reason)
+					rows := f.f.journal.rowsOf(daemon.EventGitCommitCreated)
+					runs, _ := f.h.runtime.counts()
+					if len(rows) != commits || len(f.broker.commitReqs) != 0 || runs != 0 {
+						t.Fatalf("commit rows = %d, dispatches = %d, attempts = %d, want %d commit rows only",
+							len(rows), len(f.broker.commitReqs), runs, commits)
+					}
+					f.assertRestartIdle(t)
+				})
+			})
+		}
+	}
+}
+
+func planDamages() map[string]func(*planFixture) {
+	return map[string]func(*planFixture){
 		"missing plan":     func(f *planFixture) { f.dropSlot(l1.RunSlotPlan, daemon.PlanSlotItem) },
 		"corrupt plan":     func(f *planFixture) { f.rawSlot(l1.RunSlotPlan, daemon.PlanSlotItem, []byte("{")) },
 		"undecodable plan": func(f *planFixture) { f.replaceSlot(l1.RunSlotPlan, daemon.PlanSlotItem, []byte("{")) },
 	}
-	for name, damage := range damages {
+}
+
+//nolint:gocognit // The table holds each damage and each error that still stops the daemon.
+func TestDamagedRunDoesNotStopStartup(t *testing.T) {
+	plan := slotName(l1.RunSlotPlan, daemon.PlanSlotItem)
+	for name, damage := range planDamages() {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newSchedulerFixture(t, nil)

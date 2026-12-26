@@ -452,10 +452,10 @@ func (s *Store) readSelectedEffect(
 	if present {
 		intent, decodeErr := schemas.DecodeEffectIntent(raw, schemas.DefaultLimits())
 		if decodeErr != nil {
-			return fmt.Errorf("%w: effect slot", l0.ErrIllegalEffectTransition)
+			return fmt.Errorf("%w: effect slot content", l0.ErrEffectSlotInvalid)
 		}
 		if intent.RunID != runID || intent.EffectID != effectID {
-			return fmt.Errorf("%w: effect slot identity", l0.ErrIllegalEffectTransition)
+			return fmt.Errorf("%w: effect slot identity", l0.ErrEffectSlotInvalid)
 		}
 		if len(events) > 0 && !effectSlotMatchesIntended(events, raw) {
 			return fmt.Errorf("%w: effect slot digest", l0.ErrEffectSlotInvalid)
