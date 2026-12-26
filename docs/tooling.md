@@ -181,7 +181,8 @@ workflow call the same tool. It checks the subject, `what:`, `rationale:`, `test
 `who:` and `impact:`, the component name inside `what:`, the optional `plan:` shape, and
 the two-bullet rule when a commit changes more than three files. Range mode validates
 every commit in the supplied Git range, so a valid final message cannot hide an earlier
-failure. `make hooks` installs both the pre-commit and commit-msg hooks through the Git
+failure. It skips merge commits and the three commits that `isExemptCommit` names by full hash.
+`make hooks` installs both the pre-commit and commit-msg hooks through the Git
 hook path.
 
 ## Parser cases

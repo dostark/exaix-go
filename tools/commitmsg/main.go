@@ -175,8 +175,22 @@ func validateImpact(what, impact string) error {
 	return nil
 }
 
-// validateRange checks every non-merge commit in spec. A merge commit records no authored change of its own, and
-// the commits it brings in are checked here and in their pull request, so its generated message is not checked.
+// isExemptCommit reports a commit that range mode skips. These three cleanup commits have no structured fields.
+// Other commits and gitlinks already point to them, so a rewrite costs more than the exception.
+func isExemptCommit(sha string) bool {
+	switch sha {
+	case "58aacd003e8ad70c2f78a312fb6dbd718248cd84",
+		"c00ecf5b71ba89ec0e119b1f033e362115fc16d8",
+		"5a37f7829e803bbe029e6bd5b30413b96f78fd8e":
+		return true
+	default:
+		return false
+	}
+}
+
+// validateRange checks every non-merge commit in spec that is not exempt. A merge commit records no authored
+// change of its own, and the commits it brings in are checked here and in their pull request, so its generated
+// message is not checked.
 func validateRange(spec string) error {
 	output, err := git("log", "--format=%H", spec)
 	if err != nil {
@@ -190,6 +204,9 @@ func validateRange(spec string) error {
 		return fmt.Errorf("cannot resolve range %s: %w", spec, err)
 	}
 	for sha := range strings.FieldsSeq(output) {
+		if isExemptCommit(sha) {
+			continue
+		}
 		message, err := git("show", "-s", "--format=%B", sha)
 		if err != nil {
 			return fmt.Errorf("%s: %w", sha, err)
