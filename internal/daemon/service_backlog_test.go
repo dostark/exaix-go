@@ -53,14 +53,16 @@ func (c *heldContinuation) ContinueAdmitted(ctx context.Context, admitted daemon
 
 // lifecycleJournal records daemon rows and closes ready when daemon.ready is acknowledged.
 type lifecycleJournal struct {
-	mu      sync.Mutex
-	actions []string
-	ready   chan struct{}
-	once    sync.Once
+	mu       sync.Mutex
+	actions  []string
+	ready    chan struct{}
+	stopping chan struct{}
+	once     sync.Once
+	stopOnce sync.Once
 }
 
 func newLifecycleJournal() *lifecycleJournal {
-	return &lifecycleJournal{ready: make(chan struct{})}
+	return &lifecycleJournal{ready: make(chan struct{}), stopping: make(chan struct{})}
 }
 
 func (j *lifecycleJournal) EnsureSchema(context.Context) error { return nil }
@@ -70,8 +72,11 @@ func (j *lifecycleJournal) AppendInputs(_ context.Context, inputs []l1.JournalIn
 	defer j.mu.Unlock()
 	for _, input := range inputs {
 		j.actions = append(j.actions, input.ActionType)
-		if input.ActionType == daemon.EventDaemonReady {
+		switch input.ActionType {
+		case daemon.EventDaemonReady:
 			j.once.Do(func() { close(j.ready) })
+		case daemon.EventDaemonStopping:
+			j.stopOnce.Do(func() { close(j.stopping) })
 		}
 	}
 	return l1.JournalAck{Rows: len(inputs)}, nil
@@ -95,7 +100,7 @@ func (blockingWatcher) Run(ctx context.Context, _ func(daemon.WatchChange) error
 
 func newBacklogController(
 	t *testing.T, files daemon.RequestFileStore,
-	next func(context.Context, daemon.AdmittedIngress) error, queueSize int,
+	next func(context.Context, daemon.AdmittedIngress) error,
 ) *daemon.RunController {
 	t.Helper()
 	store := &memoryRunStore{files: map[string][]byte{}}
@@ -108,7 +113,7 @@ func newBacklogController(
 		},
 		Continue: next, TenantID: "solo-local", PrincipalID: "user-1",
 		AdapterID: "workspace-request-watcher", Model: "mock/model", Blueprint: "coder",
-		WorkflowVer: "1.0.0", QueueSize: queueSize,
+		WorkflowVer: "1.0.0", QueueSize: 1,
 		NewID: func() (string, error) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -155,7 +160,7 @@ func TestServiceReadyWithRequestBacklog(t *testing.T) {
 	const queueSize = 1
 	names := backlogNames(queueSize + 2)
 	next := &heldContinuation{release: make(chan struct{}), admitted: make(chan leaf.RunID, len(names)+1)}
-	controller := newBacklogController(t, backlogFiles{names: names}, next.ContinueAdmitted, queueSize)
+	controller := newBacklogController(t, backlogFiles{names: names}, next.ContinueAdmitted)
 	journal := newLifecycleJournal()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

@@ -112,7 +112,7 @@ type daemonStartupSeam struct {
 func defaultDaemonStartupSeam() daemonStartupSeam {
 	return daemonStartupSeam{
 		portalJournal: func(_ *journalstore.Store, layer daemonJournalLayer) broker.Journal {
-			return layer.portal
+			return layer.journal
 		},
 	}
 }
@@ -155,19 +155,21 @@ func runDaemonOwned(
 	defer func() { _ = store.Close() }()
 
 	layer := openDaemonJournalLayer(root, ownerUID, store, logger)
-	portal, err := openDaemonPortal(startup, instanceID, seam.portalJournal(store, layer), logger, time.Now)
+	portal, closePortal, err := openDaemonPortal(
+		startup, instanceID, seam.portalJournal(store, layer), logger, time.Now,
+	)
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
-	defer func() { _ = portal.Close() }()
+	defer func() { _ = closePortal() }()
 
 	if err = replayPortalGrantAlerts(store, portal); err != nil {
 		return failDaemonStart(stderr, logger, instanceID, daemonJournalReason(err))
 	}
 
-	configSource := openReloadablePlanningConfig(startup, configPath, root, layer.service, logger)
+	configSource := openReloadablePlanningConfig(startup, configPath, root, layer.journal, logger)
 	provider, err := openDaemonProviderWithSource(
-		startup, root, ownerUID, layer.provider, logger, time.Now, configSource, egress.SenderOptions{},
+		startup, root, ownerUID, layer.journal, logger, time.Now, configSource.Current, egress.SenderOptions{},
 	)
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
@@ -180,7 +182,7 @@ func runDaemonOwned(
 	defer func() { _ = requests.Close() }()
 	defer func() { _ = watcher.Close() }()
 
-	planning, err := openDaemonPlanning(root, startup, provider.selection, configSource, layer.planning,
+	planning, err := openDaemonPlanning(root, startup, provider.selection, configSource.Current, layer.journal,
 		provider.broker, portal, ownerUID, logger)
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
@@ -203,7 +205,7 @@ func runDaemonOwned(
 		InstanceID:         instanceID,
 		ConfigGeneration:   startup.Generation,
 		ConfigSource:       startup.Source,
-		Journal:            layer.service,
+		Journal:            layer.journal,
 		StopDrain:          layer.stopDrain,
 		JournalSigning:     layer.signing,
 		Control:            endpoint,
@@ -248,13 +250,13 @@ func daemonSignalContext(
 	return signalCtx, cleanup
 }
 
-func replayPortalGrantAlerts(store *journalstore.Store, portal *daemonPortalAdapter) error {
+func replayPortalGrantAlerts(store *journalstore.Store, portal *broker.Broker) error {
 	replayCtx, cancel := context.WithTimeout(context.Background(), grantAlertReplayTimeout)
 	defer cancel()
 	if err := store.EnsureSchema(replayCtx); err != nil {
 		return err
 	}
-	return rebuildGrantAlerts(replayCtx, portal)
+	return portal.RebuildGrantAlerts(replayCtx)
 }
 
 // acquireDaemonLock takes the workspace lock and maps an occupied lock to its exit code.

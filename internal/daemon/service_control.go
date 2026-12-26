@@ -79,7 +79,7 @@ func (s *service) HandleControl(ctx context.Context, req ControlRequest) Control
 		if refusal, refused := s.portalStateRefusal(ctx, req.Op); refused {
 			return refusal
 		}
-		return s.startup.Portal.HandlePortal(ctx, req)
+		return s.handlePortal(ctx, req)
 	case ControlOpRequestSubmit, ControlOpRequestClarify, ControlOpPlanShow, ControlOpPlanApprove:
 		return s.handleReadyOp(ctx, req)
 	case ControlOpAttemptRun:
@@ -107,11 +107,10 @@ func (s *service) handleReadyOp(ctx context.Context, req ControlRequest) Control
 }
 
 func (s *service) handleConfigReload(ctx context.Context) ControlResponse {
-	reloader, ok := s.startup.PlanningConfig.(interface{ Reload(context.Context) error })
-	if !ok || s.startup.PlanningConfig == nil {
+	if s.startup.PlanningConfig == nil {
 		return ControlResponse{Version: ControlProtocolVersion, OK: false, Reason: ControlReasonBadRequest}
 	}
-	if err := reloader.Reload(ctx); err != nil {
+	if err := s.startup.PlanningConfig.Reload(ctx); err != nil {
 		return ControlResponse{
 			Version: ControlProtocolVersion, OK: false, Reason: ControlReasonConfigReloadFailed,
 		}
@@ -293,10 +292,23 @@ func appendDaemonRow(ctx context.Context, startup Startup, action, target, trace
 	return err
 }
 
+type journalRowSink struct {
+	journal Journal
+	newID   func() (string, error)
+	clock   func() time.Time
+}
+
 func appendDaemonRowAck(
 	ctx context.Context, startup Startup, action, target, traceID string, body any,
 ) (l1.JournalAck, error) {
-	rowID, err := startup.NewID()
+	sink := journalRowSink{journal: startup.Journal, newID: startup.NewID, clock: startup.Clock}
+	return sink.appendAck(ctx, action, target, traceID, body)
+}
+
+func (s journalRowSink) appendAck(
+	ctx context.Context, action, target, traceID string, body any,
+) (l1.JournalAck, error) {
+	rowID, err := s.newID()
 	if err != nil {
 		return l1.JournalAck{}, err
 	}
@@ -304,14 +316,14 @@ func appendDaemonRowAck(
 	if err != nil {
 		return l1.JournalAck{}, err
 	}
-	return startup.Journal.AppendInputs(ctx, []l1.JournalInput{{
+	return s.journal.AppendInputs(ctx, []l1.JournalInput{{
 		ID:         rowID,
 		TraceID:    traceID,
 		Actor:      daemonActor,
 		ActionType: action,
 		Target:     &target,
 		Payload:    payload,
-		Timestamp:  startup.Clock().UTC(),
+		Timestamp:  s.clock().UTC(),
 	}})
 }
 

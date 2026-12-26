@@ -56,11 +56,11 @@ type daemonRequestSubmitter struct {
 }
 
 func newDaemonRequestSubmitter(
-	requestsDir *os.Root, portal *daemonPortalAdapter,
+	requestsDir *os.Root, portal *broker.Broker,
 	journal requestSubmitJournal, ownerUID uint32, logger *slog.Logger,
 ) *daemonRequestSubmitter {
 	return &daemonRequestSubmitter{
-		broker: portal.broker, journal: journal, requestsDir: requestsDir, uid: ownerUID,
+		broker: portal, journal: journal, requestsDir: requestsDir, uid: ownerUID,
 		clock: time.Now, newID: newUUIDv4, logger: logger,
 		publish: func(name string, data []byte) error {
 			return platform.WriteRequestFileNoReplace(requestsDir, name, data)

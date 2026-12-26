@@ -125,11 +125,12 @@ func newPlanningController(
 	continuation, err := daemon.NewPlanContinuation(daemon.PlanContinuationConfig{
 		Journal: journal, Runs: runs,
 		Blueprints: fakeBlueprintSource{role: "coder", content: "You are a planner."},
-		Skills:     &fakeSkills{}, Attempts: attempts, Tokens: fakeTokens{}, Views: views.WritePlanView,
+		Skills:     &fakeSkills{}, Attempts: attempts.RunPlanAttempt,
+		Tokens: (fakeTokens{}).RunTokenSummary, Views: views.WritePlanView,
 		Image: "registry.example/planner@sha256:" +
 			"1111111111111111111111111111111111111111111111111111111111111111",
 		Model: "mock/model",
-		ConfigSource: daemon.NewStaticPlanningConfig(l1.StartupConfig{
+		ConfigSource: daemon.StaticPlanningConfig(l1.StartupConfig{
 			Config: schemas.Config{RequestAnalysis: schemas.RequestAnalysisConfig{
 				Enabled: true, Mode: leaf.AnalysisModeHybrid,
 				ActionabilityThreshold: leaf.DefaultActionabilityThreshold, PersistAnalysis: true,

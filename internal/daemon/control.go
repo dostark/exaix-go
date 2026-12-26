@@ -93,13 +93,6 @@ type ClarifyQuestion struct {
 	Severity string `json:"severity"`
 }
 
-// PortalService handles authorized transport requests and journals rejected portal lines.
-type PortalService interface {
-	HandlePortal(ctx context.Context, req ControlRequest) ControlResponse
-	RejectPortal(ctx context.Context, peer PeerIdentity, op, reason string) ControlResponse
-	GrantAlerts() int
-}
-
 // ControlRequest is one bounded JSON line sent on the local control socket.
 type ControlRequest struct {
 	Version     int                `json:"v"`
@@ -162,129 +155,111 @@ type PortalResult struct {
 	Outcome    string  `json:"outcome,omitempty"`
 }
 
-// controlFields retains field presence, including explicit null values.
-type controlFields struct {
-	Version     int            `json:"v"`
-	Op          string         `json:"op"`
-	InstanceID  jsontext.Value `json:"instance_id"`
-	Portal      jsontext.Value `json:"portal"`
-	GrantID     jsontext.Value `json:"grant_id"`
-	Path        jsontext.Value `json:"path"`
-	TTLSeconds  jsontext.Value `json:"ttl_seconds"`
-	Attempt     jsontext.Value `json:"attempt"`
-	RequestName jsontext.Value `json:"request_name"`
-	Request     jsontext.Value `json:"request"`
-	FileSHA256  jsontext.Value `json:"file_sha256"`
-	TraceID     jsontext.Value `json:"trace_id"`
-	RequestID   jsontext.Value `json:"request_id"`
-	Answers     jsontext.Value `json:"answers"`
-	RunID       jsontext.Value `json:"run_id"`
-	PlanDigest  jsontext.Value `json:"plan_digest"`
+// controlHeader extracts only the version and operation before strict per-op decoding.
+type controlHeader struct {
+	Version int    `json:"v"`
+	Op      string `json:"op"`
+}
+
+func decodeStrict[T any](line []byte) (T, bool) {
+	var out T
+	return out, jsonv2.Unmarshal(line, &out, jsonv2.RejectUnknownMembers(true)) == nil
+}
+
+//nolint:gochecknoglobals // Immutable control-op decoder table.
+var controlDecoders = map[string]func([]byte) (ControlRequest, bool){
+	ControlOpStatus:            decodeNoArgControl,
+	ControlOpConfigReload:      decodeNoArgControl,
+	ControlOpPortalGrantAck:    decodeNoArgControl,
+	ControlOpStop:              decodeStopControl,
+	ControlOpPortalRead:        decodePortalRead,
+	ControlOpPortalActivate:    decodePortalAliasControl,
+	ControlOpPortalDeactivate:  decodePortalAliasControl,
+	ControlOpPortalGrantIssue:  decodePortalGrantIssue,
+	ControlOpPortalGrantRevoke: decodePortalGrantRevoke,
+	ControlOpAttemptRun:        decodeAttemptRun,
+	ControlOpRequestSubmit:     decodeRequestSubmit,
+	ControlOpRequestClarify:    decodeRequestClarify,
+	ControlOpPlanShow:          decodePlanShow,
+	ControlOpPlanApprove:       decodePlanApprove,
 }
 
 // DecodeControlRequest decodes one control object using the fields allowed for its operation.
 func DecodeControlRequest(line []byte) (ControlRequest, bool) {
-	var fields controlFields
-	if err := jsonv2.Unmarshal(line, &fields, jsonv2.RejectUnknownMembers(true)); err != nil ||
-		fields.Version != ControlProtocolVersion {
+	var header controlHeader
+	if err := jsonv2.Unmarshal(line, &header); err != nil || header.Version != ControlProtocolVersion {
 		return ControlRequest{}, false
 	}
-	if fields.Op != ControlOpRequestSubmit &&
-		len(fields.RequestName)+len(fields.Request)+len(fields.FileSHA256)+len(fields.TraceID) != 0 {
+	if IsPlanControlOp(header.Op) && len(line) > MaxPlanControlRequestBytes {
 		return ControlRequest{}, false
 	}
-	if !allowsExchangeMembers(fields) || IsPlanControlOp(fields.Op) && len(line) > MaxPlanControlRequestBytes {
+	decode, ok := controlDecoders[header.Op]
+	if !ok {
 		return ControlRequest{}, false
 	}
-	if fields.Op == ControlOpAttemptRun {
-		return decodeAttemptRun(fields)
-	}
-	if len(fields.Attempt) != 0 {
-		return ControlRequest{}, false
-	}
-	return decodeControlRequestFields(fields)
+	return decode(line)
 }
 
-// allowsExchangeMembers refuses the clarify and plan members on an operation that does not take them.
-func allowsExchangeMembers(fields controlFields) bool {
-	clarify := fields.Op == ControlOpRequestClarify
-	if !clarify && len(fields.Answers) != 0 {
-		return false
+func decodeNoArgControl(line []byte) (ControlRequest, bool) {
+	w, ok := decodeStrict[controlHeader](line)
+	if !ok {
+		return ControlRequest{}, false
 	}
-	if !clarify && fields.Op != ControlOpPlanApprove && len(fields.RequestID) != 0 {
-		return false
-	}
-	return IsPlanControlOp(fields.Op) || len(fields.RunID)+len(fields.PlanDigest) == 0
+	return ControlRequest{Version: w.Version, Op: w.Op}, true
 }
 
-func decodeControlRequestFields(fields controlFields) (ControlRequest, bool) {
-	switch fields.Op {
-	case ControlOpStatus, ControlOpStop, ControlOpConfigReload:
-		return decodeDaemonControl(fields)
-	case ControlOpPortalRead:
-		return decodePortalRead(fields)
-	case ControlOpPortalActivate, ControlOpPortalDeactivate, ControlOpPortalGrantIssue:
-		return decodePortalManagement(fields)
-	case ControlOpPortalGrantRevoke:
-		return decodePortalGrantRevoke(fields)
-	case ControlOpPortalGrantAck:
-		return decodePortalGrantAck(fields)
-	case ControlOpRequestSubmit:
-		return decodeRequestSubmit(fields)
-	case ControlOpRequestClarify:
-		return decodeRequestClarify(fields)
-	case ControlOpPlanShow:
-		return decodePlanShow(fields)
-	case ControlOpPlanApprove:
-		return decodePlanApprove(fields)
-	default:
+func decodeStopControl(line []byte) (ControlRequest, bool) {
+	w, ok := decodeStrict[struct {
+		Version    int    `json:"v"`
+		Op         string `json:"op"`
+		InstanceID string `json:"instance_id"`
+	}](line)
+	if !ok || w.InstanceID == "" {
 		return ControlRequest{}, false
 	}
+	return ControlRequest{Version: w.Version, Op: w.Op, InstanceID: w.InstanceID}, true
 }
 
-func decodeDaemonControl(fields controlFields) (ControlRequest, bool) {
-	if len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 {
+func decodeRequestSubmit(line []byte) (ControlRequest, bool) {
+	w, ok := decodeStrict[struct {
+		Version     int    `json:"v"`
+		Op          string `json:"op"`
+		Portal      string `json:"portal"`
+		RequestName string `json:"request_name"`
+		Request     []byte `json:"request"`
+		FileSHA256  string `json:"file_sha256"`
+		TraceID     string `json:"trace_id"`
+	}](line)
+	if !ok || w.Portal == "" || !ValidRequestFileName(w.RequestName) || len(w.Request) == 0 ||
+		len(w.Request) > schemas.MaxDocumentBytes || !validRequestDigest(w.FileSHA256) || w.TraceID == "" {
 		return ControlRequest{}, false
 	}
-	var instance string
-	if len(fields.InstanceID) != 0 && jsonv2.Unmarshal(fields.InstanceID, &instance) != nil {
-		return ControlRequest{}, false
-	}
-	if fields.Op == ControlOpStatus && len(fields.InstanceID) != 0 ||
-		fields.Op == ControlOpStop && instance == "" ||
-		fields.Op == ControlOpConfigReload && len(fields.InstanceID) != 0 {
-		return ControlRequest{}, false
-	}
-	return ControlRequest{Version: fields.Version, Op: fields.Op, InstanceID: instance}, true
-}
-
-func decodeRequestSubmit(fields controlFields) (ControlRequest, bool) {
-	req := ControlRequest{Version: fields.Version, Op: fields.Op}
-	if len(fields.InstanceID)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 ||
-		jsonv2.Unmarshal(fields.Portal, &req.Portal) != nil ||
-		jsonv2.Unmarshal(fields.RequestName, &req.RequestName) != nil ||
-		jsonv2.Unmarshal(fields.Request, &req.Request) != nil ||
-		jsonv2.Unmarshal(fields.FileSHA256, &req.FileSHA256) != nil ||
-		jsonv2.Unmarshal(fields.TraceID, &req.TraceID) != nil {
-		return ControlRequest{}, false
-	}
-	if req.Portal == "" || !ValidRequestFileName(req.RequestName) || len(req.Request) == 0 ||
-		len(req.Request) > schemas.MaxDocumentBytes || !validRequestDigest(req.FileSHA256) || req.TraceID == "" {
-		return ControlRequest{}, false
-	}
-	return req, true
+	return ControlRequest{
+		Version: w.Version, Op: w.Op, Portal: w.Portal, RequestName: w.RequestName,
+		Request: w.Request, FileSHA256: w.FileSHA256, TraceID: w.TraceID,
+	}, true
 }
 
 // decodeRequestClarify checks the frame shape only. RunController.Clarify checks and journals the values.
-func decodeRequestClarify(fields controlFields) (ControlRequest, bool) {
-	req := ControlRequest{Version: fields.Version, Op: fields.Op}
-	if len(fields.InstanceID)+len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 ||
-		len(fields.RequestID) == 0 || jsonv2.Unmarshal(fields.RequestID, &req.RequestID) != nil {
+func decodeRequestClarify(line []byte) (ControlRequest, bool) {
+	w, ok := decodeStrict[struct {
+		Version   int            `json:"v"`
+		Op        string         `json:"op"`
+		RequestID jsontext.Value `json:"request_id"`
+		Answers   jsontext.Value `json:"answers"`
+	}](line)
+	if !ok || len(w.RequestID) == 0 || w.RequestID.Kind() == 'n' {
 		return ControlRequest{}, false
 	}
-	if len(fields.Answers) != 0 &&
-		jsonv2.Unmarshal(fields.Answers, &req.Answers, jsonv2.RejectUnknownMembers(true)) != nil {
+	req := ControlRequest{Version: w.Version, Op: w.Op}
+	if jsonv2.Unmarshal(w.RequestID, &req.RequestID) != nil {
 		return ControlRequest{}, false
+	}
+	if len(w.Answers) != 0 {
+		if w.Answers.Kind() == 'n' ||
+			jsonv2.Unmarshal(w.Answers, &req.Answers, jsonv2.RejectUnknownMembers(true)) != nil {
+			return ControlRequest{}, false
+		}
 	}
 	if len(req.Answers) > maxClarifyAnswers {
 		return ControlRequest{}, false
@@ -296,43 +271,40 @@ func decodeRequestClarify(fields controlFields) (ControlRequest, bool) {
 }
 
 // decodePlanShow accepts only the version, the operation and one run ID.
-func decodePlanShow(fields controlFields) (ControlRequest, bool) {
-	if len(fields.InstanceID)+len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds)+
-		len(fields.PlanDigest)+len(fields.RequestID) != 0 {
+func decodePlanShow(line []byte) (ControlRequest, bool) {
+	w, ok := decodeStrict[struct {
+		Version int    `json:"v"`
+		Op      string `json:"op"`
+		RunID   string `json:"run_id"`
+	}](line)
+	if !ok {
 		return ControlRequest{}, false
 	}
-	runID, ok := decodePlanRunID(fields.RunID)
-	return ControlRequest{Version: fields.Version, Op: fields.Op, RunID: runID}, ok
+	runID, err := leaf.ParseRunID(w.RunID)
+	return ControlRequest{Version: w.Version, Op: w.Op, RunID: runID}, err == nil
 }
 
 // decodePlanApprove accepts only the version, the operation, one run ID, one plan digest and one request ID.
-func decodePlanApprove(fields controlFields) (ControlRequest, bool) {
-	if len(fields.InstanceID)+len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 {
+func decodePlanApprove(line []byte) (ControlRequest, bool) {
+	w, ok := decodeStrict[struct {
+		Version    int    `json:"v"`
+		Op         string `json:"op"`
+		RunID      string `json:"run_id"`
+		PlanDigest string `json:"plan_digest"`
+		RequestID  string `json:"request_id"`
+	}](line)
+	if !ok {
 		return ControlRequest{}, false
 	}
-	runID, runOK := decodePlanRunID(fields.RunID)
-	var rawDigest, rawRequest string
-	if len(fields.PlanDigest) == 0 || jsonv2.Unmarshal(fields.PlanDigest, &rawDigest) != nil ||
-		len(fields.RequestID) == 0 || jsonv2.Unmarshal(fields.RequestID, &rawRequest) != nil {
-		return ControlRequest{}, false
-	}
-	digest, digestErr := leaf.ParseDigest(rawDigest)
-	requestID, requestErr := leaf.ParseRequestID(rawRequest)
-	if !runOK || digestErr != nil || requestErr != nil {
+	runID, runErr := leaf.ParseRunID(w.RunID)
+	digest, digestErr := leaf.ParseDigest(w.PlanDigest)
+	requestID, requestErr := leaf.ParseRequestID(w.RequestID)
+	if runErr != nil || digestErr != nil || requestErr != nil {
 		return ControlRequest{}, false
 	}
 	return ControlRequest{
-		Version: fields.Version, Op: fields.Op, RunID: runID, PlanDigest: digest, RequestID: string(requestID),
+		Version: w.Version, Op: w.Op, RunID: runID, PlanDigest: digest, RequestID: string(requestID),
 	}, true
-}
-
-func decodePlanRunID(value jsontext.Value) (leaf.RunID, bool) {
-	var raw string
-	if len(value) == 0 || jsonv2.Unmarshal(value, &raw) != nil {
-		return "", false
-	}
-	runID, err := leaf.ParseRunID(raw)
-	return runID, err == nil
 }
 
 // IsPlanControlOp reports whether the daemon recognizes an operation as a plan command.
@@ -351,84 +323,116 @@ func validRequestDigest(raw string) bool {
 	return err == nil
 }
 
-func decodePortalRead(fields controlFields) (ControlRequest, bool) {
-	req := ControlRequest{Version: fields.Version, Op: fields.Op}
-	if len(fields.InstanceID)+len(fields.TTLSeconds) != 0 ||
-		jsonv2.Unmarshal(fields.Portal, &req.Portal) != nil ||
-		jsonv2.Unmarshal(fields.GrantID, &req.GrantID) != nil ||
-		jsonv2.Unmarshal(fields.Path, &req.Path) != nil ||
-		req.Portal == "" || req.GrantID == "" || !ValidPortalReadPath(req.Path) {
+func decodePortalRead(line []byte) (ControlRequest, bool) {
+	w, ok := decodeStrict[struct {
+		Version int    `json:"v"`
+		Op      string `json:"op"`
+		Portal  string `json:"portal"`
+		GrantID string `json:"grant_id"`
+		Path    string `json:"path"`
+	}](line)
+	if !ok || w.Portal == "" || w.GrantID == "" || !ValidPortalReadPath(w.Path) {
 		return ControlRequest{}, false
 	}
-	return req, true
+	return ControlRequest{Version: w.Version, Op: w.Op, Portal: w.Portal, GrantID: w.GrantID, Path: w.Path}, true
 }
 
-func decodePortalManagement(fields controlFields) (ControlRequest, bool) {
-	req := ControlRequest{Version: fields.Version, Op: fields.Op}
-	if len(fields.InstanceID)+len(fields.GrantID)+len(fields.Path) != 0 ||
-		jsonv2.Unmarshal(fields.Portal, &req.Portal) != nil || req.Portal == "" {
+func decodePortalAliasControl(line []byte) (ControlRequest, bool) {
+	w, ok := decodeStrict[struct {
+		Version int    `json:"v"`
+		Op      string `json:"op"`
+		Portal  string `json:"portal"`
+	}](line)
+	if !ok || w.Portal == "" {
 		return ControlRequest{}, false
 	}
-	if len(fields.TTLSeconds) == 0 {
+	return ControlRequest{Version: w.Version, Op: w.Op, Portal: w.Portal}, true
+}
+
+func decodePortalGrantIssue(line []byte) (ControlRequest, bool) {
+	w, ok := decodeStrict[struct {
+		Version    int            `json:"v"`
+		Op         string         `json:"op"`
+		Portal     string         `json:"portal"`
+		TTLSeconds jsontext.Value `json:"ttl_seconds"`
+	}](line)
+	if !ok || w.Portal == "" {
+		return ControlRequest{}, false
+	}
+	req := ControlRequest{Version: w.Version, Op: w.Op, Portal: w.Portal}
+	if len(w.TTLSeconds) == 0 {
 		return req, true
 	}
 	var seconds int64
-	if fields.Op != ControlOpPortalGrantIssue || jsonv2.Unmarshal(fields.TTLSeconds, &seconds) != nil {
+	if w.TTLSeconds.Kind() == 'n' || jsonv2.Unmarshal(w.TTLSeconds, &seconds) != nil {
 		return ControlRequest{}, false
 	}
-	if _, ok := leaf.PortalGrantTTL(&seconds); !ok {
+	if _, valid := leaf.PortalGrantTTL(&seconds); !valid {
 		return ControlRequest{}, false
 	}
 	req.TTLSeconds = &seconds
 	return req, true
 }
 
-func decodePortalGrantRevoke(fields controlFields) (ControlRequest, bool) {
-	req := ControlRequest{Version: fields.Version, Op: fields.Op}
-	if len(fields.InstanceID)+len(fields.Portal)+len(fields.Path)+len(fields.TTLSeconds) != 0 ||
-		jsonv2.Unmarshal(fields.GrantID, &req.GrantID) != nil || req.GrantID == "" {
+func decodePortalGrantRevoke(line []byte) (ControlRequest, bool) {
+	w, ok := decodeStrict[struct {
+		Version int    `json:"v"`
+		Op      string `json:"op"`
+		GrantID string `json:"grant_id"`
+	}](line)
+	if !ok || w.GrantID == "" {
 		return ControlRequest{}, false
 	}
-	return req, true
+	return ControlRequest{Version: w.Version, Op: w.Op, GrantID: w.GrantID}, true
 }
 
-func decodePortalGrantAck(fields controlFields) (ControlRequest, bool) {
-	if len(fields.InstanceID)+len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 {
-		return ControlRequest{}, false
-	}
-	return ControlRequest{Version: fields.Version, Op: fields.Op}, true
+type attemptWire struct {
+	Image     string         `json:"image"`
+	Task      string         `json:"task"`
+	TimeoutMS int64          `json:"timeout_ms"`
+	Role      jsontext.Value `json:"role"`
+	Lang      jsontext.Value `json:"lang"`
+	Prompt    jsontext.Value `json:"prompt"`
+	CallSite  jsontext.Value `json:"call_site"`
 }
 
 // decodeAttemptRun accepts only the attempt object, with known members and a bounded timeout.
-func decodeAttemptRun(fields controlFields) (ControlRequest, bool) {
-	if len(fields.InstanceID)+len(fields.Portal)+len(fields.GrantID)+len(fields.Path)+len(fields.TTLSeconds) != 0 {
+func decodeAttemptRun(line []byte) (ControlRequest, bool) {
+	outer, ok := decodeStrict[struct {
+		Version int            `json:"v"`
+		Op      string         `json:"op"`
+		Attempt jsontext.Value `json:"attempt"`
+	}](line)
+	if !ok || len(outer.Attempt) == 0 || outer.Attempt.Kind() != '{' {
 		return ControlRequest{}, false
 	}
-	var wire struct {
-		Image     string         `json:"image"`
-		Task      string         `json:"task"`
-		TimeoutMS int64          `json:"timeout_ms"`
-		Role      jsontext.Value `json:"role"`
-		Lang      jsontext.Value `json:"lang"`
-		Prompt    jsontext.Value `json:"prompt"`
-		CallSite  jsontext.Value `json:"call_site"`
-	}
-	if jsonv2.Unmarshal(fields.Attempt, &wire, jsonv2.RejectUnknownMembers(true)) != nil ||
-		wire.Image == "" || wire.Task == "" || !ValidAttemptTimeoutMS(wire.TimeoutMS) {
+	wire, ok := decodeStrict[attemptWire](outer.Attempt)
+	if !ok || wire.Image == "" || wire.Task == "" || !ValidAttemptTimeoutMS(wire.TimeoutMS) {
 		return ControlRequest{}, false
 	}
+	req, ok := decodeAttemptBody(wire)
+	if !ok {
+		return ControlRequest{}, false
+	}
+	return ControlRequest{Version: outer.Version, Op: outer.Op, Attempt: &req}, true
+}
+
+func decodeAttemptBody(wire attemptWire) (AttemptRunRequest, bool) {
 	req := AttemptRunRequest{Image: wire.Image, Task: wire.Task, TimeoutMS: wire.TimeoutMS}
 	if wire.Task == AttemptTaskComplete {
-		if len(wire.Role)+len(wire.Lang) != 0 || jsonv2.Unmarshal(wire.Prompt, &req.Prompt) != nil ||
+		if len(wire.Role)+len(wire.Lang) != 0 || wire.Prompt.Kind() == 'n' ||
+			jsonv2.Unmarshal(wire.Prompt, &req.Prompt) != nil ||
 			req.Prompt == nil || !leaf.ValidCompletionPrompt(*req.Prompt) ||
 			!decodeAttemptCallSite(wire.CallSite, &req) {
-			return ControlRequest{}, false
+			return AttemptRunRequest{}, false
 		}
-	} else if len(wire.Prompt)+len(wire.CallSite) != 0 || !decodeOptionalField(wire.Role, &req.Role) ||
-		!decodeOptionalField(wire.Lang, &req.Lang) {
-		return ControlRequest{}, false
+		return req, true
 	}
-	return ControlRequest{Version: fields.Version, Op: fields.Op, Attempt: &req}, true
+	if len(wire.Prompt)+len(wire.CallSite) != 0 || !decodeOptionalField(wire.Role, &req.Role) ||
+		!decodeOptionalField(wire.Lang, &req.Lang) {
+		return AttemptRunRequest{}, false
+	}
+	return req, true
 }
 
 // decodeAttemptCallSite accepts an absent call site or one valid call site object.

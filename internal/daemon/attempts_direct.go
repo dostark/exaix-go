@@ -57,7 +57,7 @@ type attemptQuarantinedPayload struct {
 
 // runDirectProviderTask runs daemon-side plan and complete tasks directly without spawning an OCI container.
 func (c *AttemptCoordinator) runDirectProviderTask(ctx context.Context, run *attemptRun) AttemptRunResponse {
-	attemptID, err := c.startup.NewID()
+	attemptID, err := c.cfg.NewID()
 	if err != nil {
 		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
 	}
@@ -83,11 +83,11 @@ func (c *AttemptCoordinator) runDirectProviderTask(ctx context.Context, run *att
 func (c *AttemptCoordinator) executeDirectProviderCall(
 	ctx context.Context, run *attemptRun,
 ) (attempt.ProviderCompletion, error) {
-	if c.startup.Provider == nil {
+	if c.cfg.Provider == nil {
 		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderScopeDenied)
 	}
 	if run.req.Task == AttemptTaskComplete {
-		return c.startup.Provider.Complete(ctx, AdmittedCompletion{
+		return c.cfg.Provider.Complete(ctx, AdmittedCompletion{
 			AttemptID: run.attemptID, TraceID: run.traceID, Mode: attempt.WorkerModeSandboxed,
 			Prompt: *run.req.Prompt, CallSite: run.req.CallSite,
 			Task: AttemptTaskComplete, Classification: leaf.DataClassificationInternal,
@@ -96,7 +96,7 @@ func (c *AttemptCoordinator) executeDirectProviderCall(
 	if run.req.PlanningTools != nil {
 		return c.executeDirectPlanTools(ctx, run)
 	}
-	return c.startup.Provider.Complete(ctx, AdmittedCompletion{
+	return c.cfg.Provider.Complete(ctx, AdmittedCompletion{
 		AttemptID: run.attemptID, TraceID: run.traceID, Mode: attempt.WorkerModeSandboxed,
 		Prompt: *run.req.Prompt, Task: AttemptTaskPlan, Classification: run.req.Classification,
 	})
@@ -106,16 +106,16 @@ func (c *AttemptCoordinator) executeDirectPlanTools(
 	ctx context.Context, run *attemptRun,
 ) (attempt.ProviderCompletion, error) {
 	spec := run.req.PlanningTools
-	startup := c.startup
+	cfg := c.cfg
 	session, err := NewPlanningToolSession(PlanningToolSessionConfig{
 		AttemptID: run.attemptID, TraceID: run.traceID, Role: run.req.Role,
-		ProviderSelection: startup.ProviderSelection,
+		ProviderSelection: cfg.ProviderSelection,
 		Binding:           spec.Binding, Loop: spec.Loop, PromptBudget: spec.PromptBudget,
 		Classification: run.req.Classification,
-		ConfigSource:   startup.PlanningConfig, BindingChecker: startup.BindingChecker,
-		Tokenizer: startup.Tokenizer, Provider: startup.Provider, Portal: startup.PortalTools,
-		MemorySearch: startup.MemorySearch,
-		Journal:      startup.Journal, Clock: startup.Clock, NewID: startup.NewID, Logger: startup.Logger,
+		ConfigSource:   cfg.PlanningConfig, BindingChecker: cfg.BindingChecker,
+		Tokenizer: cfg.Tokenizer, Provider: cfg.Provider, Portal: cfg.PortalTools,
+		MemorySearch: cfg.MemorySearch,
+		Journal:      cfg.Journal, Clock: cfg.Clock, NewID: cfg.NewID, Logger: cfg.Logger,
 	})
 	if err != nil {
 		return attempt.ProviderCompletion{}, providerReasonErr(leaf.ProviderScopeDenied)

@@ -306,11 +306,11 @@ func runPricedProviderCompletion(
 		t.Fatalf("EnsureSchema: %v", err)
 	}
 	startup := l1.StartupConfig{Config: decoded, Generation: "pricing-gen-1"}
-	provider, err := openDaemonProviderWithEgress(
-		startup, dir, 0, store, slog.New(slog.DiscardHandler), time.Now, senderOpts,
+	provider, err := openDaemonProviderWithSource(
+		startup, dir, 0, newCheckpointedJournal(store, nil), slog.New(slog.DiscardHandler), time.Now, nil, senderOpts,
 	)
 	if err != nil {
-		t.Fatalf("openDaemonProviderWithEgress: %v", err)
+		t.Fatalf("openDaemonProviderWithSource: %v", err)
 	}
 	if !provider.remoteEgress(decoded) {
 		t.Fatal("remoteEgress = false, want true for qualified remote route")

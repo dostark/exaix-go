@@ -79,11 +79,6 @@ type PlanAttemptResult struct {
 	Reason    string
 }
 
-// PlanAttemptRunner runs one planning attempt in an isolated worker.
-type PlanAttemptRunner interface {
-	RunPlanAttempt(ctx context.Context, spec PlanAttemptSpec) (PlanAttemptResult, error)
-}
-
 // PortalBinding is one durable portal request binding.
 type PortalBinding struct {
 	Alias      string
@@ -93,11 +88,6 @@ type PortalBinding struct {
 	FileSHA256 leaf.Digest
 }
 
-// PortalBindingChecker reports why one binding no longer authorizes planning, or "" when it is live.
-type PortalBindingChecker interface {
-	BindingRefusal(ctx context.Context, binding PortalBinding) string
-}
-
 // PortalListingError reports a broker listing refusal that parks the run.
 type PortalListingError struct {
 	Reason string
@@ -105,11 +95,6 @@ type PortalListingError struct {
 
 // Error returns the broker refusal reason.
 func (e *PortalListingError) Error() string { return e.Reason }
-
-// TokenSummaryReader reports the usage of one run trace.
-type TokenSummaryReader interface {
-	RunTokenSummary(ctx context.Context, traceID string) (*l0.PlanTokenSummary, error)
-}
 
 // SkillLoadRequest carries the trusted inputs of one skill catalog load.
 type SkillLoadRequest struct {
@@ -130,15 +115,6 @@ type SkillCatalogReader interface {
 	LoadSkills(ctx context.Context, req SkillLoadRequest) (SkillLoadResult, error)
 }
 
-// PlanViewStore stores the review view and publishes the approved view of one plan.
-// A view is a projection of the journal decision and is never read as authority.
-type PlanViewStore interface {
-	WritePlanView(ctx context.Context, filename string, data []byte) error
-	PublishApproved(
-		ctx context.Context, requestID leaf.RequestID, approvedBy leaf.SubjectID, approvedAt time.Time,
-	) error
-}
-
 // PlanContinuationConfig carries the trusted planning dependencies.
 type PlanContinuationConfig struct {
 	Journal          RunJournal
@@ -146,11 +122,11 @@ type PlanContinuationConfig struct {
 	Blueprints       l1.BlueprintSource
 	Skills           SkillCatalogReader
 	SuppressedSkills []string
-	Attempts         PlanAttemptRunner
-	Tokens           TokenSummaryReader
+	Attempts         func(ctx context.Context, spec PlanAttemptSpec) (PlanAttemptResult, error)
+	Tokens           func(ctx context.Context, traceID string) (*l0.PlanTokenSummary, error)
 	Views            func(ctx context.Context, filename string, data []byte) error
 	Bindings         func(ctx context.Context, digest leaf.Digest, alias string) (PortalBinding, bool, error)
-	BindingChecker   PortalBindingChecker
+	BindingChecker   func(ctx context.Context, binding PortalBinding) string
 	Image            string
 	Model            string
 	ContextWindow    int64
@@ -159,13 +135,11 @@ type PlanContinuationConfig struct {
 	// Tokenizer counts prompt tokens. Nil uses l0.EstimateTokens.
 	Tokenizer         l0.Tokenizer
 	PortalContext     func(ctx context.Context, binding PortalBinding) ([]string, error)
-	ConfigSource      PlanningConfigSource
+	ConfigSource      func() PlanningConfigSnapshot
 	BlueprintGrant    l1.BlueprintAccessGrant
-	RouteReplay       l0.ReplayMode
 	ProviderSelection l0.ProviderSelection
 	RemoteCeiling     func(route l0.CompatibleRoute) (leaf.DataClassification, bool)
 	Provider          ProviderBroker
-	IncludeReasoning  bool
 	PolicyRevision    string
 	Clock             func() time.Time
 	NewID             func() (string, error)
@@ -351,7 +325,7 @@ func (c *PlanContinuation) continuePortal(
 		return planContextOutcome{}, c.parkRun(ctx, admitted,
 			reasonPortalBindingMissing, leaf.EscalationKindAccessDenied)
 	}
-	if refusal := c.cfg.BindingChecker.BindingRefusal(ctx, binding); refusal != "" {
+	if refusal := c.cfg.BindingChecker(ctx, binding); refusal != "" {
 		return planContextOutcome{}, c.parkStaleBinding(ctx, admitted, refusal)
 	}
 	result := planContextOutcome{
@@ -392,7 +366,7 @@ func (c *PlanContinuation) planWithRetries(
 	prompt := base.text
 	retries := 0
 	for attempt := 1; ; attempt++ {
-		result, err := c.cfg.Attempts.RunPlanAttempt(ctx, PlanAttemptSpec{
+		result, err := c.cfg.Attempts(ctx, PlanAttemptSpec{
 			RunID: admitted.RunID, TraceID: admitted.TraceID, Role: run.Agent.Blueprint,
 			Image: c.cfg.Image, Prompt: prompt, Classification: classification,
 			PlanningTools: freshPlanningToolsSpec(toolsSpec),

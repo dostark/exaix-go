@@ -139,7 +139,7 @@ type ProviderConfig struct {
 	// Tokenizer counts o200k_base input tokens. Nil measures every call with l0.EstimateTokens.
 	Tokenizer l0.Tokenizer
 	// Usage reads the journaled paid ledger. A capped paid call without it is refused audit_unavailable.
-	Usage UsageReader
+	Usage func(ctx context.Context, day string, from, to time.Time) (l0.DailyUsage, error)
 }
 
 // AdmittedRound binds one planning tool round to an admitted attempt and its pending journal rows.

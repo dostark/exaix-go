@@ -32,23 +32,11 @@ type PlanningConfigSnapshot struct {
 	Generation string
 }
 
-// PlanningConfigSource supplies the current planning snapshot.
-type PlanningConfigSource interface {
-	Current() PlanningConfigSnapshot
+// StaticPlanningConfig returns a planning snapshot provider backed by one startup snapshot.
+func StaticPlanningConfig(initial l1.StartupConfig) func() PlanningConfigSnapshot {
+	snapshot := PlanningConfigSnapshot{Config: initial.Config, Generation: initial.Generation}
+	return func() PlanningConfigSnapshot { return snapshot }
 }
-
-type staticPlanningConfig struct {
-	snapshot PlanningConfigSnapshot
-}
-
-// NewStaticPlanningConfig wraps one startup snapshot as a planning configuration source.
-func NewStaticPlanningConfig(initial l1.StartupConfig) PlanningConfigSource {
-	return staticPlanningConfig{
-		snapshot: PlanningConfigSnapshot{Config: initial.Config, Generation: initial.Generation},
-	}
-}
-
-func (s staticPlanningConfig) Current() PlanningConfigSnapshot { return s.snapshot }
 
 // ReloadablePlanningConfig keeps the last good planning snapshot and reloads it through a loader.
 type ReloadablePlanningConfig struct {

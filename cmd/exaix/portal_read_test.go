@@ -414,25 +414,24 @@ func TestPortalReadDeniedAfterExpiry(t *testing.T) {
 	startup := l1.StartupConfig{Config: schemas.Config{
 		Portals: []schemas.PortalPermissions{{Alias: portalReadAlias, TargetPath: root}},
 	}}
-	portal, err := openDaemonPortal(startup, "instance", store, nil, func() time.Time { return now })
+	portal, closePortal, err := openDaemonPortal(startup, "instance", store, nil, func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = portal.Close() }()
+	defer func() { _ = closePortal() }()
 	ttl := int64(1)
-	req := daemon.ControlRequest{Portal: portalReadAlias, Op: "portal.activate"}
-	if reply := portal.HandlePortal(t.Context(), req); !reply.OK {
+	if reply := portal.Activate(t.Context(), 0, portalReadAlias); reply.Reason != "" {
 		t.Fatalf("activate: %+v", reply)
 	}
-	req.Op, req.TTLSeconds = "portal.grant.issue", &ttl
-	issued := portal.HandlePortal(t.Context(), req)
-	if !issued.OK || issued.Result == nil {
+	issued := portal.IssueGrant(t.Context(), 0, portalReadAlias, &ttl)
+	if issued.Reason != "" || issued.GrantID == "" {
 		t.Fatalf("issue: %+v", issued)
 	}
-	req.Op, req.GrantID, req.Path, req.TTLSeconds = "portal.file.read", issued.Result.GrantID, portalReadFile, nil
 	now = now.Add(time.Second)
-	reply := portal.HandlePortal(t.Context(), req)
-	if reply.OK || reply.Reason != "grant_expired" || reply.Result != nil {
+	reply := portal.Read(t.Context(), 0, broker.ReadRequest{
+		Alias: portalReadAlias, GrantID: issued.GrantID, Path: portalReadFile, Action: leaf.ActionKindRead,
+	})
+	if reply.Reason != broker.ReasonGrantExpired || reply.Content != nil {
 		t.Fatalf("at expiry: %+v", reply)
 	}
 	rows := readDaemonActivityRows(t, path)

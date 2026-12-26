@@ -196,11 +196,11 @@ func TestPlanningFilesRefuseOverlappingRoots(t *testing.T) {
 type planningSetup struct {
 	root    string
 	startup l1.StartupConfig
-	journal daemonPlanningJournal
+	journal *checkpointedJournal
 	logger  *slog.Logger
 	seams   *daemon.AttemptSeams
 	owner   uint32
-	config  daemon.PlanningConfigSource
+	config  func() daemon.PlanningConfigSnapshot
 }
 
 func newPlanningSetup(t *testing.T) *planningSetup {
@@ -215,7 +215,8 @@ func newPlanningSetup(t *testing.T) *planningSetup {
 		t.Fatal(err)
 	}
 	s := &planningSetup{
-		root: t.TempDir(), startup: planViewStartup(), journal: store, logger: slog.New(slog.DiscardHandler),
+		root: t.TempDir(), startup: planViewStartup(),
+		journal: newCheckpointedJournal(store, nil), logger: slog.New(slog.DiscardHandler),
 		seams: &daemon.AttemptSeams{
 			Runtime: &daemonWorkerRuntime{}, Assets: daemonAttemptAssets{},
 			Workspaces: daemonAttemptWorkspaces{}, Channels: daemonAttemptChannels{}, NewToken: newAttemptToken,
@@ -234,7 +235,7 @@ func newPlanningSetup(t *testing.T) *planningSetup {
 func (s *planningSetup) open() (daemonPlanning, error) {
 	attempts := func(string, l1.StartupConfig, *slog.Logger) *daemon.AttemptSeams { return s.seams }
 	return openDaemonPlanningWith(
-		attempts, s.root, s.startup, l0.ProviderSelection{}, s.config, s.journal, nil, &daemonPortalAdapter{}, s.owner,
+		attempts, s.root, s.startup, l0.ProviderSelection{}, s.config, s.journal, nil, nil, s.owner,
 		s.logger,
 	)
 }

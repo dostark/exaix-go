@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -231,9 +233,25 @@ func AttemptControlDeadline(timeout time.Duration) time.Duration {
 	return AttemptQualifyBudget + timeout + attempt.DefaultCleanupTimeout + AttemptControlMargin
 }
 
+// AttemptCoordinatorConfig configures an AttemptCoordinator independently of daemon lifecycle wiring.
+type AttemptCoordinatorConfig struct {
+	Journal           Journal
+	Provider          ProviderBroker
+	PortalTools       func(ctx context.Context, req PortalToolRequest) ([]l0.ToolCallResult, error)
+	MemorySearch      func(ctx context.Context, query l0.MemoryQuery) ([]schemas.MemoryHit, error)
+	PlanningConfig    func() PlanningConfigSnapshot
+	Tokenizer         l0.Tokenizer
+	BindingChecker    func(ctx context.Context, binding PortalBinding) string
+	ProviderSelection l0.ProviderSelection
+	Attempts          *AttemptSeams
+	Clock             func() time.Time
+	NewID             func() (string, error)
+	Logger            *slog.Logger
+}
+
 // AttemptCoordinator runs isolated worker attempts against the injected seams and journals every outcome.
 type AttemptCoordinator struct {
-	startup          Startup
+	cfg              AttemptCoordinatorConfig
 	seams            AttemptSeams
 	logger           *slog.Logger
 	slots            chan struct{}
@@ -244,24 +262,66 @@ type AttemptCoordinator struct {
 }
 
 // NewAttemptCoordinator needs the journal, clock, ID source and every attempt seam.
-func NewAttemptCoordinator(startup Startup) (*AttemptCoordinator, error) {
-	seams := startup.Attempts
-	if startup.Journal == nil || startup.Clock == nil || startup.NewID == nil || seams == nil ||
+func NewAttemptCoordinator(cfg AttemptCoordinatorConfig) (*AttemptCoordinator, error) {
+	seams := cfg.Attempts
+	if cfg.Journal == nil || cfg.Clock == nil || cfg.NewID == nil || seams == nil ||
 		seams.Runtime == nil || seams.Assets == nil || seams.Workspaces == nil || seams.Channels == nil ||
 		seams.NewToken == nil {
 		return nil, ErrAttemptSeams
 	}
-	logger := startup.Logger
+	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	return &AttemptCoordinator{
-		startup:   startup,
+		cfg:       cfg,
 		seams:     *seams,
 		logger:    logger,
 		slots:     make(chan struct{}, MaxConcurrentAttempts),
 		qualified: map[string]bool{},
 	}, nil
+}
+
+// RunPlanAttempt runs one plan task under the configured image.
+// It waits for the coordinator slot so a busy dispatch never consumes a validation retry.
+func (c *AttemptCoordinator) RunPlanAttempt(ctx context.Context, spec PlanAttemptSpec) (PlanAttemptResult, error) {
+	for {
+		response := c.Run(ctx, planAttemptRequest(spec))
+		if response.Category != AttemptCategoryRefused || response.Reason != AttemptReasonBusy {
+			return planAttemptResult(response), nil
+		}
+		if !c.WaitForSlot(ctx) {
+			return PlanAttemptResult{
+				Category: AttemptCategoryCancelled, Reason: string(leaf.ProviderCancelled),
+			}, ctx.Err()
+		}
+	}
+}
+
+func planAttemptRequest(spec PlanAttemptSpec) AttemptRunRequest {
+	prompt := spec.Prompt
+	req := AttemptRunRequest{
+		Image: spec.Image, Task: AttemptTaskPlan, Role: spec.Role,
+		Lang: attempt.AttemptLanguage(spec.Lang), Prompt: &prompt,
+		Classification: spec.Classification, TraceID: spec.TraceID,
+		PlanningTools: spec.PlanningTools,
+	}
+	if spec.PlanningTools != nil {
+		req.TimeoutMS = attempt.MaxAttemptTimeout.Milliseconds()
+	}
+	return req
+}
+
+func planAttemptResult(response AttemptRunResponse) PlanAttemptResult {
+	result := PlanAttemptResult{
+		AttemptID: response.AttemptID, Category: response.Category, Reason: response.Reason,
+	}
+	if response.Completion == nil {
+		return result
+	}
+	result.Reply = []byte(response.Completion.Content)
+	result.ReplySHA = PlanReplyDigest(result.Reply)
+	return result
 }
 
 // inFlight reports whether an attempt holds a slot.
@@ -294,7 +354,7 @@ type attemptRun struct {
 func (c *AttemptCoordinator) Run(ctx context.Context, req AttemptRunRequest) AttemptRunResponse {
 	traceID := req.TraceID
 	if traceID == "" {
-		id, err := c.startup.NewID()
+		id, err := c.cfg.NewID()
 		if err != nil {
 			return AttemptRunResponse{Category: AttemptCategoryFailed, Reason: AttemptReasonJournalUnavailable}
 		}
@@ -406,7 +466,7 @@ func refusedPayload(image, reason string) attemptRefusedPayload {
 
 // launch prepares the workspace and the channel, journals attempt.started, then runs and judges the worker.
 func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) AttemptRunResponse {
-	attemptID, idErr := c.startup.NewID()
+	attemptID, idErr := c.cfg.NewID()
 	token, tokenErr := c.seams.NewToken()
 	if idErr != nil || tokenErr != nil {
 		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
@@ -621,7 +681,8 @@ func (c *AttemptCoordinator) appendRow(ctx context.Context, run *attemptRun, act
 	if run.attemptID != "" {
 		target = run.attemptID
 	}
-	ack, err := appendDaemonRowAck(context.WithoutCancel(ctx), c.startup, action, target, run.traceID, body)
+	sink := journalRowSink{journal: c.cfg.Journal, newID: c.cfg.NewID, clock: c.cfg.Clock}
+	ack, err := sink.appendAck(context.WithoutCancel(ctx), action, target, run.traceID, body)
 	if err == nil && (run.req.Task == AttemptTaskComplete || run.req.Task == AttemptTaskPlan) &&
 		!validJournalAck(ack, singleRowAckCount) {
 		err = errAttemptAck

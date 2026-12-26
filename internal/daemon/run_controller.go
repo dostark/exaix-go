@@ -91,15 +91,6 @@ var (
 	ErrRequestSymlink = errors.New("symlink_refused")
 )
 
-// RequestController receives one detected request file.
-// Wait returns after the goroutines that Start and Reconcile launched have exited.
-type RequestController interface {
-	Start(ctx context.Context)
-	Reconcile(ctx context.Context) error
-	HandleDetected(ctx context.Context, name string) error
-	Wait(ctx context.Context) error
-}
-
 // AdmittedIngress is the normalized request and run after the admission transaction commits.
 type AdmittedIngress struct {
 	RunID         leaf.RunID

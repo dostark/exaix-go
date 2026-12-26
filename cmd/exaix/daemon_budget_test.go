@@ -67,8 +67,9 @@ func (j *budgetJournal) run(rawConfig string, server *pricingServer) error {
 		j.t.Fatal(err)
 	}
 	startup := l1.StartupConfig{Config: decoded, Generation: "budget-gen-1"}
-	provider, err := openDaemonProviderWithEgress(
-		startup, j.dir, 0, j.store, slog.New(slog.DiscardHandler), j.clock, server.senderOpts,
+	provider, err := openDaemonProviderWithSource(
+		startup, j.dir, 0, newCheckpointedJournal(j.store, nil),
+		slog.New(slog.DiscardHandler), j.clock, nil, server.senderOpts,
 	)
 	if err != nil {
 		j.t.Fatal(err)

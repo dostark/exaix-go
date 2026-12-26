@@ -57,7 +57,7 @@ func (c *PlanContinuation) bindingRefusal(ctx context.Context, planning planCont
 	if planning.binding == nil {
 		return ""
 	}
-	return c.cfg.BindingChecker.BindingRefusal(ctx, *planning.binding)
+	return c.cfg.BindingChecker(ctx, *planning.binding)
 }
 
 // parkStaleBinding parks a portal run whose binding the broker refused, and logs the broker reason.

@@ -95,7 +95,7 @@ type planningGateState struct {
 
 func (c *PlanContinuation) configSnapshot() PlanningConfigSnapshot {
 	if c.cfg.ConfigSource != nil {
-		return c.cfg.ConfigSource.Current()
+		return c.cfg.ConfigSource()
 	}
 	return PlanningConfigSnapshot{}
 }
@@ -115,7 +115,8 @@ func (c *PlanContinuation) prePlanningGate(
 	if !planningCfg.ToolsEnabled || int(planningCfg.MaxToolRounds) <= 1 {
 		return state
 	}
-	if c.cfg.RouteReplay != l0.ReplayGroupedRound && c.cfg.RouteReplay != l0.ReplayNativeConversation {
+	replay := l0.RouteReplay(c.cfg.ProviderSelection)
+	if replay != l0.ReplayGroupedRound && replay != l0.ReplayNativeConversation {
 		state.skip = leaf.PlanningToolsSkipReasonProviderUnsupported
 		return state
 	}
@@ -133,7 +134,7 @@ func (c *PlanContinuation) prePlanningGate(
 	}
 	binding, found, err := c.cfg.Bindings(ctx, admitted.RequestSHA256, alias)
 	if err != nil || !found || binding.Alias != alias ||
-		c.cfg.BindingChecker.BindingRefusal(ctx, binding) != "" ||
+		c.cfg.BindingChecker(ctx, binding) != "" ||
 		!l0.CheckPortalOperationAllowed(snapshot.Config.Portals, alias, role, leaf.PortalOperationRead) {
 		state.skip = leaf.PlanningToolsSkipReasonPortalReadDenied
 		return state
@@ -187,7 +188,8 @@ func (c *PlanContinuation) engagePlanningTools(
 		Binding: gate.binding, PromptBudget: &budget,
 		Loop: l0.PlanningLoopConfig{
 			BasePrompt: prompt.text, Offered: offer.Offered, MaxRounds: maxRounds, Policy: policy,
-			PortalAlias: gate.portalAlias, Replay: c.cfg.RouteReplay, JSONSchema: planningLoopJSONSchema,
+			PortalAlias: gate.portalAlias, Replay: l0.RouteReplay(c.cfg.ProviderSelection),
+			JSONSchema: planningLoopJSONSchema,
 		},
 	}, "", nil
 }
@@ -251,7 +253,7 @@ func (c *PlanContinuation) retryGateRefusal(
 	if c.cfg.BindingChecker == nil {
 		return string(leaf.ProviderPortalBindingStale)
 	}
-	if refusal := c.cfg.BindingChecker.BindingRefusal(ctx, toolsSpec.Binding); refusal != "" {
+	if refusal := c.cfg.BindingChecker(ctx, toolsSpec.Binding); refusal != "" {
 		return refusal
 	}
 	if !l0.CheckPortalOperationAllowed(snapshot.Config.Portals, toolsSpec.Binding.Alias,

@@ -13,7 +13,7 @@ func (c *PlanController) publishApproval(ctx context.Context, attempt *approvalA
 	c.cfg.Logger.Info(RecordPlanApproved, fieldRunID, string(row.RunID),
 		fieldRequestID, string(row.RequestID), fieldPlanDigest, string(row.PlanDigest),
 		fieldApprovedBy, string(row.ApprovedBy), fieldApprovalGrantID, string(row.ApprovalGrantID))
-	err := c.cfg.Views.PublishApproved(ctx, row.RequestID, row.ApprovedBy, attempt.approvedAt)
+	err := c.cfg.PublishApproved(ctx, row.RequestID, row.ApprovedBy, attempt.approvedAt)
 	if err == nil {
 		return
 	}

@@ -316,7 +316,7 @@ type planViewState struct {
 func (c *PlanContinuation) writeView(
 	ctx context.Context, admitted AdmittedIngress, state planViewState,
 ) error {
-	usage, err := c.cfg.Tokens.RunTokenSummary(ctx, admitted.TraceID)
+	usage, err := c.cfg.Tokens(ctx, admitted.TraceID)
 	if err != nil {
 		return err
 	}
@@ -338,7 +338,7 @@ func (c *PlanContinuation) writeView(
 		Plan: state.plan, Thought: state.thought, RequestID: string(admitted.RequestID),
 		TraceID: admitted.TraceID, AgentRole: state.run.Agent.Blueprint, Model: state.run.Agent.Model,
 		Portal: portal, TargetBranch: targetBranch, Subject: subject, CreatedAt: c.cfg.Clock(),
-		IncludeReasoning: c.cfg.IncludeReasoning, Usage: usage,
+		Usage: usage,
 	})
 	if err != nil {
 		return err

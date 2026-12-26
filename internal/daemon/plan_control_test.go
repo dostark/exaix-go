@@ -270,7 +270,7 @@ func TestNewPlanControllerRequiresEveryDependency(t *testing.T) {
 		"journal": func(c *daemon.PlanControllerConfig) { c.Journal = nil },
 		"store":   func(c *daemon.PlanControllerConfig) { c.Store = nil },
 		"runs":    func(c *daemon.PlanControllerConfig) { c.Runs = nil },
-		"views":   func(c *daemon.PlanControllerConfig) { c.Views = nil },
+		"views":   func(c *daemon.PlanControllerConfig) { c.PublishApproved = nil },
 		"config":  func(c *daemon.PlanControllerConfig) { c.Config = nil },
 		"clock":   func(c *daemon.PlanControllerConfig) { c.Clock = nil },
 		"ids":     func(c *daemon.PlanControllerConfig) { c.NewID = nil },

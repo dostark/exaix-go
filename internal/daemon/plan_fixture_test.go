@@ -588,7 +588,7 @@ func (f *planFixture) controllerConfig() daemon.PlanControllerConfig {
 			}
 			return l1.NewRunDirectory(string(runID), f.store)
 		},
-		Views: f.views, Config: f.config, OwnerUID: planOwnerUID,
+		PublishApproved: f.views.PublishApproved, Config: f.config.Current, OwnerUID: planOwnerUID,
 		Clock: func() time.Time {
 			f.clockReads++
 			return planClockValue()

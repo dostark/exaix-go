@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"math"
 	"time"
 
@@ -16,12 +15,6 @@ const (
 
 	costStatusUnknown = "unknown"
 )
-
-// UsageReader reads the journaled paid ledger of one budget day.
-// The from and to instants bound the local day in UTC.
-type UsageReader interface {
-	DailyUsage(ctx context.Context, day string, from, to time.Time) (l0.DailyUsage, error)
-}
 
 type callSettledPayload struct {
 	CallID        string `json:"call_id"`

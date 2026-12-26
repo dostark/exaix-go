@@ -98,8 +98,8 @@ type PlanningToolSessionConfig struct {
 	Loop               l0.PlanningLoopConfig
 	PromptBudget       *l0.PromptBudget
 	Classification     leaf.DataClassification
-	ConfigSource       PlanningConfigSource
-	BindingChecker     PortalBindingChecker
+	ConfigSource       func() PlanningConfigSnapshot
+	BindingChecker     func(ctx context.Context, binding PortalBinding) string
 	Tokenizer          l0.Tokenizer
 	Provider           ProviderBroker
 	Portal             func(ctx context.Context, req PortalToolRequest) ([]l0.ToolCallResult, error)
@@ -220,7 +220,7 @@ func (s *PlanningToolSession) driveLoop(
 func (s *PlanningToolSession) nextRound(
 	ctx context.Context, loop *l0.PlanningToolLoop, attemptID string, pending []l1.JournalInput,
 ) (planningStepResult, *planningSessionError) {
-	snapshot := s.cfg.ConfigSource.Current()
+	snapshot := s.cfg.ConfigSource()
 	if failure := s.prepareRound(ctx, loop, snapshot); failure != nil {
 		return planningStepResult{pending: pending}, failure
 	}
@@ -474,7 +474,7 @@ func (s *PlanningToolSession) checkRound(
 	if ctx.Err() != nil {
 		return &planningSessionError{text: planningDeadlineError, reason: leaf.ProviderCancelled}
 	}
-	if refusal := s.cfg.BindingChecker.BindingRefusal(ctx, s.cfg.Binding); refusal != "" {
+	if refusal := s.cfg.BindingChecker(ctx, s.cfg.Binding); refusal != "" {
 		return &planningSessionError{
 			text: string(leaf.ProviderPortalBindingStale), reason: leaf.ProviderPortalBindingStale,
 		}

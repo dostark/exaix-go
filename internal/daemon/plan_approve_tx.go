@@ -101,7 +101,7 @@ func (c *PlanController) recheckBinding(tx l1.JournalTx, attempt *approvalAttemp
 	if err != nil {
 		return err
 	}
-	snapshot := c.cfg.Config.Current()
+	snapshot := c.cfg.Config()
 	alias, _ := portalRepositoryAlias(attempt.stored.run.Repository)
 	validation, digestErr := schemas.ValidationBindingDigest(snapshot.Config.Portals, alias, nil)
 	if !found || !reflect.DeepEqual(submission, attempt.binding.submission) || digestErr != nil ||

@@ -23,6 +23,7 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/credential"
+	"github.com/dostark/exaix-go/internal/platform/egress"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -319,7 +320,10 @@ func openProviderLogs(t *testing.T, journal *budgetJournal, aiLines string) stri
 	var logs bytes.Buffer
 	startup := l1.StartupConfig{Config: decoded, Generation: "records-gen-1"}
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	if _, err = openDaemonProvider(startup, journal.dir, 0, journal.store, logger, journal.clock); err != nil {
+	if _, err = openDaemonProviderWithSource(
+		startup, journal.dir, 0, newCheckpointedJournal(journal.store, nil),
+		logger, journal.clock, nil, egress.SenderOptions{},
+	); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(logs.String(), journal.dir) {

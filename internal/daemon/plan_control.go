@@ -55,11 +55,13 @@ type PlanResult struct {
 
 // PlanControllerConfig carries the trusted plan controller dependencies.
 type PlanControllerConfig struct {
-	Journal  RunJournal
-	Store    l1.PlanApprovalReader
-	Runs     RunDirectoryFactory
-	Views    PlanViewStore
-	Config   PlanningConfigSource
+	Journal         RunJournal
+	Store           l1.PlanApprovalReader
+	Runs            RunDirectoryFactory
+	PublishApproved func(
+		ctx context.Context, requestID leaf.RequestID, approvedBy leaf.SubjectID, approvedAt time.Time,
+	) error
+	Config   func() PlanningConfigSnapshot
 	OwnerUID uint32
 	Clock    func() time.Time
 	NewID    func() (string, error)
@@ -77,7 +79,7 @@ type PlanController struct {
 // NewPlanController requires every dependency and returns ErrInvalidStartup without one.
 func NewPlanController(cfg PlanControllerConfig) (*PlanController, error) {
 	if cfg.Journal == nil || cfg.Store == nil || cfg.Runs == nil ||
-		cfg.Views == nil || cfg.Config == nil || cfg.Clock == nil ||
+		cfg.PublishApproved == nil || cfg.Config == nil || cfg.Clock == nil ||
 		cfg.NewID == nil || cfg.Logger == nil {
 		return nil, ErrInvalidStartup
 	}

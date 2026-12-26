@@ -131,7 +131,7 @@ func (c *PlanController) bindPortal(ctx context.Context, run schemas.Run, alias 
 	if !found || !submissionMatches(submission, run, alias) {
 		return portalBinding{}, refusePlan(PlanReasonApprovalBindingMissing)
 	}
-	snapshot := c.cfg.Config.Current()
+	snapshot := c.cfg.Config()
 	validation, err := schemas.ValidationBindingDigest(snapshot.Config.Portals, alias, nil)
 	if err != nil {
 		return portalBinding{}, refusePlan(PlanReasonApprovalBindingMissing)

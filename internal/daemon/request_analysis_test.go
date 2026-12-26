@@ -153,8 +153,8 @@ func analysisRequestRaw(text string, requestContext fixtureAnalysisContext) stri
 	return raw.String()
 }
 
-func analysisConfigSource(cfg schemas.RequestAnalysisConfig) daemon.PlanningConfigSource {
-	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+func analysisConfigSource(cfg schemas.RequestAnalysisConfig) func() daemon.PlanningConfigSnapshot {
+	return daemon.StaticPlanningConfig(l1.StartupConfig{
 		Config: schemas.Config{
 			RequestAnalysis: cfg,
 			Skills: schemas.SkillsConfig{

@@ -249,15 +249,15 @@ func testLoopConfig(t *testing.T) l0.PlanningLoopConfig {
 	}
 }
 
-func testConfigSource(portals []schemas.PortalPermissions) daemon.PlanningConfigSource {
-	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+func testConfigSource(portals []schemas.PortalPermissions) func() daemon.PlanningConfigSnapshot {
+	return daemon.StaticPlanningConfig(l1.StartupConfig{
 		Config: schemas.Config{Portals: portals}, Generation: "gen-1",
 	})
 }
 
 func toolsSession(
 	t *testing.T, broker daemon.ProviderBroker, portal *fakePortalReader,
-	journal daemon.Journal, checker daemon.PortalBindingChecker,
+	journal daemon.Journal, checker func(context.Context, daemon.PortalBinding) string,
 ) *daemon.PlanningToolSession {
 	t.Helper()
 	nextID := 0
@@ -328,7 +328,7 @@ func TestSessionJournalsToolRowsBeforeTheRoundThatCarriesThem(t *testing.T) {
 	portal := &fakePortalReader{results: []l0.ToolCallResult{{
 		ID: "call-1", Success: true, Data: json.RawMessage(`{"content":"alpha"}`),
 	}}}
-	session := toolsSession(t, broker, portal, journal, &sequenceBindingChecker{})
+	session := toolsSession(t, broker, portal, journal, (&sequenceBindingChecker{}).BindingRefusal)
 	response, err := session.Run(t.Context(), "attempt-1")
 	if err != nil {
 		t.Fatal(err)
@@ -380,7 +380,7 @@ func TestSessionJournalsToolRowsBeforeTheRoundThatCarriesThem(t *testing.T) {
 		portal := &fakePortalReader{results: []l0.ToolCallResult{{
 			ID: "call-1", Success: true, Data: json.RawMessage(`{"content":"alpha"}`),
 		}}}
-		session := toolsSession(t, broker, portal, journal, &sequenceBindingChecker{})
+		session := toolsSession(t, broker, portal, journal, (&sequenceBindingChecker{}).BindingRefusal)
 		if _, err := session.Run(t.Context(), "attempt-1"); err == nil {
 			t.Fatal("a failed append was accepted")
 		}
@@ -422,7 +422,7 @@ func TestSessionRefusesMismatchedBrokerResults(t *testing.T) {
 				},
 			}
 			portal := &fakePortalReader{results: tc.results}
-			session := toolsSession(t, broker, portal, journal, &sequenceBindingChecker{})
+			session := toolsSession(t, broker, portal, journal, (&sequenceBindingChecker{}).BindingRefusal)
 			if _, err := session.Run(t.Context(), "attempt-1"); err == nil {
 				t.Fatal("mismatched results were accepted")
 			}
@@ -455,7 +455,7 @@ func TestSessionRechecksBindingBeforeEachRound(t *testing.T) {
 		ID: "call-1", Success: true, Data: json.RawMessage(`{"content":"alpha"}`),
 	}}}
 	checker := &sequenceBindingChecker{refusals: []string{"", "grant_revoked"}}
-	session := toolsSession(t, broker, portal, journal, checker)
+	session := toolsSession(t, broker, portal, journal, checker.BindingRefusal)
 	_, err := session.Run(t.Context(), "attempt-1")
 	assertToolProviderReason(t, err, leaf.ProviderPortalBindingStale)
 	if got := len(broker.recordedCalls()); got != 1 {
@@ -473,7 +473,7 @@ func TestSessionRechecksBindingBeforeEachRound(t *testing.T) {
 	t.Run("unknown reason stays provider_error", func(t *testing.T) {
 		journal := &toolsTestJournal{}
 		broker := &scriptedRoundBroker{journal: journal, err: errors.New("mystery failure")}
-		session := toolsSession(t, broker, &fakePortalReader{}, journal, &sequenceBindingChecker{})
+		session := toolsSession(t, broker, &fakePortalReader{}, journal, (&sequenceBindingChecker{}).BindingRefusal)
 		_, err := session.Run(t.Context(), "attempt-1")
 		assertToolProviderReason(t, err, leaf.ProviderErrorReason)
 		if journal.countAction(daemon.EventPlanningToolLoopAborted) != 1 {
@@ -496,14 +496,14 @@ func TestSessionRechecksBindingBeforeEachRound(t *testing.T) {
 
 func nativeToolsSession(
 	t *testing.T, broker daemon.ProviderBroker, portal *fakePortalReader,
-	journal daemon.Journal, checker daemon.PortalBindingChecker, budget *l0.PromptBudget,
+	journal daemon.Journal, checker func(context.Context, daemon.PortalBinding) string, budget *l0.PromptBudget,
 ) *daemon.PlanningToolSession {
 	t.Helper()
 	nextID := 0
 	loop := testLoopConfig(t)
 	loop.Replay = l0.ReplayNativeConversation
 	loop.MaxRounds = 3
-	source := daemon.NewStaticPlanningConfig(l1.StartupConfig{
+	source := daemon.StaticPlanningConfig(l1.StartupConfig{
 		Config: schemas.Config{
 			Portals: []schemas.PortalPermissions{{Alias: "docs"}},
 			AI: &schemas.AiConfig{
@@ -537,7 +537,7 @@ func TestSessionRefusesRoundOverPromptBudget(t *testing.T) {
 		broker := &scriptedRoundBroker{journal: journal}
 		portal := &fakePortalReader{}
 		budget := &l0.PromptBudget{TotalBudgetTokens: 10}
-		session := nativeToolsSession(t, broker, portal, journal, &sequenceBindingChecker{}, budget)
+		session := nativeToolsSession(t, broker, portal, journal, (&sequenceBindingChecker{}).BindingRefusal, budget)
 		_, err := session.Run(t.Context(), "attempt-1")
 		assertToolProviderReason(t, err, leaf.ProviderContextBudgetExceeded)
 		if len(broker.recordedCalls()) != 0 || portal.count() != 0 {
@@ -587,7 +587,7 @@ func TestSessionRefusesRoundOverPromptBudget(t *testing.T) {
 }
 
 func selectedNativeToolsSession(
-	t *testing.T, source daemon.PlanningConfigSource, selection l0.ProviderSelection,
+	t *testing.T, source func() daemon.PlanningConfigSnapshot, selection l0.ProviderSelection,
 	broker daemon.ProviderBroker, portal *fakePortalReader, journal daemon.Journal,
 	budget *l0.PromptBudget,
 ) *daemon.PlanningToolSession {
@@ -601,7 +601,7 @@ func selectedNativeToolsSession(
 		Binding:           daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
 		Loop:              loop, Classification: leaf.DataClassificationRestricted,
 		ConfigSource:   source,
-		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: portal.ExecuteReadTools,
+		BindingChecker: (&sequenceBindingChecker{}).BindingRefusal, Provider: broker, Portal: portal.ExecuteReadTools,
 		Journal: journal, PromptBudget: budget,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
@@ -612,8 +612,8 @@ func selectedNativeToolsSession(
 	return session
 }
 
-func selectedRouteToolsSource() daemon.PlanningConfigSource {
-	return daemon.NewStaticPlanningConfig(l1.StartupConfig{
+func selectedRouteToolsSource() func() daemon.PlanningConfigSnapshot {
+	return daemon.StaticPlanningConfig(l1.StartupConfig{
 		Config: schemas.Config{
 			Portals: []schemas.PortalPermissions{{Alias: "docs"}},
 			AI: &schemas.AiConfig{
@@ -912,7 +912,7 @@ func TestSessionAbortsAtAttemptDeadline(t *testing.T) {
 	journal := &toolsTestJournal{}
 	broker := &deadlineRoundBroker{started: make(chan struct{})}
 	portal := &fakePortalReader{block: true}
-	session := toolsSession(t, broker, portal, journal, &sequenceBindingChecker{})
+	session := toolsSession(t, broker, portal, journal, (&sequenceBindingChecker{}).BindingRefusal)
 	ctx, cancel := context.WithCancel(t.Context())
 	result := make(chan error, 1)
 	go func() {
@@ -987,7 +987,7 @@ func TestOfferNarrowsByMatchedSkillTools(t *testing.T) {
 		configureEngagedTools(cfg, portal, portal, portal)
 		cfg.ConfigSource = toolsConfigSourceWithSkills(true, defaultToolsPortals(), settings)
 		cfg.Skills = loader
-		cfg.Attempts = attempts
+		cfg.Attempts = attempts.RunPlanAttempt
 	})
 	raw := "---\ntrace_id: " + planningTraceID + "\nagent_role: coder\nportal: docs\n---\n\nnarrow task\n"
 	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, raw)); err != nil {
@@ -1253,7 +1253,7 @@ func TestSessionJournalsAliasAndDenials(t *testing.T) {
 		{ID: "alias-1", Success: true, Data: json.RawMessage(`{"content":"alpha"}`)},
 		{ID: "broker-1", Success: false, Error: &brokerDenied},
 	}}
-	session := toolsSession(t, broker, portal, journal, &sequenceBindingChecker{})
+	session := toolsSession(t, broker, portal, journal, (&sequenceBindingChecker{}).BindingRefusal)
 	response, err := session.Run(t.Context(), "attempt-1")
 	if err != nil {
 		t.Fatalf("session run: %v", err)
@@ -1368,7 +1368,7 @@ func TestEmptyFinalFallsBackToSingleCall(t *testing.T) {
 		Binding: daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
 		Loop:    loop, Classification: leaf.DataClassificationRestricted,
 		ConfigSource:   testConfigSource([]schemas.PortalPermissions{{Alias: "docs"}}),
-		BindingChecker: &sequenceBindingChecker{}, Provider: wrapper,
+		BindingChecker: (&sequenceBindingChecker{}).BindingRefusal, Provider: wrapper,
 		Portal: (&fakePortalReader{}).ExecuteReadTools, Journal: sessionJournal,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) {
@@ -1449,7 +1449,7 @@ func TestConcurrentEngagedPlansKeepSeparateSessions(t *testing.T) {
 				ID: call.ID, Success: true,
 				Data: json.RawMessage(fmt.Sprintf(`{"content":"portal-%d"}`, index+1)),
 			}}}
-			session := toolsSession(t, broker, portal, journal, &sequenceBindingChecker{})
+			session := toolsSession(t, broker, portal, journal, (&sequenceBindingChecker{}).BindingRefusal)
 			response, err := session.Run(t.Context(), fmt.Sprintf("attempt-%d", index+1))
 			outcomes <- runOutcome{index: index, response: response, err: err, journal: journal}
 		})
@@ -1531,7 +1531,7 @@ func memorySession(
 		Binding: daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
 		Loop:    loop, Classification: leaf.DataClassificationRestricted,
 		ConfigSource:   testConfigSource([]schemas.PortalPermissions{{Alias: "docs"}}),
-		BindingChecker: &sequenceBindingChecker{}, Provider: broker, Portal: portal.ExecuteReadTools,
+		BindingChecker: (&sequenceBindingChecker{}).BindingRefusal, Provider: broker, Portal: portal.ExecuteReadTools,
 		MemorySearch: memFn, Journal: journal,
 		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
@@ -1562,7 +1562,7 @@ func TestSearchMemoryOffered(t *testing.T) {
 			role:    "coder",
 			content: "---\npermitted_tools: [read_file, search_memory]\n---\n\nYou are a planner.\n",
 		}
-		cfg.Attempts = attempts
+		cfg.Attempts = attempts.RunPlanAttempt
 	})
 	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 		t.Fatal(err)

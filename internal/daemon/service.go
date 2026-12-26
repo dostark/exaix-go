@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
-	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 // State names one lifecycle phase of the foreground daemon.
@@ -148,7 +148,7 @@ type Startup struct {
 	ConfigSource     l1.ConfigSourceCategory
 	Journal          Journal
 	Control          Control
-	Portal           PortalService
+	Portal           *broker.Broker
 	// StopDrain runs once inside the bounded stop drain after the stop rows and before the journal closes.
 	StopDrain func(context.Context) error
 	// JournalSigning reports the journal signing posture as enabled or unavailable.
@@ -159,21 +159,13 @@ type Startup struct {
 	PlanControl        func(context.Context, ControlRequest) ControlResponse
 	Provider           ProviderBroker
 	ProviderConfigured bool
-	// PortalTools executes planning read-tool rounds through the portal broker.
-	PortalTools func(ctx context.Context, req PortalToolRequest) ([]l0.ToolCallResult, error)
-	// MemorySearch searches the derived memory index for planning.
-	MemorySearch func(ctx context.Context, query l0.MemoryQuery) ([]schemas.MemoryHit, error)
-	// PlanningConfig supplies the current planning config snapshot.
-	PlanningConfig PlanningConfigSource
-	// Tokenizer counts planning tool tokens. Nil uses l0.EstimateTokens.
-	Tokenizer l0.Tokenizer
-	// BindingChecker reports why one portal binding no longer authorizes planning.
-	BindingChecker PortalBindingChecker
+	// PlanningConfig supplies and reloads the planning config snapshot.
+	PlanningConfig *ReloadablePlanningConfig
 	// ProviderSelection names the selected provider and where the selection came from. Status reports both.
 	ProviderSelection  l0.ProviderSelection
 	Attempts           *AttemptSeams
 	AttemptCoordinator *AttemptCoordinator
-	RequestController  RequestController
+	RequestController  *RunController
 	PlanImage          string
 	Watcher            Watcher
 	RequestDirRel      string
@@ -279,7 +271,20 @@ func (s *service) attachAttempts(ctx context.Context) error {
 	}
 	coordinator := s.startup.AttemptCoordinator
 	if coordinator == nil {
-		created, err := NewAttemptCoordinator(s.startup)
+		var configFn func() PlanningConfigSnapshot
+		if s.startup.PlanningConfig != nil {
+			configFn = s.startup.PlanningConfig.Current
+		}
+		created, err := NewAttemptCoordinator(AttemptCoordinatorConfig{
+			Journal:           s.startup.Journal,
+			Provider:          s.startup.Provider,
+			PlanningConfig:    configFn,
+			ProviderSelection: s.startup.ProviderSelection,
+			Attempts:          s.startup.Attempts,
+			Clock:             s.startup.Clock,
+			NewID:             s.startup.NewID,
+			Logger:            s.startup.Logger,
+		})
 		if err != nil {
 			return err
 		}

@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform"
@@ -49,10 +48,7 @@ func (j *checkpointedJournal) WithWriteTx(
 }
 
 type daemonJournalLayer struct {
-	portal    broker.Journal
-	provider  providerJournal
-	planning  daemonPlanningJournal
-	service   daemon.Journal
+	journal   *checkpointedJournal
 	stopDrain func(context.Context) error
 	signing   string
 }
@@ -60,20 +56,19 @@ type daemonJournalLayer struct {
 func openDaemonJournalLayer(
 	root string, ownerUID uint32, store *journalstore.Store, logger *slog.Logger,
 ) daemonJournalLayer {
-	layer := daemonJournalLayer{
-		portal: store, provider: store, planning: store, service: store,
-		signing: daemon.ControlUnavailable,
-	}
 	checkpointer, err := openDaemonCheckpointer(root, ownerUID, store, logger)
 	if err != nil {
 		logger.Warn(recordCheckpointUnavailable, daemonFieldReason, err.Error())
-		return layer
+		return daemonJournalLayer{
+			journal: newCheckpointedJournal(store, nil),
+			signing: daemon.ControlUnavailable,
+		}
 	}
-	decorated := newCheckpointedJournal(store, checkpointer)
-	layer.portal, layer.provider, layer.planning, layer.service = decorated, decorated, decorated, decorated
-	layer.stopDrain = checkpointer.Close
-	layer.signing = daemon.ControlEnabled
-	return layer
+	return daemonJournalLayer{
+		journal:   newCheckpointedJournal(store, checkpointer),
+		stopDrain: checkpointer.Close,
+		signing:   daemon.ControlEnabled,
+	}
 }
 
 func openDaemonCheckpointer(
