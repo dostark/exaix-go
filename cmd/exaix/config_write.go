@@ -63,10 +63,6 @@ type configUpdatedPayload struct {
 	HistoryID int64  `json:"history_id"`
 }
 
-func isConfigWrite(args []string, verb string) bool {
-	return len(args) >= 2 && args[0] == configWord && args[1] == verb
-}
-
 func runConfigSet(args []string, out, stderr io.Writer) int {
 	opts, valid := parseConfigWrite(args, configSetWord)
 	if !valid {

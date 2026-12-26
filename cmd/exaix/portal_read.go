@@ -2,17 +2,14 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
-	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 )
 
@@ -35,41 +32,6 @@ const (
 type portalOptions struct {
 	control daemonControlOptions
 	request daemon.ControlRequest
-}
-
-func portalReadWords() []string { return []string{portalWord, "read"} }
-
-func portalActivateWords() []string { return []string{portalWord, "activate"} }
-
-func portalDeactivateWords() []string { return []string{portalWord, "deactivate"} }
-
-func portalGrantIssueWords() []string { return []string{portalWord, portalGrantWord, "issue"} }
-
-func portalGrantRevokeWords() []string { return []string{portalWord, portalGrantWord, "revoke"} }
-
-func portalGrantAckWords() []string { return []string{portalWord, portalGrantWord, "ack"} }
-
-func runPortal(args []string, stdout, stderr io.Writer) (code int, handled bool) {
-	switch {
-	case hasPortalWords(args, portalReadWords()):
-		return runPortalRead(args[len(portalReadWords()):], stdout, stderr), true
-	case hasPortalWords(args, portalActivateWords()):
-		return runPortalActivate(args[len(portalActivateWords()):], stdout, stderr), true
-	case hasPortalWords(args, portalDeactivateWords()):
-		return runPortalDeactivate(args[len(portalDeactivateWords()):], stdout, stderr), true
-	case hasPortalWords(args, portalGrantIssueWords()):
-		return runPortalGrantIssue(args[len(portalGrantIssueWords()):], stdout, stderr), true
-	case hasPortalWords(args, portalGrantRevokeWords()):
-		return runPortalGrantRevoke(args[len(portalGrantRevokeWords()):], stdout, stderr), true
-	case hasPortalWords(args, portalGrantAckWords()):
-		return runPortalGrantAck(args[len(portalGrantAckWords()):], stdout, stderr), true
-	default:
-		return 0, false
-	}
-}
-
-func hasPortalWords(args, words []string) bool {
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
 func parsePortalGrantAckOptions(args []string, op string) (portalOptions, bool) {
@@ -172,11 +134,7 @@ func runPortalCommand(args []string, op, syntax string, stdout, stderr io.Writer
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
 	defer cancel()
 
-	startup, configDir, err := loadDaemonStartupConfig(ctx, opts.control.configPath, rand.Text(), nil)
-	if err != nil {
-		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
-	}
-	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
+	startup, root, err := loadWorkspaceDaemonStartup(ctx, opts.control.configPath)
 	if err != nil {
 		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
 	}

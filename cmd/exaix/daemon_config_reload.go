@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -27,13 +25,6 @@ type configReloadOutput struct {
 	Event      string `json:"event"`
 	Status     string `json:"status"`
 	Generation string `json:"generation,omitempty"`
-}
-
-func configReloadWords() []string { return []string{configWord, configReloadWord} }
-
-func isConfigReload(args []string) bool {
-	words := configReloadWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
 func loadDaemonStartupConfigAtPath(
@@ -143,11 +134,7 @@ func runConfigReload(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
 	defer cancel()
-	startup, configDir, err := loadDaemonStartupConfig(ctx, opts.configPath, rand.Text(), nil)
-	if err != nil {
-		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
-	}
-	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
+	startup, root, err := loadWorkspaceDaemonStartup(ctx, opts.configPath)
 	if err != nil {
 		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
 	}

@@ -8,9 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"slices"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -49,13 +47,6 @@ type attemptQualifyDeps struct {
 	now    func() time.Time
 	newID  func() (string, error)
 	logger *slog.Logger
-}
-
-func attemptQualifyWords() []string { return []string{attemptWord, "qualify"} }
-
-func isAttemptQualify(args []string) bool {
-	words := attemptQualifyWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
 func runAttemptQualify(args []string, stdout, stderr io.Writer) int {
@@ -210,45 +201,19 @@ func parseAttemptQualifyOptions(args []string) (attemptQualifyOptions, bool) {
 		output:  outputFormatText,
 	}
 	seen := map[string]bool{}
-	for i := 0; i < len(args); i++ {
-		opt, ok := readOptionArg(args, i)
-		if !ok {
-			return attemptQualifyOptions{}, false
-		}
-		i = opt.nextIdx
-		canonical := canonicalFlag(opt.flag)
-		if canonical == "" || seen[canonical] {
+	for len(args) > 0 {
+		flag, val, rest := takeConfigOption(args[0], args[1:])
+		canonical := canonicalFlag(flag)
+		if canonical == "" || val == "" || seen[canonical] || !applyQualifyOption(&opts, canonical, val) {
 			return attemptQualifyOptions{}, false
 		}
 		seen[canonical] = true
-		if !applyQualifyOption(&opts, canonical, opt.val) {
-			return attemptQualifyOptions{}, false
-		}
+		args = rest
 	}
 	if !seen[flagImage] {
 		return attemptQualifyOptions{}, false
 	}
 	return opts, true
-}
-
-type parsedOptionArg struct {
-	flag    string
-	val     string
-	nextIdx int
-}
-
-func readOptionArg(args []string, idx int) (parsedOptionArg, bool) {
-	arg := args[idx]
-	if name, inlineVal, hasEq := strings.Cut(arg, "="); hasEq {
-		if inlineVal == "" {
-			return parsedOptionArg{}, false
-		}
-		return parsedOptionArg{flag: name, val: inlineVal, nextIdx: idx}, true
-	}
-	if idx+1 >= len(args) || args[idx+1] == "" {
-		return parsedOptionArg{}, false
-	}
-	return parsedOptionArg{flag: arg, val: args[idx+1], nextIdx: idx + 1}, true
 }
 
 func canonicalFlag(flag string) string {

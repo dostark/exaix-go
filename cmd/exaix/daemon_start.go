@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -10,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"syscall"
 	"time"
@@ -67,13 +65,6 @@ type startTarget struct {
 	configPath string
 	root       string
 	runtimeDir string
-}
-
-func daemonStartWords() []string { return []string{daemonWord, daemonStartWord} }
-
-func isDaemonStart(args []string) bool {
-	words := daemonStartWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
 func parseDaemonStartOptions(args []string) (daemonStartOptions, bool) {
@@ -149,11 +140,7 @@ func resolveStartTarget(ctx context.Context, explicit string) (startTarget, erro
 	}
 	loadCtx, cancel := context.WithTimeout(ctx, configCheckTimeout)
 	defer cancel()
-	startup, configDir, err := loadDaemonStartupConfig(loadCtx, configPath, rand.Text(), nil)
-	if err != nil {
-		return startTarget{}, err
-	}
-	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
+	startup, root, err := loadWorkspaceDaemonStartup(loadCtx, configPath)
 	if err != nil {
 		return startTarget{}, err
 	}

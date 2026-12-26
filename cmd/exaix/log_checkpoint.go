@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -30,21 +29,12 @@ const (
 
 var errCheckpointPinMissing = errors.New(checkpointPinMissing)
 
-func logCheckpointExportWords() []string {
-	return []string{logCommandWord, "checkpoint", "export"}
-}
-
-func isLogCheckpointExport(args []string) bool {
-	words := logCheckpointExportWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
-}
-
 func parseLogCheckpointExportOptions(args []string) (logCheckpointExportOptions, bool) {
-	parsed, ok := parseLogPathOptions(args, [2]string{dbOption, outOption})
-	if !ok || !parsed.seen[0] || !parsed.seen[1] {
+	values, ok := parseLogPathOptions(args, [2]string{dbOption, outOption})
+	if !ok || values[0] == "" || values[1] == "" {
 		return logCheckpointExportOptions{}, false
 	}
-	return logCheckpointExportOptions{path: parsed.values[0], out: parsed.values[1]}, true
+	return logCheckpointExportOptions{path: values[0], out: values[1]}, true
 }
 
 type logCheckpointExportOptions struct {

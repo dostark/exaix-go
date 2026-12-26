@@ -8,7 +8,6 @@ import (
 	"math/big"
 	"os/signal"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -57,13 +56,6 @@ type logListOptions struct {
 	path   string
 	output string
 	filter journalstore.ActivityFilter
-}
-
-func logListWords() []string { return []string{logCommandWord, logListWord} }
-
-func isLogList(args []string) bool {
-	words := logListWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
 // runLogList reads a bounded journal result before writing the selected output.

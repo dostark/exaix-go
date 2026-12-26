@@ -26,13 +26,6 @@ type requestClarifyOptions struct {
 	answers    []daemon.ClarifyAnswer
 }
 
-func requestClarifyWords() []string { return []string{requestWord, requestClarifyWord} }
-
-func isRequestClarify(args []string) bool {
-	words := requestClarifyWords()
-	return len(args) >= len(words) && args[0] == words[0] && args[1] == words[1]
-}
-
 // runRequestClarify lists the open questions of a held request, or sends the answers to the daemon.
 func runRequestClarify(args []string, stdout, stderr io.Writer) int {
 	opts, valid := parseRequestClarifyOptions(args)
@@ -71,12 +64,9 @@ func parseRequestClarifyOptions(args []string) (requestClarifyOptions, bool) {
 		return requestClarifyOptions{}, false
 	}
 	opts := requestClarifyOptions{requestID: args[0]}
-	for index := 1; index < len(args); index += 2 {
-		if index+1 >= len(args) {
-			return requestClarifyOptions{}, false
-		}
-		value := args[index+1]
-		switch args[index] {
+	for rest := args[1:]; len(rest) > 0; {
+		option, value, next := takeConfigOption(rest[0], rest[1:])
+		switch option {
 		case requestAnswerFlag:
 			id, text, found := strings.Cut(value, requestAnswerSeparator)
 			if !found || id == "" {
@@ -84,10 +74,13 @@ func parseRequestClarifyOptions(args []string) (requestClarifyOptions, bool) {
 			}
 			opts.answers = append(opts.answers, daemon.ClarifyAnswer{QuestionID: id, Text: text})
 		case configPathFlag:
-			opts.configPath = value
+			if !setLogValue(&opts.configPath, value) {
+				return requestClarifyOptions{}, false
+			}
 		default:
 			return requestClarifyOptions{}, false
 		}
+		rest = next
 	}
 	return opts, true
 }

@@ -2,14 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -18,7 +16,6 @@ import (
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
-	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 )
 
@@ -58,13 +55,6 @@ type attemptRunOutput struct {
 	KeptDir     string                      `json:"kept_dir,omitempty"`
 	TraceID     string                      `json:"trace_id"`
 	Completion  *attempt.ProviderCompletion `json:"completion,omitempty"`
-}
-
-func attemptRunWords() []string { return []string{attemptWord, "run"} }
-
-func isAttemptRun(args []string) bool {
-	words := attemptRunWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
 func parseAttemptRunOptions(args []string) (attemptRunOptions, bool) {
@@ -195,13 +185,8 @@ func runAttemptRun(args []string, stdout, stderr io.Writer) int {
 
 func runConfiguredAttempt(opts attemptRunOptions, stdout, stderr io.Writer) int {
 	configCtx, cancelConfig := context.WithTimeout(context.Background(), configCheckTimeout)
-	startup, configDir, err := loadDaemonStartupConfig(configCtx, opts.control.configPath, rand.Text(), nil)
-	if err != nil {
-		cancelConfig()
-		return writeLine(stderr, configErrorPrefix+configQueryCategory(context.Background(), err), exitFailure)
-	}
+	startup, root, err := loadWorkspaceDaemonStartup(configCtx, opts.control.configPath)
 	cancelConfig()
-	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
 	if err != nil {
 		return writeLine(stderr, configErrorPrefix+configQueryCategory(context.Background(), err), exitFailure)
 	}

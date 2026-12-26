@@ -392,6 +392,18 @@ func openDaemonWatcher(
 	return watcher, requests, relative, nil
 }
 
+func loadWorkspaceDaemonStartup(ctx context.Context, explicit string) (l1.StartupConfig, string, error) {
+	startup, configDir, err := loadDaemonStartupConfig(ctx, explicit, rand.Text(), nil)
+	if err != nil {
+		return l1.StartupConfig{}, "", err
+	}
+	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
+	if err != nil {
+		return l1.StartupConfig{}, "", err
+	}
+	return startup, root, nil
+}
+
 func loadDaemonStartupConfig(
 	ctx context.Context, explicit, traceID string, logger *slog.Logger,
 ) (l1.StartupConfig, string, error) {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -20,14 +19,6 @@ const (
 	failedCode         = "check_failed"
 	configUsageText    = "usage: exactl config check-file <path>"
 )
-
-// configFileCheckWords are the arguments that select the configuration check.
-func configFileCheckWords() []string { return []string{"config", "check-file"} }
-
-func isConfigFileCheck(args []string) bool {
-	words := configFileCheckWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
-}
 
 // checkIssue is one stable diagnostic. Path is a relative field path and holds no authored value.
 type checkIssue struct {

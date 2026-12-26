@@ -2,16 +2,13 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strconv"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/daemon"
-	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 )
 
@@ -38,34 +35,6 @@ type daemonStopOutput struct {
 type daemonControlOptions struct {
 	configPath string
 	output     string
-}
-
-func daemonStatusWords() []string { return []string{daemonWord, daemonStatusWord} }
-
-func isDaemonStatus(args []string) bool {
-	words := daemonStatusWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
-}
-
-func daemonStopWords() []string { return []string{daemonWord, daemonStopWord} }
-
-func isDaemonStop(args []string) bool {
-	words := daemonStopWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
-}
-
-// runDaemonControl runs exactl daemon start, status or stop. It reports false for any other command.
-func runDaemonControl(args []string, stdout, stderr io.Writer) (code int, handled bool) {
-	switch {
-	case isDaemonStart(args):
-		return runDaemonStart(args[len(daemonStartWords()):], stdout, stderr), true
-	case isDaemonStatus(args):
-		return runDaemonStatus(args[len(daemonStatusWords()):], stdout, stderr), true
-	case isDaemonStop(args):
-		return runDaemonStop(args[len(daemonStopWords()):], stdout, stderr), true
-	default:
-		return 0, false
-	}
 }
 
 func parseDaemonControlOptions(args []string) (daemonControlOptions, bool) {
@@ -99,11 +68,7 @@ func runDaemonStatus(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
 	defer cancel()
 
-	startup, configDir, err := loadDaemonStartupConfig(ctx, opts.configPath, rand.Text(), nil)
-	if err != nil {
-		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
-	}
-	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
+	startup, root, err := loadWorkspaceDaemonStartup(ctx, opts.configPath)
 	if err != nil {
 		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
 	}
@@ -166,11 +131,7 @@ func runDaemonStop(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
 	defer cancel()
 
-	startup, configDir, err := loadDaemonStartupConfig(ctx, opts.configPath, rand.Text(), nil)
-	if err != nil {
-		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
-	}
-	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
+	startup, root, err := loadWorkspaceDaemonStartup(ctx, opts.configPath)
 	if err != nil {
 		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
 	}
