@@ -33,7 +33,8 @@ const (
 	gitModeExecutable   = 0o100755
 	gitModeSymlink      = 0o120000
 
-	// One batch also waits for the sink, which syncs up to l0.TreeEntryCap files.
+	// One batch also waits for the sink, which writes and syncs up to l0.TreeEntryCap files.
+	// An export that needs more time fails with export_failed.
 	gitBlobBatchTimeout  = l1.MaxProcessTimeout
 	blobBatchBufferBytes = 32 << 10
 

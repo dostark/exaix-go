@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -225,14 +227,12 @@ func checkBatchOutputs(t *testing.T, format l0.GitObjectFormat) {
 	}
 }
 
-// checkBatchCancellation cancels while a real process waits in the middle of a blob.
-func checkBatchCancellation(t *testing.T) {
-	t.Parallel()
-	oid := mustBlobOID(t, l0.GitObjectFormatSHA1, "0123456789")
+// scriptedBatchPort returns a port that runs a real shell process, which answers cat-file with body.
+func scriptedBatchPort(t *testing.T, body string) *Port {
+	t.Helper()
 	script := filepath.Join(t.TempDir(), "git")
-	body := "#!/bin/sh\ncase \"$*\" in\n*cat-file*) printf '" + string(oid) + " blob 10\\n0123'; exec sleep 60 ;;\n" +
-		"*show-object-format*) echo sha1 ;;\nesac\n"
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+	text := "#!/bin/sh\ncase \"$*\" in\n*cat-file*) " + body + " ;;\n*show-object-format*) echo sha1 ;;\nesac\n"
+	if err := os.WriteFile(script, []byte(text), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	runner, err := hostexec.NewRunner(
@@ -240,13 +240,20 @@ func checkBatchCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return &Port{gitDir: "/repo/.git", runner: runner}
+}
+
+// checkBatchCancellation cancels while a real process waits in the middle of a blob.
+func checkBatchCancellation(t *testing.T) {
+	t.Parallel()
+	oid := mustBlobOID(t, l0.GitObjectFormatSHA1, "0123456789")
+	port := scriptedBatchPort(t, "printf '"+string(oid)+" blob 10\\n0123'; exec sleep 60")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	// The script never reads its input, so the full request also blocks the input pipe.
 	oids := slices.Repeat([]l0.GitOID{oid}, l0.TreeEntryCap)
-	port := &Port{gitDir: "/repo/.git", runner: runner}
 	started := time.Now()
-	err = port.ReadBlobs(ctx, oids, func(_ int, _ int64, content func(func([]byte) error) error) error {
+	err := port.ReadBlobs(ctx, oids, func(_ int, _ int64, content func(func([]byte) error) error) error {
 		return content(func([]byte) error {
 			cancel()
 			return nil
@@ -254,6 +261,55 @@ func checkBatchCancellation(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) || time.Since(started) > 30*time.Second {
 		t.Fatalf("ReadBlobs after cancel = %v in %v, want a prompt cancellation", err, time.Since(started))
+	}
+}
+
+// TestReadBlobsStopsSilentProcess fails the visitor while the process is alive and writes nothing more.
+// A closed pipe does not stop such a process, so only the cancellation can end it.
+func TestReadBlobsStopsSilentProcess(t *testing.T) {
+	t.Parallel()
+	const content = "abc"
+	oid := mustBlobOID(t, l0.GitObjectFormatSHA1, content)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	port := scriptedBatchPort(t, "echo $$ > '"+pidFile+"'; printf '"+
+		string(oid)+" blob 3\\n"+content+"\\n'; exec sleep 60")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	errVisit := errors.New("visit failed")
+	result := make(chan error, 1)
+	go func() {
+		result <- port.ReadBlobs(ctx, []l0.GitOID{oid}, func(int, int64, func(func([]byte) error) error) error {
+			return errVisit
+		})
+	}()
+	select {
+	case err := <-result:
+		if !errors.Is(err, errVisit) {
+			t.Fatalf("ReadBlobs = %v, want the visitor error", err)
+		}
+	case <-time.After(20 * time.Second):
+		cancel()
+		t.Fatalf("ReadBlobs still waits for the silent process; after the test cancel it returned %v", <-result)
+	}
+	assertProcessEnded(t, pidFile)
+}
+
+func assertProcessEnded(t *testing.T, pidFile string) {
+	t.Helper()
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	process, err := os.FindProcess(pid)
+	if err == nil {
+		err = process.Signal(syscall.Signal(0))
+	}
+	if !errors.Is(err, os.ErrProcessDone) {
+		t.Fatalf("signal to process %d = %v, want a finished process", pid, err)
 	}
 }
 

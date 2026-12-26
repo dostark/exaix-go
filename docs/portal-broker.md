@@ -175,8 +175,9 @@ a total output bound. It reads the blobs with `git cat-file --batch`: one proces
 `.gitignore` files and symlinks, and one process for the other files. The number of Git processes
 does not grow with the number of files. The daemon matches each blob header to the requested object
 ID in order, limits the size and verifies the Go-computed blob OID. A missing object, a different
-order, a short blob or extra output refuses the export. One batch has a time limit of 10 minutes,
-which includes the writes to the work tree.
+order, a short blob or extra output refuses the export. One batch has a time limit of 10 minutes.
+This time includes the write and the disk sync of each file in the work tree, so a slow disk with
+many files can reach the limit. An export that needs more time refuses with `export_failed`.
 No export attribute, `export-ignore` or `export-subst` runs, and the export never includes a
 `.git` directory or untracked file. The export refuses, and returns no manifest, for:
 
@@ -187,8 +188,8 @@ No export attribute, `export-ignore` or `export-subst` runs, and the export neve
   more than 1,000,000 aggregate symlink resolution component steps;
 - invalid UTF-8 and forbidden Unicode `\p{Cc}`, `\p{Cf}`, U+2028 or U+2029 in paths or symlink
   targets;
-- a base commit that has `HEAD`, `objects` and `refs` together at its top level, because Git can open
-  such a tree as a bare repository;
+- a base commit that has `HEAD` and `commondir`, or `HEAD`, `objects` and `refs`, at its top level,
+  because Git can open such a tree as a repository;
 - entries over 50,000, and total bytes over 2 GiB;
 - tracked `.gitignore` content over 256 KiB per file or 1 MiB in total, or invalid UTF-8.
 
@@ -198,8 +199,10 @@ are then streamed, so a file blob can fail after earlier files are in the privat
 gets its name there only after its blob passes the OID check, and a refused export never starts the
 step.
 
-The top-level names `HEAD`, `objects`, `refs` and `config` are bare-repository markers. A base commit
-can have any of them except the full set above, so a project with a root `config` directory exports.
+The top-level names `HEAD`, `objects`, `refs`, `config` and `commondir` are bare-repository markers.
+With `commondir`, Git reads `objects`, `refs` and `config` from the directory that this file names. A
+base commit can have any markers that do not include one of the two refused sets above, so a project
+with a root `config` directory exports.
 A step can change a marker that the base has, but it cannot add a new one. See
 [attempt isolation](attempt-isolation.md#step-execution-task). The names are case-sensitive.
 

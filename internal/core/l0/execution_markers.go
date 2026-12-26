@@ -8,20 +8,25 @@ import (
 
 // Top-level names that Git reads as parts of a bare repository.
 const (
-	bareMarkerHead    = "HEAD"
-	bareMarkerObjects = "objects"
-	bareMarkerRefs    = "refs"
-	bareMarkerConfig  = "config"
+	bareMarkerHead      = "HEAD"
+	bareMarkerObjects   = "objects"
+	bareMarkerRefs      = "refs"
+	bareMarkerConfig    = "config"
+	bareMarkerCommonDir = "commondir"
 )
 
 var errBareRepositoryMarker = errors.New("tree has a bare-repository marker")
 
 // CheckBaseMarkers refuses a base tree that Git can open as a bare repository.
-// Git needs HEAD, objects and refs together. A base may have any smaller set.
+// Git needs HEAD, and it needs objects and refs either beside HEAD or in the directory that commondir names.
+// A base may have any other set of markers.
 func CheckBaseMarkers(base TreeManifest) error {
 	markers := bareMarkers(base)
-	if slices.Contains(markers, bareMarkerHead) && slices.Contains(markers, bareMarkerObjects) &&
-		slices.Contains(markers, bareMarkerRefs) {
+	if !slices.Contains(markers, bareMarkerHead) {
+		return nil
+	}
+	if slices.Contains(markers, bareMarkerCommonDir) ||
+		slices.Contains(markers, bareMarkerObjects) && slices.Contains(markers, bareMarkerRefs) {
 		return errBareRepositoryMarker
 	}
 	return nil
@@ -45,7 +50,7 @@ func bareMarkers(tree TreeManifest) []string {
 	for _, entry := range tree.Entries {
 		first, _, _ := strings.Cut(entry.Path, "/")
 		switch first {
-		case bareMarkerHead, bareMarkerObjects, bareMarkerRefs, bareMarkerConfig:
+		case bareMarkerHead, bareMarkerObjects, bareMarkerRefs, bareMarkerConfig, bareMarkerCommonDir:
 			if !slices.Contains(found, first) {
 				found = append(found, first)
 			}

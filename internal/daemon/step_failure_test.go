@@ -134,6 +134,8 @@ type failureFixture struct {
 	commit    l0.GitOID
 	tree      l0.GitOID
 	refMoved  bool
+	// wrap replaces the real executor of the scheduler when it is set.
+	wrap func(daemon.StepExecutor) daemon.StepExecutor
 }
 
 func newFailureFixture(t *testing.T, edits ...func(*executorOptions)) *failureFixture {
@@ -174,10 +176,14 @@ func (f *failureFixture) restart(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.exec = exec
+	var executor daemon.StepExecutor = exec
+	if f.wrap != nil {
+		executor = f.wrap(exec)
+	}
 	f.scheduler, err = daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f.f, nil),
 		Parks:            f.parks, State: f.run, Progress: f.run,
-		Handoff: newTestHandoff(t, f.f, nil, nil), Executor: exec, Runtime: f.h.runtime,
+		Handoff: newTestHandoff(t, f.f, nil, nil), Executor: executor, Runtime: f.h.runtime,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -437,6 +443,29 @@ func TestStepSchedulerParksExecutionErrors(t *testing.T) {
 			})
 		})
 	}
+}
+
+// emptyCommitExecutor reports neither a commit, a park nor an error for an accepted step.
+type emptyCommitExecutor struct{ daemon.StepExecutor }
+
+func (emptyCommitExecutor) CommitAcceptedStep(
+	context.Context, leaf.RunID, int, schemas.ApprovalGrant, daemon.StepOutcome,
+) (daemon.CommitStepOutcome, error) {
+	return daemon.CommitStepOutcome{}, nil
+}
+
+func TestStepSchedulerParksEmptyCommitOutcome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFailureFixture(t)
+		f.wrap = func(exec daemon.StepExecutor) daemon.StepExecutor { return emptyCommitExecutor{exec} }
+		f.restart(t)
+		f.start(t.Context(), t)
+		f.assertParkedOnce(t, "attempt_failed")
+		if rows := f.f.journal.rowsOf(daemon.EventExecutionStepFinished); len(rows) != 0 {
+			t.Fatalf("step finished rows = %+v, want none", rows)
+		}
+		f.assertRestartIdle(t)
+	})
 }
 
 func TestStepSchedulerParkFailureKeepsRunRecoverable(t *testing.T) {

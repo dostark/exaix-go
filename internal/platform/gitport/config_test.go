@@ -133,6 +133,27 @@ func TestUnsafePortalGitConfigRefused(t *testing.T) {
 	t.Run("real malformed config refuses config unsafe", checkConfigMalformedRepo)
 }
 
+// TestObjectFormatRefusesUnsafeConfig requires the refusal before any process other than the config read.
+func TestObjectFormatRefusesUnsafeConfig(t *testing.T) {
+	t.Parallel()
+	repo := newRealRepo(t, l0.GitObjectFormatSHA1)
+	runner := &countingGitRunner{runner: hostGitRunner(t)}
+	port := realPort(t, repo)
+	port.runner = runner
+	if format, err := port.ObjectFormat(t.Context()); err != nil || format != l0.GitObjectFormatSHA1 {
+		t.Fatalf("ObjectFormat(safe) = %q, %v, want sha1", format, err)
+	}
+	gitIn(t, repo, nil, "config", "core.fsmonitor", "false")
+	runner.commands = nil
+	format, err := port.ObjectFormat(t.Context())
+	if !errors.Is(err, l0.ErrPortalGitConfigUnsafe) || format != "" {
+		t.Fatalf("ObjectFormat(unsafe) = %q, %v, want %v", format, err, l0.ErrPortalGitConfigUnsafe)
+	}
+	if !slices.Equal(runner.commands, []string{gitConfigCommand}) {
+		t.Fatalf("commands = %v, want only the config read", runner.commands)
+	}
+}
+
 func checkConfigNonZeroExit(t *testing.T) {
 	t.Helper()
 	t.Parallel()

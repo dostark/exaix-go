@@ -35,6 +35,9 @@ const (
 	fieldStep                         = "step"
 )
 
+// The errEmptyCommitOutcome error reports a commit call that gave no commit, no park and no error.
+var errEmptyCommitOutcome = errors.New("commit_outcome_empty")
+
 type executionSchedulerResumePayload struct {
 	RunID  leaf.RunID `json:"run_id"`
 	Step   int        `json:"step"`
@@ -680,8 +683,12 @@ func (s *StepScheduler) finishSelectedStep(
 			return
 		}
 	}
-	if commitOutcome.Parked || commitOutcome.Commit == "" {
+	if commitOutcome.Parked {
 		s.removePending(runID)
+		return
+	}
+	if commitOutcome.Commit == "" {
+		s.failRun(ctx, runID, grant, errEmptyCommitOutcome)
 		return
 	}
 	if appendErr := appendExecutionRow(

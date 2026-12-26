@@ -427,8 +427,8 @@ normalizes modes to `100644`, `100755`, `120000` and `040000`, computes SHA-256 
 and refuses special files (`special_file_refused`), hard links (`hardlink_refused`), setuid,
 setgid or sticky bits, `.git`-like components, `.gitmodules` symlinks, invalid UTF-8 or forbidden
 Unicode, and the tree entry, depth, path, target and byte bounds. It then refuses a new top-level
-`HEAD`, `objects`, `refs` or `config` with `unsupported_tree_entry`, also when `.gitignore` ignores
-the name. A step can change such an entry, or add files inside it, when the base commit has it. The
+`HEAD`, `objects`, `refs`, `config` or `commondir` with `unsupported_tree_entry`, also when
+`.gitignore` ignores the name. A step can change such an entry, or add files inside it, when the base commit has it. The
 daemon records `step_result.json` as the only accepted staged
 artifact at most 256 KiB and verifies its digest against the worker report. A missing, changed or
 unexpected result quarantines the attempt with `step_result_mismatch`; an asset mismatch uses
@@ -491,6 +491,17 @@ Trace: 1d7e5b3a-8f2c-4a9e-b6d1-0c4f7e2a9b85
 Kept: /tmp/exaix-attempt-1234567890
 attempt run error: quarantined: staging_violation
 ```
+
+1. Do not run Git in the kept `work` directory or in a directory below it, and do not open it with an
+   editor or a shell prompt that runs Git. The directory can contain a repository, and the
+   configuration of that repository can run commands as your user. For a held change the daemon
+   refuses only a repository at the top level of `work`. It does not refuse one in a subdirectory.
+
+   To review a held change, read its descriptor. The file
+   `<root>/<paths.runtime>/runs/<run-id>/slots/held-change/<attempt-id>` has a `digest`, and
+   `<root>/<paths.runtime>/runs/<run-id>/objects/<digest>` has the `kept_dir` and the `changed_paths`.
+   Open those paths below `<kept_dir>/work` with a plain file viewer. First list the links as in the
+   step below, and do not open a link.
 
 1. List the journal rows of the attempt by its trace ID. The `violations` list of the `attempt.quarantined` row names the staging problems.
 

@@ -581,6 +581,19 @@ func TestExportRefusesHostileTreeEntries(t *testing.T) {
 			want: ErrUnsupportedTreeEntry,
 		},
 		{
+			name: "commondir repository base",
+			setup: func(t *testing.T, git *exportTestPortalGit) {
+				t.Helper()
+				git.entries = []l0.GitTreeEntry{
+					fileEntry(t, git, "HEAD", "ref: refs/heads/main\n"),
+					fileEntry(t, git, "commondir", "x\n"), fileEntry(t, git, "config.worktree", "[core]\n"),
+					fileEntry(t, git, "x/config", "[core]\n"),
+					fileEntry(t, git, "x/objects/k", "k"), fileEntry(t, git, "x/refs/k", "k"),
+				}
+			},
+			want: ErrUnsupportedTreeEntry,
+		},
+		{
 			name: "gitignore invalid utf8",
 			setup: func(t *testing.T, git *exportTestPortalGit) {
 				t.Helper()
@@ -676,14 +689,30 @@ func TestExportRefusesHostileTreeEntries(t *testing.T) {
 				exported.Manifest.Entries != nil || exported.Bytes != 0 || exported.Entries != 0 {
 				t.Fatalf("failed export returned partial result: %+v", exported)
 			}
+			assertNoSinkWrite(t, sink, tc.want)
 		})
+	}
+}
+
+// assertNoSinkWrite requires a refusal before the first write. Only the byte cap refuses during the writes.
+func assertNoSinkWrite(t *testing.T, sink *exportTestSink, refusal error) {
+	t.Helper()
+	if len(sink.entries) != 0 && !errors.Is(refusal, ErrTreeBytesExceeded) {
+		t.Fatalf("refused export wrote %d sink entries, want none", len(sink.entries))
 	}
 }
 
 func TestExportAcceptsBaseMarkers(t *testing.T) {
 	t.Parallel()
 	for _, paths := range [][]string{
-		{"config/app.yml"}, {"config"}, {"HEAD", "objects/x"}, {"HEAD", "refs/x"}, {"objects/x", "refs/x"},
+		{"config/app.yml"},
+		{"config"},
+		{"HEAD", "objects/x"},
+		{"HEAD", "refs/x"},
+		{"objects/x", "refs/x"},
+		{"HEAD"},
+		{"commondir"},
+		{"commondir", "objects/x", "refs/x"},
 	} {
 		t.Run(strings.Join(paths, " "), func(t *testing.T) {
 			t.Parallel()

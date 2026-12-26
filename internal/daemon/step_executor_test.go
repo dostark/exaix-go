@@ -1297,11 +1297,18 @@ func TestStepExecutorRefusesNewBareMarker(t *testing.T) {
 	const format = l0.GitObjectFormatSHA1
 	head := scopeTreeFileEntry(t, format, "HEAD", 0o100644, "x")
 	ignoreHead := scopeTreeFileEntry(t, format, ".gitignore", 0o100644, "HEAD\n")
+	commondir := scopeTreeFileEntry(t, format, "commondir", 0o100644, "x\n")
+	ignoreCommondir := scopeTreeFileEntry(t, format, ".gitignore", 0o100644, "commondir\n")
 	emptyRefs := l0.TreeEntry{Path: "refs", Kind: l0.TreeEntryKindDir, Mode: 0o040000}
 	for name, trees := range map[string]struct{ base, candidate l0.TreeManifest }{
 		"new HEAD":                       {scopeManifest(t), scopeManifest(t, head)},
 		"new HEAD that the base ignores": {scopeManifest(t, ignoreHead), scopeManifest(t, ignoreHead, head)},
 		"new empty refs directory":       {scopeManifest(t), scopeManifest(t, emptyRefs)},
+		"new commondir":                  {scopeManifest(t), scopeManifest(t, commondir)},
+		"new commondir beside HEAD":      {scopeManifest(t, head), scopeManifest(t, head, commondir)},
+		"new commondir that the base ignores": {
+			scopeManifest(t, ignoreCommondir), scopeManifest(t, ignoreCommondir, commondir),
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newExecutorFixture(t)

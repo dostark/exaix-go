@@ -38,6 +38,12 @@ func TestBareMarkerRule(t *testing.T) {
 			{paths: []string{"sub/HEAD", "sub/objects/x", "sub/refs/x"}},
 			{paths: []string{"HEAD", "objects/x", "refs/heads/main"}, refuse: true},
 			{paths: []string{"HEAD", "config", "objects/", "refs/"}, refuse: true},
+			{paths: []string{"HEAD"}},
+			{paths: []string{"commondir"}},
+			{paths: []string{"commondir", "config", "objects/x", "refs/heads/main"}},
+			{paths: []string{"sub/HEAD", "sub/commondir"}},
+			{paths: []string{"HEAD", "commondir"}, refuse: true},
+			{paths: []string{"HEAD", "commondir/"}, refuse: true},
 		} {
 			if err := CheckBaseMarkers(markerTree(t, tc.paths...)); (err != nil) != tc.refuse {
 				t.Errorf("CheckBaseMarkers(%v) = %v, want refusal %t", tc.paths, err, tc.refuse)
@@ -64,6 +70,14 @@ func TestBareMarkerRule(t *testing.T) {
 			"third marker of a full set": {
 				base: []string{"HEAD", "objects/x"}, candidate: []string{"HEAD", "objects/x", "refs/x"}, refuse: true,
 			},
+			"new commondir": {candidate: []string{"commondir"}, refuse: true},
+			"new commondir beside HEAD": {
+				base: []string{"HEAD"}, candidate: []string{"HEAD", "commondir"}, refuse: true,
+			},
+			"new HEAD beside commondir": {
+				base: []string{"commondir"}, candidate: []string{"HEAD", "commondir"}, refuse: true,
+			},
+			"changed commondir":            {base: []string{"commondir"}, candidate: []string{"commondir"}},
 			"swap of one marker for other": {base: configBase, candidate: []string{"objects/x"}, refuse: true},
 		} {
 			err := CheckCandidateMarkers(markerTree(t, tc.base...), markerTree(t, tc.candidate...))
