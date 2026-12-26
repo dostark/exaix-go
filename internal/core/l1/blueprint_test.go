@@ -28,8 +28,6 @@ type memorySource struct {
 	reads int
 }
 
-func (m *memorySource) ScopeKey() string { return m.key }
-
 func (m *memorySource) ReadBlueprint(_ context.Context, role string) ([]byte, error) {
 	m.reads++
 	content, found := m.files[role]
@@ -37,15 +35,6 @@ func (m *memorySource) ReadBlueprint(_ context.Context, role string) ([]byte, er
 		return nil, &fs.PathError{Op: "open", Path: role, Err: fs.ErrNotExist}
 	}
 	return []byte(content), nil
-}
-
-func (m *memorySource) ListBlueprints(context.Context) ([]string, error) {
-	roles := make([]string, 0, len(m.files))
-	for role := range m.files {
-		roles = append(roles, role)
-	}
-	slices.Sort(roles)
-	return roles, nil
 }
 
 type blueprintInput struct {
@@ -418,109 +407,7 @@ func TestBlueprintLoaderMapsReadFailures(t *testing.T) {
 
 type failingSource struct{ err error }
 
-func (failingSource) ScopeKey() string                                        { return "failing" }
 func (f failingSource) ReadBlueprint(context.Context, string) ([]byte, error) { return nil, f.err }
-func (f failingSource) ListBlueprints(context.Context) ([]string, error)      { return nil, f.err }
-
-func TestBlueprintLoaderListsAnEmptyDirectoryAsAnEmptyList(t *testing.T) {
-	loader := l1.NewBlueprintLoader("")
-	got, err := loader.ListAll(t.Context(), &memorySource{key: "empty", files: map[string]string{}})
-	if err != nil || got == nil || len(got) != 0 {
-		t.Fatalf("listing = %#v, %v, want an empty non-nil list", got, err)
-	}
-	listed, err := loader.ListAll(t.Context(), &memorySource{key: "two", files: map[string]string{
-		"agent-b": "B\n", "agent-a": "---\nname: A\n---\nA\n",
-	}})
-	if err != nil || len(listed) != 2 || listed[0].AgentRole != "agent-a" || listed[1].AgentRole != "agent-b" {
-		t.Fatalf("listing = %+v, %v, want both roles in order", listed, err)
-	}
-	retired := &memorySource{key: "bad", files: map[string]string{"agent-a": "+++\nx\n+++\n"}}
-	_, err = loader.ListAll(t.Context(), retired)
-	if rejected, ok := errors.AsType[*l1.BlueprintRejectedError](err); !ok || rejected.Role != "agent-a" {
-		t.Errorf("listing with a retired file: error = %v, want a rejection that names the role", err)
-	}
-}
-
-func TestBlueprintLoaderScopesCacheToScopeKeys(t *testing.T) {
-	loader := l1.NewBlueprintLoader("")
-	first := &memorySource{key: "tenant-a/dir-1/gen-1", files: map[string]string{
-		"agent-a": "---\nname: First\n---\nOne\n",
-	}}
-	second := &memorySource{key: "tenant-a/dir-2/gen-1", files: map[string]string{
-		"agent-a": "---\nname: Second\n---\nTwo\n",
-	}}
-	for _, step := range []struct {
-		source *memorySource
-		want   string
-		reads  int
-	}{{first, "One", 1}, {first, "One", 1}, {second, "Two", 1}, {first, "One", 1}} {
-		got, err := loader.Load(t.Context(), step.source, "agent-a")
-		if err != nil || got.SystemPrompt != step.want || step.source.reads != step.reads {
-			t.Fatalf("%s: prompt %q after %d reads, %v, want %q after %d reads",
-				step.source.key, got.SystemPrompt, step.source.reads, err, step.want, step.reads)
-		}
-	}
-}
-
-func TestBlueprintLoaderCachesOnlyPositiveResults(t *testing.T) {
-	loader := l1.NewBlueprintLoader("")
-	source := &memorySource{key: "k", files: map[string]string{}}
-	if _, err := loader.Load(t.Context(), source, "agent-a"); !errors.Is(err, l1.ErrBlueprintAbsent) {
-		t.Fatalf("error = %v, want absence", err)
-	}
-	source.files["agent-a"] = "+++\nretired\n+++\n"
-	if _, err := loader.Load(t.Context(), source, "agent-a"); err == nil {
-		t.Fatal("a retired file loaded")
-	}
-	source.files["agent-a"] = "---\nname: Fixed\n---\nBody\n"
-	if got, err := loader.Load(t.Context(), source, "agent-a"); err != nil || got.Name != "Fixed" {
-		t.Fatalf("after the fix: %+v, %v, want the new file", got, err)
-	}
-}
-
-func writeAgent(t *testing.T, dir, role, content string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, role+".md"), []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestBlueprintLoaderScopesCacheToSourceGeneration(t *testing.T) {
-	dirA, dirB := t.TempDir(), t.TempDir()
-	writeAgent(t, dirA, "agent-a", "---\nname: Alpha\ncreated_by: alice\n---\nFrom A\n")
-	writeAgent(t, dirB, "agent-a", "---\nname: Beta\ncreated_by: bob\n---\nFrom B\n")
-	open := func(dir string, generation uint64) *platform.AgentsSource {
-		t.Helper()
-		source, err := platform.OpenAgentsSource(dir, "tenant", generation)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = source.Close() })
-		return source
-	}
-	loader := l1.NewBlueprintLoader("")
-	load := func(source l1.BlueprintSource) l1.LoadedBlueprint {
-		t.Helper()
-		got, err := loader.Load(t.Context(), source, "agent-a")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
-	if got := load(open(dirA, 1)); got.SystemPrompt != "From A" || got.Frontmatter.CreatedBy.Value != "alice" {
-		t.Fatalf("first directory: %+v", got)
-	}
-	if got := load(open(dirB, 1)); got.SystemPrompt != "From B" || got.Frontmatter.CreatedBy.Value != "bob" {
-		t.Fatalf("a second directory must not reuse the first entry: %+v", got)
-	}
-	writeAgent(t, dirA, "agent-a", "---\nname: Alpha\ncreated_by: carol\n---\nFrom A again\n")
-	if got := load(open(dirA, 1)); got.SystemPrompt != "From A" {
-		t.Errorf("the same generation keeps its cached entry: %+v", got)
-	}
-	if got := load(open(dirA, 2)); got.SystemPrompt != "From A again" || got.Frontmatter.CreatedBy.Value != "carol" {
-		t.Errorf("a new generation must read the changed file and its authorship: %+v", got)
-	}
-}
 
 func TestBlueprintLoaderDoesNotFollowASymlinkOutsideItsDirectory(t *testing.T) {
 	dir, outside := t.TempDir(), t.TempDir()
@@ -568,25 +455,6 @@ func TestBlueprintLoaderTrimsTheWhiteSpaceThatTheReferenceTrims(t *testing.T) {
 				t.Fatalf("prompt = %q, %v, want %q", got.SystemPrompt, err, tt.want)
 			}
 		})
-	}
-}
-
-func TestBlueprintLoaderBoundsItsCache(t *testing.T) {
-	loader := l1.NewBlueprintLoader("")
-	files := map[string]string{"agent-a": "Body\n"}
-	first := &memorySource{key: "scope-0", files: files}
-	if _, err := loader.Load(t.Context(), first, "agent-a"); err != nil {
-		t.Fatal(err)
-	}
-	for index := 1; index <= l1.MaxBlueprintCacheEntries; index++ {
-		other := &memorySource{key: fmt.Sprintf("scope-%d", index), files: files}
-		if _, err := loader.Load(t.Context(), other, "agent-a"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := loader.Load(t.Context(), first, "agent-a"); err != nil || first.reads != 2 {
-		t.Fatalf("after %d more scopes the first entry was read %d times, want 2: the full cache must be cleared",
-			l1.MaxBlueprintCacheEntries, first.reads)
 	}
 }
 

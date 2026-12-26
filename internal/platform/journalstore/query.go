@@ -26,20 +26,10 @@ const (
 		"CASE WHEN typeof(timestamp) = 'text' THEN CAST(timestamp AS TEXT) END AS timestamp " +
 		"FROM activity"
 	activityDisplayColumns = "SELECT trace_id, actor, agent_role, action_type, target, cost_usd, " +
-		"CASE WHEN typeof(timestamp) = 'text' THEN CAST(timestamp AS TEXT) END AS timestamp " +
+		"CASE WHEN typeof(timestamp) = 'text' THEN CAST(timestamp AS TEXT) END AS timestamp, " +
+		"CASE WHEN (" + activityHiddenValid + ") THEN 1 ELSE 0 END AS hidden_valid " +
 		"FROM activity"
-	activityListOrder      = " ORDER BY activity.timestamp DESC, rowid DESC LIMIT ?"
-	activitySizeExpression = "COALESCE(length(CAST(id AS BLOB)),0)+COALESCE(length(CAST(trace_id AS BLOB)),0)+" +
-		"COALESCE(length(CAST(actor AS BLOB)),0)+COALESCE(length(CAST(actor_type AS BLOB)),0)+" +
-		"COALESCE(length(CAST(agent_role AS BLOB)),0)+COALESCE(length(CAST(runner_kind AS BLOB)),0)+" +
-		"COALESCE(length(CAST(action_type AS BLOB)),0)+COALESCE(length(CAST(target AS BLOB)),0)+" +
-		"COALESCE(length(CAST(payload AS BLOB)),0)+COALESCE(length(CAST(prompt_tokens AS BLOB)),0)+" +
-		"COALESCE(length(CAST(completion_tokens AS BLOB)),0)+COALESCE(length(CAST(cost_usd AS BLOB)),0)+" +
-		"COALESCE(length(CAST(timestamp AS BLOB)),0)"
-	activityDisplaySizeExpression = "COALESCE(length(CAST(trace_id AS BLOB)),0)+" +
-		"COALESCE(length(CAST(actor AS BLOB)),0)+COALESCE(length(CAST(agent_role AS BLOB)),0)+" +
-		"COALESCE(length(CAST(action_type AS BLOB)),0)+COALESCE(length(CAST(target AS BLOB)),0)+" +
-		"COALESCE(length(CAST(cost_usd AS BLOB)),0)+COALESCE(length(CAST(timestamp AS BLOB)),0)"
+	activityListOrder   = " ORDER BY activity.timestamp DESC, rowid DESC LIMIT ?"
 	activityHiddenValid = "typeof(id) = 'text' AND typeof(payload) = 'text' AND " +
 		"typeof(actor_type) IN ('text','null') AND typeof(runner_kind) IN ('text','null') AND " +
 		"(prompt_tokens IS NULL OR (typeof(prompt_tokens) = 'integer' AND " +
@@ -166,26 +156,8 @@ func (s *QueryStore) HeadSequence(ctx context.Context) (int64, error) {
 // ChainRows returns every stored activity row in rowid order over the admitted read-only connection.
 // It matches Store.ChainRows without opening a writable connection or changing the journal.
 func (s *QueryStore) ChainRows(ctx context.Context) ([]l1.JournalChainRow, error) {
-	rows, err := s.handle.Conn().QueryContext(ctx, chainQuery)
+	chain, err := readChainRows(ctx, s.handle.Conn())
 	if err != nil {
-		return nil, s.readFailure(ctx, err)
-	}
-	defer func() { _ = rows.Close() }()
-	chain := make([]l1.JournalChainRow, 0)
-	for rows.Next() {
-		var sequence int64
-		var trace, actor, action, payload string
-		var id, timestamp, prev, rowHash sql.NullString
-		if err = rows.Scan(&sequence, &id, &trace, &actor, &action, &timestamp, &payload, &prev, &rowHash); err != nil {
-			return nil, s.readFailure(ctx, err)
-		}
-		chain = append(chain, l1.JournalChainRow{
-			Sequence: sequence, ID: id.String, TraceID: trace, Actor: actor, ActionType: action,
-			Timestamp: timestamp.String, Payload: payload,
-			PrevHash: nullableText(prev), RowHash: nullableText(rowHash), IDMissing: !id.Valid,
-		})
-	}
-	if err = rows.Err(); err != nil {
 		return nil, s.readFailure(ctx, err)
 	}
 	return chain, nil
@@ -241,87 +213,16 @@ func listActivitySQL(filter ActivityFilter, displayOnly bool) (query string, arg
 	return columns + where + activityListOrder, append(args, filter.Limit)
 }
 
-func listSizeSQL(filter ActivityFilter, displayOnly bool) (query string, args []any) {
-	columns := activityListColumns
-	expression := activitySizeExpression
-	if displayOnly {
-		columns = activityDisplayColumns
-		expression = activityDisplaySizeExpression
-	}
-	where, args := listWhere(filter)
-	inner := columns + where + activityListOrder
-	return "SELECT COALESCE(SUM(" + expression + "), 0) FROM (" + inner + ")", append(args, filter.Limit)
-}
-
-// readActivity checks the selected text size and reads it in one read transaction.
+// readActivity scans the selected rows in one bounded pass.
 func (s *QueryStore) readActivity(ctx context.Context, filter ActivityFilter, displayOnly bool) ([]ActivityRow, error) {
-	tx, err := s.handle.Conn().BeginTx(ctx, nil)
-	if err != nil {
-		return nil, s.readFailure(ctx, err)
-	}
-	if err = checkSelectedRows(ctx, tx, filter, displayOnly); err != nil {
-		_ = tx.Rollback()
-		if KindOf(err) == StoreResultTooLarge {
-			return nil, err
-		}
-		return nil, s.readFailure(ctx, err)
-	}
-	rows, err := readActivityRows(ctx, tx, filter, displayOnly)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, s.readFailure(ctx, err)
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, s.readFailure(ctx, err)
-	}
-	return rows, nil
-}
-
-func checkSelectedRows(ctx context.Context, tx *sql.Tx, filter ActivityFilter, displayOnly bool) error {
-	size, err := listBytes(ctx, tx, filter, displayOnly)
-	if err != nil {
-		return err
-	}
-	if size > MaxListBytes {
-		return storeError(StoreResultTooLarge)
-	}
-	if displayOnly {
-		return checkHiddenFields(ctx, tx, filter)
-	}
-	return nil
-}
-
-func listBytes(ctx context.Context, tx *sql.Tx, filter ActivityFilter, displayOnly bool) (int64, error) {
-	query, args := listSizeSQL(filter, displayOnly)
-	var size int64
-	err := tx.QueryRowContext(ctx, query, args...).Scan(&size)
-	return size, err
-}
-
-func checkHiddenFields(ctx context.Context, tx *sql.Tx, filter ActivityFilter) error {
-	where, args := listWhere(filter)
-	query := "SELECT count(*) FROM (SELECT id, payload, actor_type, runner_kind, prompt_tokens, completion_tokens " +
-		"FROM activity" + where + activityListOrder + ") WHERE NOT (" + activityHiddenValid + ")"
-	var invalid int64
-	if err := tx.QueryRowContext(ctx, query, append(args, filter.Limit)...).Scan(&invalid); err != nil {
-		return err
-	}
-	if invalid != 0 {
-		return storeError(StoreNotJournal)
-	}
-	return nil
-}
-
-func readActivityRows(
-	ctx context.Context, tx *sql.Tx, filter ActivityFilter, displayOnly bool,
-) ([]ActivityRow, error) {
 	query, args := listActivitySQL(filter, displayOnly)
-	rows, err := tx.QueryContext(ctx, query, args...)
+	rows, err := s.handle.Conn().QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, s.readFailure(ctx, err)
 	}
 	defer func() { _ = rows.Close() }()
 	result := make([]ActivityRow, 0)
+	var totalBytes int64
 	for rows.Next() {
 		var row ActivityRow
 		var scanErr error
@@ -331,14 +232,34 @@ func readActivityRows(
 			scanErr = row.scan(rows)
 		}
 		if scanErr != nil {
-			return nil, scanErr
+			return nil, s.readFailure(ctx, scanErr)
+		}
+		totalBytes += row.materializedBytes(displayOnly)
+		if totalBytes > MaxListBytes {
+			return nil, storeError(StoreResultTooLarge)
 		}
 		result = append(result, row)
 	}
 	if rowsErr := rows.Err(); rowsErr != nil {
-		return nil, rowsErr
+		return nil, s.readFailure(ctx, rowsErr)
 	}
 	return result, nil
+}
+
+func (r *ActivityRow) materializedBytes(displayOnly bool) int64 {
+	size := int64(len(r.TraceID) + len(r.ActionType) + len(r.Timestamp))
+	size += ptrStringLen(r.Actor) + ptrStringLen(r.AgentRole) + ptrStringLen(r.Target)
+	if !displayOnly {
+		size += int64(len(r.ID)+len(r.Payload)) + ptrStringLen(r.ActorType) + ptrStringLen(r.RunnerKind)
+	}
+	return size
+}
+
+func ptrStringLen(value *string) int64 {
+	if value == nil {
+		return 0
+	}
+	return int64(len(*value))
 }
 
 func (r *ActivityRow) scan(rows *sql.Rows) error {
@@ -353,11 +274,18 @@ func (r *ActivityRow) scan(rows *sql.Rows) error {
 }
 
 func (r *ActivityRow) scanDisplay(rows *sql.Rows) error {
-	return rows.Scan(
+	var hiddenValid int64
+	if err := rows.Scan(
 		activityText(&r.TraceID), nullableActivityText(&r.Actor), nullableActivityText(&r.AgentRole),
 		activityText(&r.ActionType), nullableActivityText(&r.Target), activityCost(&r.CostUSD),
-		activityText(&r.Timestamp),
-	)
+		activityText(&r.Timestamp), &hiddenValid,
+	); err != nil {
+		return err
+	}
+	if hiddenValid != 1 {
+		return storeError(StoreNotJournal)
+	}
+	return nil
 }
 
 type activityColumn func(any) error

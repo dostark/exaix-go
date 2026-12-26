@@ -138,9 +138,6 @@ func TestReferenceCorrectionsNameFrozenCases(t *testing.T) {
 	if err := validateCorrections(referenceTree, loadReferenceCorrections(t).Corrections); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	valid := referenceCorrection{
 		File: "request_file.json", Group: "subjects", Index: 0, Field: "expected",
 		Reference: json.RawMessage(`"Explicit subject"`), Go: json.RawMessage(`"Changed"`), Reason: "probe",

@@ -8,16 +8,18 @@ import (
 	"github.com/dostark/exaix-go/internal/platform"
 )
 
-type unavailableKeychainSource struct{}
+// Keychain is unavailable on non-Linux targets.
+type Keychain struct{}
 
-var _ KeychainSource = unavailableKeychainSource{}
+var _ Source = (*Keychain)(nil)
 
 // NewKeychainSource returns an unavailable keychain source on non-Linux targets.
-func NewKeychainSource(_ platform.BootEnvironment, _ uint32, _ ...string) KeychainSource {
-	return unavailableKeychainSource{}
+func NewKeychainSource(_ platform.BootEnvironment, _ uint32, _ ...string) *Keychain {
+	return &Keychain{}
 }
 
-func (unavailableKeychainSource) Lookup(ctx context.Context, _ string) (LookupResult, error) {
+// Lookup always returns ErrUnavailable on non-Linux targets.
+func (*Keychain) Lookup(ctx context.Context, _ string) (LookupResult, error) {
 	res := LookupResult{Source: SourceKeychain}
 	if err := ctx.Err(); err != nil {
 		return res, err
@@ -25,7 +27,8 @@ func (unavailableKeychainSource) Lookup(ctx context.Context, _ string) (LookupRe
 	return res, ErrUnavailable
 }
 
-func (unavailableKeychainSource) LookupAttributes(
+// LookupAttributes always returns ErrUnavailable on non-Linux targets.
+func (*Keychain) LookupAttributes(
 	ctx context.Context, _ AttributeQuery,
 ) (LookupResult, error) {
 	res := LookupResult{Source: SourceKeychain}

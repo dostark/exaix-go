@@ -99,7 +99,7 @@ func runOpenRouterThroughDaemon(
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	startup := l1.StartupConfig{Config: decoded, Generation: "openrouter-gen-1"}
 	provider, err := openDaemonProviderWithEgress(
-		startup, dir, 0, store, logger, time.Now, senderOpts,
+		startup, dir, store, logger, time.Now, senderOpts,
 	)
 	if err != nil {
 		t.Fatalf("openDaemonProviderWithEgress: %v", err)
@@ -418,10 +418,6 @@ func (s builtBlueprintSource) ReadBlueprint(_ context.Context, role string) ([]b
 	return []byte(s.content), nil
 }
 
-func (s builtBlueprintSource) ListBlueprints(context.Context) ([]string, error) {
-	return []string{s.role}, nil
-}
-
 type builtSkills struct{}
 
 func (builtSkills) LoadSkills(context.Context, daemon.SkillLoadRequest) (daemon.SkillLoadResult, error) {
@@ -441,7 +437,8 @@ func (builtPlanViews) WritePlanView(context.Context, string, []byte) error { ret
 
 type builtRunMissingError struct{}
 
-func (builtRunMissingError) Error() string    { return "missing run file" }
+func (builtRunMissingError) Error() string { return "missing run file" }
+
 func (builtRunMissingError) ReadKind() string { return "missing" }
 
 type builtRunStore struct {
@@ -525,7 +522,7 @@ func (builtPortalTools) ExecuteReadTools(
 }
 
 type builtRecordedAttempts struct {
-	inner daemon.PlanAttemptRunner
+	inner func(context.Context, daemon.PlanAttemptSpec) (daemon.PlanAttemptResult, error)
 	mu    sync.Mutex
 	specs []daemon.PlanAttemptSpec
 }
@@ -536,7 +533,7 @@ func (r *builtRecordedAttempts) RunPlanAttempt(
 	r.mu.Lock()
 	r.specs = append(r.specs, spec)
 	r.mu.Unlock()
-	return r.inner.RunPlanAttempt(ctx, spec)
+	return r.inner(ctx, spec)
 }
 
 func (r *builtRecordedAttempts) recorded() []daemon.PlanAttemptSpec {
@@ -651,7 +648,7 @@ func runBuiltOpenRouterPlanning(
 		t.Fatalf("ResolveProviderRoutePlan: %v", err)
 	}
 	selection := l0.PrimarySelection(plan, run.config.AI, env)
-	source := daemon.NewStaticPlanningConfig(startup)
+	source := daemon.StaticPlanningConfig(startup)
 	continuationCfg := planningConfig(startup, selection, plan, source, noEnvironment)
 	seams := &daemon.AttemptSeams{
 		Runtime: &daemonWorkerRuntime{}, Assets: daemonAttemptAssets{},
@@ -662,9 +659,9 @@ func runBuiltOpenRouterPlanning(
 		nextID++
 		return fmt.Sprintf("built-row-%d", nextID), nil
 	}
-	coordinator, err := daemon.NewAttemptCoordinator(daemon.Startup{
-		Journal: run.store, Provider: run.provider.broker, PortalTools: builtPortalTools{},
-		PlanningConfig: source, Tokenizer: tokenizer.NewO200k(), BindingChecker: builtPlanningPortal{},
+	coordinator, err := daemon.NewAttemptCoordinator(daemon.AttemptCoordinatorConfig{
+		Journal: run.store, Provider: run.provider.broker, PortalTools: builtPortalTools{}.ExecuteReadTools,
+		PlanningConfig: source, Tokenizer: tokenizer.NewO200k(), BindingChecker: builtPlanningPortal{}.BindingRefusal,
 		ProviderSelection: selection, RoutePlan: plan,
 		Clock: func() time.Time { return builtFixedClock }, NewID: newID,
 		Attempts: seams, Logger: slog.New(slog.DiscardHandler),
@@ -672,7 +669,7 @@ func runBuiltOpenRouterPlanning(
 	if err != nil {
 		t.Fatalf("NewAttemptCoordinator: %v", err)
 	}
-	attempts := &builtRecordedAttempts{inner: daemonPlanAttempts{coordinator: coordinator}}
+	attempts := &builtRecordedAttempts{inner: coordinator.RunPlanAttempt}
 	runStore := newBuiltRunStore()
 	continuationCfg.Journal = run.store
 	continuationCfg.Runs = func(runID leaf.RunID) (*l1.RunDirectory, error) {
@@ -680,12 +677,12 @@ func runBuiltOpenRouterPlanning(
 	}
 	continuationCfg.Blueprints = builtBlueprintSource{role: "coder", content: builtBlueprintContent}
 	continuationCfg.Skills = builtSkills{}
-	continuationCfg.Attempts = attempts
-	continuationCfg.Tokens = builtTokenSummary{}
-	continuationCfg.Views = builtPlanViews{}
-	continuationCfg.Bindings = builtPlanningPortal{}
-	continuationCfg.BindingChecker = builtPlanningPortal{}
-	continuationCfg.PortalContext = builtPlanningPortal{}
+	continuationCfg.Attempts = attempts.RunPlanAttempt
+	continuationCfg.Tokens = builtTokenSummary{}.RunTokenSummary
+	continuationCfg.Views = builtPlanViews{}.WritePlanView
+	continuationCfg.Bindings = builtPlanningPortal{}.PortalBinding
+	continuationCfg.BindingChecker = builtPlanningPortal{}.BindingRefusal
+	continuationCfg.PortalContext = builtPlanningPortal{}.BuildListing
 	continuationCfg.Logger = slog.New(slog.DiscardHandler)
 	continuation, err := daemon.NewPlanContinuation(continuationCfg)
 	if err != nil {

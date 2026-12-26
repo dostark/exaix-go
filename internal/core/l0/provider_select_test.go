@@ -62,12 +62,9 @@ type selectionReference struct {
 	} `json:"mock"`
 }
 
-// loadMockProviderReference verifies the manifest and the suite provenance, then decodes one fixture file.
+// loadMockProviderReference decodes one fixture file from the reference tree.
 func loadMockProviderReference(t *testing.T, path string, out any) {
 	t.Helper()
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	raw, err := fs.ReadFile(referenceTree, path)
 	if err != nil {
 		t.Fatal(err)

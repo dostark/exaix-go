@@ -113,14 +113,14 @@ func newCircuitHarnessWithClock(
 }
 
 func circuitBrokerConfig(
-	t *testing.T, kind l0.RouteKind, journal *providerTestJournal, usage daemon.UsageReader,
+	t *testing.T, kind l0.RouteKind, journal *providerTestJournal, usage *circuitToggleUsage,
 	sender *fakeProviderSender, logs *logBuffer, clock *circuitFakeClock,
 ) daemon.ProviderConfig {
 	t.Helper()
 	cfg := decodeCircuitRouteConfig(t, kind)
 	base := validProviderConfig(journal, sender, logs)
 	base.Config = cfg
-	base.Usage = usage
+	base.Usage = usage.DailyUsage
 	base.Clock = clock.Now
 	base.Wait = (&recordedWait{}).wait
 	env := l0.NewSelectionEnv(func(string) (string, bool) { return "", false })

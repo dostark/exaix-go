@@ -47,6 +47,21 @@ func mustWriteWatchFile(t *testing.T, path, body string) {
 	}
 }
 
+func openTestDirWatcher(t *testing.T, dir string, opts DirWatchOptions) *DirWatcher {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	watcher, err := OpenDirWatcherAt(root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = watcher.Close() })
+	return watcher
+}
+
 func TestDirWatcherReportsStableChanges(t *testing.T) {
 	dir := t.TempDir()
 	mustWriteWatchFile(t, filepath.Join(dir, "baseline.md"), "initial")
@@ -59,16 +74,12 @@ func TestDirWatcherReportsStableChanges(t *testing.T) {
 		return now
 	}
 	ticks := make(chan time.Time)
-	watcher, err := OpenDirWatcher(dir, DirWatchOptions{
+	watcher := openTestDirWatcher(t, dir, DirWatchOptions{
 		Debounce:       200 * time.Millisecond,
 		StabilityCheck: true,
 		Clock:          readClock,
 		Ticks:          ticks,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = watcher.Close() }()
 	if err := watcher.Baseline(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -154,16 +165,12 @@ func TestDirWatcherIgnoresRefusedEntries(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	ticks := make(chan time.Time)
-	watcher, err := OpenDirWatcher(dir, DirWatchOptions{
+	watcher := openTestDirWatcher(t, dir, DirWatchOptions{
 		Debounce:       0,
 		StabilityCheck: false,
 		Clock:          func() time.Time { return now },
 		Ticks:          ticks,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = watcher.Close() }()
 	if err := watcher.Baseline(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -210,11 +217,7 @@ func TestDirWatcherBoundsEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	watcher, err := OpenDirWatcher(dir, DirWatchOptions{StabilityCheck: false})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = watcher.Close() }()
+	watcher := openTestDirWatcher(t, dir, DirWatchOptions{StabilityCheck: false})
 	if err := watcher.Baseline(t.Context()); !errors.Is(err, ErrListTooLarge) {
 		t.Fatalf("Baseline on %d entries: err=%v, want ErrListTooLarge", MaxListEntries+1, err)
 	}

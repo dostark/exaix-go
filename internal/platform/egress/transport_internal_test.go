@@ -101,10 +101,10 @@ func TestOpenRouterPermitValidatorRejectsAlteredRoute(t *testing.T) {
 	network := &testNetworkProbe{}
 	sender, err := NewSender(SenderOptions{
 		Credentials: credential.NewResolver(),
-		Resolver: testResolverFunc(func(context.Context, string, string) ([]netip.Addr, error) {
+		LookupNetIP: func(context.Context, string, string) ([]netip.Addr, error) {
 			network.lookups++
 			return nil, errors.New("unexpected resolver call")
-		}),
+		},
 		DialContext: func(context.Context, string, string) (net.Conn, error) {
 			network.dials++
 			return nil, errors.New("unexpected dial call")
@@ -128,10 +128,4 @@ func TestOpenRouterPermitValidatorRejectsAlteredRoute(t *testing.T) {
 type testNetworkProbe struct {
 	lookups int
 	dials   int
-}
-
-type testResolverFunc func(context.Context, string, string) ([]netip.Addr, error)
-
-func (f testResolverFunc) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
-	return f(ctx, network, host)
 }

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -29,7 +28,7 @@ func toolReadRequest(
 ) ReadToolsRequest {
 	return ReadToolsRequest{
 		TraceID: "trace-tools", Alias: alias, GrantID: grant.GrantID, Generation: generation,
-		Limits: readtools.Limits{MaxResultBytes: 1024, GrepMaxResults: 10, CallDeadline: time.Second},
+		Limits: ToolLimits{MaxResultBytes: 1024, GrepMaxResults: 10, CallDeadline: time.Second},
 		Calls:  calls,
 	}
 }
@@ -206,12 +205,13 @@ func assertToolPermitRecorded(t *testing.T, f *managementFixture, grant Reply) {
 		t.Fatalf("permit records = %d, want 1", len(f.journal.permitRecords))
 	}
 	permit := f.journal.permitRecords[0]
+	payload := string(permit.Payload)
 	if permit.ActionType != EventBrokerPortalToolsAllowed ||
-		!strings.Contains(permit.Payload, `"calls":2`) ||
-		!strings.Contains(permit.Payload, `"alias":"docs"`) ||
-		!strings.Contains(permit.Payload, `"generation":1`) ||
-		!strings.Contains(permit.Payload, `"grant_id":"`+string(grant.GrantID)+`"`) {
-		t.Fatalf("permit record = %s %s", permit.ActionType, permit.Payload)
+		!strings.Contains(payload, `"calls":2`) ||
+		!strings.Contains(payload, `"alias":"docs"`) ||
+		!strings.Contains(payload, `"generation":1`) ||
+		!strings.Contains(payload, `"grant_id":"`+string(grant.GrantID)+`"`) {
+		t.Fatalf("permit record = %s %s", permit.ActionType, payload)
 	}
 }
 

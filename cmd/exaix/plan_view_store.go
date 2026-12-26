@@ -16,8 +16,6 @@ import (
 
 const planViewFileSuffix = "_plan.md"
 
-var _ daemon.PlanViewStore = daemonRequestFiles{}
-
 // PublishApproved renders the Plans source, archives an existing Active view, publishes the approved view
 // and then removes the source. When Plans and Active are one directory, the view replaces the source.
 // Every error is a *daemon.PlanViewError.

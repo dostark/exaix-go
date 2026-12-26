@@ -279,7 +279,7 @@ func newRunController(
 		Runs: func(runID leaf.RunID) (*l1.RunDirectory, error) {
 			return l1.NewRunDirectory(string(runID), store)
 		},
-		Continue: spy, TenantID: "solo-local", PrincipalID: "user-1",
+		Continue: spy.ContinueAdmitted, TenantID: "solo-local", PrincipalID: "user-1",
 		AdapterID: "workspace-request-watcher", Model: "mock/model", Blueprint: "coder",
 		WorkflowVer: "1.0.0", QueueSize: queueSize,
 		NewID:  func() (string, error) { nextID++; return "row-" + string(rune('0'+nextID)), nil },

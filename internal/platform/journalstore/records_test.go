@@ -68,17 +68,6 @@ func inputsCall(input l1.JournalInput) storeCall {
 	}
 }
 
-func auditCall(input l1.JournalInput) storeCall {
-	return func(t *testing.T, store *Store) {
-		t.Helper()
-		record, err := l1.EncodeJournalRecord(input, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = store.Append(t.Context(), record, "operation-1")
-	}
-}
-
 func txCall(fn func(l1.JournalTx) error) storeCall {
 	return func(t *testing.T, store *Store) {
 		t.Helper()
@@ -123,7 +112,6 @@ func commitCases() map[string]recordCase {
 	input := secretInput("trace-1")
 	return map[string]recordCase{
 		"commit inputs": committedCase(inputsCall(input)),
-		"commit audit":  committedCase(auditCall(input)),
 		"commit tx":     committedCase(txCall(appendTxInput(input))),
 	}
 }
@@ -135,11 +123,9 @@ func invalidAndSchemaCases() map[string]recordCase {
 	noop := txCall(func(l1.JournalTx) error { return nil })
 	return map[string]recordCase{
 		"invalid inputs":   refusedCase(causeInvalidRecord, "trace-f", inputsCall(factory)),
-		"invalid audit":    refusedCase(causeInvalidRecord, "trace-f", auditCall(factory)),
 		"invalid tx input": refusedCase(causeInvalidRecord, "trace-f", txCall(appendTxInput(factory))),
 		"invalid run":      refusedCase(causeInvalidRecord, "", txCall(readRunTx(""))),
 		"schema inputs":    refusedCase(causeSchemaRefused, "trace-1", inputsCall(plain), blockingTrigger),
-		"schema audit":     refusedCase(causeSchemaRefused, "trace-1", auditCall(plain), blockingTrigger),
 		"schema tx":        refusedCase(causeSchemaRefused, "", noop, blockingTrigger),
 	}
 }
@@ -251,18 +237,14 @@ func captureGlobalLog(t *testing.T) *bytes.Buffer {
 }
 
 func TestFailedInsertIsRecorded(t *testing.T) {
-	record, err := l1.EncodeJournalRecord(appendInput("row-1", "trace-1"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	seed := []l1.JournalInput{appendInput("row-1", "trace-1")}
 	calls := map[string]storeCall{
 		"append inputs": inputsCall(appendInput("row-1", "trace-1")),
-		"audit append":  auditCall(appendInput("row-1", "trace-1")),
 	}
 	for name, call := range calls {
 		t.Run(name, func(t *testing.T) {
 			store, buffer := loggedStore(t, true)
-			if _, appendErr := store.Append(t.Context(), record, "operation-1"); appendErr != nil {
+			if _, appendErr := store.AppendInputs(t.Context(), seed); appendErr != nil {
 				t.Fatal(appendErr)
 			}
 			buffer.Reset()

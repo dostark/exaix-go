@@ -136,17 +136,9 @@ func assertFailedCommit(t *testing.T, call func(context.Context, *Store) error) 
 
 func TestFailedCommitIsRecordedAndReleasesTheLock(t *testing.T) {
 	inputs := []l1.JournalInput{appendInput("row-1", "trace-1")}
-	record, err := l1.EncodeJournalRecord(appendInput("audit-1", "trace-1"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	calls := map[string]func(context.Context, *Store) error{
 		"append inputs": func(ctx context.Context, store *Store) error {
 			_, appendErr := store.AppendInputs(ctx, inputs)
-			return appendErr
-		},
-		"audit append": func(ctx context.Context, store *Store) error {
-			_, appendErr := store.Append(ctx, record, "operation-1")
 			return appendErr
 		},
 		"write tx": func(ctx context.Context, store *Store) error {

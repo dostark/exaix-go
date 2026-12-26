@@ -55,27 +55,11 @@ const (
 	ReasonUnsupportedProfile = "unsupported_profile"
 	// ReasonImageNotPresent reports a missing local digest-pinned image under --pull=never.
 	ReasonImageNotPresent = "image_not_present"
-	// ReasonQuarantined reports that container removal could not be verified.
-	ReasonQuarantined = "quarantined"
-	// ReasonCheckFailed reports a failed containment or execution probe.
-	ReasonCheckFailed = "check_failed"
 	// ReasonRuntimeError reports an unexpected runtime execution error.
 	ReasonRuntimeError = "runtime_error"
 
 	// CheckBackendAttestation names check 1 (OCI runtime profile attestation).
 	CheckBackendAttestation = "backend_attestation"
-	// CheckBenignExec names check 2 (benign isolated execution and /tmp scratch write).
-	CheckBenignExec = "benign_exec"
-	// CheckReadonlyRootfs names check 3 (read-only root filesystem enforcement).
-	CheckReadonlyRootfs = "readonly_rootfs"
-	// CheckNoNetworkEgress names check 4 (network egress denial).
-	CheckNoNetworkEgress = "no_network_egress"
-	// CheckNoHostSecretsOrSocket names check 5 (host sentinel, env, and socket isolation).
-	CheckNoHostSecretsOrSocket = "no_host_secrets_or_socket"
-	// CheckNoPrivilegeEscalation names check 6 (dropped caps, NoNewPrivs, and seccomp proof).
-	CheckNoPrivilegeEscalation = "no_privilege_escalation"
-	// CheckCancelAndCleanup names check 7 (live ready-line cancellation and verified cleanup).
-	CheckCancelAndCleanup = "cancel_and_cleanup"
 
 	// LogQualifyStarted is the slog record emitted when qualification starts.
 	LogQualifyStarted = "attempt.qualify.started"
@@ -83,8 +67,6 @@ const (
 	LogBackendAttested = "attempt.backend.attested"
 	// LogCheckFinished is the slog record emitted after each qualification check.
 	LogCheckFinished = "attempt.check.finished"
-	// LogCleanupQuarantined is the slog record emitted when container removal cannot be verified.
-	LogCleanupQuarantined = "attempt.cleanup.quarantined"
 	// LogQualifyFinished is the slog record emitted when qualification completes.
 	LogQualifyFinished = "attempt.qualify.finished"
 
@@ -110,8 +92,6 @@ const (
 	DefaultNofileLimit = "256:256"
 	// AttemptContainerUser is the unprivileged UID:GID used inside attempt containers.
 	AttemptContainerUser = "65532:65532"
-	// CancelProbeReadyLine is the stdout handshake line emitted before cancellation.
-	CancelProbeReadyLine = "EXAIX_READY"
 )
 
 // ProfileAttestation records the attested OCI runtime security profile.
@@ -156,11 +136,10 @@ type AttemptOutcome struct {
 
 // CheckResult records the outcome of one qualification check.
 type CheckResult struct {
-	Name      string `json:"name"`
-	Passed    bool   `json:"passed"`
-	Status    string `json:"status"`
-	Reason    string `json:"reason"`
-	AttemptID string `json:"attempt_id,omitempty"`
+	Name   string `json:"name"`
+	Passed bool   `json:"passed"`
+	Status string `json:"status"`
+	Reason string `json:"reason"`
 }
 
 // QualificationReport is the complete JSON and text report emitted by Qualify.
@@ -175,21 +154,15 @@ type QualificationReport struct {
 
 // QualifyConfig configures one pure qualification run with injected host dependencies.
 type QualifyConfig struct {
-	Backend          BackendKind
-	ImageDigest      string
-	Timeout          time.Duration
-	Now              func() time.Time
-	NewID            func() (string, error)
-	Logger           *slog.Logger
-	SentinelFilePath string
-	SentinelEnvName  string
-	ActiveSocketPath string
+	Backend     BackendKind
+	ImageDigest string
+	Timeout     time.Duration
+	Now         func() time.Time
+	NewID       func() (string, error)
+	Logger      *slog.Logger
 }
 
-// Runtime is the platform seam used by Qualify to attest and execute isolated attempts.
+// Runtime is the platform seam used by Qualify to attest the OCI runtime.
 type Runtime interface {
 	Attest(ctx context.Context, preferred BackendKind) (ProfileAttestation, error)
-	RunAttempt(ctx context.Context, spec AttemptSpec) (AttemptOutcome, error)
-	RunCancelProbe(ctx context.Context, spec AttemptSpec, readyLine string) (AttemptOutcome, error)
-	VerifyRemoved(ctx context.Context, attemptID string) (bool, error)
 }

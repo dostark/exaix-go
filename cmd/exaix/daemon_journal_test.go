@@ -499,13 +499,6 @@ func newCheckpointedJournalTestFixture(t *testing.T, interval int) *checkpointed
 	}
 }
 
-func checkpointJournalAuditRecord(id string, value int) l1.JournalActivity {
-	return l1.JournalActivity{
-		ID: id, TraceID: "trace-" + id, Actor: "system", ActionType: "log.verify.test",
-		Payload: fmt.Sprintf(`{"n":%d}`, value), Timestamp: logVerifyTestTimestamp().Format("2006-01-02T15:04:05.000Z"),
-	}
-}
-
 func chainRowCount(t *testing.T, store *journalstore.Store) int {
 	t.Helper()
 	rows, err := store.ChainRows(t.Context())
@@ -530,7 +523,7 @@ func assertDecoratorBatchAppend(
 
 func assertDecoratorWriteTx(
 	t *testing.T, store *journalstore.Store, signer l1.CheckpointSigner, journal *checkpointedJournal,
-) {
+) l1.JournalAck {
 	t.Helper()
 	ack, err := journal.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
 		return tx.AppendInputs([]l1.JournalInput{checkpointJournalTestInput("tx-row", 2)})
@@ -541,39 +534,23 @@ func assertDecoratorWriteTx(
 	assertDecoratorCheckpoint(t, store, signer, decoratorCheckpointWant{
 		count: 2, rowID: "tx-row", head: ack.HeadHash, seq: ack.LastSequence,
 	})
-}
-
-func assertDecoratorAuditAppend(
-	t *testing.T, store *journalstore.Store, signer l1.CheckpointSigner, journal *checkpointedJournal,
-) l1.AuditReceipt {
-	t.Helper()
-	record := checkpointJournalAuditRecord("audit-row", 3)
-	receipt, err := journal.Append(t.Context(), record, "operation-3")
-	if err != nil || receipt.RecordID != "audit-row" || receipt.OperationRef != "operation-3" ||
-		receipt.Sequence == 0 || receipt.Digest == "" {
-		t.Fatalf("Append receipt = %+v, %v; want original audit receipt", receipt, err)
-	}
-	assertDecoratorCheckpoint(t, store, signer, decoratorCheckpointWant{
-		count: 3, rowID: "audit-row", head: receipt.Digest, seq: receipt.Sequence,
-	})
-	return receipt
+	return ack
 }
 
 func assertDecoratorSignerFailures(
-	t *testing.T, f *checkpointedJournalFixture, receipt l1.AuditReceipt,
+	t *testing.T, f *checkpointedJournalFixture, lastAck l1.JournalAck,
 ) {
 	t.Helper()
 	f.signer.fail = errors.New("signing refused")
-	assertDecoratorBatchSignerFailure(t, f, receipt)
-	assertDecoratorTxSignerFailure(t, f, receipt)
-	assertDecoratorAuditSignerFailure(t, f, receipt)
-	if got := strings.Count(f.logs.String(), daemon.RecordCheckpointFailed); got != 3 {
-		t.Fatalf("checkpoint failure log count = %d, want 3 in %q", got, f.logs.String())
+	assertDecoratorBatchSignerFailure(t, f, lastAck)
+	assertDecoratorTxSignerFailure(t, f, lastAck)
+	if got := strings.Count(f.logs.String(), daemon.RecordCheckpointFailed); got != 2 {
+		t.Fatalf("checkpoint failure log count = %d, want 2 in %q", got, f.logs.String())
 	}
 }
 
 func assertDecoratorBatchSignerFailure(
-	t *testing.T, f *checkpointedJournalFixture, receipt l1.AuditReceipt,
+	t *testing.T, f *checkpointedJournalFixture, lastAck l1.JournalAck,
 ) {
 	t.Helper()
 	ack, err := f.journal.AppendInputs(t.Context(), []l1.JournalInput{checkpointJournalTestInput("retry-row", 4)})
@@ -581,12 +558,12 @@ func assertDecoratorBatchSignerFailure(
 		t.Fatalf("append after signer failure = %+v, %v; want original ack", ack, err)
 	}
 	assertDecoratorCheckpoint(t, f.store, f.signer, decoratorCheckpointWant{
-		count: 3, rowID: "audit-row", head: receipt.Digest, seq: receipt.Sequence,
+		count: 2, rowID: "tx-row", head: lastAck.HeadHash, seq: lastAck.LastSequence,
 	})
 }
 
 func assertDecoratorTxSignerFailure(
-	t *testing.T, f *checkpointedJournalFixture, receipt l1.AuditReceipt,
+	t *testing.T, f *checkpointedJournalFixture, lastAck l1.JournalAck,
 ) {
 	t.Helper()
 	ack, err := f.journal.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
@@ -596,23 +573,7 @@ func assertDecoratorTxSignerFailure(
 		t.Fatalf("transaction after signer failure = %+v, %v; want original ack", ack, err)
 	}
 	assertDecoratorCheckpoint(t, f.store, f.signer, decoratorCheckpointWant{
-		count: 3, rowID: "audit-row", head: receipt.Digest, seq: receipt.Sequence,
-	})
-}
-
-func assertDecoratorAuditSignerFailure(
-	t *testing.T, f *checkpointedJournalFixture, receipt l1.AuditReceipt,
-) {
-	t.Helper()
-	next, err := f.journal.Append(
-		t.Context(), checkpointJournalAuditRecord("retry-audit", 6), "operation-retry",
-	)
-	if err != nil || next.RecordID != "retry-audit" || next.OperationRef != "operation-retry" ||
-		next.Sequence == 0 || next.Digest == "" {
-		t.Fatalf("audit append after signer failure = %+v, %v; want original receipt", next, err)
-	}
-	assertDecoratorCheckpoint(t, f.store, f.signer, decoratorCheckpointWant{
-		count: 3, rowID: "audit-row", head: receipt.Digest, seq: receipt.Sequence,
+		count: 2, rowID: "tx-row", head: lastAck.HeadHash, seq: lastAck.LastSequence,
 	})
 }
 
@@ -626,7 +587,7 @@ func assertDecoratorRetry(
 		t.Fatalf("retry append = %+v, %v; want original ack", ack, err)
 	}
 	assertDecoratorCheckpoint(t, store, signer, decoratorCheckpointWant{
-		count: 4, rowID: "retry-row-2", head: ack.HeadHash, seq: ack.LastSequence,
+		count: 3, rowID: "retry-row-2", head: ack.HeadHash, seq: ack.LastSequence,
 	})
 }
 
@@ -694,37 +655,12 @@ func assertDecoratorFailedTxAppend(t *testing.T) {
 	})
 }
 
-func assertDecoratorFailedAuditAppend(t *testing.T) {
-	t.Helper()
-	f := newCheckpointedJournalTestFixture(t, 1)
-	record := checkpointJournalAuditRecord("dup-audit", 1)
-	if _, err := f.store.Append(t.Context(), record, "seed-operation"); err != nil {
-		t.Fatal(err)
-	}
-	before := chainRowCount(t, f.store)
-	receipt, err := f.journal.Append(t.Context(), record, "duplicate-operation")
-	if journalstore.KindOf(err) != journalstore.StoreWriteFailed || receipt != (l1.AuditReceipt{}) {
-		t.Fatalf("failed Append = %+v, %v; want original store write failure", receipt, err)
-	}
-	assertDecoratorFailedAppendSideEffects(t, f, before)
-	validRecord := checkpointJournalAuditRecord("after-audit", 2)
-	receipt, err = f.journal.Append(t.Context(), validRecord, "operation-after")
-	if err != nil || receipt.RecordID != "after-audit" || receipt.OperationRef != "operation-after" ||
-		receipt.Sequence == 0 || receipt.Digest == "" {
-		t.Fatalf("valid Append = %+v, %v; want original receipt", receipt, err)
-	}
-	assertDecoratorCheckpoint(t, f.store, f.signer, decoratorCheckpointWant{
-		count: 1, rowID: "after-audit", head: receipt.Digest, seq: receipt.Sequence,
-	})
-}
-
 func TestCheckpointedJournalObservesEveryAppendPath(t *testing.T) {
 	t.Parallel()
 	f := newCheckpointedJournalTestFixture(t, 1)
 	assertDecoratorBatchAppend(t, f.store, f.signer, f.journal)
-	assertDecoratorWriteTx(t, f.store, f.signer, f.journal)
-	receipt := assertDecoratorAuditAppend(t, f.store, f.signer, f.journal)
-	assertDecoratorSignerFailures(t, f, receipt)
+	txAck := assertDecoratorWriteTx(t, f.store, f.signer, f.journal)
+	assertDecoratorSignerFailures(t, f, txAck)
 	assertDecoratorRetry(t, f.store, f.signer, f.journal)
 }
 
@@ -732,7 +668,6 @@ func TestCheckpointedJournalIgnoresFailedAppends(t *testing.T) {
 	t.Parallel()
 	assertDecoratorFailedBatchAppend(t)
 	assertDecoratorFailedTxAppend(t)
-	assertDecoratorFailedAuditAppend(t)
 }
 
 func TestCheckpointedJournalPreservesPendingRowsOnSignerFailure(t *testing.T) {

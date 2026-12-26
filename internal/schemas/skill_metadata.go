@@ -74,25 +74,12 @@ func decodeSkillQualityCriterionValue(val Value, base Path) (SkillQualityCriteri
 	return out, nil
 }
 
-func decodeSkillCompatibilityValue(val Value, base Path) (SkillCompatibility, error) {
-	known := []string{keyAgents, keyFlows}
-	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
-	if val.Kind != KindMap {
-		return SkillCompatibility{}, &ValidationError{Issues: issues}
-	}
-	return finishCompatibility(kept, base, issues)
-}
-
 func decodeStrictSkillCompatibilityValue(val Value, base Path) (SkillCompatibility, error) {
 	known := []string{keyAgents, keyFlows}
 	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrict, base)
 	if val.Kind != KindMap {
 		return SkillCompatibility{}, &ValidationError{Issues: issues}
 	}
-	return finishCompatibility(kept, base, issues)
-}
-
-func finishCompatibility(kept map[string]Value, base Path, issues []Issue) (SkillCompatibility, error) {
 	var out SkillCompatibility
 	out.Agents, issues = optionalStringSliceDefault(kept, keyAgents, []string{wildcardAgent}, base, issues)
 	out.Flows, issues = optionalStringList(kept, keyFlows, base, issues)
@@ -101,3 +88,12 @@ func finishCompatibility(kept map[string]Value, base Path, issues []Issue) (Skil
 	}
 	return out, nil
 }
+
+// SkillTriggersSource tells where a runtime skill got its triggers.
+type SkillTriggersSource string
+
+// SkillTriggersSource values are the closed set of trigger origins.
+const (
+	SkillTriggersSourceAuthored    SkillTriggersSource = "authored"
+	SkillTriggersSourceDescription SkillTriggersSource = "description"
+)

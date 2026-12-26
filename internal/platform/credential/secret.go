@@ -75,17 +75,6 @@ type AttributeQuery struct {
 	Workspace   string
 }
 
-// AttributeSource reads a secret by its exact Secret Service attributes.
-type AttributeSource interface {
-	LookupAttributes(ctx context.Context, query AttributeQuery) (LookupResult, error)
-}
-
-// KeychainSource combines named provider key lookup with attribute-based signing seed lookup.
-type KeychainSource interface {
-	Source
-	AttributeSource
-}
-
 func validAttributeQuery(query AttributeQuery) bool {
 	if query.Application != JournalSigningApplication || query.Purpose != JournalSigningPurpose {
 		return false

@@ -124,7 +124,18 @@ func assertFixtureIndexes(t *testing.T, got, fixture []fixtureIndex) {
 	for _, index := range got {
 		byName[index.Name] = index
 	}
-	for _, want := range expectedIndexes() {
+	expected := []struct {
+		name    string
+		columns []string
+	}{
+		{name: "idx_activity_trace", columns: []string{"trace_id"}},
+		{name: "idx_activity_time", columns: []string{"timestamp"}},
+		{name: "idx_activity_actor", columns: []string{"actor"}},
+		{name: "idx_activity_agent_role", columns: []string{"agent_role"}},
+		{name: "idx_activity_actor_type", columns: []string{"actor_type"}},
+		{name: "idx_activity_runner_kind", columns: []string{"runner_kind"}},
+	}
+	for _, want := range expected {
 		index, ok := byName[want.name]
 		if !ok {
 			t.Fatalf("index %s is missing", want.name)

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
-	_ "time/tzdata" // The local-day cases need a zone with a daylight saving change on every host.
+	_ "time/tzdata"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/broker"
@@ -420,7 +420,7 @@ func openFallbackLedgerBroker(
 	selection := l0.PrimarySelection(plan, cfg.AI, env)
 	provider, err := daemon.NewProviderBroker(daemon.ProviderConfig{
 		Config: cfg, ConfigGeneration: "cfg-fallback-ledger",
-		Sender: sender, Journal: store, Usage: store,
+		Sender: sender, Journal: store, Usage: store.DailyUsage,
 		Clock: func() time.Time { return time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC) },
 		NewID: func() (string, error) {
 			*nextID++

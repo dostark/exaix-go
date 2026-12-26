@@ -65,10 +65,6 @@ type memoryRebuiltPayload struct {
 	Entries int `json:"entries"`
 }
 
-func isMemoryCommand(args []string, verb string) bool {
-	return len(args) >= 2 && args[0] == memoryWord && args[1] == verb
-}
-
 func runMemorySearch(args []string, out, stderr io.Writer) int {
 	opts, valid := parseMemorySearch(args)
 	if !valid {

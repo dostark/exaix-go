@@ -132,7 +132,7 @@ Do / Don't
   `✅ IMPLEMENTATION COMPLETE`.
 
 Related: #review-phase-plan; #plan; #next-steps; #commit; #go-review-code (Phase 7);
-#go-test-development; #conformance-corpus; #audit-security.
+#go-test-development; #audit-security.
 
 Workflow chain: #plan → #review-phase-plan → #next-steps → **#review-phase-code** →
 #remediate-plan-gaps or #remediate-code-gaps → #commit → #self-improvement
@@ -144,7 +144,6 @@ Workflow chain: #plan → #review-phase-plan → #next-steps → **#review-phase
 - [review-phase-plan](../review-phase-plan/SKILL.md) — pre-implementation analysis
 - [go-review-code](../go-review-code/SKILL.md) — delegated code-quality review (Phase 7)
 - [go-test-development](../go-test-development/SKILL.md) — test placement and style
-- [conformance-corpus](../conformance-corpus/SKILL.md) — frozen suite replay
 - [AGENTS.md](../../../AGENTS.md) — branches, layers, gates, owner actions
 - [docs/layout.md](../../../docs/layout.md) — reserved trees and layer rules
 - [docs/tooling.md](../../../docs/tooling.md) — gate list and target commands

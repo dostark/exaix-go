@@ -2,6 +2,7 @@ package l0
 
 import (
 	"time"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -27,9 +28,11 @@ type CompatibleCallStartedPayload struct {
 	TraceID      string `json:"trace_id"`
 }
 
-// BuildCompatibleCallStarted reports the prompt length in UTF-16 code units.
+// BuildCompatibleCallStarted reports the prompt length in Unicode runes.
 func BuildCompatibleCallStarted(route CompatibleRoute, prompt, traceID string) CompatibleCallStartedPayload {
-	return CompatibleCallStartedPayload{PromptLength: utf16Length(prompt), Model: route.ProviderID, TraceID: traceID}
+	return CompatibleCallStartedPayload{
+		PromptLength: utf8.RuneCountInString(prompt), Model: route.ProviderID, TraceID: traceID,
+	}
 }
 
 // CompatibleCallCompletedPayload reports successful usage with a verified cost or an unknown cost status.

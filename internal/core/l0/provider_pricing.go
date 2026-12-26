@@ -202,3 +202,10 @@ func optionalCount(count *int64) int64 {
 	}
 	return *count
 }
+
+func deref(value *float64) float64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}

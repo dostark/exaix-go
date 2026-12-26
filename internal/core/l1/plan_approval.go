@@ -189,18 +189,10 @@ func invalidDecodedField(field string) error {
 	}}}
 }
 
-// RunStateReader reads the stored Factory transition events of one run.
-type RunStateReader interface {
+// PlanApprovalReader reads committed run transition events, plan approvals, and portal submissions.
+type PlanApprovalReader interface {
 	RunEvents(ctx context.Context, runID leaf.RunID) ([]schemas.FactoryEvent, error)
-}
-
-// ApprovalReader reads the latest committed plan.approved row by run or replay request.
-type ApprovalReader interface {
 	PlanApprovalByRun(ctx context.Context, runID leaf.RunID) (PlanApprovalState, bool, error)
 	PlanApprovalByRequestID(ctx context.Context, requestID string) (PlanApprovalState, bool, error)
-}
-
-// PortalSubmissionReader reads the latest committed request.portal.bound row by trace.
-type PortalSubmissionReader interface {
 	PortalSubmissionByTrace(ctx context.Context, trace string) (PortalSubmissionState, bool, error)
 }

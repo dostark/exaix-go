@@ -61,7 +61,7 @@ func TestLoadStartupConfigWithOverrides(t *testing.T) {
 	low := "5"
 	_, err = l1.LoadStartupConfigWithOverrides(
 		t.Context(), reader, "exa.config.toml", l1.ConfigSourceDefaultFile, "trace", nil, registry,
-		[]l1.ConfigOverride{{Key: l1.GuardrailScreenTimeoutKey, Value: &low}},
+		[]l1.ConfigOverride{{Key: "guardrail.screen_timeout_ms", Value: &low}},
 	)
 	var invalid *l1.ConfigValueError
 	if !errors.As(err, &invalid) || invalid.Category != l1.ConfigValueOutOfRange {
@@ -70,7 +70,7 @@ func TestLoadStartupConfigWithOverrides(t *testing.T) {
 	fraction := "1.5"
 	_, err = l1.LoadStartupConfigWithOverrides(
 		t.Context(), reader, "exa.config.toml", l1.ConfigSourceDefaultFile, "trace", nil, registry,
-		[]l1.ConfigOverride{{Key: l1.GuardrailScreenTimeoutKey, Value: &fraction}},
+		[]l1.ConfigOverride{{Key: "guardrail.screen_timeout_ms", Value: &fraction}},
 	)
 	if !errors.As(err, &invalid) || invalid.Category != l1.ConfigValueNotANumber {
 		t.Fatalf("fraction error = %v, want not_a_number", err)

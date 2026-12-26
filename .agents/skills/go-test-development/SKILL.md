@@ -452,5 +452,4 @@ Examples
 
 - [go-tdd-workflow](../go-tdd-workflow/SKILL.md) — the RED → GREEN → REFACTOR cycle that consumes these tests
 - [go-development](../go-development/SKILL.md) — layers, dependency injection and constants
-- [conformance-corpus](../conformance-corpus/SKILL.md) — frozen suite rules and digest verification
 - [go-review-code](../go-review-code/SKILL.md) — test coverage is reviewed in Phase 8

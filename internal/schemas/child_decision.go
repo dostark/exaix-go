@@ -33,10 +33,6 @@ type ChildDecisionBinding struct {
 	PolicyRevision   leaf.Digest
 }
 
-func registerChildDecisionDecoders(registry map[string]Decoder) {
-	registry["factory.ChildDecisionBinding"] = structuredDecoder(decodeChildDecisionBindingValue)
-}
-
 // DecodeChildDecisionBinding decodes one broker-minted child decision under limits.
 func DecodeChildDecisionBinding(raw []byte, limits Limits) (ChildDecisionBinding, error) {
 	val, err := decodeStructuredBytes(raw, limits)

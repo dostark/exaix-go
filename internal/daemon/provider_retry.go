@@ -145,6 +145,13 @@ func resolveCompatibleRequestTimeout(cfg schemas.Config, target l0.RouteTarget) 
 	return limit
 }
 
+// resolveProviderRetrySettings adds the send limit of a route without its own limit, as the broker does.
+func resolveProviderRetrySettings(cfg schemas.Config) providerRetrySettings {
+	settings := resolveProviderRetrySettingsFor(cfg, leaf.ProviderOpenAIChat)
+	settings.requestTimeout = resolveProviderRequestTimeoutFor(cfg, l0.RouteTarget{}, leaf.ProviderOpenAIChat)
+	return settings
+}
+
 func clampOptionalTimeoutMs(raw, maxMs, fallback float64) float64 {
 	if raw <= 0 || math.IsNaN(raw) || math.IsInf(raw, 0) {
 		return fallback

@@ -3,6 +3,10 @@ package schemas
 import "fmt"
 
 const (
+	keyAdapter = "adapter"
+)
+
+const (
 	// Config keys.
 	keyContextWindow   = "context_window"
 	keyCapabilities    = "capabilities"

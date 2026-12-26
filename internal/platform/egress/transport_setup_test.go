@@ -27,6 +27,8 @@ const (
 	setupTestSend  = 30 * time.Second
 )
 
+type testResolver func(ctx context.Context, network, host string) ([]netip.Addr, error)
+
 type fixedCredential struct{}
 
 func (fixedCredential) Lookup(context.Context, string) (credential.LookupResult, error) {
@@ -85,7 +87,7 @@ func (n *memoryNetwork) sender(t *testing.T) *egress.Sender {
 	}
 	cert, roots := fixtureCertificate(t, host)
 	opts := egress.SenderOptions{
-		Credentials: fixedCredential{}, RootCAs: roots, Resolver: n.resolve,
+		Credentials: fixedCredential{}, RootCAs: roots, LookupNetIP: n.resolve,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			n.dials.Add(1)
 			if n.dial != nil {
@@ -95,7 +97,7 @@ func (n *memoryNetwork) sender(t *testing.T) *egress.Sender {
 		},
 	}
 	if n.resolve == nil {
-		opts.Resolver = testResolver(func(context.Context, string, string) ([]netip.Addr, error) {
+		opts.LookupNetIP = testResolver(func(context.Context, string, string) ([]netip.Addr, error) {
 			return publicAnswers(), nil
 		})
 	}

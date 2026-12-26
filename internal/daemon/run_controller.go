@@ -91,20 +91,6 @@ var (
 	ErrRequestSymlink = errors.New("symlink_refused")
 )
 
-// RequestController receives one detected request file.
-// Wait returns after the goroutines that Start and Reconcile launched have exited.
-type RequestController interface {
-	Start(ctx context.Context)
-	Reconcile(ctx context.Context) error
-	HandleDetected(ctx context.Context, name string) error
-	Wait(ctx context.Context) error
-}
-
-// AdmissionContinuation runs the planning half after the admission transaction commits.
-type AdmissionContinuation interface {
-	ContinueAdmitted(ctx context.Context, admitted AdmittedIngress) error
-}
-
 // AdmittedIngress is the normalized request and run after the admission transaction commits.
 type AdmittedIngress struct {
 	RunID         leaf.RunID
@@ -137,10 +123,10 @@ type RunControllerConfig struct {
 	Files    RequestFileStore
 	Journal  RunJournal
 	Runs     RunDirectoryFactory
-	Continue AdmissionContinuation
-	Gate     IntakeGate
+	Continue func(ctx context.Context, admitted AdmittedIngress) error
+	Gate     *IntakeGate
 	// Replacer replaces a held request file for Clarify; nil refuses every clarify operation.
-	Replacer RequestFileReplacer
+	Replacer func(ctx context.Context, name string, data []byte, expected leaf.Digest) error
 	// OwnerUID is the only peer UID that Clarify serves.
 	OwnerUID    uint32
 	TenantID    leaf.TenantID
@@ -344,7 +330,7 @@ func (c *RunController) admitScreened(
 	c.cfg.Logger.Info(recordRunAdmitted, fieldRunID, string(admitted.RunID),
 		fieldRequestID, string(admitted.FactoryRequest.RequestID), fieldIngressKey, admitted.IngressKey)
 	if c.cfg.Continue != nil {
-		if err := c.cfg.Continue.ContinueAdmitted(ctx, admissionFrom(admitted, parsed)); err != nil {
+		if err := c.cfg.Continue(ctx, admissionFrom(admitted, parsed)); err != nil {
 			c.logRefused(admitted.RunID, "continuation_failed")
 		}
 	}

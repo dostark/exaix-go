@@ -50,7 +50,7 @@ func admissionProviderConfig(
 	var ids atomic.Int64
 	cfg.NewID = func() (string, error) { return fmt.Sprintf("admission-%d", ids.Add(1)), nil }
 	cfg.Clock = func() time.Time { return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) }
-	cfg.Usage = journal
+	cfg.Usage = journal.DailyUsage
 	return cfg
 }
 
@@ -387,7 +387,7 @@ func TestInvalidInjectedLimitsRefusedBeforeLedger(t *testing.T) {
 				admissionSettings(t, "max_cost_per_day = 0.1\n"))
 			tc.mutate(&cfg)
 			probe := &admissionUsageProbe{}
-			cfg.Usage = probe
+			cfg.Usage = probe.DailyUsage
 			_, err := admittedProvider(t, cfg).Complete(t.Context(), sampleAdmittedCall())
 			assertProviderReason(t, err, priceUnavailable)
 			if probe.reads != 0 {

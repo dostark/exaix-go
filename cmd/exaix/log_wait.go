@@ -48,13 +48,6 @@ type logWaitOptions struct {
 	query   journalstore.EventQuery
 }
 
-func logWaitWords() []string { return []string{logCommandWord, logWaitWord} }
-
-func isLogWait(args []string) bool {
-	words := logWaitWords()
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
-}
-
 func parseLogWait(args []string) (logWaitOptions, bool) {
 	var opts logWaitOptions
 	for len(args) > 0 {

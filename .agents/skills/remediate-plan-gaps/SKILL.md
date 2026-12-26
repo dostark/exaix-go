@@ -112,7 +112,7 @@ Do / Don't
   prose or inline code.
 
 Related: #review-phase-plan (produces the gaps); #next-steps; #review-phase-code; #commit;
-#go-test-development; #conformance-corpus.
+#go-test-development.
 
 Workflow chain: #plan → #review-phase-plan → **#remediate-plan-gaps** → #next-steps →
 #review-phase-code → #remediate-code-gaps → #commit → #self-improvement
@@ -296,9 +296,9 @@ Use #commit. Type: `fix`. Fields: `what:`, `rationale:`, `tests:`, `who:`, `impa
    (dispositions: `accept`, `correct in place`, `defer with owner`, `reject`, `duplicate`,
    `split scope`) recorded by an independent adjudicator. Retain reopened finding history and
    never close a reopened finding by relabeling without fresh verification.
-2. **Re-verify contracts with compiled witnesses.** After every contract edit on a cross-package
-   or persistent boundary, re-run Direction 1 scratch replay or `make witness` (per
-   [docs/tooling.md](../../../docs/tooling.md#witness-gate)) and record updated revisions, digests,
+2. **Re-verify contracts with compiled checks.** After every contract edit on a cross-package
+   or persistent boundary, re-run Direction 1 scratch replay or focused `go test` (per
+   [docs/tooling.md](../../../docs/tooling.md#gate-tiers)) and record updated revisions, digests,
    negative controls, behavioral examples, and `New Contracts` entries. Check child workload
    balance when edits add steps or assertions.
 3. **Never self-score or set READY.** When every open gap is closed and verified, set frontmatter

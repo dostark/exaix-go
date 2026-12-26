@@ -16,7 +16,6 @@ import (
 	"sync"
 
 	"github.com/dostark/exaix-go/internal/attempt"
-	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
 )
 
@@ -50,49 +49,41 @@ const (
 	stagingNamespaceRoot   = 0
 )
 
-// ReadyProcessRunner extends l1.ProcessRecorder with live ready-line scanning for check 7.
-type ReadyProcessRunner interface {
-	l1.ProcessRecorder
-	RunUntilReady(
-		ctx context.Context, req l1.ProcessRequest, readyLine string, onReady func(),
-	) (l1.RawProcessOutput, error)
-}
-
-// Adapter translates attempt specs into strict Podman or Docker invocations through ReadyProcessRunner.
+// Adapter translates attempt specs into strict Podman or Docker invocations through ProcessRunFunc.
 type Adapter struct {
-	runner        ReadyProcessRunner
+	run           ProcessRunFunc
 	preferred     attempt.BackendKind
 	mu            sync.RWMutex
 	activeBackend attempt.BackendKind
 	activeProfile attempt.ProfileAttestation
 	swapLimit     bool
-	hostEnv       []l1.ProcessEnvironment
+	hostEnv       []ProcessEnvironment
 	logger        *slog.Logger
 }
 
 var _ attempt.Runtime = (*Adapter)(nil)
 
-// NewAdapter constructs an OCI CLI adapter backed by runner.
-func NewAdapter(runner ReadyProcessRunner, preferred attempt.BackendKind) (*Adapter, error) {
-	if runner == nil {
+// NewAdapter constructs an OCI CLI adapter backed by run.
+func NewAdapter(run ProcessRunFunc, preferred attempt.BackendKind) (*Adapter, error) {
+	if run == nil {
 		return nil, errors.New("oci: nil process runner")
 	}
 	return &Adapter{
-		runner:    runner,
+		run:       run,
 		preferred: preferred,
-		hostEnv:   []l1.ProcessEnvironment{{Key: "PATH", Value: defaultHostPATH}},
+		hostEnv:   []ProcessEnvironment{{Key: "PATH", Value: defaultHostPATH}},
 		logger:    slog.New(slog.DiscardHandler),
 	}, nil
 }
 
 // SetHostEnv replaces the allowlisted host OCI CLI environment used for subprocess invocations.
-func (a *Adapter) SetHostEnv(env []l1.ProcessEnvironment) {
+func (a *Adapter) SetHostEnv(env []ProcessEnvironment) {
 	a.mu.Lock()
 	a.hostEnv = slices.Clone(env)
 	a.mu.Unlock()
 }
 
-func (a *Adapter) hostEnvCopy() []l1.ProcessEnvironment {
+func (a *Adapter) hostEnvCopy() []ProcessEnvironment {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return slices.Clone(a.hostEnv)
@@ -220,11 +211,11 @@ func ValidateSocketURI(raw string) error {
 }
 
 // BuildHostCLIEnv constructs the allowlisted host environment for OCI CLI subprocesses.
-func BuildHostCLIEnv(boot platform.BootEnvironment) ([]l1.ProcessEnvironment, error) {
-	env := []l1.ProcessEnvironment{{Key: "PATH", Value: defaultHostPATH}}
+func BuildHostCLIEnv(boot platform.BootEnvironment) ([]ProcessEnvironment, error) {
+	env := []ProcessEnvironment{{Key: "PATH", Value: defaultHostPATH}}
 	for _, key := range []string{"HOME", "XDG_RUNTIME_DIR"} {
 		if val, ok := boot.Lookup(key); ok && val != "" && !strings.ContainsRune(val, 0) {
-			env = append(env, l1.ProcessEnvironment{Key: key, Value: val})
+			env = append(env, ProcessEnvironment{Key: key, Value: val})
 		}
 	}
 	for _, key := range []string{"DOCKER_HOST", "CONTAINER_HOST"} {
@@ -235,19 +226,9 @@ func BuildHostCLIEnv(boot platform.BootEnvironment) ([]l1.ProcessEnvironment, er
 		if err := ValidateSocketURI(val); err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
-		env = append(env, l1.ProcessEnvironment{Key: key, Value: val})
+		env = append(env, ProcessEnvironment{Key: key, Value: val})
 	}
 	return env, nil
-}
-
-// BuildRunArgs validates spec and returns the strict SEC-04 argument vector for oci run on backend.
-func BuildRunArgs(spec attempt.AttemptSpec, backend attempt.BackendKind, swapLimit bool) ([]string, error) {
-	if err := attempt.ValidateAttemptSpec(spec); err != nil {
-		return nil, err
-	}
-	args := runFlags(spec, backend, swapLimit)
-	args = append(args, spec.ImageDigest)
-	return append(args, spec.Command...), nil
 }
 
 // runFlags returns the SEC-04 flags that precede the image in every run argv.
@@ -297,57 +278,6 @@ func (a *Adapter) Attest(ctx context.Context, preferred attempt.BackendKind) (at
 	return a.attestHostProfile(ctx, preferred)
 }
 
-// RunAttempt executes one isolated container attempt, removes it, and verifies removal.
-func (a *Adapter) RunAttempt(ctx context.Context, spec attempt.AttemptSpec) (attempt.AttemptOutcome, error) {
-	backend, swapLimit, err := a.activeConfig()
-	if err != nil {
-		return attempt.AttemptOutcome{}, err
-	}
-	args, err := BuildRunArgs(spec, backend, swapLimit)
-	if err != nil {
-		return attempt.AttemptOutcome{}, err
-	}
-	req := l1.ProcessRequest{
-		Executable:     string(backend),
-		Args:           args,
-		Environment:    a.hostEnvCopy(),
-		MaxOutputBytes: l1.MaxProcessOutputBytes,
-		Timeout:        spec.Timeout,
-	}
-	raw, runErr := a.runner.Run(ctx, req)
-	return a.finalizeAttempt(ctx, backend, spec.AttemptID, raw, runErr)
-}
-
-// RunCancelProbe starts a container, cancels upon readyLine, runs rm -f under WithoutCancel, and verifies removal.
-func (a *Adapter) RunCancelProbe(
-	ctx context.Context, spec attempt.AttemptSpec, readyLine string,
-) (attempt.AttemptOutcome, error) {
-	backend, swapLimit, err := a.activeConfig()
-	if err != nil {
-		return attempt.AttemptOutcome{}, err
-	}
-	args, err := BuildRunArgs(spec, backend, swapLimit)
-	if err != nil {
-		return attempt.AttemptOutcome{}, err
-	}
-	req := l1.ProcessRequest{
-		Executable:     string(backend),
-		Args:           args,
-		Environment:    a.hostEnvCopy(),
-		MaxOutputBytes: l1.MaxProcessOutputBytes,
-		Timeout:        spec.Timeout,
-	}
-	probeCtx, cancelProbe := context.WithCancel(ctx)
-	defer cancelProbe()
-
-	raw, runErr := a.runner.RunUntilReady(probeCtx, req, readyLine, cancelProbe)
-	outcome, finErr := a.finalizeAttempt(ctx, backend, spec.AttemptID, raw, runErr)
-	if errors.Is(finErr, context.Canceled) && ctx.Err() == nil {
-		return outcome, nil
-	}
-	return outcome, finErr
-}
-
 // VerifyRemoved confirms via inspect that the container for attemptID no longer exists.
 func (a *Adapter) VerifyRemoved(ctx context.Context, attemptID string) (bool, error) {
 	if err := attempt.ValidateUUIDv4(attemptID); err != nil {
@@ -359,14 +289,14 @@ func (a *Adapter) VerifyRemoved(ctx context.Context, attemptID string) (bool, er
 	}
 	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attempt.DefaultCleanupTimeout)
 	defer cancel()
-	req := l1.ProcessRequest{
+	req := ProcessRequest{
 		Executable:     string(backend),
 		Args:           []string{"inspect", containerNamePref + attemptID},
 		Environment:    a.hostEnvCopy(),
-		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		MaxOutputBytes: MaxProcessOutputBytes,
 		Timeout:        attempt.DefaultCleanupTimeout,
 	}
-	raw, runErr := a.runner.Run(cleanCtx, req)
+	raw, runErr := a.run(cleanCtx, req)
 	if runErr != nil || isBackendLossStderr(raw.Stderr) {
 		return false, attempt.ErrBackendUnqualified
 	}
@@ -446,11 +376,11 @@ func (a *Adapter) runStagingUnshare(
 	}
 	cleanCtx, cancel := context.WithTimeout(ctx, attempt.DefaultCleanupTimeout)
 	defer cancel()
-	raw, runErr := a.runner.Run(cleanCtx, l1.ProcessRequest{
+	raw, runErr := a.run(cleanCtx, ProcessRequest{
 		Executable:     string(backend),
 		Args:           args,
 		Environment:    a.hostEnvCopy(),
-		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		MaxOutputBytes: MaxProcessOutputBytes,
 		Timeout:        attempt.DefaultCleanupTimeout,
 	})
 	if runErr != nil || raw.ExitCode != 0 {
@@ -491,11 +421,11 @@ func (a *Adapter) InspectStagingOwnership(
 	}
 	cleanCtx, cancel := context.WithTimeout(ctx, attempt.DefaultCleanupTimeout)
 	defer cancel()
-	raw, runErr := a.runner.Run(cleanCtx, l1.ProcessRequest{
+	raw, runErr := a.run(cleanCtx, ProcessRequest{
 		Executable:     string(backend),
 		Args:           args,
 		Environment:    a.hostEnvCopy(),
-		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		MaxOutputBytes: MaxProcessOutputBytes,
 		Timeout:        attempt.DefaultCleanupTimeout,
 	})
 	if runErr != nil || raw.ExitCode != 0 {
@@ -528,7 +458,7 @@ func (a *Adapter) activeConfig() (attempt.BackendKind, bool, error) {
 }
 
 func (a *Adapter) finalizeAttempt(
-	ctx context.Context, backend attempt.BackendKind, attemptID string, raw l1.RawProcessOutput, runErr error,
+	ctx context.Context, backend attempt.BackendKind, attemptID string, raw RawProcessOutput, runErr error,
 ) (attempt.AttemptOutcome, error) {
 	if isImageNotPresent(raw.ExitCode, raw.Stderr) {
 		_ = a.forceRemove(ctx, backend, attemptID)
@@ -559,14 +489,14 @@ func (a *Adapter) finalizeAttempt(
 func (a *Adapter) forceRemove(ctx context.Context, backend attempt.BackendKind, attemptID string) error {
 	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attempt.DefaultCleanupTimeout)
 	defer cancel()
-	req := l1.ProcessRequest{
+	req := ProcessRequest{
 		Executable:     string(backend),
 		Args:           []string{"rm", "-f", containerNamePref + attemptID},
 		Environment:    a.hostEnvCopy(),
-		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		MaxOutputBytes: MaxProcessOutputBytes,
 		Timeout:        attempt.DefaultCleanupTimeout,
 	}
-	_, err := a.runner.Run(cleanCtx, req)
+	_, err := a.run(cleanCtx, req)
 	return err
 }
 
@@ -629,7 +559,7 @@ func isBackendLossStderr(stderr string) bool {
 	return false
 }
 
-func mapProcessOutcome(raw l1.RawProcessOutput, runErr error) attempt.AttemptOutcome {
+func mapProcessOutcome(raw RawProcessOutput, runErr error) attempt.AttemptOutcome {
 	category := attempt.OutcomeOK
 	switch {
 	case errors.Is(runErr, context.DeadlineExceeded):

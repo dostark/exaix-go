@@ -167,9 +167,9 @@ func (f *intakeFixture) redetect(t *testing.T) []l1.JournalInput {
 
 func (f *intakeFixture) controller(t *testing.T, files daemon.RequestFileStore) *daemon.RunController {
 	t.Helper()
-	var replacer daemon.RequestFileReplacer
+	var replacer func(context.Context, string, []byte, leaf.Digest) error
 	if store, ok := files.(*clarifyFiles); ok {
-		replacer = store
+		replacer = store.ReplaceRequestFile
 	}
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
 		Files: files, Journal: f.journal, Replacer: replacer, OwnerUID: clarifyOwnerUID,

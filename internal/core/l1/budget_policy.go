@@ -3,9 +3,6 @@ package l1
 import "github.com/dostark/exaix-go/internal/schemas"
 
 const (
-	// BudgetCostTargetKey names the cost-target override key.
-	BudgetCostTargetKey = "budget.cost_target_tokens_per_request"
-
 	defaultCloudBudgetEnforcement = true
 	defaultLocalBudgetEnforcement = true
 )

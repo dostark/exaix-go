@@ -81,7 +81,7 @@ func TestFrontDoorStructuralBounds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			value, err := tc.decode([]byte(tc.atLimit), limits)
-			if err != nil || SelectPath(value, []string{"a", "y"}).Number != "2" {
+			if err != nil || selectPath(value, []string{"a", "y"}).Number != "2" {
 				t.Fatalf("document at limits: got %+v, error %v", value, err)
 			}
 			for _, raw := range []string{tc.tooDeep, tc.tooWide, tc.tooLong} {

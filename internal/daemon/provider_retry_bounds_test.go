@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/core/l0"
-	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -84,11 +82,4 @@ func retryBoundCases() []retryBoundCase {
 
 func msDuration(ms float64) time.Duration {
 	return time.Duration(int64(ms)) * time.Millisecond
-}
-
-// resolveProviderRetrySettings adds the send limit of a route without its own limit, as the broker does.
-func resolveProviderRetrySettings(cfg schemas.Config) providerRetrySettings {
-	settings := resolveProviderRetrySettingsFor(cfg, leaf.ProviderOpenAIChat)
-	settings.requestTimeout = resolveProviderRequestTimeoutFor(cfg, l0.RouteTarget{}, leaf.ProviderOpenAIChat)
-	return settings
 }

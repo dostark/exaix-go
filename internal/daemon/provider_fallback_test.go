@@ -48,7 +48,7 @@ func fallbackBrokerConfig(
 	t.Helper()
 	base := validProviderConfig(journal, sender, logs)
 	base.Config = cfg
-	base.Usage = journal
+	base.Usage = journal.DailyUsage
 	base.Clock = clock.Now
 	base.Wait = (&recordedWait{}).wait
 	base.Jitter = func() float64 { return 0 }
@@ -99,7 +99,7 @@ func openFallbackHarness(
 }
 
 // productionAttemptCoordinator builds a coordinator with inert worker seams for direct plan tasks.
-func productionAttemptCoordinator(t *testing.T, startup daemon.Startup) *daemon.AttemptCoordinator {
+func productionAttemptCoordinator(t *testing.T, startup daemon.AttemptCoordinatorConfig) *daemon.AttemptCoordinator {
 	t.Helper()
 	var (
 		idMu   sync.Mutex
@@ -894,8 +894,8 @@ func TestToolRoundsNeverFallBack(t *testing.T) {
 			Binding: daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
 			Loop:    loop, Classification: leaf.DataClassificationRestricted,
 			ConfigSource:   testConfigSource([]schemas.PortalPermissions{{Alias: "docs"}}),
-			BindingChecker: &sequenceBindingChecker{}, Provider: wrapper,
-			Portal: &fakePortalReader{}, Journal: sessionJournal,
+			BindingChecker: (&sequenceBindingChecker{}).BindingRefusal, Provider: wrapper,
+			Portal: (&fakePortalReader{}).ExecuteReadTools, Journal: sessionJournal,
 			Clock: func() time.Time { return time.Unix(10, 0).UTC() },
 			NewID: func() (string, error) {
 				nextID++
@@ -1039,8 +1039,9 @@ func TestPortalContentNeverFallsBack(t *testing.T) {
 	}
 	runner := &attemptRestrictedRunner{broker: providerInstance, journal: providerJournal}
 	h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
-		cfg.Bindings, cfg.BindingChecker, cfg.PortalContext = portal, portal, portal
-		cfg.Attempts = runner
+		cfg.Bindings, cfg.BindingChecker = portal.PortalBinding, portal.BindingRefusal
+		cfg.PortalContext = portal.BuildListing
+		cfg.Attempts = runner.RunPlanAttempt
 	})
 	if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
 		t.Fatal(err)
@@ -1060,7 +1061,7 @@ func TestPortalContentNeverFallsBack(t *testing.T) {
 
 	plainRunner := &attemptRestrictedRunner{broker: providerInstance, journal: providerJournal}
 	plain := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
-		cfg.Attempts = plainRunner
+		cfg.Attempts = plainRunner.RunPlanAttempt
 	})
 	if plainErr := plain.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); plainErr != nil {
 		t.Fatal(plainErr)
@@ -1092,7 +1093,7 @@ func TestProductionPlanPortalContentNeverFallsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProviderBroker: %v", err)
 	}
-	coordinator := productionAttemptCoordinator(t, daemon.Startup{
+	coordinator := productionAttemptCoordinator(t, daemon.AttemptCoordinatorConfig{
 		Journal: journal, Provider: provider, RoutePlan: base.RoutePlan,
 		ProviderSelection: base.Selection, Clock: clock.Now,
 		Logger: slog.New(slog.NewJSONHandler(logs, nil)),
@@ -2237,7 +2238,7 @@ func TestFallbackHopBudgetSkip(t *testing.T) {
 				}
 			}
 			brokerCfg := fallbackBrokerConfig(t, decodeFallbackConfig(t, raw), journal, sender, logs, clock)
-			brokerCfg.Usage = usage
+			brokerCfg.Usage = usage.DailyUsage
 			provider, err := daemon.NewProviderBroker(brokerCfg)
 			if err != nil {
 				t.Fatal(err)

@@ -142,7 +142,7 @@ func (j *providerTestJournal) ledgerRows(t *testing.T, action string) []ledgerRo
 func budgetProvider(t *testing.T, journal *providerTestJournal, sender *fakeProviderSender) daemon.ProviderBroker {
 	t.Helper()
 	cfg := admissionProviderConfig(journal, sender, &logBuffer{}, admissionSettings(t, "max_cost_per_day = 0.1\n"))
-	cfg.Usage = journal
+	cfg.Usage = journal.DailyUsage
 	return admittedProvider(t, cfg)
 }
 
@@ -358,7 +358,7 @@ func assertMockAdmittedOver(t *testing.T, journal *providerTestJournal) {
 	journal.intercept = nil
 	cfg := admissionProviderConfig(journal, &fakeProviderSender{}, &logBuffer{},
 		admissionSettings(t, "max_cost_per_day = 0.1\n"))
-	cfg.Usage = journal
+	cfg.Usage = journal.DailyUsage
 	selection, err := l0.ResolveProviderSelection(&schemas.AiConfig{}, l0.SelectionEnv{
 		Provider: schemas.Set(string(leaf.ProviderMock)),
 	})
@@ -389,7 +389,7 @@ func TestUsageReadErrorRefusesBeforeSend(t *testing.T) {
 	journal := &providerTestJournal{}
 	sender := sequenceSender(reply("deepseek-flash"))
 	cfg := admissionProviderConfig(journal, sender, &logBuffer{}, admissionSettings(t, "max_cost_per_day = 0.1\n"))
-	cfg.Usage = failingUsage{}
+	cfg.Usage = (failingUsage{}).DailyUsage
 	_, err := admittedProvider(t, cfg).Complete(t.Context(), sampleAdmittedCall())
 	assertProviderReason(t, err, leaf.ProviderAuditUnavailable)
 	assertAdmissionJournal(t, journal, leaf.ProviderAuditUnavailable)
@@ -443,7 +443,7 @@ func realBudgetProviderConfig(
 			return fmt.Sprintf("real-budget-call-%d", id), nil
 		},
 		Logger: slog.New(slog.DiscardHandler),
-		Usage:  journal,
+		Usage:  journal.DailyUsage,
 	}
 }
 

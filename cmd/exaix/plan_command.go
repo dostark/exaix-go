@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
-	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 )
 
@@ -45,21 +43,6 @@ type planOptions struct {
 
 // planCall sends one plan operation on a connected client.
 type planCall func(context.Context, *daemonhost.Client) (daemon.ControlResponse, error)
-
-// runPlan runs exactl plan show or approve. It reports false for any other command.
-func runPlan(args []string, stdout, stderr io.Writer) (code int, handled bool) {
-	if len(args) < 2 || args[0] != planWord {
-		return 0, false
-	}
-	switch args[1] {
-	case planShowWord:
-		return runPlanShow(args[2:], stdout, stderr), true
-	case planApproveWord:
-		return runPlanApprove(args[2:], stdout, stderr), true
-	default:
-		return 0, false
-	}
-}
 
 func runPlanShow(args []string, stdout, stderr io.Writer) int {
 	opts, valid := parsePlanOptions(args, planShowWord)
@@ -149,24 +132,15 @@ func sendPlan(opts planOptions, stdout, stderr io.Writer, call planCall) int {
 	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
 	defer cancel()
 
-	startup, configDir, err := loadDaemonStartupConfig(ctx, opts.configPath, rand.Text(), nil)
+	startup, root, err := loadWorkspaceDaemonStartup(ctx, opts.configPath)
 	if err != nil {
 		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
 	}
-	root, err := platform.ResolveWorkspaceRoot(configDir, startup.Config.System.Root)
-	if err != nil {
-		return writeLine(stderr, configErrorPrefix+configQueryCategory(ctx, err), exitFailure)
-	}
-	rtDir, err := daemonhost.OpenExistingRuntimeDir(root, startup.Config.Paths.Runtime)
+	client, closeClient, err := dialWorkspaceDaemon(ctx, root, startup.Config.Paths.Runtime)
 	if err != nil {
 		return writePlanHostError(stderr, err)
 	}
-	defer func() { _ = rtDir.Close() }()
-	client, err := rtDir.Dial(ctx)
-	if err != nil {
-		return writePlanHostError(stderr, err)
-	}
-	defer func() { _ = client.Close() }()
+	defer closeClient()
 	resp, err := call(ctx, client)
 	if err != nil {
 		return writeLine(stderr, daemonhost.ErrControlUnavailable.Error(), exitDaemonUnavailable)

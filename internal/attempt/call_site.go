@@ -8,10 +8,8 @@ import (
 const (
 	// MaxCallSiteBytes bounds the encoded call site of a completion task.
 	MaxCallSiteBytes = 4096
-	// MaxCallSiteIndex is the largest call index that a JavaScript number holds exactly.
+	// MaxCallSiteIndex is the largest call index accepted in a recorded call site.
 	MaxCallSiteIndex = 1<<53 - 1
-	// CompletionCallSitePath names the admitted call site relative to the assets mount.
-	CompletionCallSitePath = "task/call_site.json"
 )
 
 // ErrInvalidCallSite reports a call site outside the kept shape or the size limit.
@@ -53,32 +51,4 @@ func (s CallSite) Valid() bool {
 	}
 	data, err := jsonv2.Marshal(s)
 	return err == nil && len(data) <= MaxCallSiteBytes
-}
-
-// EncodeCallSite returns the canonical encoding of a valid call site.
-func EncodeCallSite(s CallSite) ([]byte, error) {
-	if !s.Valid() {
-		return nil, ErrInvalidCallSite
-	}
-	data, err := jsonv2.Marshal(s)
-	if err != nil {
-		return nil, ErrInvalidCallSite
-	}
-	return data, nil
-}
-
-// SameCallSite reports two absent call sites or two equal ones.
-func SameCallSite(a, b *CallSite) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.ScenarioID == b.ScenarioID && a.StepID == b.StepID && a.CallIndex == b.CallIndex &&
-		sameOptional(a.FlowStepID, b.FlowStepID)
-}
-
-func sameOptional(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
 }

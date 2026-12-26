@@ -1,6 +1,7 @@
-// Command layercheck enforces the reserved package layers and the addon boundary.
+// Command layercheck enforces cross-OS build-tag rules, the cgo ban, and test-file
+// host/wall-clock boundaries that golangci-lint does not check on a single host.
 //
-// Boundary: tool. It parses the Go source files of all checked modules and writes nothing.
+// Boundary: tool. It parses the Go source files of the module and writes nothing.
 package main
 
 import (
@@ -19,14 +20,15 @@ import (
 )
 
 const (
-	exitFailure = 1
-	goosLinux   = "linux"
+	exitFailure       = 1
+	goosLinux         = "linux"
+	hostTestDirective = "//layercheck:host-test"
+	timePackage       = "time"
 )
 
 type module struct {
-	root   string
-	path   string
-	prefix string
+	root string
+	path string
 }
 
 type target struct {
@@ -40,12 +42,25 @@ type diagnostic struct {
 	detail string
 }
 
+type pureServiceRule struct {
+	prefix string
+	label  string
+}
+
 func targets() []target {
 	return []target{
 		{goosLinux, "amd64"},
 		{goosLinux, "arm64"},
 		{"darwin", "arm64"},
 		{"windows", "amd64"},
+	}
+}
+
+func pureServiceLayers() []pureServiceRule {
+	return []pureServiceRule{
+		{prefix: "internal/attempt", label: "attempt"},
+		{prefix: "internal/broker", label: "broker"},
+		{prefix: "internal/daemon", label: "daemon"},
 	}
 }
 
@@ -57,11 +72,11 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	modules, err := loadModules(root)
+	mod, err := loadModule(root)
 	if err != nil {
 		fail(err)
 	}
-	items := collectDiagnostics(modules)
+	items := collectDiagnostics(mod)
 	if len(items) == 0 {
 		fmt.Println("layercheck: ok")
 		return
@@ -70,31 +85,6 @@ func main() {
 		fmt.Printf("%s: %s: %s\n", item.file, item.rule, item.detail)
 	}
 	os.Exit(exitFailure)
-}
-
-func collectDiagnostics(modules []module) []diagnostic {
-	found := map[string]diagnostic{}
-	for _, tgt := range targets() {
-		for _, mod := range modules {
-			for _, item := range moduleDiagnostics(mod, tgt) {
-				found[item.file+"\x00"+item.rule+"\x00"+item.detail] = item
-			}
-		}
-	}
-	items := make([]diagnostic, 0, len(found))
-	for _, item := range found {
-		items = append(items, item)
-	}
-	sort.Slice(items, func(left, right int) bool {
-		if items[left].file != items[right].file {
-			return items[left].file < items[right].file
-		}
-		if items[left].rule != items[right].rule {
-			return items[left].rule < items[right].rule
-		}
-		return items[left].detail < items[right].detail
-	})
-	return items
 }
 
 func fail(err error) {
@@ -119,69 +109,62 @@ func repoRoot() (string, error) {
 	}
 }
 
-func loadModules(root string) ([]module, error) {
-	roots := []string{root}
-	modules := make([]module, 0, len(roots))
-	for _, candidate := range roots {
-		if _, err := os.Stat(filepath.Join(candidate, "go.mod")); err != nil {
-			continue
-		}
-		name, err := modulePath(filepath.Join(candidate, "go.mod"))
-		if err != nil {
-			return nil, err
-		}
-		rel, err := filepath.Rel(root, candidate)
-		if err != nil {
-			return nil, err
-		}
-		prefix := filepath.ToSlash(rel)
-		if prefix == "." {
-			prefix = ""
-		}
-		modules = append(modules, module{root: candidate, path: name, prefix: prefix})
-	}
-	return modules, nil
-}
-
-func modulePath(goMod string) (string, error) {
+func loadModule(root string) (module, error) {
 	// #nosec G304 -- The module path is under the repository root.
-	data, err := os.ReadFile(goMod)
+	data, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
-		return "", err
+		return module{}, err
 	}
 	for line := range strings.SplitSeq(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if rest, found := strings.CutPrefix(line, "module "); found {
-			return strings.TrimSpace(rest), nil
+		if rest, found := strings.CutPrefix(strings.TrimSpace(line), "module "); found {
+			return module{root: root, path: strings.TrimSpace(rest)}, nil
 		}
 	}
-	return "", fmt.Errorf("module path missing in %s", goMod)
+	return module{}, errors.New("module path missing in go.mod")
 }
 
-func moduleDiagnostics(module module, target target) []diagnostic {
-	context := build.Default
-	context.GOOS = target.goos
-	context.GOARCH = target.goarch
-	context.CgoEnabled = true
+func collectDiagnostics(mod module) []diagnostic {
+	found := map[string]diagnostic{}
+	for _, tgt := range targets() {
+		for _, item := range moduleDiagnostics(mod, tgt) {
+			found[item.file+"\x00"+item.rule+"\x00"+item.detail] = item
+		}
+	}
+	items := make([]diagnostic, 0, len(found))
+	for _, item := range found {
+		items = append(items, item)
+	}
+	sort.Slice(items, func(left, right int) bool {
+		if items[left].file != items[right].file {
+			return items[left].file < items[right].file
+		}
+		if items[left].rule != items[right].rule {
+			return items[left].rule < items[right].rule
+		}
+		return items[left].detail < items[right].detail
+	})
+	return items
+}
+
+func moduleDiagnostics(mod module, tgt target) []diagnostic {
+	ctx := build.Default
+	ctx.GOOS = tgt.goos
+	ctx.GOARCH = tgt.goarch
+	ctx.CgoEnabled = true
 	var items []diagnostic
-	err := filepath.WalkDir(module.root, func(path string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(mod.root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.IsDir() {
-			if skipErr := skipDir(entry.Name()); skipErr != nil {
-				return skipErr
-			}
-			if path != module.root {
-				if _, modErr := os.Stat(filepath.Join(path, "go.mod")); modErr == nil {
-					return filepath.SkipDir
-				}
-			}
+			return skipModuleDir(mod.root, path, entry.Name())
+		}
+		if !strings.HasSuffix(entry.Name(), ".go") {
 			return nil
 		}
-		found, err := fileDiagnostics(module, context, target.goos, path, entry)
+		found, fileErr := fileDiagnostics(mod, ctx, tgt.goos, path, entry.Name())
 		items = append(items, found...)
-		return err
+		return fileErr
 	})
 	if err != nil {
 		items = append(items, diagnostic{file: ".", rule: "walk", detail: err.Error()})
@@ -189,26 +172,75 @@ func moduleDiagnostics(module module, target target) []diagnostic {
 	return items
 }
 
-func skipDir(name string) error {
+func skipModuleDir(root, path, name string) error {
 	switch name {
 	case ".git", "vendor", "testdata", ".build":
 		return filepath.SkipDir
-	default:
-		return nil
 	}
+	if path != root {
+		if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
+			return filepath.SkipDir
+		}
+	}
+	return nil
 }
 
-type pureServiceRule struct {
-	prefix string
-	label  string
+func fileDiagnostics(mod module, ctx build.Context, goos, path, name string) ([]diagnostic, error) {
+	dir := filepath.Dir(path)
+	matched, err := ctx.MatchFile(dir, name)
+	if err != nil || !matched {
+		return nil, err
+	}
+	relDir, err := filepath.Rel(mod.root, dir)
+	if err != nil {
+		return nil, err
+	}
+	relFile, err := filepath.Rel(mod.root, path)
+	if err != nil {
+		return nil, err
+	}
+	repoDir := filepath.ToSlash(relDir)
+	if repoDir == "." {
+		repoDir = ""
+	}
+	return parseAndCheckFile(mod, goos, repoDir, filepath.ToSlash(relFile), path), nil
 }
 
-func pureServiceLayers() []pureServiceRule {
-	return []pureServiceRule{
-		{prefix: "internal/attempt", label: "attempt"},
-		{prefix: "internal/broker", label: "broker"},
-		{prefix: "internal/daemon", label: "daemon"},
+func parseAndCheckFile(mod module, goos, repoDir, repoFile, path string) []diagnostic {
+	layerOne := isUnderPath(repoDir, "internal/core/l1")
+	pureRule, pureService := matchPureService(repoDir)
+	mode := parser.ImportsOnly
+	if layerOne || pureService {
+		mode = parser.ParseComments | parser.SkipObjectResolution
 	}
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, mode)
+	if err != nil {
+		return []diagnostic{{file: repoFile, rule: "parse", detail: err.Error()}}
+	}
+	var items []diagnostic
+	for _, spec := range file.Imports {
+		importPath, unquoteErr := strconv.Unquote(spec.Path.Value)
+		if unquoteErr != nil {
+			continue
+		}
+		if importPath == "C" {
+			items = append(items, diagnostic{repoFile, "cgo", `import "C" is forbidden`})
+		}
+		if isDBusImport(importPath) && (goos != goosLinux || !isUnderPath(repoDir, "internal/platform/credential")) {
+			items = append(items, diagnostic{
+				repoFile, "dbus-keychain",
+				"github.com/godbus/dbus/v5 is allowed only in the Linux internal/platform/credential adapter: " +
+					importPath,
+			})
+		}
+	}
+	if layerOne {
+		return append(items, layerOneDiagnostics(repoFile, file)...)
+	}
+	if pureService {
+		return append(items, pureServiceDiagnostics(mod, repoFile, pureRule.label, file)...)
+	}
+	return items
 }
 
 func matchPureService(relativeDir string) (pureServiceRule, bool) {
@@ -220,271 +252,24 @@ func matchPureService(relativeDir string) (pureServiceRule, bool) {
 	return pureServiceRule{}, false
 }
 
-func repoRelativePaths(mod module, dir, fullPath string) (repoDir, repoFile string, err error) {
-	relativeDir, err := filepath.Rel(mod.root, dir)
-	if err != nil {
-		return "", "", err
-	}
-	relativeDir = filepath.ToSlash(relativeDir)
-	if relativeDir == "." {
-		relativeDir = ""
-	}
-	relativeFile, err := filepath.Rel(mod.root, fullPath)
-	if err != nil {
-		return "", "", err
-	}
-	return joinRepoPath(mod.prefix, relativeDir), joinRepoPath(mod.prefix, filepath.ToSlash(relativeFile)), nil
-}
-
-func fileDiagnostics(
-	module module, context build.Context, goos, path string, entry fs.DirEntry,
-) ([]diagnostic, error) {
-	if !strings.HasSuffix(entry.Name(), ".go") {
-		return nil, nil
-	}
-	dir := filepath.Dir(path)
-	repoDir, repoFile, err := repoRelativePaths(module, dir, path)
-	if err != nil {
-		return nil, err
-	}
-	matched, err := context.MatchFile(dir, entry.Name())
-	if err != nil || !matched {
-		return nil, err
-	}
-	return parseAndCheckFile(module, goos, repoDir, repoFile, path), nil
-}
-
-func parseAndCheckFile(
-	module module, goos, repoDir, repoFile, path string,
-) []diagnostic {
-	layerOne := isUnderPath(repoDir, "internal/core/l1")
-	_, pureService := matchPureService(repoDir)
-	mode := parser.ImportsOnly
-	if layerOne || pureService {
-		mode = parser.ParseComments | parser.SkipObjectResolution
-	}
-	file, err := parser.ParseFile(token.NewFileSet(), path, nil, mode)
-	if err != nil {
-		return []diagnostic{{file: repoFile, rule: "parse", detail: err.Error()}}
-	}
-	var items []diagnostic
-	for _, spec := range file.Imports {
-		importPath, err := strconv.Unquote(spec.Path.Value)
-		if err != nil || externalSchemaSelfImport(module, repoDir, repoFile, file.Name.Name, importPath) {
-			continue
-		}
-		items = append(items, importDiagnostics(module, goos, repoDir, repoFile, importPath)...)
-	}
-	return append(items, astDiagnostics(module, repoDir, repoFile, file)...)
-}
-
-func astDiagnostics(
-	module module, relativeDir, relativeFile string, file *ast.File,
-) []diagnostic {
-	if isUnderPath(relativeDir, "internal/core/l1") {
-		return layerOneDiagnostics(relativeFile, file)
-	}
-	if rule, ok := matchPureService(relativeDir); ok {
-		return pureServiceDiagnostics(module, relativeFile, rule.label, file)
-	}
-	return nil
-}
-
-func joinRepoPath(prefix, relative string) string {
-	if prefix == "" {
-		return relative
-	}
-	if relative == "" {
-		return prefix
-	}
-	return prefix + "/" + relative
-}
-
-func externalSchemaSelfImport(module module, directory, filename, packageName, importPath string) bool {
-	return directory == "internal/schemas" && strings.HasSuffix(filename, "_test.go") &&
-		packageName == "schemas_test" && importPath == module.path+"/internal/schemas"
-}
-
-func importDiagnostics(
-	module module, goos, relativeDir, relativeFile, importPath string,
-) []diagnostic {
-	items := testutilImportDiagnostics(module, relativeDir, relativeFile, importPath)
-	internal := isUnderImport(importPath, module.path+"/internal")
-	testutilImport := isUnderImport(importPath, module.path+"/internal/testutil")
-	isTestFile := strings.HasSuffix(relativeFile, "_test.go")
-	switch {
-	case isUnderPath(relativeDir, "internal/leaf") && internal:
-		items = append(items, diagnostic{
-			relativeFile, "leaf", "leaf packages import no internal package: " + importPath,
-		})
-	case isUnderPath(relativeDir, "internal/schemas") && internal &&
-		!isUnderImport(importPath, module.path+"/internal/leaf") &&
-		(!isTestFile || !testutilImport):
-		items = append(items, diagnostic{
-			relativeFile, "schemas", "schemas may import only internal/leaf: " + importPath,
-		})
-	}
-	if isUnderPath(relativeDir, "internal/core/l0") {
-		if isUnderImport(importPath, module.path+"/internal/core/l1") {
-			items = append(items, diagnostic{relativeFile, "l0-layer", "Layer 0 imports Layer 1: " + importPath})
-		}
-		if isIO(importPath) {
-			items = append(items, diagnostic{relativeFile, "l0-io", "Layer 0 imports I/O package: " + importPath})
-		}
-		if isUnderImport(importPath, module.path+"/internal/platform") {
-			items = append(items, diagnostic{
-				relativeFile, "l0-platform", "Layer 0 imports the platform: " + importPath,
-			})
-		}
-	}
-	return append(items, runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath)...)
-}
-
-func testutilImportDiagnostics(module module, relativeDir, relativeFile, importPath string) []diagnostic {
-	internal := isUnderImport(importPath, module.path+"/internal")
-	testutilImport := isUnderImport(importPath, module.path+"/internal/testutil")
-	isTestFile := strings.HasSuffix(relativeFile, "_test.go")
-	if isUnderPath(relativeDir, "internal/testutil") {
-		if isIO(importPath) || (internal && (!isTestFile || !testutilImport)) {
-			return []diagnostic{{
-				relativeFile, "testutil", "internal/testutil imports only non-I/O stdlib packages: " + importPath,
-			}}
-		}
-		return nil
-	}
-	if testutilImport && !isTestFile {
-		return []diagnostic{{
-			relativeFile, "testutil-production", "production code must not import internal/testutil: " + importPath,
-		}}
-	}
-	return nil
-}
-
-func runtimeBoundaryDiagnostics(goos, relativeDir, relativeFile, importPath string) []diagnostic {
-	var items []diagnostic
-	if importPath == "C" && !isUnderPath(relativeDir, "cmd/exaix_native") {
-		items = append(items, diagnostic{relativeFile, "cgo", `import "C" is allowed only under cmd/exaix_native`})
-	}
-	if isSQLiteDriver(importPath) && !sqliteDriverAllowed(relativeDir, relativeFile) {
-		items = append(items, diagnostic{
-			relativeFile, "sqlite-driver",
-			"the SQLite driver is allowed only in journalstore, configstore, memorystore, sqlitefile " +
-				"and cmd/exaix tests: " + importPath,
-		})
-	}
-	if isHTTPImport(importPath) && !httpEgressAllowed(relativeDir, relativeFile) {
-		items = append(items, diagnostic{
-			relativeFile, "http-egress",
-			"runtime net/http imports are allowed only in internal/platform/egress: " + importPath,
-		})
-	}
-	if isTokenizerImport(importPath) && !isUnderPath(relativeDir, "internal/platform/tokenizer") {
-		items = append(items, diagnostic{
-			relativeFile, "tokenizer-module",
-			"github.com/tiktoken-go/tokenizer is allowed only in internal/platform/tokenizer: " + importPath,
-		})
-	}
-	if isDBusImport(importPath) && !dbusImportAllowed(goos, relativeDir) {
-		items = append(items, diagnostic{
-			relativeFile, "dbus-keychain",
-			"github.com/godbus/dbus/v5 is allowed only in the Linux internal/platform/credential adapter: " +
-				importPath,
-		})
-	}
-	return items
-}
-
-func isTokenizerImport(importPath string) bool {
-	const bpeModulePath = "github.com/tiktoken-go/tokenizer"
-	return importPath == bpeModulePath || strings.HasPrefix(importPath, bpeModulePath+"/")
+func isUnderPath(path, prefix string) bool {
+	return path == prefix || strings.HasPrefix(path, prefix+"/")
 }
 
 func isDBusImport(importPath string) bool {
 	return importPath == "github.com/godbus/dbus/v5" || strings.HasPrefix(importPath, "github.com/godbus/dbus/v5/")
 }
 
-func dbusImportAllowed(goos, directory string) bool {
-	return goos == goosLinux && isUnderPath(directory, "internal/platform/credential")
-}
-
-func isHTTPImport(importPath string) bool {
-	return importPath == "net/http" || strings.HasPrefix(importPath, "net/http/")
-}
-
-func httpEgressAllowed(directory, filename string) bool {
-	return isUnderPath(directory, "internal/platform/egress") ||
-		isUnderPath(directory, "tools") ||
-		strings.HasSuffix(filename, "_test.go")
-}
-
-func isSQLiteDriver(importPath string) bool {
-	return importPath == "modernc.org/sqlite" || strings.HasPrefix(importPath, "modernc.org/sqlite/")
-}
-
-// sqliteDriverAllowed permits the driver in the SQLite stores, shared file rules
-// and cmd/exaix test setup.
-func sqliteDriverAllowed(directory, filename string) bool {
-	for _, allowed := range []string{
-		"internal/platform/journalstore",
-		"internal/platform/configstore",
-		"internal/platform/memorystore",
-		"internal/platform/sqlitefile",
-	} {
-		if isUnderPath(directory, allowed) {
-			return true
-		}
-	}
-	return directory == "cmd/exaix" && strings.HasSuffix(filename, "_test.go")
-}
-
-func isUnderPath(path, prefix string) bool {
-	return path == prefix || strings.HasPrefix(path, prefix+"/")
-}
-
-func isUnderImport(path, prefix string) bool {
-	return path == prefix || strings.HasPrefix(path, prefix+"/")
-}
-
-func isIO(path string) bool {
-	switch path {
-	case "os", "net", "os/exec", "syscall":
-		return true
-	default:
-		return false
-	}
-}
-
-const (
-	hostTestDirective = "//layercheck:host-test"
-	timePackage       = "time"
-)
-
-// wallClockFunctions read the wall clock or wait on it. Typed time values and time arithmetic stay allowed.
-func wallClockFunctions() map[string]bool {
-	return map[string]bool{
-		"Now": true, "Since": true, "Until": true, "Sleep": true, "After": true,
-		"AfterFunc": true, "Tick": true, "NewTimer": true, "NewTicker": true,
-	}
-}
-
-// pureNetPackages are net subpackages that parse values and open no connection.
-func pureNetPackages() map[string]bool {
-	return map[string]bool{"net/url": true, "net/netip": true, "net/mail": true}
-}
-
 func isHostImport(path string) bool {
 	switch path {
 	case "os", "net", "syscall", "io/ioutil", "plugin":
 		return true
+	case "net/url", "net/netip", "net/mail":
+		return false
 	}
-	if strings.HasPrefix(path, "os/") || strings.HasPrefix(path, "syscall/") {
-		return true
-	}
-	return strings.HasPrefix(path, "net/") && !pureNetPackages()[path]
+	return strings.HasPrefix(path, "os/") || strings.HasPrefix(path, "syscall/") || strings.HasPrefix(path, "net/")
 }
 
-// layerOneDiagnostics checks one Layer 1 file for host imports and wall-clock use.
-// Only an ordinary test file that states a reason with the host-test directive may use either.
 func layerOneDiagnostics(relativeFile string, file *ast.File) []diagnostic {
 	var items []diagnostic
 	exempt, exemptItems := layerOneHostExemption(relativeFile, file)
@@ -493,8 +278,7 @@ func layerOneDiagnostics(relativeFile string, file *ast.File) []diagnostic {
 		return items
 	}
 	for _, spec := range file.Imports {
-		importPath, err := strconv.Unquote(spec.Path.Value)
-		if err == nil && isHostImport(importPath) {
+		if importPath, err := strconv.Unquote(spec.Path.Value); err == nil && isHostImport(importPath) {
 			items = append(items, diagnostic{relativeFile, "l1-host", "Layer 1 imports host package: " + importPath})
 		}
 	}
@@ -525,7 +309,7 @@ func layerOneHostExemption(relativeFile string, file *ast.File) (exempt bool, it
 	return exempt, items
 }
 
-func pureServiceDiagnostics(module module, relativeFile, label string, file *ast.File) []diagnostic {
+func pureServiceDiagnostics(mod module, relativeFile, label string, file *ast.File) []diagnostic {
 	var items []diagnostic
 	for _, spec := range file.Imports {
 		importPath, err := strconv.Unquote(spec.Path.Value)
@@ -537,7 +321,7 @@ func pureServiceDiagnostics(module module, relativeFile, label string, file *ast
 				relativeFile, label + "-host", label + " imports host package: " + importPath,
 			})
 		}
-		if isUnderImport(importPath, module.path+"/internal/platform") {
+		if isUnderPath(importPath, mod.path+"/internal/platform") {
 			items = append(items, diagnostic{
 				relativeFile, label + "-platform", label + " imports the platform: " + importPath,
 			})
@@ -566,13 +350,16 @@ func clockDiagnostics(relativeFile, rule, label string, file *ast.File) []diagno
 	if len(aliases) == 0 {
 		return items
 	}
-	clock := wallClockFunctions()
+	wallClock := map[string]bool{
+		"Now": true, "Since": true, "Until": true, "Sleep": true, "After": true,
+		"AfterFunc": true, "Tick": true, "NewTimer": true, "NewTicker": true,
+	}
 	ast.Inspect(file, func(node ast.Node) bool {
 		selector, ok := node.(*ast.SelectorExpr)
 		if !ok {
 			return true
 		}
-		if ident, ok := selector.X.(*ast.Ident); ok && aliases[ident.Name] && clock[selector.Sel.Name] {
+		if ident, ok := selector.X.(*ast.Ident); ok && aliases[ident.Name] && wallClock[selector.Sel.Name] {
 			items = append(items, diagnostic{
 				relativeFile, rule, label + " reads the wall clock: time." + selector.Sel.Name,
 			})

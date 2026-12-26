@@ -7,14 +7,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/attempt"
-	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
@@ -29,33 +26,23 @@ const (
 		`"CgroupVersion":"2","SwapLimit":true,"SecurityOptions":["name=apparmor","name=seccomp,profile=builtin"]}`
 )
 
-type runReadyFunc func(context.Context, l1.ProcessRequest, string, func()) (l1.RawProcessOutput, error)
-
 type fakeRunner struct {
-	runFn      func(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error)
-	runReadyFn runReadyFunc
-	calls      []l1.ProcessRequest
+	runFn func(ctx context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error)
+	calls []oci.ProcessRequest
 }
 
-func (f *fakeRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+func (f *fakeRunner) Run(ctx context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 	f.calls = append(f.calls, req)
 	if f.runFn != nil {
 		return f.runFn(ctx, req)
 	}
-	return l1.RawProcessOutput{}, nil
+	return oci.RawProcessOutput{}, nil
 }
 
-func (f *fakeRunner) RunUntilReady(
-	ctx context.Context, req l1.ProcessRequest, readyLine string, onReady func(),
-) (l1.RawProcessOutput, error) {
-	f.calls = append(f.calls, req)
-	if f.runReadyFn != nil {
-		return f.runReadyFn(ctx, req, readyLine, onReady)
-	}
-	if f.runFn != nil {
-		return f.runFn(ctx, req)
-	}
-	return l1.RawProcessOutput{}, nil
+func validWorkerSpec(t *testing.T) attempt.WorkerRunSpec {
+	t.Helper()
+	fx := newWorkerFixture(t, resolvedTestExecutable(t))
+	return fx.spec(fx.mounts)
 }
 
 func validSpec() attempt.AttemptSpec {
@@ -73,10 +60,10 @@ func validSpec() attempt.AttemptSpec {
 }
 
 func attestWithRunner(
-	t *testing.T, runFn func(context.Context, l1.ProcessRequest) (l1.RawProcessOutput, error),
+	t *testing.T, runFn func(context.Context, oci.ProcessRequest) (oci.RawProcessOutput, error),
 ) attempt.ProfileAttestation {
 	t.Helper()
-	adapter, err := oci.NewAdapter(&fakeRunner{runFn: runFn}, attempt.BackendAuto)
+	adapter, err := oci.NewAdapter((&fakeRunner{runFn: runFn}).Run, attempt.BackendAuto)
 	if err != nil {
 		t.Fatalf("NewAdapter: %v", err)
 	}
@@ -92,11 +79,11 @@ func TestAdapterSelectsPodmanOverDocker(t *testing.T) {
 
 	t.Run("auto prefers podman over docker", func(t *testing.T) {
 		t.Parallel()
-		prof := attestWithRunner(t, func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+		prof := attestWithRunner(t, func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 			if req.Executable == "podman" {
-				return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
 			}
-			return l1.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
 		})
 		if !prof.Qualified || prof.Backend != attempt.BackendPodman ||
 			prof.ProfileClass != attempt.ProfileClassLinuxRootless {
@@ -106,11 +93,11 @@ func TestAdapterSelectsPodmanOverDocker(t *testing.T) {
 
 	t.Run("auto falls back to docker when podman absent", func(t *testing.T) {
 		t.Parallel()
-		prof := attestWithRunner(t, func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+		prof := attestWithRunner(t, func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 			if req.Executable == "podman" {
-				return l1.RawProcessOutput{}, l1.ErrUnknownExecutable
+				return oci.RawProcessOutput{}, oci.ErrUnknownExecutable
 			}
-			return l1.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
 		})
 		if !prof.Qualified || prof.Backend != attempt.BackendDocker ||
 			prof.ProfileClass != attempt.ProfileClassLinuxRootful || !prof.SwapLimit || !prof.CgroupsV2 {
@@ -120,8 +107,8 @@ func TestAdapterSelectsPodmanOverDocker(t *testing.T) {
 
 	t.Run("fails closed when neither backend responds", func(t *testing.T) {
 		t.Parallel()
-		prof := attestWithRunner(t, func(_ context.Context, _ l1.ProcessRequest) (l1.RawProcessOutput, error) {
-			return l1.RawProcessOutput{}, errors.New("unreachable")
+		prof := attestWithRunner(t, func(_ context.Context, _ oci.ProcessRequest) (oci.RawProcessOutput, error) {
+			return oci.RawProcessOutput{}, errors.New("unreachable")
 		})
 		if prof.Qualified || !slices.Contains(prof.Reasons, attempt.ReasonUnqualifiedBackend) {
 			t.Fatalf("got profile %+v, want unqualified_backend", prof)
@@ -129,90 +116,8 @@ func TestAdapterSelectsPodmanOverDocker(t *testing.T) {
 	})
 }
 
-func TestBuildRunArgsEnforcesSEC04Flags(t *testing.T) {
-	t.Parallel()
-	args, err := oci.BuildRunArgs(validSpec(), attempt.BackendPodman, true)
-	if err != nil {
-		t.Fatalf("BuildRunArgs: %v", err)
-	}
-	required := []string{
-		"run", "--pull=never", "--rm=false", "--init", "--ipc=none",
-		"--read-only", podmanNoReadOnlyTmpfs, "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
-		"--network=none", "--user", attempt.AttemptContainerUser,
-		"--pids-limit=64", "--memory=256m", "--memory-swap=256m", "--cpus=1.0",
-		"--ulimit", "nofile=256:256",
-		"--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",
-		"--workdir", "/tmp",
-		"--env", "PATH=/usr/bin:/bin", "--env", "HOME=/tmp",
-		testImage,
-	}
-	for _, flag := range required {
-		if !slices.Contains(args, flag) {
-			t.Errorf("missing required flag %q in %v", flag, args)
-		}
-	}
-	for _, arg := range args {
-		if arg == "-v" || strings.HasPrefix(arg, "--volume") || strings.HasPrefix(arg, "--mount") || arg == "-e" {
-			t.Errorf("forbidden mount or passthrough env flag %q in %v", arg, args)
-		}
-	}
-}
-
 // podmanNoReadOnlyTmpfs stops Podman from mounting writable tmpfs on /run, /var/tmp and /dev/shm under --read-only.
 const podmanNoReadOnlyTmpfs = "--read-only-tmpfs=false"
-
-func TestBuildRunArgsDisablesPodmanReadOnlyTmpfs(t *testing.T) {
-	t.Parallel()
-	podman, err := oci.BuildRunArgs(validSpec(), attempt.BackendPodman, true)
-	if err != nil || !slices.Contains(podman, podmanNoReadOnlyTmpfs) {
-		t.Fatalf("podman argv = %v, %v, want %s", podman, err, podmanNoReadOnlyTmpfs)
-	}
-	docker, err := oci.BuildRunArgs(validSpec(), attempt.BackendDocker, true)
-	hasTmpfsFlag := func(arg string) bool { return strings.HasPrefix(arg, "--read-only-tmpfs") }
-	if err != nil || slices.ContainsFunc(docker, hasTmpfsFlag) {
-		t.Fatalf("docker argv = %v, %v, want no --read-only-tmpfs flag", docker, err)
-	}
-}
-
-func TestBuildRunArgsStaysMountFreeForQualify(t *testing.T) {
-	t.Parallel()
-	args, err := oci.BuildRunArgs(validSpec(), attempt.BackendPodman, true)
-	if err != nil {
-		t.Fatalf("BuildRunArgs: %v", err)
-	}
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "--mount") || strings.HasPrefix(arg, "--env-file") ||
-			strings.HasPrefix(arg, "--userns") || strings.HasPrefix(arg, "EXA_") {
-			t.Fatalf("qualification argv carries worker flag %q in %v", arg, args)
-		}
-	}
-}
-
-func TestBuildRunArgsRejectsHostileSpec(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name   string
-		mutate func(*attempt.AttemptSpec)
-	}{
-		{name: "non-UUIDv4 attempt id", mutate: func(s *attempt.AttemptSpec) { s.AttemptID = "--privileged" }},
-		{name: "tmpfs option injection", mutate: func(s *attempt.AttemptSpec) { s.ScratchLimit = "64m,exec,suid" }},
-		{name: "zero pids limit", mutate: func(s *attempt.AttemptSpec) { s.PIDsLimit = 0 }},
-		{name: "excessive pids limit", mutate: func(s *attempt.AttemptSpec) { s.PIDsLimit = 99999 }},
-		{name: "invalid memory limit", mutate: func(s *attempt.AttemptSpec) { s.MemoryLimit = "256m --privileged" }},
-		{name: "invalid cpus limit", mutate: func(s *attempt.AttemptSpec) { s.CPUsLimit = "0" }},
-		{name: "invalid nofile limit", mutate: func(s *attempt.AttemptSpec) { s.NofileLimit = "512:256" }},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			spec := validSpec()
-			tc.mutate(&spec)
-			if _, err := oci.BuildRunArgs(spec, attempt.BackendPodman, true); err == nil {
-				t.Fatalf("BuildRunArgs accepted hostile spec (%s)", tc.name)
-			}
-		})
-	}
-}
 
 func TestResolveTrustedBinaryRejectsSymlinkEscape(t *testing.T) {
 	t.Parallel()
@@ -337,16 +242,16 @@ func TestStagingOwnershipArgvAndTrustedChown(t *testing.T) {
 	assertStagingOwnershipParse(t)
 
 	runner := &fakeRunner{}
-	runner.runFn = func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+	runner.runFn = func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 		if len(req.Args) > 0 && req.Args[0] == "info" {
-			return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
 		}
 		if len(req.Args) > 3 && req.Args[0] == "unshare" && req.Args[3] == "-xdev" {
-			return l1.RawProcessOutput{ExitCode: 0, Stdout: "0\x00f\x00daemon-owned\x00"}, nil
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: "0\x00f\x00daemon-owned\x00"}, nil
 		}
-		return l1.RawProcessOutput{ExitCode: 0}, nil
+		return oci.RawProcessOutput{ExitCode: 0}, nil
 	}
-	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
 	if err != nil {
 		t.Fatalf("NewAdapter: %v", err)
 	}
@@ -447,30 +352,24 @@ func assertStagingAdapterCalls(
 }
 
 type recordingRunner struct {
-	inner       oci.ReadyProcessRunner
+	inner       oci.ProcessRunFunc
 	mu          sync.Mutex
-	calls       []l1.ProcessRequest
+	calls       []oci.ProcessRequest
 	failUnshare bool
 }
 
-func (r *recordingRunner) Run(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+func (r *recordingRunner) Run(ctx context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 	r.mu.Lock()
 	r.calls = append(r.calls, req)
 	fail := r.failUnshare && len(req.Args) > 0 && req.Args[0] == "unshare"
 	r.mu.Unlock()
 	if fail {
-		return l1.RawProcessOutput{}, errors.New("unshare failed")
+		return oci.RawProcessOutput{}, errors.New("unshare failed")
 	}
-	return r.inner.Run(ctx, req)
+	return r.inner(ctx, req)
 }
 
-func (r *recordingRunner) RunUntilReady(
-	ctx context.Context, req l1.ProcessRequest, readyLine string, onReady func(),
-) (l1.RawProcessOutput, error) {
-	return r.inner.RunUntilReady(ctx, req, readyLine, onReady)
-}
-
-func (r *recordingRunner) snapshot() []l1.ProcessRequest {
+func (r *recordingRunner) snapshot() []oci.ProcessRequest {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.calls)
@@ -491,8 +390,8 @@ func (r *recordingRunner) setFailUnshare(fail bool) {
 type livePodmanHarness struct {
 	adapter   *oci.Adapter
 	runner    *recordingRunner
-	inner     oci.ReadyProcessRunner
-	env       []l1.ProcessEnvironment
+	inner     oci.ProcessRunFunc
+	env       []oci.ProcessEnvironment
 	chownPath string
 	findPath  string
 }
@@ -511,8 +410,8 @@ func newLivePodmanHarness(t *testing.T) *livePodmanHarness {
 	if !ok {
 		t.Fatal("no trusted chown binary found")
 	}
-	inner, err := hostexec.NewRunner(
-		l1.ProcessPolicy{Approved: []string{string(attempt.BackendPodman)}},
+	inner, err := oci.NewProcessRunner(
+		oci.ProcessPolicy{Approved: []string{string(attempt.BackendPodman)}},
 		map[string]string{string(attempt.BackendPodman): podmanPath},
 	)
 	if err != nil {
@@ -523,8 +422,8 @@ func newLivePodmanHarness(t *testing.T) *livePodmanHarness {
 	if err != nil {
 		t.Fatalf("BuildHostCLIEnv: %v", err)
 	}
-	recording := &recordingRunner{inner: inner}
-	adapter, err := oci.NewAdapter(recording, attempt.BackendPodman)
+	recording := &recordingRunner{inner: inner.Run}
+	adapter, err := oci.NewAdapter(recording.Run, attempt.BackendPodman)
 	if err != nil {
 		t.Fatalf("NewAdapter: %v", err)
 	}
@@ -533,11 +432,11 @@ func newLivePodmanHarness(t *testing.T) *livePodmanHarness {
 	if attestErr != nil || !profile.Qualified || profile.ProfileClass != attempt.ProfileClassLinuxRootless {
 		t.Skipf("rootless podman unavailable: profile=%+v err=%v", profile, attestErr)
 	}
-	if !podmanUnshareAvailable(t, inner, env) {
+	if !podmanUnshareAvailable(t, inner.Run, env) {
 		t.Skip("rootless podman unshare unavailable")
 	}
 	return &livePodmanHarness{
-		adapter: adapter, runner: recording, inner: inner, env: env,
+		adapter: adapter, runner: recording, inner: inner.Run, env: env,
 		chownPath: chownPath, findPath: findPath,
 	}
 }
@@ -603,25 +502,25 @@ func assertInspectionCallAndReport(
 	}
 }
 
-func podmanUnshareAvailable(t *testing.T, runner oci.ReadyProcessRunner, env []l1.ProcessEnvironment) bool {
+func podmanUnshareAvailable(t *testing.T, runner oci.ProcessRunFunc, env []oci.ProcessEnvironment) bool {
 	t.Helper()
-	out, err := runner.Run(t.Context(), l1.ProcessRequest{
+	out, err := runner(t.Context(), oci.ProcessRequest{
 		Executable: string(attempt.BackendPodman), Args: []string{"unshare", "true"},
-		Environment: env, MaxOutputBytes: l1.MaxProcessOutputBytes, Timeout: attempt.DefaultCleanupTimeout,
+		Environment: env, MaxOutputBytes: oci.MaxProcessOutputBytes, Timeout: attempt.DefaultCleanupTimeout,
 	})
 	return err == nil && out.ExitCode == 0
 }
 
 func runPodmanChown(
-	t *testing.T, runner oci.ReadyProcessRunner, env []l1.ProcessEnvironment,
+	t *testing.T, runner oci.ProcessRunFunc, env []oci.ProcessEnvironment,
 	chownPath, target string, args ...string,
 ) {
 	t.Helper()
 	argv := append([]string{"unshare", chownPath}, args...)
 	argv = append(argv, target)
-	out, err := runner.Run(t.Context(), l1.ProcessRequest{
+	out, err := runner(t.Context(), oci.ProcessRequest{
 		Executable: string(attempt.BackendPodman), Args: argv,
-		Environment: env, MaxOutputBytes: l1.MaxProcessOutputBytes, Timeout: attempt.DefaultCleanupTimeout,
+		Environment: env, MaxOutputBytes: oci.MaxProcessOutputBytes, Timeout: attempt.DefaultCleanupTimeout,
 	})
 	if err != nil || out.ExitCode != 0 {
 		t.Fatalf("podman %q: %v %+v", argv, err, out)
@@ -675,37 +574,37 @@ func TestValidateSocketURI(t *testing.T) {
 
 func podmanCleanupRunner() *fakeRunner {
 	return &fakeRunner{
-		runFn: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+		runFn: func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 			if len(req.Args) == 0 {
-				return l1.RawProcessOutput{}, nil
+				return oci.RawProcessOutput{}, nil
 			}
 			switch req.Args[0] {
 			case "info":
-				return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
 			case "rm":
-				return l1.RawProcessOutput{ExitCode: 0}, nil
+				return oci.RawProcessOutput{ExitCode: 0}, nil
 			case "inspect":
-				return l1.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such object"}, nil
+				return oci.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such object"}, nil
 			default:
-				return l1.RawProcessOutput{ExitCode: 1, Stdout: "hello", Stderr: "denied"}, nil
+				return oci.RawProcessOutput{ExitCode: 1, Stdout: "hello", Stderr: "denied"}, nil
 			}
 		},
 	}
 }
 
-func TestAdapterRunAttemptMapsExitAndOutput(t *testing.T) {
+func TestAdapterRunWorkerMapsExitAndOutput(t *testing.T) {
 	t.Parallel()
 	runner := podmanCleanupRunner()
-	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
 	if err != nil {
 		t.Fatalf("NewAdapter: %v", err)
 	}
 	if _, err = adapter.Attest(context.Background(), attempt.BackendPodman); err != nil {
 		t.Fatalf("Attest: %v", err)
 	}
-	outcome, err := adapter.RunAttempt(context.Background(), validSpec())
+	outcome, err := adapter.RunWorker(context.Background(), validWorkerSpec(t))
 	if err != nil {
-		t.Fatalf("RunAttempt: %v", err)
+		t.Fatalf("RunWorker: %v", err)
 	}
 	if outcome.ExitCode != 1 || outcome.Stdout != "hello" || outcome.Stderr != "denied" {
 		t.Fatalf("unexpected output fields: %+v", outcome)
@@ -719,135 +618,84 @@ func TestAdapterRunAttemptMapsExitAndOutput(t *testing.T) {
 	}
 }
 
-func TestRunCancelProbeWaitsForReadyLineAndCleansUp(t *testing.T) {
+func TestRunWorkerQuarantinesWhenRemovalUnverified(t *testing.T) {
 	t.Parallel()
-	var sawRM, sawInspect, rmCtxActive bool
 	runner := &fakeRunner{
-		runFn: func(ctx context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+		runFn: func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 			switch req.Args[0] {
 			case "info":
-				return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
 			case "rm":
-				sawRM = true
-				rmCtxActive = ctx.Err() == nil
-				return l1.RawProcessOutput{ExitCode: 0}, nil
+				return oci.RawProcessOutput{ExitCode: 1, Stderr: "device busy"}, nil
 			case "inspect":
-				sawInspect = true
-				return l1.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such container"}, nil
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: `[{"Id":"still-there"}]`}, nil
 			default:
-				return l1.RawProcessOutput{}, nil
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: "ok"}, nil
 			}
-		},
-		runReadyFn: func(
-			ctx context.Context, _ l1.ProcessRequest, readyLine string, onReady func(),
-		) (l1.RawProcessOutput, error) {
-			if readyLine != attempt.CancelProbeReadyLine {
-				t.Errorf("readyLine = %q, want %q", readyLine, attempt.CancelProbeReadyLine)
-			}
-			onReady()
-			if ctx.Err() == nil {
-				t.Error("expected probe context to be canceled by onReady")
-			}
-			return l1.RawProcessOutput{ExitCode: -1, Stdout: readyLine + "\n"}, context.Canceled
 		},
 	}
-	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
 	if err != nil {
 		t.Fatalf("NewAdapter: %v", err)
 	}
 	if _, err = adapter.Attest(context.Background(), attempt.BackendPodman); err != nil {
 		t.Fatalf("Attest: %v", err)
 	}
-	outcome, err := adapter.RunCancelProbe(context.Background(), validSpec(), attempt.CancelProbeReadyLine)
+	outcome, err := adapter.RunWorker(context.Background(), validWorkerSpec(t))
 	if err != nil {
-		t.Fatalf("RunCancelProbe unexpected err: %v", err)
-	}
-	if outcome.Category != attempt.OutcomeCanceled || !outcome.CleanedUp || outcome.Quarantined {
-		t.Fatalf("got outcome %+v, want canceled+cleaned", outcome)
-	}
-	if !sawRM || !rmCtxActive || !sawInspect {
-		t.Fatalf("sawRM=%v rmCtxActive=%v sawInspect=%v, want all true", sawRM, rmCtxActive, sawInspect)
-	}
-}
-
-func TestRunAttemptQuarantinesWhenRemovalUnverified(t *testing.T) {
-	t.Parallel()
-	runner := &fakeRunner{
-		runFn: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
-			switch req.Args[0] {
-			case "info":
-				return l1.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
-			case "rm":
-				return l1.RawProcessOutput{ExitCode: 1, Stderr: "device busy"}, nil
-			case "inspect":
-				return l1.RawProcessOutput{ExitCode: 0, Stdout: `[{"Id":"still-there"}]`}, nil
-			default:
-				return l1.RawProcessOutput{ExitCode: 0, Stdout: "ok"}, nil
-			}
-		},
-	}
-	adapter, err := oci.NewAdapter(runner, attempt.BackendDocker)
-	if err != nil {
-		t.Fatalf("NewAdapter: %v", err)
-	}
-	if _, err = adapter.Attest(context.Background(), attempt.BackendDocker); err != nil {
-		t.Fatalf("Attest: %v", err)
-	}
-	outcome, err := adapter.RunAttempt(context.Background(), validSpec())
-	if err != nil {
-		t.Fatalf("RunAttempt unexpected err: %v", err)
+		t.Fatalf("RunWorker unexpected err: %v", err)
 	}
 	if !outcome.Quarantined || outcome.CleanedUp || outcome.Category != attempt.OutcomeQuarantined {
 		t.Fatalf("got outcome %+v, want quarantined and CleanedUp=false", outcome)
 	}
 }
 
-func TestRunAttemptFailsClosedOnBackendLoss(t *testing.T) {
+func TestRunWorkerFailsClosedOnBackendLoss(t *testing.T) {
 	t.Parallel()
 	runner := &fakeRunner{
-		runFn: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+		runFn: func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 			switch req.Args[0] {
 			case "info":
-				return l1.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
 			case "run":
-				return l1.RawProcessOutput{
+				return oci.RawProcessOutput{
 					ExitCode: 125,
 					Stderr:   "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.",
 				}, nil
 			case "rm":
-				return l1.RawProcessOutput{
+				return oci.RawProcessOutput{
 					ExitCode: 1,
 					Stderr:   "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.",
 				}, nil
 			default:
-				return l1.RawProcessOutput{
+				return oci.RawProcessOutput{
 					ExitCode: 1,
 					Stderr:   "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.",
 				}, nil
 			}
 		},
 	}
-	adapter, err := oci.NewAdapter(runner, attempt.BackendDocker)
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
 	if err != nil {
 		t.Fatalf("NewAdapter: %v", err)
 	}
-	if _, err = adapter.Attest(context.Background(), attempt.BackendDocker); err != nil {
+	if _, err = adapter.Attest(context.Background(), attempt.BackendPodman); err != nil {
 		t.Fatalf("Attest: %v", err)
 	}
-	_, err = adapter.RunAttempt(context.Background(), validSpec())
+	_, err = adapter.RunWorker(context.Background(), validWorkerSpec(t))
 	if !errors.Is(err, attempt.ErrBackendUnqualified) {
-		t.Fatalf("RunAttempt err = %v, want %v", err, attempt.ErrBackendUnqualified)
+		t.Fatalf("RunWorker err = %v, want %v", err, attempt.ErrBackendUnqualified)
 	}
 }
 
 func assertUnqualifiedProfile(t *testing.T, name string, backend attempt.BackendKind, stdout string) {
 	t.Helper()
 	runner := &fakeRunner{
-		runFn: func(_ context.Context, _ l1.ProcessRequest) (l1.RawProcessOutput, error) {
-			return l1.RawProcessOutput{ExitCode: 0, Stdout: stdout}, nil
+		runFn: func(_ context.Context, _ oci.ProcessRequest) (oci.RawProcessOutput, error) {
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: stdout}, nil
 		},
 	}
-	adapter, err := oci.NewAdapter(runner, backend)
+	adapter, err := oci.NewAdapter(runner.Run, backend)
 	if err != nil {
 		t.Fatalf("NewAdapter: %v", err)
 	}
@@ -919,7 +767,7 @@ func TestAttestFailsClosedWithoutCgroupsV2OrSeccomp(t *testing.T) {
 
 func attestedDockerAdapter(t *testing.T, runner *fakeRunner) *oci.Adapter {
 	t.Helper()
-	adapter, err := oci.NewAdapter(runner, attempt.BackendDocker)
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendDocker)
 	if err != nil {
 		t.Fatalf("NewAdapter: %v", err)
 	}
@@ -929,28 +777,41 @@ func attestedDockerAdapter(t *testing.T, runner *fakeRunner) *oci.Adapter {
 	return adapter
 }
 
+func attestedPodmanAdapter(t *testing.T, runner *fakeRunner) *oci.Adapter {
+	t.Helper()
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
+	if err != nil {
+		t.Fatalf("NewAdapter: %v", err)
+	}
+	if _, err = adapter.Attest(context.Background(), attempt.BackendPodman); err != nil {
+		t.Fatalf("Attest: %v", err)
+	}
+	return adapter
+}
+
 func assertMissingImageRun(t *testing.T) {
 	t.Helper()
 	runner := &fakeRunner{
-		runFn: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+		runFn: func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 			switch req.Args[0] {
 			case "info":
-				return l1.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
 			case "run":
-				return l1.RawProcessOutput{
+				return oci.RawProcessOutput{
 					ExitCode: 125,
 					Stderr:   "Unable to find image 'alpine@sha256:0123...' locally",
 				}, nil
 			case "rm":
-				return l1.RawProcessOutput{ExitCode: 0}, nil
+				return oci.RawProcessOutput{ExitCode: 0}, nil
 			default:
-				return l1.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such object"}, nil
+				return oci.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such object"}, nil
 			}
 		},
 	}
-	adapter := attestedDockerAdapter(t, runner)
-	if _, err := adapter.RunAttempt(context.Background(), validSpec()); !errors.Is(err, attempt.ErrImageNotPresent) {
-		t.Fatalf("RunAttempt err = %v, want %v", err, attempt.ErrImageNotPresent)
+	adapter := attestedPodmanAdapter(t, runner)
+	_, err := adapter.RunWorker(context.Background(), validWorkerSpec(t))
+	if !errors.Is(err, attempt.ErrImageNotPresent) {
+		t.Fatalf("RunWorker err = %v, want %v", err, attempt.ErrImageNotPresent)
 	}
 }
 
@@ -958,29 +819,29 @@ func assertStderrDoesNotSpoofBackendLoss(t *testing.T) {
 	t.Helper()
 	var sawInspect bool
 	runner := &fakeRunner{
-		runFn: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+		runFn: func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 			switch req.Args[0] {
 			case "info":
-				return l1.RawProcessOutput{ExitCode: 0, Stdout: dockerInfoJSON}, nil
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
 			case "run":
-				return l1.RawProcessOutput{
+				return oci.RawProcessOutput{
 					ExitCode: 1,
 					Stderr:   "wget: can't connect to remote host: connection refused",
 				}, nil
 			case "rm":
-				return l1.RawProcessOutput{ExitCode: 0}, nil
+				return oci.RawProcessOutput{ExitCode: 0}, nil
 			case "inspect":
 				sawInspect = true
-				return l1.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such container"}, nil
+				return oci.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such container"}, nil
 			default:
-				return l1.RawProcessOutput{}, nil
+				return oci.RawProcessOutput{}, nil
 			}
 		},
 	}
-	adapter := attestedDockerAdapter(t, runner)
-	outcome, err := adapter.RunAttempt(context.Background(), validSpec())
+	adapter := attestedPodmanAdapter(t, runner)
+	outcome, err := adapter.RunWorker(context.Background(), validWorkerSpec(t))
 	if err != nil {
-		t.Fatalf("RunAttempt unexpected err: %v", err)
+		t.Fatalf("RunWorker unexpected err: %v", err)
 	}
 	if outcome.ExitCode != 1 || !outcome.CleanedUp || !sawInspect {
 		t.Fatalf("outcome=%+v sawInspect=%v, want ExitCode=1 CleanedUp=true sawInspect=true", outcome, sawInspect)
@@ -1032,14 +893,14 @@ func assertWritableBinaryRejected(t *testing.T) {
 func assertVerifyRemovedFailsOnNonNotFound(t *testing.T) {
 	t.Helper()
 	runner := &fakeRunner{
-		runFn: func(_ context.Context, req l1.ProcessRequest) (l1.RawProcessOutput, error) {
+		runFn: func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
 			if req.Args[0] == "info" {
-				return l1.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
 			}
-			return l1.RawProcessOutput{ExitCode: 1, Stderr: "permission denied"}, nil
+			return oci.RawProcessOutput{ExitCode: 1, Stderr: "permission denied"}, nil
 		},
 	}
-	adapter, err := oci.NewAdapter(runner, attempt.BackendPodman)
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
 	if err != nil {
 		t.Fatalf("NewAdapter: %v", err)
 	}

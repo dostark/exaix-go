@@ -26,6 +26,39 @@ func eventsFor(runID leaf.RunID, states ...leaf.RunState) []schemas.FactoryEvent
 	return events
 }
 
+type runStateTransition struct {
+	From leaf.RunState
+	To   leaf.RunState
+}
+
+func expectedRunStateTransitions() []runStateTransition {
+	return []runStateTransition{
+		{leaf.RunStateQueued, leaf.RunStatePlanning},
+		{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval},
+		{leaf.RunStatePlanning, leaf.RunStateParked},
+		{leaf.RunStatePlanning, leaf.RunStateFailed},
+		{leaf.RunStatePlanning, leaf.RunStateCompleted},
+		{leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting},
+		{leaf.RunStateAwaitingPlanApproval, leaf.RunStateCancelled},
+		{leaf.RunStateAwaitingPlanApproval, leaf.RunStatePlanning},
+		{leaf.RunStateAwaitingPlanApproval, leaf.RunStateCompleted},
+		{leaf.RunStateExecuting, leaf.RunStateVerifying},
+		{leaf.RunStateExecuting, leaf.RunStateParked},
+		{leaf.RunStateExecuting, leaf.RunStateFailed},
+		{leaf.RunStateVerifying, leaf.RunStateExecuting},
+		{leaf.RunStateVerifying, leaf.RunStateAwaitingIntegrationApproval},
+		{leaf.RunStateVerifying, leaf.RunStateParked},
+		{leaf.RunStateAwaitingIntegrationApproval, leaf.RunStateIntegrating},
+		{leaf.RunStateAwaitingIntegrationApproval, leaf.RunStateExecuting},
+		{leaf.RunStateIntegrating, leaf.RunStateIntegrated},
+		{leaf.RunStateIntegrating, leaf.RunStateExecuting},
+		{leaf.RunStateParked, leaf.RunStateExecuting},
+		{leaf.RunStateParked, leaf.RunStateCancelled},
+		{leaf.RunStateParked, leaf.RunStatePlanning},
+		{leaf.RunStateParked, leaf.RunStateEscalated},
+	}
+}
+
 // legalPathTo returns the shortest legal state path from queued to target, without queued itself.
 func legalPathTo(target leaf.RunState) ([]leaf.RunState, bool) {
 	if target == leaf.RunStateQueued {
@@ -36,7 +69,7 @@ func legalPathTo(target leaf.RunState) ([]leaf.RunState, bool) {
 	for len(queue) > 0 {
 		current := queue[0]
 		queue = queue[1:]
-		for _, move := range schemas.RunStateTransitions() {
+		for _, move := range expectedRunStateTransitions() {
 			if move.From != current {
 				continue
 			}
@@ -52,11 +85,11 @@ func legalPathTo(target leaf.RunState) ([]leaf.RunState, bool) {
 }
 
 func isLegalMove(from, to leaf.RunState) bool {
-	return slices.Contains(schemas.RunStateTransitions(), schemas.RunTransition{From: from, To: to})
+	return slices.Contains(expectedRunStateTransitions(), runStateTransition{From: from, To: to})
 }
 
 func TestRunStateFoldAcceptsEveryLegalTransition(t *testing.T) {
-	for _, move := range schemas.RunStateTransitions() {
+	for _, move := range expectedRunStateTransitions() {
 		path, ok := legalPathTo(move.From)
 		if !ok {
 			t.Fatalf("%s is not reachable from queued", move.From)

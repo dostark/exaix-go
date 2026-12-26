@@ -7,8 +7,6 @@ import "io/fs"
 // stagingSupported is false, so PrepareAttemptWorkspace returns attempt.ErrUnsupportedProfile.
 const stagingSupported = false
 
-const completionOpenFlags = regularReadOpenFlags
-
 func stagingLinks(fs.FileInfo) (uint64, bool) { return 0, false }
 
 func ownedByEffectiveUser(fs.FileInfo) bool { return false }

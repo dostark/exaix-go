@@ -4,25 +4,12 @@ const (
 	minCostTargetTokensPerRequest = 5043
 
 	// Blueprint keys shared by the creation and the runtime decoders.
-	keyBranchPattern            = "branch_pattern"
-	keyCommandPattern           = "command_pattern"
-	keyPathPattern              = "path_pattern"
-	keyTables                   = "tables"
-	keyCapabilities2            = "capabilities"
-	keyCharacteristics          = "characteristics"
-	keyCreatedBy                = "created_by"
-	keyDefaultSkills            = "default_skills"
-	keyDeprecated               = "deprecated"
-	keyHitl2                    = "hitl"
-	keyModel2                   = "model"
-	keyModelSize                = "model_size"
-	keyPreferredProv            = "preferred_provider"
-	keyRoutingHint              = "routing_hint"
-	keyVersion2                 = "version"
-	defaultBlueprintVersion     = "1.0.0"
-	keyGates                    = "gates"
-	keyLaunchMode               = "launch_mode"
-	keyRequireSecondaryApproval = "require_secondary_approval"
+	keyBranchPattern  = "branch_pattern"
+	keyCommandPattern = "command_pattern"
+	keyPathPattern    = "path_pattern"
+	keyTables         = "tables"
+	keyGates          = "gates"
+	keyLaunchMode     = "launch_mode"
 )
 
 const (
@@ -78,15 +65,12 @@ const (
 	keyEventVersion          = "version"
 	keyTraceIDCamel          = "traceId"
 	keyTimestampCamel        = "timestamp"
-	keyOutcome               = "outcome"
 	keySubject               = "subject"
 	keyDeliverable           = "deliverable"
 	keyRequester             = "requester"
 	keySpecificationID       = "specification_id"
 	keyPhaseID               = "phase_id"
 	keySummary               = "summary"
-	keyContentSHA256         = "content_sha256"
-	keyRootKind              = "root_kind"
 	keyPortal                = "portal"
 	keyConfidence            = "confidence"
 	keySkills                = "skills"
@@ -106,18 +90,11 @@ const (
 	keyConstraints           = "constraints"
 	keyTraceID               = "trace_id"
 	keyCreatedAt             = "created_at"
-	keySourcePath            = "source_path"
 	keyTags                  = "tags"
 	keyDescription           = "description"
 	keyContext               = "context"
 	keyTitle                 = "title"
 	keyStatus                = "status"
-	keyTriggers              = "triggers"
-	keyOutputRequirements    = "output_requirements"
-	keyQualityCriteria       = "quality_criteria"
-	keyCritical              = "critical"
-	keyDerivedFrom           = "derived_from"
-	keyRelatedSkills         = "related_skills"
 	keyMetadata              = "metadata"
 	keyInstructions          = "instructions"
 	keyExamples              = "examples"
@@ -126,8 +103,6 @@ const (
 	keyNamespaceStep         = "namespace"
 	keyAgentRole             = "agent_role"
 	keyPriority              = "priority"
-	keyOutputContract        = "output_contract"
-	keyPermittedTools        = "permitted_tools"
 	keyIssues                = "issues"
 	keyDurationMs            = "durationMs"
 	keyType                  = "type"
@@ -155,8 +130,6 @@ const (
 	keyEffort                = "effort"
 	keyTransport             = "transport"
 	keyModels                = "models"
-	keyCatalog               = "catalog"
-	keyBindings              = "bindings"
 	keyReason                = "reason"
 	keyKind                  = "kind"
 	keyAIAnthropic           = "ai_anthropic"
@@ -173,18 +146,14 @@ const (
 	keyMemory                = "memory"
 	keyPortals               = "portals"
 	keyFlows                 = "flows"
-	keyService               = "service"
 	keyModelProvider         = "model_provider"
-	keyServiceModelID        = "service_model_id"
 	keyInterface             = "interface"
 	keyThinking              = "thinking"
-	keyAdapter               = "adapter"
 	keyOverlay               = "overlay"
 	keyFormat                = "format"
 	keyFrom                  = "from"
 	keyMergeMode             = "mergeMode"
 	keyCreated               = "created"
-	keyProject               = "project"
 	keySource                = "source"
 	keyDelayMs               = "delay_ms"
 	keyPolicyRevision        = "policy_revision"
@@ -214,14 +183,10 @@ const (
 	checkKindDenoLint = "deno_lint"
 
 	// Patterns.
-	gitRevisionPattern     = `^([0-9a-f]{40}|[0-9a-f]{64})$`
-	skillNamePattern       = `^[a-z0-9]+(-[a-z0-9]+)*$`
-	envVarNamePattern      = `^[A-Z][A-Z0-9_]*$`
-	bindingIDPattern       = `^[a-z0-9][a-z0-9-]*$`
-	canonicalModelPattern  = `^[a-z0-9][a-z0-9-]*/[A-Za-z0-9._:-]+$`
-	serviceModelIDPattern  = `^[A-Za-z0-9._:/@-]+$`
-	bindingSelectorPattern = `^(default|judge|judge:[A-Za-z0-9._-]+|role:[a-z0-9-]+|` +
-		`flow:[A-Za-z0-9._*-]+(/step:[A-Za-z0-9._*-]+)?)$`
+	gitRevisionPattern    = `^([0-9a-f]{40}|[0-9a-f]{64})$`
+	envVarNamePattern     = `^[A-Z][A-Z0-9_]*$`
+	bindingIDPattern      = `^[a-z0-9][a-z0-9-]*$`
+	canonicalModelPattern = `^[a-z0-9][a-z0-9-]*/[A-Za-z0-9._:-]+$`
 	lintPolicyNamePattern = `^[a-z][a-z0-9-]*$`
 
 	// Messages.

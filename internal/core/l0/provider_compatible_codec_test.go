@@ -62,9 +62,6 @@ const (
 
 func loadCodecReference(t *testing.T) codecReference {
 	t.Helper()
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	data, err := fs.ReadFile(referenceTree, compatibleFixturePath)
 	if err != nil {
 		t.Fatal(err)
@@ -361,8 +358,8 @@ func assertCompatibleTracePayloads(
 	events := ref.Traces.Success.Events
 	failed := ref.Traces.Failure.Events
 	started := BuildCompatibleCallStarted(route, ref.Requests[0].Prompt, fixtureTraceID)
-	if got := BuildCompatibleCallStarted(route, "a🙂", fixtureTraceID).PromptLength; got != 3 {
-		t.Fatalf("UTF-16 prompt length = %d, want 3", got)
+	if got := BuildCompatibleCallStarted(route, "a🙂", fixtureTraceID).PromptLength; got != 2 {
+		t.Fatalf("rune prompt length = %d, want 2", got)
 	}
 	assertJSONValues(t, started, replaceTraceModel(t, events[0].Payload, expected.ProviderID))
 	assertJSONValues(t, started, replaceTraceModel(t, failed[0].Payload, expected.ProviderID))
@@ -577,9 +574,6 @@ type chatToolsFixture struct {
 
 func loadChatToolsFixture(t *testing.T) chatToolsFixture {
 	t.Helper()
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	raw, err := fs.ReadFile(referenceTree, referenceFolder+"/compatible_chat_tools.json")
 	if err != nil {
 		t.Fatal(err)

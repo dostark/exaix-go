@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/attempt"
-	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/platform"
 )
 
@@ -227,7 +226,7 @@ func (a *Adapter) SetLogger(logger *slog.Logger) {
 }
 
 // RunWorker admits the attested profile, validates the mounts and env file, then runs one worker container.
-// It stops, removes and verifies the container like RunAttempt.
+// It stops, removes and verifies the container.
 func (a *Adapter) RunWorker(ctx context.Context, spec attempt.WorkerRunSpec) (attempt.AttemptOutcome, error) {
 	a.mu.RLock()
 	profile, logger := a.activeProfile, a.logger
@@ -247,14 +246,14 @@ func (a *Adapter) RunWorker(ctx context.Context, spec attempt.WorkerRunSpec) (at
 	if err != nil {
 		return attempt.AttemptOutcome{}, err
 	}
-	req := l1.ProcessRequest{
+	req := ProcessRequest{
 		Executable:     string(backend),
 		Args:           args,
 		Environment:    a.hostEnvCopy(),
-		MaxOutputBytes: l1.MaxProcessOutputBytes,
+		MaxOutputBytes: MaxProcessOutputBytes,
 		Timeout:        spec.Timeout,
 	}
-	raw, runErr := a.runner.Run(ctx, req)
+	raw, runErr := a.run(ctx, req)
 	return a.finalizeAttempt(ctx, backend, spec.AttemptID, raw, runErr)
 }
 

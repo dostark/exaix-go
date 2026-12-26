@@ -97,31 +97,8 @@ linters:
             - $gostd
             - github.com/dostark/exaix-go/internal/leaf
             - github.com/dostark/exaix-go/internal/schemas$
-            - github.com/dostark/exaix-go/internal/testutil/hostile
             - github.com/goccy/go-yaml
             - github.com/pelletier/go-toml/v2
-        testutil:
-          list-mode: strict
-          files:
-            - "**/internal/testutil/**"
-            - "!**/internal/testutil/**/*_test.go"
-          allow:
-            - $gostd
-        testutil-test:
-          list-mode: strict
-          files:
-            - "**/internal/testutil/**/*_test.go"
-          allow:
-            - $gostd
-            - github.com/dostark/exaix-go/internal/testutil
-        testutil-production-deny:
-          files:
-            - $all
-            - "!**/*_test.go"
-            - "!**/internal/testutil/**"
-          deny:
-            - pkg: github.com/dostark/exaix-go/internal/testutil
-              desc: "Production code must not import internal/testutil."
         l0:
           list-mode: strict
           files:
@@ -177,7 +154,6 @@ linters:
             - github.com/dostark/exaix-go/internal/leaf
             - github.com/dostark/exaix-go/internal/core/l1
             - github.com/dostark/exaix-go/internal/attempt
-            - github.com/dostark/exaix-go/internal/testutil/hostile
           deny:
             - pkg: os
               desc: "internal/attempt must not import host packages."
@@ -215,8 +191,6 @@ linters:
             - github.com/dostark/exaix-go/internal/core/l0$
             - github.com/dostark/exaix-go/internal/core/l1$
             - github.com/dostark/exaix-go/internal/broker$
-            - github.com/dostark/exaix-go/internal/broker/readtools$
-            - github.com/dostark/exaix-go/internal/testutil/hostile$
           deny:
             - pkg: os$
               desc: "internal/broker must not import host packages."
@@ -243,7 +217,6 @@ linters:
             - github.com/dostark/exaix-go/internal/attempt
             - github.com/dostark/exaix-go/internal/broker
             - github.com/dostark/exaix-go/internal/daemon
-            - github.com/dostark/exaix-go/internal/testutil/hostile
           deny:
             - pkg: os
               desc: "internal/daemon must not import host packages."
@@ -382,8 +355,6 @@ linters:
         - BUG
     interfacebloat:
       max: 10
-    gomoddirectives:
-      replace-local: true
     govet:
       enable-all: true
       disable:

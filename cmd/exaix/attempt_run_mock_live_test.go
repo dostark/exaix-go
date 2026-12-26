@@ -106,8 +106,7 @@ func TestLiveMockStrategiesInAttempt(t *testing.T) {
 			assertLiveMockTrace(t, d, tc, out.TraceID)
 			assertNoRemoteCall(t, d, out.TraceID)
 			assertLiveJournalVerifies(t, d)
-			assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman),
-				[]attempt.CheckResult{{AttemptID: out.AttemptID}})
+			assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman), []string{out.AttemptID})
 			t.Logf("receipt: strategy=%s exit=%d category=%s reason=%s trace=%s log_verify=ok",
 				tc.name, got.code, out.Category, out.Reason, out.TraceID)
 		})
@@ -277,7 +276,6 @@ func runLivePaidAttempt(t *testing.T, binary, root, image string) (attemptRunJSO
 		t.Fatalf("paid attempt = %+v (%+v), want a refusal", got, out)
 	}
 	assertLiveJournalVerifies(t, d)
-	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman),
-		[]attempt.CheckResult{{AttemptID: out.AttemptID}})
+	assertNoLeftoverAttemptContainers(t, string(attempt.BackendPodman), []string{out.AttemptID})
 	return out, d
 }

@@ -53,112 +53,17 @@ type ProjectView struct {
 	References []ReferenceView `json:"references"`
 }
 
-// ExecutionChangesView lists the files changed by one execution.
-type ExecutionChangesView struct {
-	FilesCreated  []string `json:"files_created"`
-	FilesModified []string `json:"files_modified"`
-	FilesDeleted  []string `json:"files_deleted"`
-}
-
-// AmendmentView is one plan amendment of an execution.
-type AmendmentView struct {
-	ID       string `json:"id"`
-	Trigger  string `json:"trigger"`
-	Summary  string `json:"summary"`
-	Decision string `json:"decision"`
-}
-
 // ExecutionView is one execution memory document.
-type ExecutionView struct {
-	TraceID        string               `json:"trace_id"`
-	RequestID      string               `json:"request_id"`
-	StartedAt      string               `json:"started_at"`
-	CompletedAt    string               `json:"completed_at,omitempty"`
-	Status         string               `json:"status"`
-	Portal         string               `json:"portal"`
-	AgentRole      string               `json:"agent_role"`
-	RunnerID       string               `json:"runner_id,omitempty"`
-	Summary        string               `json:"summary"`
-	ContextFiles   []string             `json:"context_files"`
-	ContextPortals []string             `json:"context_portals"`
-	Changes        ExecutionChangesView `json:"changes"`
-	LessonsLearned []string             `json:"lessons_learned,omitempty"`
-	ErrorMessage   string               `json:"error_message,omitempty"`
-	Amendments     []AmendmentView      `json:"amendments,omitempty"`
-}
-
-// LearningReferenceView is one reference of a global learning.
-type LearningReferenceView struct {
-	Type string `json:"type"`
-	Path string `json:"path"`
-}
-
-// LearningLinkView is one link of a global learning.
-type LearningLinkView struct {
-	TargetID string `json:"target_id"`
-	Type     string `json:"type"`
-}
+type ExecutionView = schemas.ExecutionMemory
 
 // LearningView is one global learning document.
-type LearningView struct {
-	ID           string                  `json:"id"`
-	CreatedAt    string                  `json:"created_at"`
-	Source       string                  `json:"source"`
-	SourceID     string                  `json:"source_id,omitempty"`
-	Scope        string                  `json:"scope"`
-	Project      string                  `json:"project,omitempty"`
-	Title        string                  `json:"title"`
-	Description  string                  `json:"description"`
-	Category     string                  `json:"category"`
-	Tags         []string                `json:"tags"`
-	Confidence   string                  `json:"confidence"`
-	QualityScore *float64                `json:"quality_score,omitempty"`
-	References   []LearningReferenceView `json:"references,omitempty"`
-	Status       string                  `json:"status"`
-	ApprovedAt   string                  `json:"approved_at,omitempty"`
-	ArchivedAt   string                  `json:"archived_at,omitempty"`
-	Supersedes   string                  `json:"supersedes,omitempty"`
-	SupersededBy string                  `json:"superseded_by,omitempty"`
-	Links        []LearningLinkView      `json:"links,omitempty"`
-	DeletedAt    string                  `json:"deleted_at,omitempty"`
-	DeleteReason string                  `json:"delete_reason,omitempty"`
-}
-
-// GlobalPatternView is one global pattern.
-type GlobalPatternView struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	AppliesTo   []string `json:"applies_to"`
-	Examples    []string `json:"examples"`
-	Tags        []string `json:"tags"`
-}
-
-// GlobalAntiPatternView is one global anti-pattern.
-type GlobalAntiPatternView struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Reason      string   `json:"reason"`
-	Alternative string   `json:"alternative"`
-	Tags        []string `json:"tags"`
-}
+type LearningView = schemas.Learning
 
 // GlobalStatsView counts the global learnings.
-type GlobalStatsView struct {
-	TotalLearnings float64            `json:"total_learnings"`
-	ByCategory     map[string]float64 `json:"by_category"`
-	ByProject      map[string]float64 `json:"by_project"`
-	LastActivity   string             `json:"last_activity"`
-}
+type GlobalStatsView = schemas.GlobalMemoryStats
 
 // GlobalView is the global memory document.
-type GlobalView struct {
-	Version      string                  `json:"version"`
-	UpdatedAt    string                  `json:"updated_at"`
-	Learnings    []LearningView          `json:"learnings"`
-	Patterns     []GlobalPatternView     `json:"patterns"`
-	AntiPatterns []GlobalAntiPatternView `json:"anti_patterns"`
-	Statistics   GlobalStatsView         `json:"statistics"`
-}
+type GlobalView = schemas.GlobalMemory
 
 // Projects lists the project memory summaries sorted by portal name.
 func (s *Store) Projects(ctx context.Context) ([]ProjectSummary, error) {
@@ -216,8 +121,8 @@ func (s *Store) Project(ctx context.Context, portal string) (ProjectView, bool, 
 	}
 	return ProjectView{
 		Portal: portal, Overview: strings.TrimSpace(string(overview)),
-		Patterns:   patternViews(string(patternsData)),
-		Decisions:  decisionViews(string(decisionsData)),
+		Patterns:   parsePatternsMarkdown(string(patternsData)),
+		Decisions:  parseDecisionsMarkdown(string(decisionsData)),
 		References: parseReferencesMarkdown(string(referencesData)),
 	}, true, nil
 }
@@ -233,10 +138,7 @@ func (s *Store) dirExists(rel string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if info.Mode()&fs.ModeSymlink != 0 {
-		return false, ErrPathRefused
-	}
-	if !info.IsDir() {
+	if info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
 		return false, ErrPathRefused
 	}
 	return true, nil
@@ -244,24 +146,6 @@ func (s *Store) dirExists(rel string) (bool, error) {
 
 func validSegment(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00")
-}
-
-func patternViews(content string) []PatternView {
-	patterns := parsePatternsMarkdown(content)
-	views := make([]PatternView, 0, len(patterns))
-	for _, pattern := range patterns {
-		views = append(views, PatternView(pattern))
-	}
-	return views
-}
-
-func decisionViews(content string) []DecisionView {
-	decisions := parseDecisionsMarkdown(content)
-	views := make([]DecisionView, 0, len(decisions))
-	for _, decision := range decisions {
-		views = append(views, DecisionView(decision))
-	}
-	return views
 }
 
 func parseReferencesMarkdown(content string) []ReferenceView {
@@ -307,10 +191,7 @@ func (s *Store) Executions(ctx context.Context, portal string, limit int) ([]Exe
 		if viewErr != nil {
 			return nil, viewErr
 		}
-		if !found {
-			continue
-		}
-		if portal != "" && view.Portal != portal {
+		if !found || (portal != "" && view.Portal != portal) {
 			continue
 		}
 		executions = append(executions, view)
@@ -331,9 +212,9 @@ func (s *Store) Executions(ctx context.Context, portal string, limit int) ([]Exe
 }
 
 // Execution reads one execution memory record by trace id.
-func (s *Store) Execution(ctx context.Context, traceID string) (ExecutionView, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return ExecutionView{}, false, err
+func (s *Store) Execution(ctx context.Context, traceID string) (view ExecutionView, found bool, err error) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ExecutionView{}, false, ctxErr
 	}
 	if !validSegment(traceID) {
 		return ExecutionView{}, false, ErrPathRefused
@@ -346,54 +227,25 @@ func (s *Store) Execution(ctx context.Context, traceID string) (ExecutionView, b
 	if err != nil {
 		return ExecutionView{}, false, err
 	}
-	return executionView(execution), true, nil
+	return normalizeExecution(execution), true, nil
 }
 
-func executionView(execution schemas.ExecutionMemory) ExecutionView {
-	view := ExecutionView{
-		TraceID: execution.TraceID, RequestID: execution.RequestID, StartedAt: execution.StartedAt,
-		Status: string(execution.Status), Portal: execution.Portal, AgentRole: execution.AgentRole,
-		Summary: execution.Summary, ContextFiles: nonNilStrings(execution.ContextFiles),
-		ContextPortals: nonNilStrings(execution.ContextPortals),
-		Changes: ExecutionChangesView{
-			FilesCreated:  nonNilStrings(execution.Changes.FilesCreated),
-			FilesModified: nonNilStrings(execution.Changes.FilesModified),
-			FilesDeleted:  nonNilStrings(execution.Changes.FilesDeleted),
-		},
-	}
-	if execution.CompletedAt.IsSet() {
-		view.CompletedAt = execution.CompletedAt.Value
-	}
-	if execution.RunnerID.IsSet() {
-		view.RunnerID = execution.RunnerID.Value
-	}
+func normalizeExecution(execution schemas.ExecutionMemory) schemas.ExecutionMemory {
+	execution.ContextFiles = nonNilStrings(execution.ContextFiles)
+	execution.ContextPortals = nonNilStrings(execution.ContextPortals)
+	execution.Changes.FilesCreated = nonNilStrings(execution.Changes.FilesCreated)
+	execution.Changes.FilesModified = nonNilStrings(execution.Changes.FilesModified)
+	execution.Changes.FilesDeleted = nonNilStrings(execution.Changes.FilesDeleted)
 	if execution.LessonsLearned.IsSet() {
-		view.LessonsLearned = nonNilStrings(execution.LessonsLearned.Value)
+		execution.LessonsLearned.Value = nonNilStrings(execution.LessonsLearned.Value)
 	}
-	if execution.ErrorMessage.IsSet() {
-		view.ErrorMessage = execution.ErrorMessage.Value
-	}
-	if execution.Amendments.IsSet() {
-		view.Amendments = amendmentViews(execution.Amendments.Value)
-	}
-	return view
-}
-
-func amendmentViews(amendments []schemas.AmendmentSummary) []AmendmentView {
-	views := make([]AmendmentView, 0, len(amendments))
-	for _, amendment := range amendments {
-		views = append(views, AmendmentView{
-			ID: amendment.ID, Trigger: amendment.Trigger, Summary: amendment.Summary,
-			Decision: amendment.Decision,
-		})
-	}
-	return views
+	return execution
 }
 
 // Global reads the global memory document, returning found false when it is absent.
-func (s *Store) Global(ctx context.Context) (GlobalView, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return GlobalView{}, false, err
+func (s *Store) Global(ctx context.Context) (view GlobalView, found bool, err error) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return GlobalView{}, false, ctxErr
 	}
 	data, err := readOptionalFile(s.root, "Global/learnings.json")
 	if err != nil || data == nil {
@@ -403,108 +255,40 @@ func (s *Store) Global(ctx context.Context) (GlobalView, bool, error) {
 	if err != nil {
 		return GlobalView{}, false, err
 	}
-	return globalView(global), true, nil
+	return normalizeGlobal(global), true, nil
 }
 
-func globalView(global schemas.GlobalMemory) GlobalView {
-	view := GlobalView{
-		Version: global.Version, UpdatedAt: global.UpdatedAt,
-		Learnings:    make([]LearningView, 0, len(global.Learnings)),
-		Patterns:     make([]GlobalPatternView, 0, len(global.Patterns)),
-		AntiPatterns: make([]GlobalAntiPatternView, 0, len(global.AntiPatterns)),
-		Statistics: GlobalStatsView{
-			TotalLearnings: global.Statistics.TotalLearnings,
-			ByCategory:     nonNilMap(global.Statistics.ByCategory),
-			ByProject:      nonNilMap(global.Statistics.ByProject),
-			LastActivity:   global.Statistics.LastActivity,
-		},
+func normalizeGlobal(global schemas.GlobalMemory) schemas.GlobalMemory {
+	if global.Learnings == nil {
+		global.Learnings = []schemas.Learning{}
 	}
-	for _, learning := range global.Learnings {
-		view.Learnings = append(view.Learnings, learningView(learning))
+	for i := range global.Learnings {
+		global.Learnings[i].Tags = nonNilStrings(global.Learnings[i].Tags)
 	}
-	for _, pattern := range global.Patterns {
-		view.Patterns = append(view.Patterns, GlobalPatternView{
-			Name: pattern.Name, Description: pattern.Description,
-			AppliesTo: nonNilStrings(pattern.AppliesTo), Examples: nonNilStrings(pattern.Examples),
-			Tags: nonNilStrings(pattern.Tags),
-		})
+	if global.Patterns == nil {
+		global.Patterns = []schemas.GlobalPattern{}
 	}
-	for _, anti := range global.AntiPatterns {
-		view.AntiPatterns = append(view.AntiPatterns, GlobalAntiPatternView{
-			Name: anti.Name, Description: anti.Description, Reason: anti.Reason,
-			Alternative: anti.Alternative, Tags: nonNilStrings(anti.Tags),
-		})
+	for i := range global.Patterns {
+		global.Patterns[i].AppliesTo = nonNilStrings(global.Patterns[i].AppliesTo)
+		global.Patterns[i].Examples = nonNilStrings(global.Patterns[i].Examples)
+		global.Patterns[i].Tags = nonNilStrings(global.Patterns[i].Tags)
 	}
-	return view
-}
-
-func learningView(learning schemas.Learning) LearningView {
-	view := LearningView{
-		ID: learning.ID, CreatedAt: learning.CreatedAt, Source: string(learning.Source),
-		Scope: string(learning.Scope), Title: learning.Title, Description: learning.Description,
-		Category: string(learning.Category), Tags: nonNilStrings(learning.Tags),
-		Confidence: string(learning.Confidence), Status: string(learning.Status),
+	if global.AntiPatterns == nil {
+		global.AntiPatterns = []schemas.GlobalAntiPattern{}
 	}
-	if learning.SourceID.IsSet() {
-		view.SourceID = learning.SourceID.Value
+	for i := range global.AntiPatterns {
+		global.AntiPatterns[i].Tags = nonNilStrings(global.AntiPatterns[i].Tags)
 	}
-	if learning.Project.IsSet() {
-		view.Project = learning.Project.Value
-	}
-	if learning.QualityScore.IsSet() {
-		score := learning.QualityScore.Value
-		view.QualityScore = &score
-	}
-	if learning.References.IsSet() {
-		view.References = learningReferenceViews(learning.References.Value)
-	}
-	if learning.ApprovedAt.IsSet() {
-		view.ApprovedAt = learning.ApprovedAt.Value
-	}
-	if learning.ArchivedAt.IsSet() {
-		view.ArchivedAt = learning.ArchivedAt.Value
-	}
-	if learning.Supersedes.IsSet() {
-		view.Supersedes = learning.Supersedes.Value
-	}
-	if learning.SupersededBy.IsSet() {
-		view.SupersededBy = learning.SupersededBy.Value
-	}
-	if learning.Links.IsSet() {
-		view.Links = learningLinkViews(learning.Links.Value)
-	}
-	if learning.DeletedAt.IsSet() {
-		view.DeletedAt = learning.DeletedAt.Value
-	}
-	if learning.DeleteReason.IsSet() {
-		view.DeleteReason = learning.DeleteReason.Value
-	}
-	return view
-}
-
-func learningReferenceViews(references []schemas.LearningReference) []LearningReferenceView {
-	views := make([]LearningReferenceView, 0, len(references))
-	for _, reference := range references {
-		views = append(views, LearningReferenceView{
-			Type: string(reference.Type), Path: reference.Path,
-		})
-	}
-	return views
-}
-
-func learningLinkViews(links []schemas.LearningLink) []LearningLinkView {
-	views := make([]LearningLinkView, 0, len(links))
-	for _, link := range links {
-		views = append(views, LearningLinkView{TargetID: link.TargetID, Type: link.Type})
-	}
-	return views
+	global.Statistics.ByCategory = nonNilMap(global.Statistics.ByCategory)
+	global.Statistics.ByProject = nonNilMap(global.Statistics.ByProject)
+	return global
 }
 
 func nonNilStrings(values []string) []string {
 	if values == nil {
 		return []string{}
 	}
-	return append([]string{}, values...)
+	return values
 }
 
 func nonNilMap(values map[string]float64) map[string]float64 {

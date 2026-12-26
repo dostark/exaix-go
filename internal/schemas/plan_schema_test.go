@@ -5,8 +5,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const validPlanStep = `{"step":1,"title":"t","description":"d"}`
@@ -156,35 +154,4 @@ func assertReportValue(t *testing.T, got Field[Value], raw string) {
 	if actual := valueToAny(got.Value); !got.IsSet() || !reflect.DeepEqual(actual, want) {
 		t.Errorf("report got %+v, want %+v", actual, want)
 	}
-}
-
-func TestPlanFrontmatterDecoder(t *testing.T) {
-	t.Parallel()
-	const schema = "plan_schema.PlanFrontmatterSchema"
-
-	got, err := decodeAs[PlanFrontmatter](
-		t, schema, "status: pending\npriority: high\ncreated_at: 2026-01-02T03:04:05Z\ncustom: 1\ninput_tokens: 12\n",
-	)
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	fm := got
-	if fm.RequestID != "unknown" || fm.Status != leaf.PlanStatusPending || !fm.CreatedAt.IsSet() ||
-		fm.Extra["custom"].Kind != KindInt {
-		t.Errorf("frontmatter = %+v", fm)
-	}
-	if fm.TraceID.IsSet() {
-		t.Errorf("the decoder must not invent a trace id: %+v", fm.TraceID)
-	}
-	if !fm.Priority.IsSet() || fm.Priority.Value.Text != "high" {
-		t.Errorf("priority = %+v", fm.Priority)
-	}
-	assertRejected(t, schema, "status: later\n", "status")
-	assertRejected(t, schema, "priority: high\n", "status")
-	assertRejected(t, schema, "status: pending\namendment_id: nope\n", "amendment_id")
-	assertRejected(t, schema, "status: pending\npriority: [1]\n", "priority")
-	assertRejected(t, schema, "status: pending\nskills: [1]\n", "skills[0]")
-	assertRejected(
-		t, schema, "status: pending\nresolved_skills: ["+validPinJSON+","+validPinJSON+"]\n", "resolved_skills[1].name",
-	)
 }

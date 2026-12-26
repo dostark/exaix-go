@@ -59,9 +59,6 @@ type circuitMatrixCase struct {
 
 func loadCircuitFixture(t *testing.T) circuitFixture {
 	t.Helper()
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	raw, err := fs.ReadFile(referenceTree, circuitFixturePath)
 	if err != nil {
 		t.Fatal(err)

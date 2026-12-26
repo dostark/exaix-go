@@ -93,9 +93,9 @@ const (
 
 // UsageCostSource names how a settled call obtained its cost.
 const (
-	UsageCostSourceProviderReported = string(CostSourceProviderReported)
+	UsageCostSourceProviderReported = "provider_reported"
 	UsageCostSourcePartial          = "partial"
-	UsageCostSourceEstimated        = string(CostSourceEstimated)
+	UsageCostSourceEstimated        = "estimated"
 	UsageCostSourceUnknown          = "unknown"
 )
 

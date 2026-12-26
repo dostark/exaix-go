@@ -6,10 +6,8 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
-	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -54,76 +52,15 @@ func TestSuppressedSkillsFromEnvironment(t *testing.T) {
 	}}
 	cfg := planningConfig(
 		startup, l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock/model"},
-		l0.ProviderRoutePlan{}, source, lookup,
+		l0.ProviderRoutePlan{}, source.Current, lookup,
 	)
 	if !slices.Equal(cfg.SuppressedSkills, []string{"a", "b"}) {
 		t.Fatalf("config suppressed skills = %#v, want [a b]", cfg.SuppressedSkills)
 	}
 }
 
-func TestEngagedPlanAttemptUsesMaxTimeout(t *testing.T) {
-	prompt := "plan prompt"
-	plain := daemon.PlanAttemptSpec{
-		RunID: "run-1", TraceID: "trace-1", Role: "coder", Image: "image@sha256:" +
-			"1111111111111111111111111111111111111111111111111111111111111111",
-		Prompt: prompt, Classification: leaf.DataClassificationRestricted,
-	}
-	request := planAttemptRequest(plain)
-	if request.TimeoutMS != 0 || request.PlanningTools != nil ||
-		request.Classification != leaf.DataClassificationRestricted ||
-		request.Prompt == nil || *request.Prompt != prompt || request.Role != "coder" ||
-		request.Task != daemon.AttemptTaskPlan || request.TraceID != "trace-1" {
-		t.Fatalf("plain request = %+v", request)
-	}
-	tools := &daemon.PlanningToolsSpec{Binding: daemon.PortalBinding{Alias: "docs"}}
-	engaged := plain
-	engaged.PlanningTools = tools
-	request = planAttemptRequest(engaged)
-	if request.TimeoutMS != attempt.MaxAttemptTimeout.Milliseconds() ||
-		request.PlanningTools != tools || request.Classification != leaf.DataClassificationRestricted {
-		t.Fatalf("engaged request = %+v", request)
-	}
-}
-
-func TestPlanAttemptRequestCopiesPortalRestriction(t *testing.T) {
-	t.Parallel()
-	prompt := "plan the portal work"
-	image := "image@sha256:" + strings.Repeat("1", 64)
-	spec := daemon.PlanAttemptSpec{
-		RunID: "run-1", TraceID: "trace-1", Role: "coder", Image: image,
-		Prompt: prompt, Classification: leaf.DataClassificationInternal,
-		RouteRestriction: leaf.RouteRestrictionPortalContent,
-	}
-	request := planAttemptRequest(spec)
-	if request.RouteRestriction != leaf.RouteRestrictionPortalContent {
-		t.Fatalf("route restriction = %q, want portal_content", request.RouteRestriction)
-	}
-	empty := planAttemptRequest(daemon.PlanAttemptSpec{
-		RunID: "run-2", TraceID: "trace-2", Role: "coder", Image: image,
-		Prompt: prompt, Classification: leaf.DataClassificationInternal,
-	})
-	if empty.RouteRestriction != leaf.RouteRestrictionNone {
-		t.Fatalf("empty route restriction = %q, want none", empty.RouteRestriction)
-	}
-
-	invalid := spec
-	invalid.RouteRestriction = leaf.RouteRestriction("unknown")
-	request = planAttemptRequest(invalid)
-	setup := newPlanningSetup(t)
-	planning, err := setup.open()
-	if err != nil {
-		t.Fatalf("openDaemonPlanning: %v", err)
-	}
-	t.Cleanup(planning.close)
-	response := planning.coordinator.Run(t.Context(), request)
-	if response.Category != daemon.AttemptCategoryRefused ||
-		response.Reason != daemon.AttemptReasonBadRequest {
-		t.Fatalf("unknown restriction response = %+v, want refused bad_request", response)
-	}
-}
-
-//nolint:gocognit,gocyclo // The planning config test checks every config-derived field.
-func TestOpenDaemonPlanningSetsRouteReplay(t *testing.T) {
+//nolint:gocyclo // The planning config test checks every config-derived field.
+func TestOpenDaemonPlanningSetsProviderSelection(t *testing.T) {
 	startup := l1.StartupConfig{
 		Config: schemas.Config{
 			Planning: schemas.PlanningConfig{
@@ -138,15 +75,15 @@ func TestOpenDaemonPlanningSetsRouteReplay(t *testing.T) {
 		Config: startup.Config, Generation: startup.Generation,
 	}}
 	selection := l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock-model"}
-	cfg := planningConfig(startup, selection, l0.ProviderRoutePlan{}, source, noEnvironment)
-	if cfg.RouteReplay != l0.ReplayGroupedRound || cfg.RouteReplay != l0.RouteReplay(selection) {
-		t.Fatalf("RouteReplay = %q, want %q", cfg.RouteReplay, l0.RouteReplay(selection))
+	cfg := planningConfig(startup, selection, l0.ProviderRoutePlan{}, source.Current, noEnvironment)
+	if l0.RouteReplay(cfg.ProviderSelection) != l0.ReplayGroupedRound {
+		t.Fatalf("RouteReplay = %q, want %q", l0.RouteReplay(cfg.ProviderSelection), l0.ReplayGroupedRound)
 	}
 	if cfg.ProviderSelection != selection || cfg.RemoteCeiling == nil {
 		t.Fatalf("provider selection = %+v, remote ceiling nil = %t", cfg.ProviderSelection, cfg.RemoteCeiling == nil)
 	}
-	if cfg.ConfigSource != source || cfg.ConfigSource.Current().Generation != startup.Generation {
-		t.Fatalf("config source generation = %q, want %q", cfg.ConfigSource.Current().Generation, startup.Generation)
+	if cfg.ConfigSource == nil || cfg.ConfigSource().Generation != startup.Generation {
+		t.Fatalf("config source generation = %q, want %q", cfg.ConfigSource().Generation, startup.Generation)
 	}
 	if cfg.Image != startup.Config.Planning.Image || cfg.Model != "mock/model" ||
 		cfg.PolicyRevision != startup.Generation || cfg.Clock == nil || cfg.NewID == nil {
@@ -165,18 +102,18 @@ func TestOpenDaemonPlanningSetsRouteReplay(t *testing.T) {
 		}
 	}
 	remote := planningConfig(
-		startup, l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat},
-		l0.ProviderRoutePlan{}, source, noEnvironment,
+		startup, l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}, l0.ProviderRoutePlan{},
+		source.Current, noEnvironment,
 	)
-	if remote.RouteReplay != l0.ReplayNativeConversation {
-		t.Fatalf("remote RouteReplay = %q", remote.RouteReplay)
+	if l0.RouteReplay(remote.ProviderSelection) != l0.ReplayNativeConversation {
+		t.Fatalf("remote RouteReplay = %q", l0.RouteReplay(remote.ProviderSelection))
 	}
 	unsupported := planningConfig(
-		startup, l0.ProviderSelection{Provider: leaf.ProviderAnthropic},
-		l0.ProviderRoutePlan{}, source, noEnvironment,
+		startup, l0.ProviderSelection{Provider: leaf.ProviderAnthropic}, l0.ProviderRoutePlan{},
+		source.Current, noEnvironment,
 	)
-	if unsupported.RouteReplay != "" {
-		t.Fatalf("unsupported RouteReplay = %q, want empty", unsupported.RouteReplay)
+	if l0.RouteReplay(unsupported.ProviderSelection) != "" {
+		t.Fatalf("unsupported RouteReplay = %q, want empty", l0.RouteReplay(unsupported.ProviderSelection))
 	}
 }
 
@@ -219,7 +156,7 @@ func TestPlanningConfigRemoteCeilingUsesStartupSnapshot(t *testing.T) {
 		Generation: "gen-reloaded",
 	}}
 	selection := l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}
-	cfg := planningConfig(startup, selection, l0.ProviderRoutePlan{}, source, noEnvironment)
+	cfg := planningConfig(startup, selection, l0.ProviderRoutePlan{}, source.Current, noEnvironment)
 	route, err := l0.ResolveCompatibleRoute(ai)
 	if err != nil {
 		t.Fatal(err)
@@ -244,10 +181,14 @@ func TestOpenDaemonPlanningAcceptsCheckpointerDecorator(t *testing.T) {
 		t.Fatal(err)
 	}
 	decorated := newCheckpointedJournal(store, nil)
-	startup := l1.StartupConfig{Config: schemas.Config{Paths: schemas.DefaultPaths()}}
+	cfg, err := schemas.DecodeConfig([]byte("[system]\nroot = \".\"\n"), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	startup := l1.StartupConfig{Config: schemas.Config{Paths: cfg.Paths}}
 	planning, err := openDaemonPlanning(
 		root, startup, l0.ProviderSelection{}, l0.ProviderRoutePlan{}, nil, decorated, nil,
-		&daemonPortalAdapter{}, 0, slog.New(slog.DiscardHandler),
+		nil, 0, slog.New(slog.DiscardHandler),
 	)
 	if err != nil {
 		t.Fatalf("openDaemonPlanning with decorated journal = %v", err)
@@ -302,7 +243,7 @@ func TestOpenDaemonPlanningPlanControlReadsConfigSource(t *testing.T) {
 	s := newPlanningSetup(t)
 	s.startup.Config.Portals = []schemas.PortalPermissions{{Alias: "app"}}
 	source := &trackingPlanningSource{snapshot: verifiedPlanningSnapshot(1000)}
-	s.config = source
+	s.config = source.Current
 	planning, err := s.open()
 	if err != nil {
 		t.Fatal(err)
@@ -339,15 +280,6 @@ func verifiedPlanningSnapshot(checkTimeoutMs int) daemon.PlanningConfigSnapshot 
 	}}
 }
 
-// The planning journal serves the plan readers over the one store.
-var (
-	_ l1.RunStateReader         = daemonPlanningJournal(nil)
-	_ l1.ApprovalReader         = daemonPlanningJournal(nil)
-	_ l1.PortalSubmissionReader = daemonPlanningJournal(nil)
-	_ daemonPlanningJournal     = (*journalstore.Store)(nil)
-	_ daemonPlanningJournal     = (*checkpointedJournal)(nil)
-)
-
 //nolint:gocyclo // The replay test checks plan, zero-plan projection and mock compatibility together.
 func TestPlanningConfigOpenRouterReplay(t *testing.T) {
 	t.Parallel()
@@ -376,10 +308,9 @@ func TestPlanningConfigOpenRouterReplay(t *testing.T) {
 		},
 		Generation: "gen-openrouter",
 	}
-	cfg := planningConfig(startup, selection, plan, source, noEnvironment)
-	if cfg.RouteReplay != l0.ReplayNativeConversation ||
-		cfg.RouteReplay != l0.RouteReplay(selection) {
-		t.Fatalf("RouteReplay = %q, want native conversation", cfg.RouteReplay)
+	cfg := planningConfig(startup, selection, plan, source.Current, noEnvironment)
+	if l0.RouteReplay(cfg.ProviderSelection) != l0.ReplayNativeConversation {
+		t.Fatalf("RouteReplay = %q, want native conversation", l0.RouteReplay(cfg.ProviderSelection))
 	}
 	if cfg.ProviderSelection != selection || len(cfg.RoutePlan.Chain) != 1 ||
 		cfg.RoutePlan.Chain[0] != routeID || cfg.RoutePlan.Name != "default" {
@@ -398,9 +329,9 @@ func TestPlanningConfigOpenRouterReplay(t *testing.T) {
 	compatSelection := l0.ProviderSelection{
 		Provider: leaf.ProviderOpenAIChat, Model: "deepseek-v4-pro",
 	}
-	compatCfg := planningConfig(zeroCompatible, compatSelection, l0.ProviderRoutePlan{}, source, noEnvironment)
-	if compatCfg.RouteReplay != l0.ReplayNativeConversation {
-		t.Fatalf("compatible replay = %q", compatCfg.RouteReplay)
+	compatCfg := planningConfig(zeroCompatible, compatSelection, l0.ProviderRoutePlan{}, source.Current, noEnvironment)
+	if l0.RouteReplay(compatCfg.ProviderSelection) != l0.ReplayNativeConversation {
+		t.Fatalf("compatible replay = %q", l0.RouteReplay(compatCfg.ProviderSelection))
 	}
 	route, err := l0.ResolveRouteForSelection(
 		zeroCompatible.Config, compatCfg.RoutePlan, compatCfg.ProviderSelection,
@@ -438,9 +369,9 @@ func TestPlanningConfigOpenRouterReplay(t *testing.T) {
 	mockCfg := planningConfig(
 		startup,
 		l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock-model"},
-		l0.ProviderRoutePlan{}, source, noEnvironment,
+		l0.ProviderRoutePlan{}, source.Current, noEnvironment,
 	)
-	if mockCfg.RouteReplay != l0.ReplayGroupedRound {
-		t.Fatalf("mock replay = %q, want grouped", mockCfg.RouteReplay)
+	if l0.RouteReplay(mockCfg.ProviderSelection) != l0.ReplayGroupedRound {
+		t.Fatalf("mock replay = %q, want grouped", l0.RouteReplay(mockCfg.ProviderSelection))
 	}
 }

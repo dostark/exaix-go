@@ -46,7 +46,19 @@ func (c *recordingPlanControl) received() []ControlRequest {
 	return append([]ControlRequest(nil), c.calls...)
 }
 
-func newDispatchService(control PlanController) (*service, *portalRefusalRecorder) {
+func (c *recordingPlanControl) Handle(ctx context.Context, req ControlRequest) ControlResponse {
+	if req.Peer.UID != c.owner {
+		return ControlResponse{Version: ControlProtocolVersion, Reason: ControlReasonUnauthorized}
+	}
+	if req.Op == ControlOpPlanShow {
+		return c.Show(ctx, req)
+	}
+	return c.Approve(ctx, req)
+}
+
+func newDispatchService(
+	control func(context.Context, ControlRequest) ControlResponse,
+) (*service, *portalRefusalRecorder) {
 	journal := &portalRefusalRecorder{}
 	return &service{
 		startup: Startup{
@@ -89,7 +101,7 @@ func TestServiceHandleControlDispatchesPlanOps(t *testing.T) {
 
 func assertPlanDispatched(t *testing.T) {
 	control := &recordingPlanControl{owner: dispatchOwnerUID}
-	s, _ := newDispatchService(control)
+	s, _ := newDispatchService(control.Handle)
 	requests := dispatchRequests()
 	shown := s.HandleControl(t.Context(), requests[0])
 	if !shown.OK || shown.Plan == nil || shown.Plan.RunID != "run-1" {
@@ -108,7 +120,7 @@ func assertPlanDispatched(t *testing.T) {
 func assertPlanPeerRefused(t *testing.T) {
 	for _, uid := range []uint32{dispatchOwnerUID + 1, 0} {
 		control := &recordingPlanControl{owner: dispatchOwnerUID}
-		s, _ := newDispatchService(control)
+		s, _ := newDispatchService(control.Handle)
 		for _, req := range dispatchRequests() {
 			req.Peer = PeerIdentity{UID: uid}
 			resp := s.HandleControl(t.Context(), req)
@@ -128,7 +140,7 @@ func assertPlanLifecycleRefused(t *testing.T) {
 		reason string
 	}{{StateStarting, ControlReasonNotReady}, {StateStopping, ControlReasonStopping}} {
 		control := &recordingPlanControl{owner: dispatchOwnerUID}
-		s, journal := newDispatchService(control)
+		s, journal := newDispatchService(control.Handle)
 		s.setState(tc.state)
 		for _, req := range dispatchRequests() {
 			assertPortalStateRefusal(t, s.HandleControl(t.Context(), req), tc.reason)
@@ -142,7 +154,7 @@ func assertPlanLifecycleRefused(t *testing.T) {
 
 func assertOtherOpsKeepClear(t *testing.T) {
 	control := &recordingPlanControl{owner: dispatchOwnerUID}
-	s, _ := newDispatchService(control)
+	s, _ := newDispatchService(control.Handle)
 	if resp := s.HandleControl(t.Context(), ControlRequest{Op: ControlOpStatus}); !resp.OK || resp.Status == nil {
 		t.Errorf("status = %+v, want a snapshot", resp)
 	}

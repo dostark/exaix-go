@@ -77,7 +77,7 @@ func LoadMockFixtures(
 			continue
 		}
 		file := path.Join(relative, name)
-		data, _, err := files.readFile(ctx, file, limits.MaxBytes)
+		data, err := files.readFile(ctx, file, limits.MaxBytes)
 		if err != nil {
 			return nil, err
 		}

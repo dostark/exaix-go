@@ -189,7 +189,7 @@ func runMemoryExecutionList(args []string, out, stderr io.Writer) int {
 	rows := make([][]string, 0, len(executions))
 	for _, execution := range executions {
 		rows = append(rows, []string{
-			execution.TraceID, execution.Status, execution.Portal, execution.AgentRole, execution.StartedAt,
+			execution.TraceID, string(execution.Status), execution.Portal, execution.AgentRole, execution.StartedAt,
 		})
 	}
 	return writeMemoryRows(out, memoryExecHeader, rows)
@@ -442,7 +442,7 @@ func executionLines(view memorystore.ExecutionView) []string {
 	return []string{
 		"Trace ID: " + view.TraceID,
 		"Request ID: " + view.RequestID,
-		"Status: " + view.Status,
+		"Status: " + string(view.Status),
 		"Portal: " + view.Portal,
 		"Agent Role: " + view.AgentRole,
 		"Started: " + view.StartedAt,

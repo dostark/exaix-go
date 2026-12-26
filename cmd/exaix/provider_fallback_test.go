@@ -136,8 +136,10 @@ func startBuiltTLSMux(t *testing.T, deepSeek, openRouter builtTLSReplyFunc) *bui
 	openRouterHost := startBuiltTLSHost(t, builtOpenRouterHost, openRouter, roots)
 	mux := &builtTLSMux{deepSeek: deepSeekHost, openRouter: openRouterHost}
 	mux.opts = egress.SenderOptions{
-		RootCAs:  roots,
-		Resolver: builtTLSResolver{builtPrimaryHost: builtPrimaryIP, builtOpenRouterHost: builtOpenRouterIP},
+		RootCAs: roots,
+		LookupNetIP: builtTLSResolver{
+			builtPrimaryHost: builtPrimaryIP, builtOpenRouterHost: builtOpenRouterIP,
+		}.LookupNetIP,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			if network != "tcp" {
 				return nil, fmt.Errorf("unexpected dial network %q", network)
@@ -375,7 +377,7 @@ func openBuiltProvider(
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	startup := l1.StartupConfig{Config: decoded, Generation: builtProviderGeneration}
 	provider, err := openDaemonProviderWithEgress(
-		startup, dir, 0, store, logger, func() time.Time { return clock }, opts,
+		startup, dir, store, logger, func() time.Time { return clock }, opts,
 	)
 	if err != nil {
 		t.Fatalf("openDaemonProviderWithEgress: %v", err)
@@ -1323,7 +1325,7 @@ func newFallbackCmdBroker(
 	selection := l0.PrimarySelection(plan, cfg.AI, env)
 	nextID := 0
 	provider, err := daemon.NewProviderBroker(daemon.ProviderConfig{
-		Config: cfg, ConfigGeneration: "cfg-1", Sender: sender, Journal: store, Usage: store,
+		Config: cfg, ConfigGeneration: "cfg-1", Sender: sender, Journal: store, Usage: store.DailyUsage,
 		Clock: func() time.Time { return time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC) },
 		NewID: func() (string, error) {
 			nextID++

@@ -16,7 +16,7 @@ import (
 
 // commitApproval repeats every check inside one write transaction, consumes the grant and appends the
 // approval row. The replayed result reports that another writer committed the same request first.
-func (c *planController) commitApproval(
+func (c *PlanController) commitApproval(
 	ctx context.Context, attempt *approvalAttempt,
 ) (row l1.PlanApprovalState, replayed bool, err error) {
 	_, err = c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
@@ -42,7 +42,7 @@ func (c *planController) commitApproval(
 	return row, replayed, nil
 }
 
-func (c *planController) recheckApproval(ctx context.Context, tx l1.JournalTx, attempt *approvalAttempt) error {
+func (c *PlanController) recheckApproval(ctx context.Context, tx l1.JournalTx, attempt *approvalAttempt) error {
 	runID := attempt.command.runID
 	if _, found, err := tx.PlanApprovalByRun(runID); err != nil {
 		return err
@@ -71,7 +71,7 @@ func (c *planController) recheckApproval(ctx context.Context, tx l1.JournalTx, a
 }
 
 // recheckStoredPlan reads the run definition and the plan again. A changed bound value is a conflict.
-func (c *planController) recheckStoredPlan(ctx context.Context, attempt *approvalAttempt) (schemas.Plan, error) {
+func (c *PlanController) recheckStoredPlan(ctx context.Context, attempt *approvalAttempt) (schemas.Plan, error) {
 	before := attempt.stored
 	run, err := readRunDefinition(ctx, before.directory, attempt.command.runID)
 	if err != nil {
@@ -96,12 +96,12 @@ func (c *planController) recheckStoredPlan(ctx context.Context, attempt *approva
 }
 
 // recheckBinding compares the portal submission and the configuration with the values of the grant.
-func (c *planController) recheckBinding(tx l1.JournalTx, attempt *approvalAttempt) error {
+func (c *PlanController) recheckBinding(tx l1.JournalTx, attempt *approvalAttempt) error {
 	submission, found, err := tx.PortalSubmissionByTrace(string(attempt.command.runID))
 	if err != nil {
 		return err
 	}
-	snapshot := c.cfg.Config.Current()
+	snapshot := c.cfg.Config()
 	alias, _ := portalRepositoryAlias(attempt.stored.run.Repository)
 	validation, digestErr := schemas.ValidationBindingDigest(snapshot.Config.Portals, alias, nil)
 	if !found || !reflect.DeepEqual(submission, attempt.binding.submission) || digestErr != nil ||
@@ -129,7 +129,7 @@ func recheckGrantSlot(ctx context.Context, attempt *approvalAttempt) error {
 }
 
 // appendApproval writes the approved and consumed grant events and the approval row.
-func (c *planController) appendApproval(
+func (c *PlanController) appendApproval(
 	tx l1.JournalTx, attempt *approvalAttempt,
 ) (l1.PlanApprovalState, error) {
 	runID := attempt.command.runID
@@ -169,7 +169,7 @@ func (c *planController) appendApproval(
 	return row, tx.AppendInputs([]l1.JournalInput{input})
 }
 
-func (c *planController) approvalRow(attempt *approvalAttempt) l1.PlanApprovalState {
+func (c *PlanController) approvalRow(attempt *approvalAttempt) l1.PlanApprovalState {
 	grant := attempt.grant
 	return l1.PlanApprovalState{
 		RunID: attempt.command.runID, TraceID: string(attempt.command.runID),

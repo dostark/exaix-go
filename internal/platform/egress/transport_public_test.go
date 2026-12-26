@@ -35,12 +35,6 @@ const (
 	publicFixtureDial = "8.8.8.8:443"
 )
 
-type testResolver func(context.Context, string, string) ([]netip.Addr, error)
-
-func (f testResolver) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
-	return f(ctx, network, host)
-}
-
 type testPublicNetwork struct {
 	lookups int
 	dials   int
@@ -57,13 +51,13 @@ func (n *testPublicNetwork) options(
 	return egress.SenderOptions{
 		Credentials: credential.NewResolver(credential.NewEnvSource(boot)),
 		RootCAs:     roots,
-		Resolver: testResolver(func(_ context.Context, network, host string) ([]netip.Addr, error) {
+		LookupNetIP: func(_ context.Context, network, host string) ([]netip.Addr, error) {
 			n.lookups++
 			if host != expectedHost || network != "ip" {
 				return nil, fmt.Errorf("unexpected lookup %s %s", network, host)
 			}
 			return n.answers, nil
-		}),
+		},
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			n.dials++
 			if network != "tcp" || addr != publicFixtureDial {

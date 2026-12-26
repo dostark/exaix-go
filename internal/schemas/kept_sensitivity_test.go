@@ -1,7 +1,6 @@
 package schemas
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -86,24 +85,6 @@ func keptSubjectList() []keptSubject {
 				"confidence": texts(leaf.ConfidenceHigh, leaf.ConfidenceLow),
 			},
 		}},
-		{"memory_bank.MemoryUpdateProposalSchema", memoryProposalSample(), sensitivity{
-			Alternatives: map[string][]any{
-				"operation":    texts(leaf.MemoryOpAdd, leaf.MemoryOpUpdate),
-				"target_scope": texts(leaf.MemoryScopeProject, leaf.MemoryScopeGlobal),
-				"status":       texts(leaf.MemoryStatusPending, leaf.MemoryStatusApproved),
-				"reviewed_by":  texts(leaf.ReviewSourceUser, leaf.ReviewSourceAuto),
-			},
-		}},
-		{"memory_bank.ProjectMemorySchema", projectMemorySample(), sensitivity{}},
-		{"memory_bank.ProposalLearningSchema", proposalLearningSample(), sensitivity{
-			Alternatives: map[string][]any{
-				"source":     texts(leaf.MemorySourceAgent, leaf.MemorySourceUser),
-				"scope":      texts(leaf.MemoryScopeGlobal, leaf.MemoryScopeProject),
-				"category":   texts(leaf.LearningCategoryInsight, leaf.LearningCategoryPattern),
-				"confidence": texts(leaf.ConfidenceLow, leaf.ConfidenceHigh),
-			},
-		}},
-		{"memory_bank.SkillCompatibilitySchema", `{"agents":["coder"],"min_version":"1.0.0"}`, sensitivity{}},
 		{"memory_bank.SkillQualityCriterionSchema", `{"name":"n","weight":75,"description":"d"}`, sensitivity{}},
 		{"memory_bank.SkillTriggersSchema", `{"keywords":["a"],"tags":["b"]}`, sensitivity{}},
 		{"plan_schema.PlanActionSchema", `{"tool":"read_file","params":{"path":"a"},"description":"d"}`, sensitivity{
@@ -129,9 +110,6 @@ func keptSubjectList() []keptSubject {
 			`{"kind":"deno_task","task":"test","path":"src","args":["--filter=x"]}`,
 			sensitivity{Fixed: map[string]string{"kind": "the kind selects the check shape"}},
 		},
-		{"request.RequestSchema", requestSample(), sensitivity{
-			Alternatives: map[string][]any{"status": texts(leaf.RequestStatusPending, leaf.RequestStatusInProgress)},
-		}},
 		{"request_analysis.AmbiguitySchema", `{"description":"d","impact":"low","interpretations":["a"],` +
 			`"clarificationQuestion":"q?"}`, sensitivity{}},
 		{"request_analysis.RequestAnalysisCoreSchema", `{` + validAnalysisCoreJSON + `}`, sensitivity{
@@ -169,39 +147,7 @@ func keptSubjectList() []keptSubject {
 		}},
 		{"request_quality_assessment.RequestQualityIssueSchema", `{"type":"vague","description":"d",` +
 			`"severity":"minor","suggestion":"s"}`, sensitivity{}},
-		{
-			"request_specification.RequestSpecificationSchema",
-			`{"summary":"s","goals":["g"],"successCriteria":["c"],"scope":{"includes":["i"],"excludes":["x"]},` +
-				`"constraints":["k"],"context":["c"],"originalBody":"b"}`,
-			sensitivity{},
-		},
-		{"runtime_skill.RuntimeSkillSchema", runtimeSkillSample(), sensitivity{
-			Alternatives: map[string][]any{
-				"status":          texts(leaf.SkillStatusActive, leaf.SkillStatusDraft),
-				"source":          texts(leaf.MemorySourceUser, leaf.MemorySourceProject),
-				"scope":           texts(leaf.MemoryScopeGlobal, leaf.MemoryScopeProject),
-				"root_kind":       texts(leaf.SkillRootBlueprint, leaf.SkillRootDogfood),
-				"triggers_source": texts(SkillTriggersSourceAuthored, SkillTriggersSourceDescription),
-			},
-		}},
-		{"skill_folder.SkillAuthoringSchema", `{"name":"a-b","description":"d","instructions":"do"}`, sensitivity{}},
-		{"skill_folder.SkillAuthoringUpdateSchema", `{"description":"new","instructions":"do"}`, sensitivity{}},
 		{"skill_folder.SkillToolListSchema", `["read_file","search_text"]`, sensitivity{}},
-		{"skill_pin.SkillPinSchema", validPinJSON, sensitivity{
-			Alternatives: map[string][]any{
-				"root_kind":    texts(leaf.SkillRootBlueprint, leaf.SkillRootDogfood),
-				"match_source": texts(leaf.SkillMatchMatched, leaf.SkillMatchDefault),
-				"render_mode":  texts(leaf.SkillRenderOutcomeFull, leaf.SkillRenderOutcomeTrimmed),
-			},
-			Fixed: map[string]string{"portal": "an explicit null is the absent portal"},
-		}},
-		{"skill_pin.SkillPinVectorSchema", `[` + validPinJSON + `,` + secondPinJSON() + `]`, sensitivity{
-			Alternatives: map[string][]any{
-				"*.root_kind":    texts(leaf.SkillRootBlueprint, leaf.SkillRootDogfood),
-				"*.match_source": texts(leaf.SkillMatchMatched, leaf.SkillMatchDefault),
-				"*.render_mode":  texts(leaf.SkillRenderOutcomeFull, leaf.SkillRenderOutcomeTrimmed),
-			},
-		}},
 	}
 }
 
@@ -210,11 +156,6 @@ func keptSubjects() []keptSubject {
 	subjects = append(subjects, modelBindingSubjects()...)
 	subjects = append(subjects, sessionSubjects()...)
 	return withKeptOptionFixes(subjects)
-}
-
-// secondPinJSON returns the valid pin with another name, so the vector has two distinct entries.
-func secondPinJSON() string {
-	return strings.Replace(validPinJSON, "code-review", "reporting", 1)
 }
 
 func aiConfigSample() string {
@@ -241,21 +182,6 @@ func learningSample() string {
 		`"links":[{"target_id":"x","type":"topical"}],"supersedes":"` + learningID + `"`)
 }
 
-func memoryProposalSample() string {
-	return proposalDoc("approved", personReview)
-}
-
-func projectMemorySample() string {
-	return `{"portal":"p","overview":"o","patterns":[{"name":"n","description":"d","examples":["a"],` +
-		`"tags":["t"]}],"decisions":[{"date":"2026-01-01","decision":"d","rationale":"r","alternatives":["x"]}],` +
-		`"references":[{"type":"url","path":"u","description":"d"}]}`
-}
-
-func proposalLearningSample() string {
-	return `{"id":"` + learningID + `","created_at":"2026-01-01T00:00:00Z","source":"agent","scope":"global",` +
-		`"title":"t","description":"d","category":"insight","confidence":"low"}`
-}
-
 func planSample() string {
 	return `{"title":"T","description":"d","steps":[` + validPlanStep + `],"unknown":{"a":1}}`
 }
@@ -270,45 +196,18 @@ func portalPermissionsSample() string {
 		`"operations":["read"],"security":{"mode":"hybrid"}}`
 }
 
-func requestSample() string {
-	return `{"trace_id":"123e4567-e89b-42d3-a456-426614174000","agent_role":"coder","status":"pending",` +
-		`"priority":5,"tags":["x"]}`
-}
-
 func requestQualitySample() string {
 	return `{"score":70,"level":"good","issues":[{"type":"vague","description":"d","severity":"minor",` +
 		`"suggestion":"s"}],"recommendation":"auto-enrich","enrichedBody":"b","metadata":{"assessedAt":"now",` +
 		`"mode":"hybrid","durationMs":0}}`
 }
 
-func runtimeSkillSample() string {
-	return `{"id":"123e4567-e89b-42d3-a456-426614174000","skill_id":"a-b","name":"a-b","title":"T",` +
-		`"description":"d","status":"active","source":"user","scope":"global","root_kind":"blueprint",` +
-		`"path":"skills/a-b","content_sha256":"` + validSHA256 + `","triggers":{},` +
-		`"triggers_source":"authored","instructions":"i"}`
-}
-
 func modelBindingSubjects() []keptSubject {
-	digest := specDigest
-	uuid := "550e8400-e29b-41d4-a716-446655440000"
-	ts := "2026-11-23T12:00:00Z"
-	lockJSON := `{"schema":1,"trace_id":"` + uuid + `","flow_id":"f1","created_at":"` + ts +
-		`","flow_content_sha256":"` + digest + `","pin_sha256":"` + digest +
-		`","catalog_sha256":"` + digest + `","step_ids":["s1"],"config_checksum":"abc",` +
-		`"overlay_sha256":[],"run_overlays":0,"env_ignored":false,"hosts":[],` +
-		`"entries":[{"step_id":"s1","agent_role":"coder","outcome":{"kind":"unbound"}}]}`
-	runBindings := `{"schema":1,"trace_id":"` + uuid + `","request_path":"Workspace/Requests/r.md",` +
-		`"request_sha256":"` + digest + `","created_at":"` + ts + `","overlays":[],"binds":[]}`
 	return []keptSubject{
 		{"model_binding.BindingsTableSchema", `{"default":{"service":"openai-direct"},` +
 			`"flow:build/step:plan":{"effort":"high"}}`, sensitivity{}},
 		{"model_binding.BindingCatalogSchema", `{"models":{"openai/gpt-5":{"model_provider":"openai"}},` +
 			`"preferences":{"openai":["openai-direct"]}}`, sensitivity{}},
-		{"model_binding.BindingLockSchema", lockJSON, sensitivity{}},
-		{
-			"model_binding.BindingOverlaySchema", `{"schema":1,"bindings":{"default":{"service":"openai-direct"}}}`,
-			sensitivity{},
-		},
 		{"model_binding.BindingSpecSchema", `{"service":"openai-direct","model":"openai/gpt-5",` +
 			`"transport":"cloud","effort":"auto","thinking":"true"}`, sensitivity{
 			Alternatives: map[string][]any{
@@ -317,20 +216,11 @@ func modelBindingSubjects() []keptSubject {
 				"thinking":  texts("true", "false", "auto"),
 			},
 		}},
-		{
-			"model_binding.BindOneOffSchema", `[{"selector":"role:coder","spec":{"service":"openai-direct"}}]`,
-			sensitivity{},
-		},
 		{"model_binding.CatalogServiceSchema", `{"adapter":"openai-chat","transport":"local","interface":"api",` +
 			`"serves":{"openai/gpt-5":"gpt-5"}}`, sensitivity{
 			Alternatives: map[string][]any{"transport": texts(BindingTransportCloud, BindingTransportLocal)},
 		}},
-		{"model_binding.RunBindingsFileSchema", runBindings, sensitivity{}},
 		{"model_binding.ServiceHeadersSchema", `{"x-client-id":"exaix","user-agent":"exaix/1"}`, sensitivity{}},
-		{
-			"model_binding.StepPinSchema", `{"fields":["service","model"],"reason":"compliance","note":"audited"}`,
-			sensitivity{Alternatives: map[string][]any{"fields.*": texts(BindingFieldService, BindingFieldModel)}},
-		},
 	}
 }
 
@@ -397,10 +287,6 @@ func fixRequestAnalysis(opt *sensitivity, schema string) {
 
 func fixMemory(opt *sensitivity, schema string) {
 	switch schema {
-	case "memory_bank.SkillCompatibilitySchema":
-		opt.Dropped = map[string]string{"min_version": "the decoder keeps the agent list only"}
-	case "memory_bank.ProjectMemorySchema":
-		opt.Alternatives = map[string][]any{"references.*.type": memoryReferenceTypes()}
 	case "memory_bank.ExecutionMemorySchema":
 		opt.Alternatives = map[string][]any{"status": texts(
 			leaf.ExecutionStatusPending, leaf.ExecutionStatusActive, leaf.ExecutionStatusRunning,
@@ -408,15 +294,6 @@ func fixMemory(opt *sensitivity, schema string) {
 		)}
 	case "memory_bank.LearningSchema":
 		opt.Alternatives["references.*.type"] = memoryReferenceTypes()
-	case "memory_bank.MemoryUpdateProposalSchema":
-		opt.Derived = map[string][]string{
-			"status":      {"trust", "learning.trust"},
-			"reviewed_by": {"trust", "learning.trust"},
-		}
-		opt.Alternatives["learning.category"] = texts(leaf.LearningCategoryPattern, leaf.LearningCategoryInsight)
-		opt.Alternatives["learning.confidence"] = texts(leaf.ConfidenceLow, leaf.ConfidenceHigh)
-		opt.Alternatives["learning.scope"] = texts(leaf.MemoryScopeGlobal, leaf.MemoryScopeProject)
-		opt.Alternatives["learning.source"] = texts(leaf.MemorySourceAgent, leaf.MemorySourceUser)
 	case "memory_bank.GlobalMemorySchema":
 		opt.Alternatives = map[string][]any{
 			"learnings.*.category":   texts(leaf.LearningCategoryPattern, leaf.LearningCategoryInsight),
@@ -453,27 +330,12 @@ func fixModelBinding(opt *sensitivity, schema string) {
 			"interface": texts(BindingInterfaceAPI, BindingInterfaceCLI),
 			"transport": texts(BindingTransportCloud, BindingTransportLocal),
 		}
-	case "model_binding.RunBindingsFileSchema":
-		opt.Fixed = map[string]string{"schema": "the format has one version"}
-	case "model_binding.StepPinSchema":
-		opt.Alternatives = map[string][]any{
-			"fields.*": texts(BindingFieldService, BindingFieldModel, BindingFieldTransport, BindingFieldInterface),
-			"reason": texts(PinReasonProviderQualification, PinReasonWireCompatRegression, PinReasonPricingTable,
-				PinReasonCapabilityGate, PinReasonCompliance),
-		}
 	case "model_binding.BindingSpecSchema":
 		opt.Renames = map[string]string{"thinking": "thinking.enabled"}
 		opt.Transforms = map[string]string{"thinking": "a declaration becomes a boolean"}
-	case "model_binding.BindingOverlaySchema":
-		opt.Fixed = map[string]string{"schema": "the format has one version"}
 	case "model_binding.BindingsTableSchema":
 		opt.Alternatives = map[string][]any{
 			"flow:build/step:plan.effort": texts(string(EffortDeclarationAuto), "high"),
-		}
-	case "model_binding.BindingLockSchema":
-		opt.Fixed = map[string]string{
-			"schema":                 "the format has one version",
-			"entries.*.outcome.kind": "the kind selects the outcome shape",
 		}
 	}
 }

@@ -189,7 +189,7 @@ func newOpenRouterCountingSender(
 	opts := egress.SenderOptions{
 		Credentials: credentials,
 		Logger:      slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		Resolver: testResolver(func(context.Context, string, string) ([]netip.Addr, error) {
+		LookupNetIP: testResolver(func(context.Context, string, string) ([]netip.Addr, error) {
 			network.lookups++
 			return nil, errors.New("network lookup after credential refusal")
 		}),
@@ -375,7 +375,7 @@ func TestOpenRouterHeadersSent(t *testing.T) {
 		Credentials: credential.NewProfileResolver(credential.NewEnvSource(boot, apiKeyEnv), nil, apiKeyEnv),
 		Logger:      slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		RootCAs:     roots,
-		Resolver: testResolver(func(_ context.Context, lookupNetwork, host string) ([]netip.Addr, error) {
+		LookupNetIP: testResolver(func(_ context.Context, lookupNetwork, host string) ([]netip.Addr, error) {
 			network.lookups++
 			if lookupNetwork != "ip" || host != openRouterTestHost {
 				return nil, fmt.Errorf("unexpected lookup %s %s", lookupNetwork, host)
@@ -778,7 +778,7 @@ func openRouterTLSSenderWithServer(
 		),
 		Logger:  slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		RootCAs: roots,
-		Resolver: testResolver(func(_ context.Context, network, host string) ([]netip.Addr, error) {
+		LookupNetIP: testResolver(func(_ context.Context, network, host string) ([]netip.Addr, error) {
 			if network != "ip" || host != openRouterTestHost {
 				return nil, fmt.Errorf("unexpected lookup %s %s", network, host)
 			}

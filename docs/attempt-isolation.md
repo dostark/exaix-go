@@ -326,8 +326,8 @@ directory. The profile is an allowlist for `SCMP_ARCH_X86_64` and `SCMP_ARCH_AAR
 that the static Go worker, container init and Landlock setup need. It allows `socket` only
 when the domain argument is `AF_UNIX`; it does not allow `AF_INET`, `ptrace`, `bpf`,
 `mount`, `keyctl` or `unshare`. Qualification containers keep the runtime default profile.
-The worker profile is for Exaix-binary tasks; repository-executing tasks use their separate
-profile owned by Phase 266.
+The worker profile is for Exaix-binary tasks; repository-executing tasks use a separate
+task-specific profile.
 
 The probe calls `socket(AF_INET, SOCK_STREAM, 0)`. If the call
 succeeds, the seccomp filter is not tight and the probe fails with `seccomp_not_tight`. The

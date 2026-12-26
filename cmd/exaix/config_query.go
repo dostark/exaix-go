@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -44,13 +43,6 @@ type configGetOutput struct {
 	Path    string  `json:"path"`
 	Value   any     `json:"value"`
 	Profile *string `json:"profile"`
-}
-
-func configQueryWords(verb string) []string { return []string{configWord, verb} }
-
-func isConfigQuery(args []string, verb string) bool {
-	words := configQueryWords(verb)
-	return len(args) >= len(words) && slices.Equal(args[:len(words)], words)
 }
 
 func runConfigGet(args []string, out, stderr io.Writer) int {
@@ -134,7 +126,7 @@ func loadConfigQueryStartup(ctx context.Context, explicit string) (l1.StartupCon
 		return l1.StartupConfig{}, "", err
 	}
 	selection := l1.StartupConfigSelection{
-		ExplicitPath: explicit, StartupDir: dir, Environment: platform.SnapshotBootEnvironment(l1.EnvConfigPath),
+		ExplicitPath: explicit, StartupDir: dir, Environment: platform.SnapshotBootEnvironment(l1.EnvConfigPath).Lookup,
 	}
 	path, source := selection.Select()
 	dir = filepath.Dir(path)

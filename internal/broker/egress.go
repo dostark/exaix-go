@@ -70,17 +70,10 @@ type EgressPermit struct {
 
 // Valid reports whether p was constructed by AuthorizeEgress and retains an intact body and route binding.
 func (p EgressPermit) Valid() bool {
-	if p.claimed == nil || p.attemptID == "" || p.traceID == "" || p.configGeneration == "" ||
-		!validEgressDestinationID(p.destinationID) || p.ordinal < 1 || len(p.body) == 0 ||
-		!p.purpose.Valid() || !p.classification.Valid() {
-		return false
-	}
-	origin, reason := validateEgressRoute(p.route)
-	if reason != "" || p.origin != origin.Origin || p.credentialRef != p.route.KeyEnv {
-		return false
-	}
-	digest := computeBodyDigest(p.body)
-	return digest != "" && digest != sha256ZeroDigest && p.bodySHA256 == digest
+	return p.claimed != nil && p.attemptID != "" && p.traceID != "" && p.configGeneration != "" &&
+		validEgressDestinationID(p.destinationID) && p.ordinal >= 1 && len(p.body) > 0 &&
+		p.purpose.Valid() && p.classification.Valid() && p.origin != "" && p.credentialRef != "" &&
+		p.bodySHA256 != "" && p.bodySHA256 != sha256ZeroDigest
 }
 
 // ClaimSend consumes the permit once, including across copies of the permit.

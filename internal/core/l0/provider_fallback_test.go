@@ -56,9 +56,6 @@ func routesFromRefs(refs []fallbackRouteRef) []RouteID {
 
 func loadFallbackFixture(t *testing.T) fallbackFixture {
 	t.Helper()
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	raw, err := fs.ReadFile(referenceTree, fallbackFixturePath)
 	if err != nil {
 		t.Fatal(err)

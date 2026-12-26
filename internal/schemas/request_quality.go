@@ -115,13 +115,6 @@ type RequestQualityAssessment struct {
 	Metadata       RequestQualityMetadata
 }
 
-func registerRequestQualityDecoders(registry map[string]Decoder) {
-	registry["request_quality_assessment.RequestQualityIssueSchema"] = structuredDecoder(decodeRequestQualityIssueValue)
-	registry["request_quality_assessment.RequestQualityAssessmentSchema"] = structuredDecoder(
-		decodeRequestQualityAssessmentValue,
-	)
-}
-
 func decodeRequestQualityIssueValue(val Value, base Path) (RequestQualityIssue, error) {
 	known := []string{keyType, keyDescription, keySeverity, keySuggestion}
 	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)

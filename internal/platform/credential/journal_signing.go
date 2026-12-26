@@ -20,7 +20,7 @@ type JournalSigner struct {
 
 // NewJournalSigner reads the exact journal signing item and derives one Ed25519 signer.
 func NewJournalSigner(
-	ctx context.Context, source AttributeSource, workspaceDigest string,
+	ctx context.Context, source *Keychain, workspaceDigest string,
 ) (*JournalSigner, error) {
 	query := AttributeQuery{
 		Application: JournalSigningApplication, Purpose: JournalSigningPurpose, Workspace: workspaceDigest,

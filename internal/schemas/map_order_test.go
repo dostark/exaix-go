@@ -72,10 +72,6 @@ func TestMapValidationIssueOrder(t *testing.T) {
 			_, err := decodeBindingsTableValue(orderValue(t, `{"c d":{},"a b":{},"e f":{}}`), root)
 			return extractIssues(err)
 		},
-		"binding sources": func() []Issue {
-			_, issues := decodeBindingSources(kept("sources", `{"c":{},"a":{},"b":{}}`), root, nil)
-			return issues
-		},
 		"benchmark map": func() []Issue {
 			_, issues := decodeBenchmarkMap(orderValue(t, `{"c":["x"],"a":["x"],"b":["x"]}`), root, nil)
 			return issues
@@ -83,9 +79,6 @@ func TestMapValidationIssueOrder(t *testing.T) {
 		"task type map": func() []Issue {
 			_, issues := decodeTaskTypeMap(orderValue(t, `{"c":"x","a":"x","b":"x"}`), root, nil)
 			return issues
-		},
-		"shape map": func() []Issue {
-			return validateShape(orderValue(t, `{"c":1,"a":1,"b":1}`), root, mapShape(stringShape()))
 		},
 	}
 	for name, run := range cases {

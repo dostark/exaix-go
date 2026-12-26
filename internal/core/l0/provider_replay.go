@@ -1,6 +1,8 @@
 package l0
 
-import "github.com/dostark/exaix-go/internal/leaf"
+import (
+	"github.com/dostark/exaix-go/internal/leaf"
+)
 
 // RouteReplay maps the selected provider route to its planning tool replay mode.
 func RouteReplay(selection ProviderSelection) ReplayMode {

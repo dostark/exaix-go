@@ -1,6 +1,8 @@
 package leaf
 
-import "unicode/utf8"
+import (
+	"unicode/utf8"
+)
 
 const (
 	// MaxCompletionPromptBytes bounds the raw prompt of a completion task.

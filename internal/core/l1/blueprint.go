@@ -7,16 +7,12 @@ import (
 	"io/fs"
 	"regexp"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
-
-// MaxBlueprintCacheEntries bounds a loader cache. A full cache is cleared before it takes a new entry.
-const MaxBlueprintCacheEntries = 256
 
 const (
 	frontmatterOpen        = "---\n"
@@ -37,12 +33,8 @@ var ErrBlueprintAbsent = errors.New("blueprint absent")
 // BlueprintSource reads the blueprint files of one agents directory.
 // The platform owns the root, the file checks and the byte limit.
 type BlueprintSource interface {
-	// ScopeKey names the tenant, the directory and the generation of the source. A loader cache never mixes keys.
-	ScopeKey() string
 	// ReadBlueprint returns the bytes of the file of one role. A missing file satisfies fs.ErrNotExist.
 	ReadBlueprint(ctx context.Context, role string) ([]byte, error)
-	// ListBlueprints returns the roles that have a file, in sorted order. It returns an empty list for none.
-	ListBlueprints(ctx context.Context) ([]string, error)
 }
 
 // BlueprintRejectionKind names why a blueprint was rejected.
@@ -55,7 +47,6 @@ const (
 	BlueprintInvalidYAML         BlueprintRejectionKind = "invalid_yaml"
 	BlueprintInvalidFrontmatter  BlueprintRejectionKind = "invalid_frontmatter"
 	BlueprintFragmentUnavailable BlueprintRejectionKind = "fragment_unavailable"
-	BlueprintFragmentRejected    BlueprintRejectionKind = "fragment_rejected"
 	BlueprintUnreadable          BlueprintRejectionKind = "unreadable"
 )
 
@@ -93,19 +84,11 @@ type LoadedBlueprint struct {
 // It rejects a role that is not a file name before any read. It rejects a retired frontmatter,
 // an invalid one and a YAML prompt with a fragment include. It returns ErrBlueprintAbsent for a role without a file.
 func LoadBlueprint(ctx context.Context, source BlueprintSource, role, defaultModel string) (LoadedBlueprint, error) {
-	return LoadBlueprintWithFragments(ctx, source, nil, role, defaultModel)
-}
-
-// LoadBlueprintWithFragments loads one trusted role and expands YAML fragments through their own facet.
-// A nil facet keeps the closed behavior: a YAML prompt with an include is rejected before any fragment read.
-func LoadBlueprintWithFragments(
-	ctx context.Context, source BlueprintSource, fragments BlueprintFragmentSource, role, defaultModel string,
-) (LoadedBlueprint, error) {
 	text, err := readBlueprintText(ctx, source, role)
 	if err != nil {
 		return LoadedBlueprint{}, err
 	}
-	return parseBlueprint(ctx, role, text, defaultModel, fragments)
+	return parseBlueprint(role, text, defaultModel)
 }
 
 func readBlueprintText(ctx context.Context, source BlueprintSource, role string) (string, error) {
@@ -153,9 +136,7 @@ func splitFrontmatter(text string) (frontmatter, body string, found bool) {
 	return before, after, true
 }
 
-func parseBlueprint(
-	ctx context.Context, role, text, defaultModel string, fragments BlueprintFragmentSource,
-) (LoadedBlueprint, error) {
+func parseBlueprint(role, text, defaultModel string) (LoadedBlueprint, error) {
 	frontmatterText, body, found := splitFrontmatter(text)
 	if !found {
 		if strings.HasPrefix(text, retiredFrontmatterOpen) {
@@ -172,20 +153,11 @@ func parseBlueprint(
 		return LoadedBlueprint{}, frontmatterRejection(role, err)
 	}
 	prompt := jsTrim(body)
-	warnings := []string{}
 	if includePattern.MatchString(prompt) {
-		if fragments == nil {
-			return LoadedBlueprint{}, &BlueprintRejectedError{Role: role, Kind: BlueprintFragmentUnavailable}
-		}
-		expansion, err := ExpandBlueprintFragments(ctx, fragments, prompt)
-		if err != nil {
-			return LoadedBlueprint{}, &BlueprintRejectedError{Role: role, Kind: BlueprintFragmentRejected, cause: err}
-		}
-		prompt = expansion.Prompt
-		warnings = expansion.Warnings
+		return LoadedBlueprint{}, &BlueprintRejectedError{Role: role, Kind: BlueprintFragmentUnavailable}
 	}
 	loaded := resolveBlueprint(role, prompt, frontmatter, defaultModel)
-	loaded.Warnings = warnings
+	loaded.Warnings = []string{}
 	return loaded, nil
 }
 
@@ -242,80 +214,4 @@ func jsTrim(text string) string {
 	return strings.TrimFunc(text, func(char rune) bool {
 		return char == byteOrderMark || (unicode.IsSpace(char) && char != nextLine)
 	})
-}
-
-type blueprintCacheKey struct {
-	scope string
-	role  string
-}
-
-// BlueprintLoader loads blueprints and keeps the text of each successful load for one source scope.
-// A cache entry belongs to the scope key of its source, so another directory, tenant or generation reads its own files.
-// Absence and rejections are never cached.
-type BlueprintLoader struct {
-	defaultModel string
-	fragments    BlueprintFragmentSource
-	mu           sync.Mutex
-	entries      map[blueprintCacheKey]string
-}
-
-// NewBlueprintLoader returns a loader that gives a blueprint without a model the configured model.
-func NewBlueprintLoader(defaultModel string) *BlueprintLoader {
-	return &BlueprintLoader{defaultModel: defaultModel, entries: map[blueprintCacheKey]string{}}
-}
-
-// NewBlueprintLoaderWithFragments returns a loader that expands YAML fragments through the given facet.
-func NewBlueprintLoaderWithFragments(defaultModel string, fragments BlueprintFragmentSource) *BlueprintLoader {
-	return &BlueprintLoader{
-		defaultModel: defaultModel, fragments: fragments, entries: map[blueprintCacheKey]string{},
-	}
-}
-
-// Load returns the blueprint of one role. A repeated load for the same scope key and role reads no file.
-func (l *BlueprintLoader) Load(ctx context.Context, source BlueprintSource, role string) (LoadedBlueprint, error) {
-	key := blueprintCacheKey{scope: source.ScopeKey(), role: role}
-	l.mu.Lock()
-	text, cached := l.entries[key]
-	l.mu.Unlock()
-	if !cached {
-		var err error
-		if text, err = readBlueprintText(ctx, source, role); err != nil {
-			return LoadedBlueprint{}, err
-		}
-	}
-	loaded, err := parseBlueprint(ctx, role, text, l.defaultModel, l.fragments)
-	if err != nil {
-		return LoadedBlueprint{}, err
-	}
-	if !cached {
-		l.mu.Lock()
-		if len(l.entries) >= MaxBlueprintCacheEntries {
-			clear(l.entries)
-		}
-		l.entries[key] = text
-		l.mu.Unlock()
-	}
-	return loaded, nil
-}
-
-// ListAll loads every blueprint of the source in the order of the listing.
-// A role that is not a valid file name is skipped.
-// An empty directory gives an empty list. The first rejection ends the listing.
-func (l *BlueprintLoader) ListAll(ctx context.Context, source BlueprintSource) ([]LoadedBlueprint, error) {
-	roles, err := source.ListBlueprints(ctx)
-	if err != nil {
-		return nil, &BlueprintRejectedError{Kind: BlueprintUnreadable, cause: err}
-	}
-	loaded := []LoadedBlueprint{}
-	for _, role := range roles {
-		if !validBlueprintRole(role) {
-			continue
-		}
-		blueprint, err := l.Load(ctx, source, role)
-		if err != nil {
-			return nil, err
-		}
-		loaded = append(loaded, blueprint)
-	}
-	return loaded, nil
 }

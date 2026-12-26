@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,132 +15,6 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
-
-type testCompletionBroker func(context.Context, AdmittedCompletion) (attempt.ProviderCompletion, error)
-
-func (b testCompletionBroker) Complete(
-	ctx context.Context, call AdmittedCompletion,
-) (attempt.ProviderCompletion, error) {
-	return b(ctx, call)
-}
-
-func (testCompletionBroker) CompleteRound(
-	context.Context, AdmittedRound,
-) (l0.ProviderRoundResponse, error) {
-	return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderProfileUnsupported)
-}
-
-func TestAttemptCompletionScope(t *testing.T) {
-	prompt := "admitted prompt"
-	called := make(chan AdmittedCompletion, 1)
-	release := make(chan struct{})
-	ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
-	defer stop()
-	broker := testCompletionBroker(func(ctx context.Context, call AdmittedCompletion) (
-		attempt.ProviderCompletion, error,
-	) {
-		called <- call
-		select {
-		case <-release:
-			return attempt.ProviderCompletion{
-				Model: "fixture", Content: "reply", FinishReason: leaf.ProviderFinishStop,
-			}, nil
-		case <-ctx.Done():
-			return attempt.ProviderCompletion{}, ctx.Err()
-		}
-	})
-	h := &attemptHandler{
-		coordinator: &AttemptCoordinator{startup: Startup{Provider: broker}},
-		run: &attemptRun{
-			req: AttemptRunRequest{Task: AttemptTaskProbe, Prompt: &prompt}, attemptID: "a", traceID: "t",
-		},
-	}
-	assertScope := func(ctx context.Context, value string, want leaf.ProviderReason) {
-		t.Helper()
-		_, err := h.Complete(ctx, value, nil)
-		refusal, ok := errors.AsType[*attempt.ProviderError](err)
-		if !ok || refusal.Reason() != want {
-			t.Fatalf("got %v, want %s", err, want)
-		}
-	}
-	assertScope(ctx, prompt, leaf.ProviderScopeDenied)
-	h.run.req.Task = AttemptTaskComplete
-	assertScope(ctx, "substituted", leaf.ProviderScopeDenied)
-	canceled, cancel := context.WithCancel(ctx)
-	cancel()
-	assertScope(canceled, prompt, leaf.ProviderCancelled)
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := h.Complete(ctx, prompt, nil)
-		done <- err
-	}()
-	var call AdmittedCompletion
-	select {
-	case call = <-called:
-	case <-ctx.Done():
-		t.Fatal("admitted call did not reach provider")
-	}
-	assertScope(ctx, prompt, leaf.ProviderScopeDenied)
-	close(release)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	assertScope(ctx, prompt, leaf.ProviderScopeDenied)
-	want := AdmittedCompletion{
-		AttemptID: "a", TraceID: "t", Mode: attempt.WorkerModeSandboxed, Prompt: prompt,
-		Task: AttemptTaskComplete, Classification: leaf.DataClassificationInternal,
-	}
-	if call != want {
-		t.Fatalf("unexpected trusted call: %+v", call)
-	}
-}
-
-// TestMockReplayUsesAdmittedCallSite checks the worker echo against the admitted call site.
-// A changed echo is denied before the provider, which does the fixture lookup, is called.
-func TestMockReplayUsesAdmittedCallSite(t *testing.T) {
-	prompt := "admitted prompt"
-	admitted := attempt.CallSite{ScenarioID: "smoke", StepID: "plan", CallIndex: 1}
-	calls := make(chan AdmittedCompletion, 1)
-	reply := attempt.ProviderCompletion{Model: "fixture", Content: "reply", FinishReason: leaf.ProviderFinishStop}
-	complete := func(_ context.Context, call AdmittedCompletion) (attempt.ProviderCompletion, error) {
-		calls <- call
-		return reply, nil
-	}
-	broker := testCompletionBroker(complete)
-	newHandler := func(site *attempt.CallSite) *attemptHandler {
-		return &attemptHandler{
-			coordinator: &AttemptCoordinator{startup: Startup{Provider: broker}},
-			run: &attemptRun{
-				req:       AttemptRunRequest{Task: AttemptTaskComplete, Prompt: &prompt, CallSite: site},
-				attemptID: "a", traceID: "t",
-			},
-		}
-	}
-	changed := admitted
-	changed.CallIndex = 2
-	for name, tc := range map[string]struct{ admitted, echo *attempt.CallSite }{
-		"changed index":     {admitted: &admitted, echo: &changed},
-		"missing echo":      {admitted: &admitted},
-		"echo not admitted": {echo: &admitted},
-	} {
-		_, err := newHandler(tc.admitted).Complete(t.Context(), prompt, tc.echo)
-		refusal, ok := errors.AsType[*attempt.ProviderError](err)
-		if !ok || refusal.Reason() != leaf.ProviderScopeDenied {
-			t.Fatalf("%s: got %v, want scope_denied", name, err)
-		}
-		if len(calls) != 0 {
-			t.Fatalf("%s: the provider was called before the call site check", name)
-		}
-	}
-	echo := admitted
-	if _, err := newHandler(&admitted).Complete(t.Context(), prompt, &echo); err != nil {
-		t.Fatal(err)
-	}
-	if call := <-calls; call.CallSite == nil || *call.CallSite != admitted || call.CallSite == &echo {
-		t.Fatalf("admitted call site = %+v, want the admitted record", call.CallSite)
-	}
-}
 
 type restrictionRecordingBroker struct {
 	mu          sync.Mutex
@@ -192,10 +64,6 @@ func (j *restrictionRecordingJournal) AppendInputs(
 	}, nil
 }
 
-type restrictionBindingChecker struct{}
-
-func (restrictionBindingChecker) BindingRefusal(context.Context, PortalBinding) string { return "" }
-
 type restrictionPortalReader struct{}
 
 func (restrictionPortalReader) ExecuteReadTools(
@@ -231,7 +99,9 @@ func restrictionLoopConfig(t *testing.T) l0.PlanningLoopConfig {
 	}
 }
 
-func restrictionStartup(broker ProviderBroker, journal Journal, clock func() time.Time) Startup {
+func restrictionCoordinatorConfig(
+	broker ProviderBroker, journal Journal, clock func() time.Time,
+) AttemptCoordinatorConfig {
 	toolsCfg := schemas.ToolsConfig{
 		ParallelCalls:        leaf.ToolsRoundModeAuto,
 		MaxCallsPerTurn:      leaf.DefaultToolsMaxCallsPerTurn,
@@ -247,9 +117,9 @@ func restrictionStartup(broker ProviderBroker, journal Journal, clock func() tim
 		MaxToolCallsPerRound: leaf.DefaultPlanningMaxToolCallsPerRound,
 	}
 	nextID := 0
-	return Startup{
+	return AttemptCoordinatorConfig{
 		Provider: broker,
-		PlanningConfig: NewStaticPlanningConfig(l1.StartupConfig{
+		PlanningConfig: StaticPlanningConfig(l1.StartupConfig{
 			Config: schemas.Config{
 				Portals:  []schemas.PortalPermissions{{Alias: "docs"}},
 				Tools:    toolsCfg,
@@ -257,8 +127,8 @@ func restrictionStartup(broker ProviderBroker, journal Journal, clock func() tim
 			},
 			Generation: "gen-1",
 		}),
-		BindingChecker: restrictionBindingChecker{},
-		PortalTools:    restrictionPortalReader{},
+		BindingChecker: func(context.Context, PortalBinding) string { return "" },
+		PortalTools:    restrictionPortalReader{}.ExecuteReadTools,
 		Journal:        journal,
 		Clock:          clock,
 		NewID: func() (string, error) {
@@ -271,8 +141,6 @@ func restrictionStartup(broker ProviderBroker, journal Journal, clock func() tim
 //nolint:gocognit // The carrier test checks the single-call and tool-session paths in one table.
 func TestPlanRouteRestrictionCarriers(t *testing.T) {
 	prompt := "plan the fixture"
-	digest := sha256.Sum256([]byte(prompt))
-	digestHex := hex.EncodeToString(digest[:])
 	for _, tc := range []struct {
 		name        string
 		restriction leaf.RouteRestriction
@@ -282,18 +150,16 @@ func TestPlanRouteRestrictionCarriers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			broker := &restrictionRecordingBroker{}
-			handler := &attemptHandler{
-				coordinator: &AttemptCoordinator{startup: Startup{Provider: broker}},
-				run: &attemptRun{
-					attemptID: "attempt-plan", traceID: "trace-plan",
-					req: AttemptRunRequest{
-						Task: AttemptTaskPlan, Role: "coder", Prompt: &prompt,
-						Classification:   leaf.DataClassificationRestricted,
-						RouteRestriction: tc.restriction,
-					},
+			coordinator := &AttemptCoordinator{cfg: AttemptCoordinatorConfig{Provider: broker}}
+			run := &attemptRun{
+				attemptID: "attempt-plan", traceID: "trace-plan",
+				req: AttemptRunRequest{
+					Task: AttemptTaskPlan, Role: "coder", Prompt: &prompt,
+					Classification:   leaf.DataClassificationRestricted,
+					RouteRestriction: tc.restriction,
 				},
 			}
-			if _, err := handler.Plan(t.Context(), digestHex); err != nil {
+			if _, err := coordinator.executeDirectProviderCall(t.Context(), run); err != nil {
 				t.Fatalf("Plan: %v", err)
 			}
 			if len(broker.completions) != 1 ||
@@ -325,24 +191,20 @@ func TestPlanRouteRestrictionCarriers(t *testing.T) {
 			broker := &restrictionRecordingBroker{}
 			journal := &restrictionRecordingJournal{}
 			clock := func() time.Time { return time.Unix(10, 0).UTC() }
-			handler := &attemptHandler{
-				coordinator: &AttemptCoordinator{
-					startup: restrictionStartup(broker, journal, clock),
-				},
-				run: &attemptRun{
-					attemptID: "attempt-tools", traceID: "trace-tools",
-					req: AttemptRunRequest{
-						Task: AttemptTaskPlan, Role: "coder", Prompt: &prompt,
-						Classification:   leaf.DataClassificationRestricted,
-						RouteRestriction: tc.restriction,
-						PlanningTools: &PlanningToolsSpec{
-							Binding: PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
-							Loop:    restrictionLoopConfig(t),
-						},
+			coordinator := &AttemptCoordinator{cfg: restrictionCoordinatorConfig(broker, journal, clock)}
+			run := &attemptRun{
+				attemptID: "attempt-tools", traceID: "trace-tools",
+				req: AttemptRunRequest{
+					Task: AttemptTaskPlan, Role: "coder", Prompt: &prompt,
+					Classification:   leaf.DataClassificationRestricted,
+					RouteRestriction: tc.restriction,
+					PlanningTools: &PlanningToolsSpec{
+						Binding: PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
+						Loop:    restrictionLoopConfig(t),
 					},
 				},
 			}
-			if _, err := handler.Plan(t.Context(), digestHex); err != nil {
+			if _, err := coordinator.executeDirectProviderCall(t.Context(), run); err != nil {
 				t.Fatalf("Plan: %v", err)
 			}
 			if len(broker.rounds) == 0 {
@@ -355,5 +217,30 @@ func TestPlanRouteRestrictionCarriers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPlanAttemptRequestCopiesPortalRestriction(t *testing.T) {
+	t.Parallel()
+	image := "image@sha256:" + strings.Repeat("1", 64)
+	for _, tc := range []struct {
+		restriction leaf.RouteRestriction
+		wantValid   bool
+	}{
+		{restriction: leaf.RouteRestrictionPortalContent, wantValid: true},
+		{restriction: leaf.RouteRestrictionNone, wantValid: true},
+		{restriction: leaf.RouteRestriction("unknown")},
+	} {
+		request := planAttemptRequest(PlanAttemptSpec{
+			RunID: "run-1", TraceID: "trace-1", Role: "coder", Image: image,
+			Prompt: "plan the portal work", Classification: leaf.DataClassificationInternal,
+			RouteRestriction: tc.restriction,
+		})
+		if request.RouteRestriction != tc.restriction {
+			t.Fatalf("route restriction = %q, want %q", request.RouteRestriction, tc.restriction)
+		}
+		if got := validAttemptRequest(&request); got != tc.wantValid {
+			t.Fatalf("restriction %q valid = %t, want %t", tc.restriction, got, tc.wantValid)
+		}
 	}
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/credential"
 	"github.com/dostark/exaix-go/internal/platform/egress"
+	"github.com/dostark/exaix-go/internal/platform/journalstore"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -321,7 +322,10 @@ func openProviderLogs(t *testing.T, journal *budgetJournal, aiLines string) stri
 	var logs bytes.Buffer
 	startup := l1.StartupConfig{Config: decoded, Generation: "records-gen-1"}
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	if _, err = openDaemonProvider(startup, journal.dir, 0, journal.store, logger, journal.clock); err != nil {
+	if _, err = openDaemonProviderWithSource(
+		startup, journal.dir, 0, newCheckpointedJournal(journal.store, nil),
+		logger, journal.clock, nil, egress.SenderOptions{},
+	); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(logs.String(), journal.dir) {
@@ -489,7 +493,7 @@ func openTestProvider(
 	logs := &bytes.Buffer{}
 	startup := l1.StartupConfig{Config: decoded, Generation: "provider-test-gen"}
 	provider, err := openDaemonProviderWithEgress(
-		startup, journal.dir, 0, journal.store,
+		startup, journal.dir, journal.store,
 		slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})), journal.clock,
 		senderOpts,
 	)
@@ -656,15 +660,18 @@ max_classification = "internal"
 	startup := l1.StartupConfig{Config: decoded, Generation: "planning-gen"}
 	planning := planningConfig(startup, provider.selection, provider.routePlan, nil, noEnvironment)
 	if planning.ProviderSelection != provider.selection ||
-		planning.RouteReplay != l0.ReplayNativeConversation ||
-		planning.RouteReplay != l0.RouteReplay(provider.selection) {
-		t.Fatalf("planning config selection/replay = %+v / %q", planning.ProviderSelection, planning.RouteReplay)
+		l0.RouteReplay(planning.ProviderSelection) != l0.ReplayNativeConversation {
+		t.Fatalf("planning config selection/replay = %+v / %q",
+			planning.ProviderSelection, l0.RouteReplay(planning.ProviderSelection))
 	}
 }
 
-func openDaemonProvider(
-	startup l1.StartupConfig, root string, ownerUID uint32, journal providerJournal, logger *slog.Logger,
-	clock func() time.Time,
+// openDaemonProviderWithEgress opens the daemon provider over a plain test store with the startup generation.
+func openDaemonProviderWithEgress(
+	startup l1.StartupConfig, root string, store *journalstore.Store, logger *slog.Logger,
+	clock func() time.Time, senderOpts egress.SenderOptions,
 ) (daemonProvider, error) {
-	return openDaemonProviderWithEgress(startup, root, ownerUID, journal, logger, clock, egress.SenderOptions{})
+	return openDaemonProviderWithSource(
+		startup, root, 0, newCheckpointedJournal(store, nil), logger, clock, nil, senderOpts,
+	)
 }

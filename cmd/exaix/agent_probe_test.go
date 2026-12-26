@@ -72,11 +72,11 @@ type probeHandler struct {
 }
 
 func (h *probeHandler) Complete(context.Context, string, *attempt.CallSite) (attempt.ProviderCompletion, error) {
-	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
+	return attempt.ProviderCompletion{}, errors.New("completion_invalid")
 }
 
 func (h *probeHandler) Plan(context.Context, string) (attempt.ProviderCompletion, error) {
-	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
+	return attempt.ProviderCompletion{}, errors.New("completion_invalid")
 }
 
 func (h *probeHandler) Ping(context.Context) error {

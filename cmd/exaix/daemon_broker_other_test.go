@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/broker"
-	"github.com/dostark/exaix-go/internal/broker/readtools"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -31,45 +30,22 @@ func (r *errorPortalRoots) Deactivate(alias string) error {
 	return nil
 }
 
-func (r *errorPortalRoots) Reader(alias string, generation uint64) (broker.PortalReader, error) {
+func (r *errorPortalRoots) Hold(
+	_ context.Context, alias string, generation uint64, fn func(broker.PortalFS) error,
+) error {
 	if r.active[alias] != generation {
-		return nil, errors.New("wrong root generation")
+		return errors.New("wrong root generation")
 	}
-	return errorPortalReader{}, nil
+	return fn(errorPortalFS{})
 }
 
-func (r *errorPortalRoots) Lister(alias string, generation uint64) (broker.PortalLister, error) {
-	if r.active[alias] != generation {
-		return nil, errors.New("wrong root generation")
-	}
-	return errorPortalLister{}, nil
-}
+type errorPortalFS struct{}
 
-type errorPortalReader struct{}
-
-func (errorPortalReader) Hold(_ context.Context, fn func(broker.ReadFunc) error) error {
-	return fn(func(context.Context, string) ([]byte, error) {
-		return nil, errors.New("io failure")
-	})
-}
-
-func (errorPortalReader) HoldTools(_ context.Context, fn func(readtools.FS) error) error {
-	return fn(errorPortalToolFS{})
-}
-
-type errorPortalToolFS struct{}
-
-func (errorPortalToolFS) Read(context.Context, string, int) ([]byte, error) {
+func (errorPortalFS) Read(context.Context, string, int) ([]byte, error) {
 	return nil, errors.New("io failure")
 }
 
-func (errorPortalToolFS) List(context.Context, string) ([]readtools.Entry, error) {
-	return nil, errors.New("io failure")
-}
-
-type errorPortalLister struct{}
-
-func (errorPortalLister) List(context.Context, string) ([]broker.PortalEntry, error) {
+func (errorPortalFS) List(context.Context, string) ([]broker.PortalEntry, error) {
 	return nil, errors.New("io failure")
 }
 

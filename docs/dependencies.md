@@ -15,14 +15,13 @@
 
 `golang.org/x/vuln`, `golang.org/x/tools`, `golang.org/x/mod`, `golang.org/x/sync`,
 `golang.org/x/sys` and `golang.org/x/telemetry` are pinned tool or indirect modules under
-their BSD-3-Clause licences. `github.com/google/go-cmp` is an indirect BSD-3-Clause test
-dependency. `github.com/dlclark/regexp2/v2 v2.5.1` is an indirect MIT dependency of the tokenizer.
+their BSD-3-Clause licences. `github.com/dlclark/regexp2/v2 v2.5.1` is an indirect MIT dependency of the tokenizer.
 
 Only these modules may be imported directly: the standard library, this module, the two
 parser libraries above, `modernc.org/sqlite`, `github.com/godbus/dbus/v5`, and
 `github.com/tiktoken-go/tokenizer`. The SQLite
 driver is allowed in the journal, configuration and memory stores, `internal/platform/sqlitefile`,
-the tests of `cmd/exaix` and the `tools/sqlitequal` module. The D-Bus client is allowed only
+and the tests of `cmd/exaix`. The D-Bus client is allowed only
 in the Linux credential adapter under `internal/platform/credential`. The tokenizer is
 allowed only in `internal/platform/tokenizer`, through the `tokenizer` rule.
 The `default` rule in `.golangci.yml` enforces the list through `depguard`. Adding a module
@@ -37,7 +36,7 @@ CGO-free driver that passed every qualification check, including native FTS5 sup
 that the memory store needs. The module enters `go.mod` and the `depguard`
 allow-list with the stores.
 
-`tools/sqlitequal` measured both candidates on linux/amd64 with `CGO_ENABLED=0`,
+Qualification measured both candidates on linux/amd64 with `CGO_ENABLED=0`,
 `synchronous = FULL` and `_txlock = immediate`:
 
 | Check | `modernc.org/sqlite v1.63.0` | `github.com/ncruces/go-sqlite3 v0.38.1` |
@@ -70,7 +69,7 @@ A binary distribution carries the licence and third-party notice files of these 
 
 Rejected alternative: `github.com/ncruces/go-sqlite3`. Its default build has no FTS5
 module, and its binaries are about 30% larger. Its append rate was within run variance
-of the selection. The full report is [sqlite_driver.json](../port/decisions/sqlite_driver.json).
+of the selection.
 
 ## Decision
 
@@ -134,7 +133,6 @@ of the selection. The full report is [sqlite_driver.json](../port/decisions/sqli
 
 ## Evidence
 
-`tools/parsers` runs the cases in [parser_cases.json](../port/decisions/parser_cases.json)
-through the YAML and TOML schema entry points. The tests reject a
-seeded scalar coercion, a different error category and an unapproved difference. They also
-prove that missing and null remain distinct.
+`internal/schemas/*_test.go` replays YAML and TOML regression cases through the schema
+entry points. The tests reject seeded scalar coercion, a different error category and an
+unapproved difference. They also prove that missing and null remain distinct.

@@ -66,9 +66,7 @@ const (
 		tokenize = 'porter unicode61 remove_diacritics 2 tokenchars ''_'''
 	)`
 	createEntriesSQL      = `CREATE TABLE IF NOT EXISTS ` + entriesTableBody
-	pinnedEntriesDDL      = `CREATE TABLE ` + entriesTableBody
 	createFTSSQL          = `CREATE VIRTUAL TABLE IF NOT EXISTS ` + ftsTableBody
-	pinnedFTSDDL          = `CREATE VIRTUAL TABLE ` + ftsTableBody
 	enableSecureDeleteSQL = `INSERT INTO memory_fts(memory_fts, rank) VALUES('secure-delete', 1)`
 )
 

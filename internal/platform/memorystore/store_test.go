@@ -837,9 +837,9 @@ func TestMemoryStoreRefusesUppercaseTrigger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries := strings.Replace(pinnedEntriesDDL, "CREATE TABLE memory_entries",
+	entries := strings.Replace(createEntriesSQL, "CREATE TABLE IF NOT EXISTS memory_entries",
 		"CREATE TABLE MEMORY_ENTRIES", 1)
-	fts := strings.Replace(pinnedFTSDDL, "CREATE VIRTUAL TABLE memory_fts",
+	fts := strings.Replace(createFTSSQL, "CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts",
 		"CREATE VIRTUAL TABLE MEMORY_FTS", 1)
 	trigger := "CREATE TRIGGER uppercase_trigger AFTER INSERT ON MEMORY_ENTRIES BEGIN SELECT 1; END"
 	for _, statement := range []string{entries, fts, trigger} {

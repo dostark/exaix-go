@@ -43,9 +43,6 @@ type rateReference struct {
 
 func TestRateWindowsMatchReference(t *testing.T) {
 	t.Parallel()
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	raw, err := fs.ReadFile(referenceTree, rateFixture)
 	if err != nil {
 		t.Fatal(err)

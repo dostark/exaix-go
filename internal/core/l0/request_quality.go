@@ -109,7 +109,7 @@ func heuristicScan(text string) (int, []schemas.RequestQualityIssue) {
 		score -= penalty
 		issues = append(issues, issue)
 	}
-	if length := utf16Length(text); length < leaf.QgShortBodyMaxChars {
+	if length := utf8.RuneCountInString(text); length < leaf.QgShortBodyMaxChars {
 		penalize(leaf.QgShortBodyPenalty, schemas.RequestQualityIssue{
 			Type: schemas.RequestQualityIssueVague, Description: fmt.Sprintf(shortBodyDescription, length),
 			Severity: schemas.RequestQualitySeverityMajor, Suggestion: shortBodySuggestion,

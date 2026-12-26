@@ -181,7 +181,7 @@ func TestBoundedRequestFileReadRefusesFIFOSwapWithoutBlocking(t *testing.T) {
 	var swapErr error
 	files.beforeReadOpen = func() { swapErr = os.Rename(fifoPath, filePath) }
 	// A blocking open never returns, so a regression fails through the go test timeout.
-	data, _, err := files.readFile(t.Context(), "file", 64)
+	data, err := files.readFile(t.Context(), "file", 64)
 	if swapErr != nil {
 		t.Fatalf("swap: %v", swapErr)
 	}

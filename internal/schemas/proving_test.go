@@ -5,16 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 )
 
 const (
-	manifestDecoder   = "step_manifest.StepManifestSchema"
-	policyDecoder     = "guardrail.GuardrailPolicySchema"
-	guardrailDecoder  = "guardrail.GuardrailConfigSchema"
-	severityDecoder   = "guardrail.GuardrailSeveritySchema"
-	permissionDecoder = "opencode_config.OpencodePermissionValueSchema"
+	policyDecoder    = "guardrail.GuardrailPolicySchema"
+	guardrailDecoder = "guardrail.GuardrailConfigSchema"
+	severityDecoder  = "guardrail.GuardrailSeveritySchema"
 )
 
 func TestProvingDecodersUseSourceFixtures(t *testing.T) {
@@ -27,9 +24,6 @@ func TestProvingDecodersUseSourceFixtures(t *testing.T) {
 		name, decoder, file string
 		want                any
 	}{
-		{"manifest", manifestDecoder, "step_manifest.yaml", StepManifest{
-			Step: 2, Title: "Second step", AgentRole: "senior-coder",
-		}},
 		{"policy", policyDecoder, "guardrail_policy.toml", policy},
 		{"default config", guardrailDecoder, "guardrail_defaults.toml", GuardrailConfig{
 			Policies: []GuardrailPolicy{}, CheckIntervalIterations: 1, ScreenFinalOutput: true,
@@ -44,7 +38,6 @@ func TestProvingDecodersUseSourceFixtures(t *testing.T) {
 			}},
 		}},
 		{"severity", severityDecoder, "guardrail_severity.json", GuardrailSeverity("warn")},
-		{"permission", permissionDecoder, "opencode_permission.json", OpencodePermissionValue("deny")},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,17 +60,7 @@ func TestProvingDecoderContracts(t *testing.T) {
 		name, decoder, raw, path string
 		code                     IssueCode
 	}{
-		{
-			"title above UTF-16 limit", manifestDecoder,
-			"step: 1\ntitle: " + strings.Repeat("😀", 101), "title", "too_big",
-		},
-		{"step above safe range", manifestDecoder, "step: 9007199254740992\ntitle: ok", "step", "too_big"},
-		{"fractional step", manifestDecoder, "step: 1.5\ntitle: ok", "step", "invalid_type"},
-		{"explicit null role", manifestDecoder, "step: 1\ntitle: ok\nagent_role: null", "agent_role", "invalid_type"},
-		{"empty role", manifestDecoder, "step: 1\ntitle: ok\nagent_role: ''", "agent_role", "too_small"},
-		{"dependency index", manifestDecoder, "step: 1\ntitle: ok\ndepends_on: [1, 0]", "depends_on[1]", "too_small"},
 		{"wrong severity", severityDecoder, `"bad"`, "", "invalid_value"},
-		{"nonstring permission", permissionDecoder, `false`, "", "invalid_value"},
 		{
 			"policy slot", policyDecoder,
 			"policy_id='p'\ndescription='d'\nblueprint='b'\nmodel_slot='bad'", "model_slot", "invalid_value",
@@ -102,17 +85,6 @@ func TestProvingDecoderContracts(t *testing.T) {
 				t.Fatalf("got %+v, want %q at %q", issue, tc.code, tc.path)
 			}
 		})
-	}
-}
-
-func TestManifestAcceptsReferenceNumberAndTitleBoundaries(t *testing.T) {
-	t.Parallel()
-	title := strings.Repeat("😀", 100)
-	raw := []byte("step: 1.0\ntitle: " + title + "\ndepends_on: [9007199254740991]\nagent_role: reviewer")
-	result, err := registeredDecoder(t, manifestDecoder)(raw, DefaultLimits())
-	want := StepManifest{Step: 1, Title: title, AgentRole: "reviewer", DependsOn: []int{9007199254740991}}
-	if err != nil || !reflect.DeepEqual(result, want) {
-		t.Fatalf("got %#v, error %v, want %#v", result, err, want)
 	}
 }
 

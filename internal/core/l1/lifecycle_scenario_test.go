@@ -470,31 +470,62 @@ func testCodeWithoutCASFixture(t *testing.T) {
 }
 
 func testDeniedChildRelease(t *testing.T) {
-	activated := mustActivated(t)
-	for name, change := range map[string]func(*l1.TrustedDispatchBinding){
-		"privileged": func(binding *l1.TrustedDispatchBinding) { binding.ChildStep.Facts.Privileged = true },
-		"denied path": func(binding *l1.TrustedDispatchBinding) {
-			binding.ChildStep.Facts.RequestedPaths = []string{"src/b"}
-		},
+	var policy schemas.Policy
+	policy.Rules = []schemas.PolicyRule{{
+		Namespace: leaf.PolicyNamespaceSecurity, Outcome: leaf.PolicyOutcomeAllow,
+		Action: leaf.ActionKindExecute, Resource: "repo-1",
+	}}
+	policy.Integration = schemas.PolicyIntegration{RequiredChecks: []string{}}
+	policy.DefaultOutcome = leaf.PolicyOutcomeDeny
+	rev, err := l1.PolicyRevision(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.Digest = rev
+	planDigest := leaf.Digest(strings.Repeat("a", 64))
+	specDigest := leaf.Digest(strings.Repeat("b", 64))
+	for name, change := range map[string]func(*l0.ChildStepFacts){
+		"privileged":  func(f *l0.ChildStepFacts) { f.Privileged = true },
+		"denied path": func(f *l0.ChildStepFacts) { f.RequestedPaths = []string{"src/b"} },
 	} {
 		t.Run(name, func(t *testing.T) {
-			binding := planStepBinding(t, activated)
-			change(&binding)
-			adapter, err := l1.NewTrustedDispatch(activated, binding)
-			if err != nil {
-				t.Fatal(err)
+			facts := l0.ChildStepFacts{
+				ParentRunID: "run-parent", ParentPlanDigest: planDigest, ChildRequestID: "req-child",
+				ChildSpecDigest: specDigest, WorkingBranchRef: "refs/heads/step-1",
+				PolicyRevision: rev, Operation: leaf.ActionKindExecute, RequestedPaths: []string{"src/a"},
 			}
-			order := []string{}
-			effect := &recordingEffect{order: &order}
-			_, releaseErr := adapter.ReleaseAfterAudit(t.Context(), releaseTime(), l1.ProtectedEffect{
-				Operation: releaseOperation, Identity: "effect-1",
-				Lease: &recordingLease{order: &order}, Apply: effect.Apply,
-			}, &recordingAuditSink{order: &order})
-			if category, ok := l1.IsReleaseError(releaseErr); !ok || category != l1.ReleaseRejectedDenied {
-				t.Fatalf("got %v, want a denied release", releaseErr)
+			change(&facts)
+			step := l0.ChildStepDispatch{
+				Binding: schemas.ChildDecisionBinding{
+					ParentRunID: "run-parent", ParentPlanDigest: planDigest, ChildRequestID: "req-child",
+					ChildSpecDigest: specDigest, WorkingBranchRef: "refs/heads/step-1",
+					PolicyRevision: rev, AllowedPaths: []string{"src/a"},
+				},
+				Facts: facts,
 			}
-			if effect.applied || len(order) != 0 {
-				t.Error("a denied child release reached the effect")
+			decision := l0.EvaluateDispatch(l0.DispatchRequest{
+				Run: schemas.Run{
+					RunID: "run-child", ParentRunID: schemas.Set(leaf.RunID("run-parent")),
+					Deliverable: leaf.DeliverableCodeChange, RequestID: "req-child",
+					WorkingBranch: "refs/heads/step-1", Repository: schemas.RunRepository{ID: "repo-1"},
+				},
+				Purpose:    l0.DispatchPurposeImplementer,
+				ChildClass: l0.ChildDispatchPlanStep,
+				ChildStep:  &step,
+				Policy: l0.PolicyEvalInput{
+					Authority: l0.VerifiedAuthority{
+						ImmediatePrincipal: "agent:coder", TenantID: "tenant-1",
+						ExpectedPolicyRevision: string(rev),
+					},
+					Action: leaf.ActionKindExecute, ResourceID: "repo-1", ResourceTenantID: "tenant-1",
+					RegisteredActions: map[leaf.ActionKind]bool{leaf.ActionKindExecute: true},
+					Policy:            policy, DecisionRef: "dec-1", Profile: l0.DeploymentProfileSolo,
+					Gate: leaf.DecisionGateAction, RunRequester: "user-1",
+				},
+				Budget: l0.DispatchBudget{MaxSlots: 2},
+			})
+			if decision.Status == l0.DispatchAllowed {
+				t.Fatalf("denied child step unexpectedly allowed: %+v", decision)
 			}
 		})
 	}

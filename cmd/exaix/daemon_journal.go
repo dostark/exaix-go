@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform"
@@ -48,26 +47,8 @@ func (j *checkpointedJournal) WithWriteTx(
 	return ack, err
 }
 
-// Append observes one acknowledged audit append and returns its original receipt.
-func (j *checkpointedJournal) Append(
-	ctx context.Context, record l1.JournalActivity, operationRef string,
-) (l1.AuditReceipt, error) {
-	receipt, err := j.Store.Append(ctx, record, operationRef)
-	if err == nil && j.checkpointer != nil {
-		ack := l1.JournalAck{
-			Rows: 1, FirstSequence: receipt.Sequence, LastSequence: receipt.Sequence,
-			LastRowID: receipt.RecordID, HeadHash: receipt.Digest,
-		}
-		_ = j.checkpointer.Observe(ctx, ack)
-	}
-	return receipt, err
-}
-
 type daemonJournalLayer struct {
-	portal    broker.Journal
-	provider  providerJournal
-	planning  daemonPlanningJournal
-	service   daemon.Journal
+	journal   *checkpointedJournal
 	stopDrain func(context.Context) error
 	signing   string
 }
@@ -75,20 +56,19 @@ type daemonJournalLayer struct {
 func openDaemonJournalLayer(
 	root string, ownerUID uint32, store *journalstore.Store, logger *slog.Logger,
 ) daemonJournalLayer {
-	layer := daemonJournalLayer{
-		portal: store, provider: store, planning: store, service: store,
-		signing: daemon.ControlUnavailable,
-	}
 	checkpointer, err := openDaemonCheckpointer(root, ownerUID, store, logger)
 	if err != nil {
 		logger.Warn(recordCheckpointUnavailable, daemonFieldReason, err.Error())
-		return layer
+		return daemonJournalLayer{
+			journal: newCheckpointedJournal(store, nil),
+			signing: daemon.ControlUnavailable,
+		}
 	}
-	decorated := newCheckpointedJournal(store, checkpointer)
-	layer.portal, layer.provider, layer.planning, layer.service = decorated, decorated, decorated, decorated
-	layer.stopDrain = checkpointer.Close
-	layer.signing = daemon.ControlEnabled
-	return layer
+	return daemonJournalLayer{
+		journal:   newCheckpointedJournal(store, checkpointer),
+		stopDrain: checkpointer.Close,
+		signing:   daemon.ControlEnabled,
+	}
 }
 
 func openDaemonCheckpointer(

@@ -211,9 +211,11 @@ func validProviderConfig(
 		},
 	}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	var usage daemon.UsageReader
-	if reader, ok := journal.(daemon.UsageReader); ok {
-		usage = reader
+	var usage func(context.Context, string, time.Time, time.Time) (l0.DailyUsage, error)
+	if reader, ok := journal.(interface {
+		DailyUsage(context.Context, string, time.Time, time.Time) (l0.DailyUsage, error)
+	}); ok {
+		usage = reader.DailyUsage
 	}
 	return daemon.ProviderConfig{
 		Config:           cfg,
@@ -1014,7 +1016,7 @@ func openRouterTestBrokerConfig(
 	t.Helper()
 	base := validProviderConfig(journal, sender, logs)
 	base.Config = cfg
-	base.Usage = journal
+	base.Usage = journal.DailyUsage
 	env := l0.NewSelectionEnv(func(string) (string, bool) { return "", false })
 	plan, err := l0.ResolveProviderRoutePlan(cfg, env)
 	if err != nil {

@@ -18,9 +18,9 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform"
-	"github.com/dostark/exaix-go/internal/platform/hostexec"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 	"github.com/dostark/exaix-go/internal/platform/workeripc"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -55,7 +55,7 @@ func openDaemonAttempts(root string, startup l1.StartupConfig, logger *slog.Logg
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, attemptReasonNotStatic)
 		return nil
 	}
-	return openDaemonAttemptSeams(root, executable, startup, logger)
+	return openDaemonAttemptSeams(root, startup, logger)
 }
 
 // staticExecutable reports whether the file is an ELF file without a program interpreter.
@@ -70,7 +70,7 @@ func staticExecutable(name string) bool {
 
 // openDaemonAttemptSeams builds the attempt seams over the trusted OCI backends of this host.
 func openDaemonAttemptSeams(
-	root, executable string, startup l1.StartupConfig, logger *slog.Logger,
+	root string, startup l1.StartupConfig, logger *slog.Logger,
 ) *daemon.AttemptSeams {
 	boot := ociBootEnvironment()
 	hostEnv, err := oci.BuildHostCLIEnv(boot)
@@ -83,15 +83,15 @@ func openDaemonAttemptSeams(
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, attemptReasonNoBackend)
 		return nil
 	}
-	runner, err := hostexec.NewRunner(
-		l1.ProcessPolicy{Approved: []string{string(attempt.BackendPodman), string(attempt.BackendDocker)}},
+	runner, err := oci.NewProcessRunner(
+		oci.ProcessPolicy{Approved: []string{string(attempt.BackendPodman), string(attempt.BackendDocker)}},
 		resolved,
 	)
 	if err != nil {
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, err.Error())
 		return nil
 	}
-	adapter, err := oci.NewAdapter(runner, attempt.BackendAuto)
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendAuto)
 	if err != nil {
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, err.Error())
 		return nil
@@ -101,7 +101,7 @@ func openDaemonAttemptSeams(
 	return &daemon.AttemptSeams{
 		Runtime:    &daemonWorkerRuntime{adapter: adapter, logger: logger},
 		Assets:     daemonAttemptAssets{blueprintsDir: workspacePath(root, startup.Config.Paths.Blueprints)},
-		Workspaces: daemonAttemptWorkspaces{logger: logger, executable: executable},
+		Workspaces: daemonAttemptWorkspaces{logger: logger},
 		Channels:   daemonAttemptChannels{logger: logger},
 		NewToken:   newAttemptToken,
 	}
@@ -285,20 +285,35 @@ type skillSidecarFile struct {
 	filePatterns []string
 }
 
+// readOptionalSkillSidecar reads and decodes the optional exaix.yaml sidecar for one skill.
+// It returns a nil sidecar when the file is absent.
+func readOptionalSkillSidecar(
+	ctx context.Context, source *platform.SkillSource, name string,
+) (*schemas.SkillSidecar, []byte, error) {
+	raw, err := source.ReadSkillFile(ctx, name, platform.SkillSidecarFileName)
+	if readErr, ok := errors.AsType[*platform.FileReadError](err); ok && readErr.Kind == platform.FileReadMissing {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	sidecar, err := l1.DecodeSkillSidecar(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &sidecar, raw, nil
+}
+
 // readSkillSidecar reports present false without an error when the skill has no sidecar.
 func readSkillSidecar(
 	ctx context.Context, source *platform.SkillSource, name string,
 ) (file skillSidecarFile, present bool, err error) {
-	raw, err := source.ReadSkillFile(ctx, name, platform.SkillSidecarFileName)
-	if readErr, ok := errors.AsType[*platform.FileReadError](err); ok && readErr.Kind == platform.FileReadMissing {
+	sidecar, raw, err := readOptionalSkillSidecar(ctx, source, name)
+	if err != nil {
+		return skillSidecarFile{}, false, fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
+	}
+	if sidecar == nil {
 		return skillSidecarFile{}, false, nil
-	}
-	if err != nil {
-		return skillSidecarFile{}, false, fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
-	}
-	sidecar, err := l1.DecodeSkillSidecar(raw)
-	if err != nil {
-		return skillSidecarFile{}, false, fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
 	}
 	return skillSidecarFile{raw: raw, filePatterns: sidecar.Triggers.Value.FilePatterns.Value}, true, nil
 }
@@ -330,29 +345,15 @@ func stageSkill(
 
 // daemonAttemptWorkspaces prepares per-attempt directories with the attempt trace bound on their logger.
 type daemonAttemptWorkspaces struct {
-	logger     *slog.Logger
-	executable string
+	logger *slog.Logger
 }
 
 func (w daemonAttemptWorkspaces) Prepare(
 	_ context.Context, identity daemon.AttemptIdentity, assets daemon.AttemptAssets,
 ) (daemon.AttemptWorkspace, error) {
-	var ws *platform.AttemptWorkspace
-	var err error
-	switch {
-	case identity.Task == daemon.AttemptTaskPlan:
-		ws, err = platform.PreparePlanningWorkspace(
-			identity.AttemptID, identity.Token, assets.Files, w.executable, identity.CompletionTimeout,
-		)
-	case identity.CompletionTimeout != 0:
-		ws, err = platform.PrepareCompletionWorkspace(
-			identity.AttemptID, identity.Token, assets.Files, w.executable, identity.CompletionTimeout,
-		)
-	default:
-		ws, err = platform.PrepareAttemptWorkspace(
-			identity.AttemptID, identity.Token, assets.Files, attempt.DefaultAssetPolicy(),
-		)
-	}
+	ws, err := platform.PrepareAttemptWorkspace(
+		identity.AttemptID, identity.Token, assets.Files, attempt.DefaultAssetPolicy(),
+	)
 	if err != nil {
 		return nil, err
 	}

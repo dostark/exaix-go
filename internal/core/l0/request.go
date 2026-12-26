@@ -7,17 +7,6 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
-// MinRequestIdPrefixChars is the shortest trace id prefix that identifies a request for cancellation.
-const MinRequestIdPrefixChars = 8 //nolint:staticcheck // The inventory check requires the reference derived name.
-
-// RequestCancelResult is the outcome of cancelling a request.
-type RequestCancelResult struct {
-	TraceID        string             `json:"trace_id"`
-	Filename       string             `json:"filename"`
-	PreviousStatus leaf.RequestStatus `json:"previous_status"`
-	Status         string             `json:"status"`
-}
-
 // RequestScope lists the paths that a request includes and excludes.
 type RequestScope struct {
 	Include []string `json:"include,omitzero"`

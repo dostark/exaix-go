@@ -369,3 +369,19 @@ func EscalateUnresolvable(runID leaf.RunID, runDigest leaf.Digest, events []sche
 	event.EscalationID, event.EscalationDigest = tip.event.EscalationID, tip.event.EscalationDigest
 	return EscalationRaiseResult{RunEvent: event}, nil
 }
+
+func buildSecurityEvent(
+	outcome schemas.SecurityOutcome, cause string, effectRef schemas.Field[leaf.EffectID],
+	decisionRef leaf.DecisionID, policyRevision string,
+) (schemas.SecurityEvent, error) {
+	if _, err := leaf.ParseDecisionID(string(decisionRef)); err != nil {
+		return schemas.SecurityEvent{}, invalidInput("%v", err)
+	}
+	if policyRevision == "" {
+		return schemas.SecurityEvent{}, invalidInput("policy revision is empty")
+	}
+	return schemas.SecurityEvent{
+		Version: 1, DecisionRef: decisionRef, EffectRef: effectRef, PolicyRevision: policyRevision,
+		Outcome: outcome, Cause: cause,
+	}, nil
+}

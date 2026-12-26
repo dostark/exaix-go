@@ -70,7 +70,7 @@ func newPlanFixture(t *testing.T) planFixture {
 		if err = store.EnsureSchema(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		f.digest = seedPlanRun(t, &planningSetup{journal: store}, runs)
+		f.digest = seedPlanRun(t, &planningSetup{journal: newCheckpointedJournal(store, nil)}, runs)
 		seedWorkspaceRun(t, store, runs)
 	})
 	for _, dir := range []string{"Plans", "Active"} {
@@ -116,7 +116,7 @@ func seedWorkspaceRun(t *testing.T, store *journalstore.Store, runs daemon.RunDi
 	plan := planFixtureBytes(t)
 	publishRunSlot(t, runs, planWorkspaceRunID, l1.RunSlotRun, "definition", run)
 	publishRunSlot(t, runs, planWorkspaceRunID, l1.RunSlotPlan, daemon.PlanSlotItem, plan)
-	seedPlanStates(t, store, planWorkspaceRunID, daemon.PlanReplyDigest(plan))
+	seedPlanStates(t, newCheckpointedJournal(store, nil), planWorkspaceRunID, daemon.PlanReplyDigest(plan))
 }
 
 func planFixtureBytes(t *testing.T) []byte {
@@ -461,7 +461,7 @@ func TestBuiltBinaryReplaysApproval(t *testing.T) {
 // operation goes to the controller.
 type planRefusalHandler struct {
 	planCLIServer
-	controller daemon.PlanController
+	controller *daemon.PlanController
 }
 
 func (h *planRefusalHandler) HandleControl(ctx context.Context, req daemon.ControlRequest) daemon.ControlResponse {
@@ -476,7 +476,7 @@ func (h *planRefusalHandler) HandleControl(ctx context.Context, req daemon.Contr
 }
 
 // planController builds the production plan controller over the fixture stores.
-func (f planFixture) planController(t *testing.T, owner uint32) daemon.PlanController {
+func (f planFixture) planController(t *testing.T, owner uint32) *daemon.PlanController {
 	t.Helper()
 	store, err := journalstore.Open(f.journal, journalstore.Options{})
 	if err != nil {
@@ -494,11 +494,11 @@ func (f planFixture) planController(t *testing.T, owner uint32) daemon.PlanContr
 	}
 	t.Cleanup(cleanup)
 	controller, err := daemon.NewPlanController(daemon.PlanControllerConfig{
-		Journal: store, State: store, Approvals: store, Submissions: store, Views: files,
+		Journal: store, Store: store, PublishApproved: files.PublishApproved,
 		Runs: func(runID leaf.RunID) (*l1.RunDirectory, error) {
 			return l1.NewRunDirectory(string(runID), runRoot)
 		},
-		Config: daemon.NewStaticPlanningConfig(f.startup), OwnerUID: owner,
+		Config: daemon.StaticPlanningConfig(f.startup), OwnerUID: owner,
 		Clock: time.Now, NewID: newUUIDv4, Logger: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {

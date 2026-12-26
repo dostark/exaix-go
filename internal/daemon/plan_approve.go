@@ -59,7 +59,7 @@ type approvalAttempt struct {
 
 // Approve records one consumed approval grant for the exact stored plan and publishes the approved view.
 // The run stays in awaiting_plan_approval.
-func (c *planController) Approve(ctx context.Context, req ControlRequest) ControlResponse {
+func (c *PlanController) Approve(ctx context.Context, req ControlRequest) ControlResponse {
 	if req.Peer.UID != c.cfg.OwnerUID {
 		return planResponse(PlanResult{}, refusePlan(PlanReasonUnauthorized))
 	}
@@ -76,7 +76,7 @@ func parseApproval(req ControlRequest) (approvalCommand, error) {
 	return approvalCommand{runID: runID, digest: digest, requestID: string(requestID)}, nil
 }
 
-func (c *planController) approve(ctx context.Context, req ControlRequest) (PlanResult, error) {
+func (c *PlanController) approve(ctx context.Context, req ControlRequest) (PlanResult, error) {
 	command, err := parseApproval(req)
 	if err != nil {
 		return PlanResult{}, err
@@ -87,14 +87,14 @@ func (c *planController) approve(ctx context.Context, req ControlRequest) (PlanR
 	case <-ctx.Done():
 		return PlanResult{}, ctx.Err()
 	}
-	stored, found, err := c.cfg.Approvals.PlanApprovalByRequestID(ctx, command.requestID)
+	stored, found, err := c.cfg.Store.PlanApprovalByRequestID(ctx, command.requestID)
 	if err != nil {
 		return PlanResult{}, err
 	}
 	if found {
 		return replayApproval(command, stored)
 	}
-	if _, found, err = c.cfg.Approvals.PlanApprovalByRun(ctx, command.runID); err != nil {
+	if _, found, err = c.cfg.Store.PlanApprovalByRun(ctx, command.runID); err != nil {
 		return PlanResult{}, err
 	}
 	if found {
@@ -122,7 +122,7 @@ func approvalResult(row l1.PlanApprovalState) PlanResult {
 	}
 }
 
-func (c *planController) approveStored(ctx context.Context, command approvalCommand) (PlanResult, error) {
+func (c *PlanController) approveStored(ctx context.Context, command approvalCommand) (PlanResult, error) {
 	attempt, events, err := c.checkApproval(ctx, command)
 	if err != nil {
 		return PlanResult{}, err
@@ -144,7 +144,7 @@ func (c *planController) approveStored(ctx context.Context, command approvalComm
 }
 
 // prepareGrant cleans old grant slots and publishes the grant slot of this attempt.
-func (c *planController) prepareGrant(
+func (c *PlanController) prepareGrant(
 	ctx context.Context, attempt *approvalAttempt, events []schemas.FactoryEvent,
 ) error {
 	if err := c.removeUnreferencedGrants(ctx, attempt.stored, events); err != nil {
@@ -157,7 +157,7 @@ func (c *planController) prepareGrant(
 }
 
 // checkApproval refuses every plan that cannot be approved, before any write.
-func (c *planController) checkApproval(
+func (c *PlanController) checkApproval(
 	ctx context.Context, command approvalCommand,
 ) (*approvalAttempt, []schemas.FactoryEvent, error) {
 	stored, err := c.loadPlan(ctx, command.runID)
@@ -175,7 +175,7 @@ func (c *planController) checkApproval(
 	if !ok {
 		return nil, nil, refusePlan(PlanReasonUnsupportedRepository)
 	}
-	events, err := c.cfg.State.RunEvents(ctx, command.runID)
+	events, err := c.cfg.Store.RunEvents(ctx, command.runID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -220,7 +220,7 @@ func requireAwaitingPlan(command approvalCommand, events []schemas.FactoryEvent)
 
 // removeUnreferencedGrants removes the grant slots that no committed event or approval row names. A slot
 // without a committed row authorizes nothing, so a failed removal does not stop the approval.
-func (c *planController) removeUnreferencedGrants(
+func (c *PlanController) removeUnreferencedGrants(
 	ctx context.Context, stored storedPlan, events []schemas.FactoryEvent,
 ) error {
 	referenced := map[string]bool{}
@@ -229,7 +229,7 @@ func (c *planController) removeUnreferencedGrants(
 			referenced[event.RecordID] = true
 		}
 	}
-	latest, found, err := c.cfg.Approvals.PlanApprovalByRun(ctx, stored.run.RunID)
+	latest, found, err := c.cfg.Store.PlanApprovalByRun(ctx, stored.run.RunID)
 	if err != nil {
 		return err
 	}
@@ -248,7 +248,7 @@ func (c *planController) removeUnreferencedGrants(
 	return nil
 }
 
-func (c *planController) removeGrant(ctx context.Context, stored storedPlan, slot l1.RunSlot) {
+func (c *PlanController) removeGrant(ctx context.Context, stored storedPlan, slot l1.RunSlot) {
 	if err := stored.directory.RemoveRunContent(ctx, slot); err != nil {
 		c.cfg.Logger.Warn(RecordPlanGrantSlotCleanupFailed, fieldRunID, string(stored.run.RunID),
 			fieldItem, slot.Item, fieldReasonCode, grantCleanupReason(err))
@@ -256,7 +256,7 @@ func (c *planController) removeGrant(ctx context.Context, stored storedPlan, slo
 }
 
 // removeNewGrant removes the slot of a refused approval, also when the request context is done.
-func (c *planController) removeNewGrant(ctx context.Context, attempt *approvalAttempt) {
+func (c *PlanController) removeNewGrant(ctx context.Context, attempt *approvalAttempt) {
 	if !attempt.slotCreated {
 		return
 	}
@@ -280,7 +280,7 @@ func grantCleanupReason(err error) string {
 }
 
 // newID returns one canonical lowercase UUID. The grant item shape is the check.
-func (c *planController) newID() (string, error) {
+func (c *PlanController) newID() (string, error) {
 	id, err := c.cfg.NewID()
 	if err != nil {
 		return "", err
@@ -291,7 +291,7 @@ func (c *planController) newID() (string, error) {
 	return id, nil
 }
 
-func (c *planController) allocateIDs() (approvalIDs, error) {
+func (c *PlanController) allocateIDs() (approvalIDs, error) {
 	var ids approvalIDs
 	for _, target := range []*string{
 		&ids.grant, &ids.receipt, &ids.requirement, &ids.approved, &ids.consumed, &ids.row,
@@ -305,7 +305,7 @@ func (c *planController) allocateIDs() (approvalIDs, error) {
 	return ids, nil
 }
 
-func (c *planController) buildGrant(attempt *approvalAttempt) error {
+func (c *PlanController) buildGrant(attempt *approvalAttempt) error {
 	attempt.approvedAt = c.cfg.Clock().UTC()
 	ids, err := c.allocateIDs()
 	if err != nil {
@@ -331,7 +331,7 @@ func (c *planController) buildGrant(attempt *approvalAttempt) error {
 	return err
 }
 
-func (c *planController) approver() leaf.SubjectID {
+func (c *PlanController) approver() leaf.SubjectID {
 	return leaf.SubjectID(planApproverPrefix + strconv.FormatUint(uint64(c.cfg.OwnerUID), 10))
 }
 
@@ -343,7 +343,7 @@ func (a *approvalAttempt) scope() l0.ExpectedGrantScope {
 }
 
 // publishGrant writes the grant slot and reads it back. A failure leaves no new slot.
-func (c *planController) publishGrant(ctx context.Context, attempt *approvalAttempt) error {
+func (c *PlanController) publishGrant(ctx context.Context, attempt *approvalAttempt) error {
 	directory := attempt.stored.directory
 	result, err := directory.PublishRunContent(ctx, attempt.slot, attempt.raw)
 	if err != nil {

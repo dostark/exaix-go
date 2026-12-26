@@ -112,12 +112,22 @@ type RequestAnalysis struct {
 	Metadata RequestAnalysisMetadata
 }
 
-func registerRequestAnalysisDecoders(registry map[string]Decoder) {
-	registry["request_analysis.RequestAnalysisSchema"] = structuredDecoder(decodeRequestAnalysisValue)
-	registry["request_analysis.RequestAnalysisCoreSchema"] = structuredDecoder(decodeRequestAnalysisCoreValue)
-	registry["request_analysis.RequestGoalSchema"] = structuredDecoder(decodeRequestGoalValue)
-	registry["request_analysis.RequirementSchema"] = structuredDecoder(decodeRequirementValue)
-	registry["request_analysis.AmbiguitySchema"] = structuredDecoder(decodeAmbiguityValue)
+// DecodeRequestAnalysis decodes one full RequestAnalysis JSON/TOML document under limits.
+func DecodeRequestAnalysis(raw []byte, limits Limits) (RequestAnalysis, error) {
+	val, err := decodeStructuredBytes(raw, limits)
+	if err != nil {
+		return RequestAnalysis{}, err
+	}
+	return decodeRequestAnalysisValue(val, nil)
+}
+
+// DecodeRequestAnalysisCore decodes one RequestAnalysisCore JSON/TOML document under limits.
+func DecodeRequestAnalysisCore(raw []byte, limits Limits) (RequestAnalysisCore, error) {
+	val, err := decodeStructuredBytes(raw, limits)
+	if err != nil {
+		return RequestAnalysisCore{}, err
+	}
+	return decodeRequestAnalysisCoreValue(val, nil)
 }
 
 func decodeRequestGoalValue(val Value, base Path) (RequestGoal, error) {

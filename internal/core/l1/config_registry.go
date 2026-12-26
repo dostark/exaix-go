@@ -2,18 +2,18 @@ package l1
 
 import (
 	"encoding/json"
-	"maps"
 	"math"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 // ConfigValueKind names the typed value of a registered setting.
 type ConfigValueKind string
+
+const falseText = "false"
 
 // The typed value kinds a registration supports.
 const (
@@ -32,44 +32,21 @@ const (
 	SwapRestart SwapClass = "restart"
 )
 
-// ConfigTier names the approval tier of a registered setting.
-type ConfigTier string
-
-// The approval tiers of a registered setting.
-const (
-	ConfigTierSafe      ConfigTier = "safe"
-	ConfigTierLeaf      ConfigTier = "leaf"
-	ConfigTierDangerous ConfigTier = "dangerous"
-)
-
 // ConfigSourceMask names the inputs that a registration may resolve from.
 type ConfigSourceMask uint8
 
 // The resolution sources of a registration. The registered default is always the last source.
 const (
 	SourceExplicitOverride ConfigSourceMask = 1 << iota
-	SourceBootEnvironment
-	SourceAuthoredTOML
 )
 
 const (
-	// GuardrailScreenTimeoutKey names the guardrail evaluation timeout.
-	GuardrailScreenTimeoutKey = "guardrail.screen_timeout_ms"
-	// GuardrailScreenTimeoutDefault is the default timeout in milliseconds.
-	GuardrailScreenTimeoutDefault = 10_000
-	// GuardrailScreenTimeoutMin is the smallest accepted timeout in milliseconds.
-	GuardrailScreenTimeoutMin = 100
-	// GuardrailScreenTimeoutMax is the largest accepted timeout in milliseconds.
-	GuardrailScreenTimeoutMax = 60_000
-
 	// ConfigValueNull reports an explicit null for a non-nullable setting.
 	ConfigValueNull = "explicit_null"
 	// ConfigValueNotANumber reports text that is not a number.
 	ConfigValueNotANumber = "not_a_number"
 	// ConfigValueNotABoolean reports text that is not a boolean.
 	ConfigValueNotABoolean = "not_a_boolean"
-	// ConfigValueNotText reports a value that is not text.
-	ConfigValueNotText = "not_a_text"
 	// ConfigValueNotAList reports text that is not a string list.
 	ConfigValueNotAList = "not_a_list"
 
@@ -81,8 +58,6 @@ const (
 	ConfigValueNotAllowed = "not_allowed"
 	// ConfigValueKindMismatch reports a typed source value of the wrong kind.
 	ConfigValueKindMismatch = "kind_mismatch"
-
-	maxConfigInteger = 1<<31 - 1
 )
 
 // ConfigValue is one typed setting. Only the field of Kind is set. Null marks an explicit null.
@@ -156,17 +131,6 @@ func (v ConfigValue) JSONValue() any {
 	}
 }
 
-// Int returns the value as an integer when it is a whole number.
-func (v ConfigValue) Int() (int, bool) {
-	if v.Kind != ConfigValueNumber || v.Null || math.IsNaN(v.Number) || math.IsInf(v.Number, 0) {
-		return 0, false
-	}
-	if math.Trunc(v.Number) != v.Number || math.Abs(v.Number) > maxConfigInteger {
-		return 0, false
-	}
-	return int(v.Number), true
-}
-
 // ConfigDefinition describes one registered setting.
 type ConfigDefinition struct {
 	Key         string
@@ -178,10 +142,7 @@ type ConfigDefinition struct {
 	Integer     bool
 	Allowed     []string
 	Swap        SwapClass
-	Edition     []string
-	Tier        ConfigTier
 	Sources     ConfigSourceMask
-	EnvKey      string
 	Nullable    bool
 }
 
@@ -193,9 +154,7 @@ type ConfigOverride struct {
 
 // ConfigSources holds the inputs of one resolution.
 type ConfigSources struct {
-	Overrides   []ConfigOverride
-	Environment BootEnvironment
-	TOML        map[string]ConfigValue
+	Overrides []ConfigOverride
 }
 
 // ConfigRegistry holds the settings registered once at startup.
@@ -209,13 +168,6 @@ func NewConfigRegistry() *ConfigRegistry {
 	return &ConfigRegistry{definitions: map[string]ConfigDefinition{}}
 }
 
-func (r *ConfigRegistry) clone() *ConfigRegistry {
-	return &ConfigRegistry{
-		definitions: maps.Clone(r.definitions),
-		order:       slices.Clone(r.order),
-	}
-}
-
 //nolint:gochecknoglobals // Immutable admin config registry initialized once.
 var cachedAdminConfigRegistry = sync.OnceValue(func() *ConfigRegistry {
 	registry := NewConfigRegistry()
@@ -225,9 +177,9 @@ var cachedAdminConfigRegistry = sync.OnceValue(func() *ConfigRegistry {
 	return registry
 })
 
-// NewAdminConfigRegistry returns a copy of the cached registry holding the kept configurable() settings.
+// NewAdminConfigRegistry returns the shared read-only registry holding the kept configurable() settings.
 func NewAdminConfigRegistry() *ConfigRegistry {
-	return cachedAdminConfigRegistry().clone()
+	return cachedAdminConfigRegistry()
 }
 
 // ConfigKeyNotFoundError reports an unregistered configuration key.
@@ -307,22 +259,7 @@ func patternKeyMatches(pattern string, keyParts []string) bool {
 	return true
 }
 
-// ResolveTier returns the approval tier of a registered key. An unknown key is leaf.
-func (r *ConfigRegistry) ResolveTier(key string) ConfigTier {
-	def, found := r.definitionFor(key)
-	if !found {
-		return ConfigTierLeaf
-	}
-	if def.Tier != "" {
-		return def.Tier
-	}
-	if def.Swap == SwapRestart || slices.Contains(def.Edition, "team") {
-		return ConfigTierDangerous
-	}
-	return ConfigTierLeaf
-}
-
-// Resolve returns the setting value from the first present permitted source.
+// Resolve returns the setting value from explicit overrides or the registered default.
 func (r *ConfigRegistry) Resolve(key string, sources ConfigSources) (ConfigValue, error) {
 	def, found := r.definitionFor(key)
 	if !found {
@@ -333,37 +270,7 @@ func (r *ConfigRegistry) Resolve(key string, sources ConfigSources) (ConfigValue
 			return resolveOverride(def, override)
 		}
 	}
-	if def.Sources&SourceBootEnvironment != 0 && def.EnvKey != "" && sources.Environment != nil {
-		if raw, present := sources.Environment.Lookup(def.EnvKey); present {
-			return parseTextValue(def, raw)
-		}
-	}
-	if def.Sources&SourceAuthoredTOML != 0 {
-		if value, present := sources.TOML[key]; present {
-			return validateTypedValue(def, value)
-		}
-	}
 	return def.Value, nil
-}
-
-// GuardrailSettings is the startup view of the guardrail guard.
-type GuardrailSettings struct {
-	ScreenTimeout time.Duration
-}
-
-// ResolveGuardrailSettings resolves the guardrail timeout and converts it to a duration.
-func ResolveGuardrailSettings(registry *ConfigRegistry, sources ConfigSources) (GuardrailSettings, error) {
-	value, err := registry.Resolve(GuardrailScreenTimeoutKey, sources)
-	if err != nil {
-		return GuardrailSettings{}, err
-	}
-	milliseconds, ok := value.Int()
-	if !ok {
-		return GuardrailSettings{}, &ConfigValueError{
-			Key: GuardrailScreenTimeoutKey, Category: ConfigValueNotANumber,
-		}
-	}
-	return GuardrailSettings{ScreenTimeout: time.Duration(milliseconds) * time.Millisecond}, nil
 }
 
 func validateDefinition(def ConfigDefinition) error {
@@ -464,28 +371,6 @@ func parseDecimalValue(def ConfigDefinition, text string) (ConfigValue, error) {
 		return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNotANumber}
 	}
 	return validateNumber(def, value)
-}
-
-func validateTypedValue(def ConfigDefinition, value ConfigValue) (ConfigValue, error) {
-	if value.Kind != def.Value.Kind {
-		return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueKindMismatch}
-	}
-	if value.Null {
-		if !def.Nullable {
-			return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNull}
-		}
-		return ConfigValue{Kind: def.Value.Kind, Null: true}, nil
-	}
-	if value.Kind == ConfigValueNumber {
-		return validateNumber(def, value.Number)
-	}
-	if value.Kind == ConfigValueText && len(def.Allowed) > 0 && !slices.Contains(def.Allowed, value.Text) {
-		return ConfigValue{}, &ConfigValueError{Key: def.Key, Category: ConfigValueNotAllowed}
-	}
-	if value.Kind == ConfigValueArray {
-		return ArrayValue(value.Items), nil
-	}
-	return value, nil
 }
 
 func validateNumber(def ConfigDefinition, value float64) (ConfigValue, error) {

@@ -3,10 +3,9 @@ package broker
 import (
 	"context"
 	"errors"
-	"strconv"
-	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
@@ -42,110 +41,27 @@ func (b *Broker) Read(ctx context.Context, uid uint32, req ReadRequest) Reply {
 	}
 	req.TraceID = audit.traceID
 	sc := contextForPeer(uid)
-	payload, decision, grant := b.prepareRead(sc, req)
-	if !decision.Allowed {
-		return b.deny(ctx, audit, EventReadDenied, payload, decision.Reason)
-	}
-	return b.releaseRead(ctx, audit, sc, req, payload, grant)
-}
-
-func (b *Broker) prepareRead(sc SecurityContext, req ReadRequest) (portalPayload, ReadDecision, Grant) {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-
-	_, portal := b.portalState(req.Alias)
-	grant := b.grants[req.GrantID]
-	decision := AuthorizePortalRead(sc, req, grant, portal, b.cfg.Policy, b.cfg.Clock())
-	payload := b.scopedPayload(req.Alias, portal)
-	payload.PathDigest = digestPath(req.Path)
-	if grant.Found && grant.Grant.PrincipalID == sc.PrincipalID && grant.Grant.TenantID == sc.TenantID {
-		payload.GrantID = grant.Grant.ID
-	}
-	return payload, decision, grant.Grant
-}
-
-func (b *Broker) releaseRead(
-	ctx context.Context, audit portalAudit, sc SecurityContext, req ReadRequest, payload portalPayload, grant Grant,
-) Reply {
-	payload.Outcome = outcomeAllowed
-	input, err := b.journalInput(audit, EventReadAllowed, payload)
-	if err != nil {
-		return b.auditUnavailable(audit.traceID, EventReadAllowed)
-	}
-	record, err := l1.EncodeJournalRecord(input, l1.JournalChainGenesis)
-	if err != nil {
-		return b.auditUnavailable(audit.traceID, EventReadAllowed)
-	}
-
-	lease := &portalReadLease{broker: b, security: sc, req: req, grant: grant}
 	var content []byte
-	receipt, err := l1.ReleaseScopedAfterAudit(ctx, l1.ScopedRelease{
-		Record: record, OperationRef: readOperationRef(audit, payload, sc), Lease: lease,
-		Apply: func(ctx context.Context) error {
+	res := b.executeAuthorized(ctx, sc, req, 0,
+		func(rowID string, payload portalPayload, _ Grant, _ PortalState) (l1.JournalInput, error) {
+			payload.PathDigest = digestPath(req.Path)
+			payload.Outcome = outcomeAllowed
+			return b.journalInputWithID(rowID, audit, EventReadAllowed, payload)
+		},
+		func(ctx context.Context, fsys PortalFS) error {
 			var readErr error
-			content, readErr = lease.read(ctx, req.Path)
+			content, readErr = fsys.Read(ctx, req.Path, leaf.MaxPortalReadBytes)
 			return readErr
 		},
-	}, portalPermitSink{sink: b.cfg.Journal})
-	if receipt.Sequence == 0 {
-		return b.readBeforePermitFailure(ctx, audit, payload, err)
+	)
+	res.payload.PathDigest = digestPath(req.Path)
+	if res.denied != "" {
+		return b.deny(ctx, audit, EventReadDenied, res.payload, res.denied)
 	}
-	return b.finishRead(ctx, audit, payload, content, err)
-}
-
-func readOperationRef(audit portalAudit, payload portalPayload, sc SecurityContext) string {
-	return strings.Join([]string{
-		string(sc.TenantID), portalResourcePrefix + payload.Portal, audit.traceID,
-		strconv.FormatUint(payload.Generation, 10), payload.PolicyRevision, string(payload.GrantID), payload.PathDigest,
-		readOp,
-	}, "|")
-}
-
-type portalReadLease struct {
-	broker   *Broker
-	security SecurityContext
-	req      ReadRequest
-	grant    Grant
-	read     ReadFunc
-}
-
-func (lease *portalReadLease) Hold(ctx context.Context, fn func() error) error {
-	b := lease.broker
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	if err := ctx.Err(); err != nil {
-		return err
+	if !res.permitted {
+		return b.beforePermitFailure(ctx, audit, EventReadDenied, EventReadAllowed, res.payload, res.err)
 	}
-
-	_, portal := b.portalState(lease.req.Alias)
-	grant := b.grants[lease.req.GrantID]
-	decision := AuthorizePortalRead(lease.security, lease.req, grant, portal, b.cfg.Policy, b.cfg.Clock())
-	if !decision.Allowed {
-		return &ReadError{Reason: decision.Reason}
-	}
-	if grant.Grant != lease.grant {
-		return &ReadError{Reason: ReasonStaleGeneration}
-	}
-	reader, err := b.cfg.Roots.Reader(lease.req.Alias, grant.Grant.Generation)
-	if err != nil {
-		return err
-	}
-	return reader.Hold(ctx, func(read ReadFunc) error {
-		lease.read = read
-		return fn()
-	})
-}
-
-func (b *Broker) readBeforePermitFailure(
-	ctx context.Context, audit portalAudit, payload portalPayload, err error,
-) Reply {
-	if denied, ok := errors.AsType[*ReadError](err); ok {
-		return b.deny(ctx, audit, EventReadDenied, payload, denied.Reason)
-	}
-	if readCanceled(err) {
-		return b.appendDenial(context.WithoutCancel(ctx), audit, EventReadDenied, payload, ReasonCanceled)
-	}
-	return b.auditUnavailable(audit.traceID, EventReadAllowed)
+	return b.finishRead(ctx, audit, res.payload, content, res.err)
 }
 
 func (b *Broker) finishRead(
@@ -180,7 +96,5 @@ func readFailureReason(err error) Reason {
 }
 
 func readCanceled(err error) bool {
-	category, _ := l1.IsReleaseError(err)
-	return category == l1.ReleaseRejectedCanceled ||
-		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }

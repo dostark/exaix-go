@@ -2,35 +2,54 @@ package platform
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"slices"
+	"strings"
 	"sync"
 )
 
-// RunRoot exposes one managed root as the read, list and write store of a Factory run.
-type RunRoot struct {
-	reader    *RootReader
-	lister    *RootLister
-	publisher *RootPublisher
-	mapper    RunNameMapper
-}
+const (
+	publishTempPrefix = ".publish-"
+	publishFileMode   = 0o600
+	directoryMode     = 0o700
+)
 
 // RunNameMapper maps a logical run store name into the granted runs subtree.
 type RunNameMapper func(name string) (string, error)
 
-// NewRunRoot combines the capabilities of one grant. All three capabilities must be present.
-// An optional mapper strips the logical runs prefix before the scoped facets see the name.
-func NewRunRoot(
-	reader *RootReader, lister *RootLister, publisher *RootPublisher, mappers ...RunNameMapper,
-) (*RunRoot, error) {
-	if reader == nil || lister == nil || publisher == nil ||
-		reader.entry != publisher.entry || lister.entry != publisher.entry {
-		return nil, ErrInvalidGrant
+// RunRoot exposes one os.Root-confined directory as the read, list and atomic write store of Factory runs.
+type RunRoot struct {
+	mu      sync.RWMutex
+	writeMu sync.Mutex
+	files   *rootFiles
+	closed  bool
+	mapper  RunNameMapper
+}
+
+// OpenRunRoot opens dir as a confined run store with optional logical name mapping.
+func OpenRunRoot(dir string, mappers ...RunNameMapper) (*RunRoot, error) {
+	files, err := openRootFiles(dir, true)
+	if err != nil {
+		return nil, err
 	}
 	var mapper RunNameMapper
 	if len(mappers) > 0 {
 		mapper = mappers[0]
 	}
-	return &RunRoot{reader: reader, lister: lister, publisher: publisher, mapper: mapper}, nil
+	return &RunRoot{files: files, mapper: mapper}, nil
+}
+
+// Close closes the underlying os.Root after any in-flight operations complete.
+func (r *RunRoot) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	return r.files.close()
 }
 
 func (r *RunRoot) name(logical string) (string, error) {
@@ -40,13 +59,37 @@ func (r *RunRoot) name(logical string) (string, error) {
 	return r.mapper(logical)
 }
 
+func (r *RunRoot) withOpen(fn func(*rootFiles) error) error {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.closed {
+		return &FileReadError{Kind: FileReadClosed}
+	}
+	return fn(r.files)
+}
+
+func (r *RunRoot) withWrite(ctx context.Context, fn func(*rootFiles) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
+	return r.withOpen(fn)
+}
+
 // ReadRunFile returns one regular file below the root.
 func (r *RunRoot) ReadRunFile(ctx context.Context, name string) ([]byte, error) {
 	mapped, err := r.name(name)
 	if err != nil {
 		return nil, err
 	}
-	return r.reader.Read(ctx, mapped)
+	var data []byte
+	err = r.withOpen(func(files *rootFiles) error {
+		var readErr error
+		data, readErr = files.readFile(ctx, mapped, MaxScopedFileBytes)
+		return readErr
+	})
+	return data, err
 }
 
 // ListRunFiles returns the sorted names in one directory below the root.
@@ -55,142 +98,148 @@ func (r *RunRoot) ListRunFiles(ctx context.Context, dir string) ([]string, error
 	if err != nil {
 		return nil, err
 	}
-	entries, err := r.lister.List(ctx, mapped)
+	var entries []ListedEntry
+	err = r.withOpen(func(files *rootFiles) error {
+		var listErr error
+		entries, listErr = files.listDirectory(ctx, mapped)
+		return listErr
+	})
 	if err != nil {
 		return nil, err
 	}
-	return runFileNames(entries), nil
-}
-
-func runFileNames(entries []ListedEntry) []string {
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		names = append(names, entry.Name)
 	}
 	slices.Sort(names)
-	return names
+	return names, nil
 }
 
-// WriteRunFile stores one regular file below the root.
+// WriteRunFile atomically stores one regular file below the root via temp + Sync + Rename.
 func (r *RunRoot) WriteRunFile(ctx context.Context, name string, data []byte) error {
+	if len(data) > MaxScopedFileBytes {
+		return ErrWriteTooLarge
+	}
 	mapped, err := r.name(name)
 	if err != nil {
 		return err
 	}
-	return r.publisher.Write(ctx, mapped, data)
-}
-
-// RemoveRunTemp removes one writer temporary below the run root.
-func (r *RunRoot) RemoveRunTemp(ctx context.Context, name string) error {
-	mapped, err := r.name(name)
+	parts, err := publicationParts(mapped)
 	if err != nil {
 		return err
 	}
-	return r.publisher.RemoveTemp(ctx, mapped)
+	return r.withWrite(ctx, func(files *rootFiles) error {
+		return files.writeNew(ctx, mapped, parts, data)
+	})
 }
 
-// RemoveRunFile removes one regular file below the run root with the writer lock and lease held.
+// RemoveRunFile removes one regular file below the run root while rejecting symlinks and directories.
 func (r *RunRoot) RemoveRunFile(ctx context.Context, name string) error {
 	mapped, err := r.name(name)
 	if err != nil {
 		return err
 	}
-	return r.publisher.removeRegularFile(ctx, mapped)
-}
-
-// RunRecoveryFiles is the read, list and temporary removal facet of a locked run root.
-type RunRecoveryFiles interface {
-	ReadRunFile(ctx context.Context, name string) ([]byte, error)
-	ListRunFiles(ctx context.Context, dir string) ([]string, error)
-	RemoveRunTemp(ctx context.Context, name string) error
-}
-
-// WithWriterLock runs fn with the writer lock and the active generation lease.
-// Revocation cancels the callback context. The file facet expires when fn returns.
-func (r *RunRoot) WithWriterLock(ctx context.Context, fn func(context.Context, RunRecoveryFiles) error) error {
-	return r.publisher.WithWriterLock(ctx, func() error {
-		entry := r.publisher.entry
-		recoveryCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		stop := entry.cancelOnRetirement(cancel)
-		defer stop()
-		if err := entry.recoveryContext.Err(); err != nil {
-			return err
+	return r.withWrite(ctx, func(files *rootFiles) error {
+		parts, ok := files.components(mapped)
+		if !ok {
+			return &FileReadError{Name: mapped, Kind: FileReadInvalidName}
 		}
-		scope := &runRecoveryScope{files: entry.files, mapper: r.mapper}
-		defer scope.close()
-		return fn(recoveryCtx, scope)
+		return files.removeRegular(ctx, mapped, parts)
 	})
 }
 
-type runRecoveryScope struct {
-	mu     sync.RWMutex
-	files  *rootFiles
-	mapper RunNameMapper
-}
-
-func (s *runRecoveryScope) close() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.files = nil
-}
-
-func (s *runRecoveryScope) ReadRunFile(ctx context.Context, name string) ([]byte, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.files == nil {
-		return nil, ErrAccessDenied
-	}
-	mapped, mapErr := s.mapName(name)
-	if mapErr != nil {
-		return nil, mapErr
-	}
-	data, _, err := s.files.readFile(ctx, mapped, MaxScopedFileBytes)
-	return data, err
-}
-
-func (s *runRecoveryScope) ListRunFiles(ctx context.Context, dir string) ([]string, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.files == nil {
-		return nil, ErrAccessDenied
-	}
-	mapped, mapErr := s.mapName(dir)
-	if mapErr != nil {
-		return nil, mapErr
-	}
-	entries, err := s.files.listDirectory(ctx, mapped)
-	if err != nil {
-		return nil, err
-	}
-	return runFileNames(entries), nil
-}
-
-func (s *runRecoveryScope) RemoveRunTemp(ctx context.Context, name string) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.files == nil {
-		return ErrAccessDenied
-	}
-	mapped, mapErr := s.mapName(name)
-	if mapErr != nil {
-		return mapErr
-	}
-	return s.files.removeTemp(ctx, mapped)
-}
-
-// EnsureRunDir creates one directory below the root when it is absent.
+// EnsureRunDir creates one directory below the root when it is absent, rejecting symlinks or non-directories.
 func (r *RunRoot) EnsureRunDir(ctx context.Context, dir string) error {
 	mapped, err := r.name(dir)
 	if err != nil {
 		return err
 	}
-	return r.publisher.EnsureDir(ctx, mapped)
+	parts, ok := (&rootFiles{nested: true}).components(mapped)
+	if !ok {
+		return ErrInvalidPublication
+	}
+	return r.withWrite(ctx, func(files *rootFiles) error {
+		return files.ensureDirectory(ctx, mapped, parts)
+	})
 }
 
-func (s *runRecoveryScope) mapName(name string) (string, error) {
-	if s.mapper == nil {
-		return name, nil
+// publicationParts validates the destination name and returns its components.
+func publicationParts(to string) ([]string, error) {
+	probe := &rootFiles{nested: true}
+	parts, ok := probe.components(to)
+	if !ok || strings.HasPrefix(parts[len(parts)-1], publishTempPrefix) {
+		return nil, ErrInvalidPublication
 	}
-	return s.mapper(name)
+	return parts, nil
+}
+
+// writeNew writes data to a temporary file in the destination directory and renames it over the destination.
+func (r *rootFiles) writeNew(ctx context.Context, to string, parts []string, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("publish: %w", err)
+	}
+	if len(parts) > 1 {
+		if err := r.checkDirectories(to, parts[:len(parts)-1]); err != nil {
+			return err
+		}
+	}
+	if info, err := r.root.Lstat(to); err == nil {
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return &FileReadError{Name: to, Kind: FileReadSymlink}
+		}
+		if !info.Mode().IsRegular() {
+			return &FileReadError{Name: to, Kind: FileReadNotRegular}
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return classifyRead(to, err)
+	}
+	dir := strings.Join(parts[:len(parts)-1], "/")
+	if err := WriteRootFileAtomic(r.root, dir, to, publishTempPrefix, publishFileMode, data, false); err != nil {
+		return classifyRead(to, err)
+	}
+	return nil
+}
+
+func (r *rootFiles) removeRegular(ctx context.Context, name string, parts []string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
+	info, err := r.checkPath(name, parts, MaxScopedFileBytes)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return &FileReadError{Name: name, Kind: FileReadNotRegular}
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
+	if err := r.root.Remove(name); err != nil {
+		return classifyRead(name, err)
+	}
+	return nil
+}
+
+func (r *rootFiles) ensureDirectory(ctx context.Context, dir string, parts []string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("ensure directory: %w", err)
+	}
+	for index := range parts {
+		name := strings.Join(parts[:index+1], "/")
+		info, err := r.root.Lstat(name)
+		switch {
+		case err == nil && info.Mode()&fs.ModeSymlink != 0:
+			return &FileReadError{Name: dir, Kind: FileReadSymlink}
+		case err == nil && !info.IsDir():
+			return &FileReadError{Name: dir, Kind: FileReadNotRegular}
+		case err == nil:
+			continue
+		case !errors.Is(err, fs.ErrNotExist):
+			return classifyRead(dir, err)
+		}
+		if err := r.root.Mkdir(name, directoryMode); err != nil {
+			return classifyRead(dir, err)
+		}
+	}
+	return nil
 }

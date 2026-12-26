@@ -75,9 +75,6 @@ type pricingReferenceFixture struct {
 
 func loadPricingReference(t *testing.T) pricingReferenceFixture {
 	t.Helper()
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	raw, err := fs.ReadFile(referenceTree, pricingFixturePath)
 	if err != nil {
 		t.Fatal(err)

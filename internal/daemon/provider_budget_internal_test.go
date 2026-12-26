@@ -205,7 +205,7 @@ func destinationCapBroker(now *time.Time, globalNUSD, destinationNUSD int64) *pr
 				return fmt.Sprintf("call-%d", rowID), nil
 			},
 			Clock: func() time.Time { return *now },
-			Usage: emptyLedger{},
+			Usage: emptyLedger{}.DailyUsage,
 		},
 		admission: &providerAdmission{
 			limits:  l0.RateLimits{CostPerDay: usd(globalNUSD)},

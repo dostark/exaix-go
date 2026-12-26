@@ -286,3 +286,24 @@ func toFixedFour(value float64) float64 {
 	rounded, _ := new(big.Rat).SetFrac(whole, big.NewInt(weightRounding)).Float64()
 	return rounded
 }
+
+// ContextBudgetExceededError reports that the estimated tokens exceed the context window of a model.
+type ContextBudgetExceededError struct {
+	Message          string
+	Model            string
+	ContextWindow    int
+	EstimatedTokens  int
+	SectionBreakdown map[string]int
+}
+
+// Name returns the kind name of the error.
+func (*ContextBudgetExceededError) Name() string { return "ContextBudgetExceededError" }
+
+// Error returns the message.
+func (e *ContextBudgetExceededError) Error() string { return e.Message }
+
+// Is reports whether target is a ContextBudgetExceededError.
+func (*ContextBudgetExceededError) Is(target error) bool {
+	_, ok := target.(*ContextBudgetExceededError)
+	return ok
+}

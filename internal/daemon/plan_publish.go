@@ -9,11 +9,11 @@ import (
 
 // publishApproval logs the committed approval and publishes the approved view. The view is a copy, so
 // its failure is recorded and does not change the decision.
-func (c *planController) publishApproval(ctx context.Context, attempt *approvalAttempt, row l1.PlanApprovalState) {
+func (c *PlanController) publishApproval(ctx context.Context, attempt *approvalAttempt, row l1.PlanApprovalState) {
 	c.cfg.Logger.Info(RecordPlanApproved, fieldRunID, string(row.RunID),
 		fieldRequestID, string(row.RequestID), fieldPlanDigest, string(row.PlanDigest),
 		fieldApprovedBy, string(row.ApprovedBy), fieldApprovalGrantID, string(row.ApprovalGrantID))
-	err := c.cfg.Views.PublishApproved(ctx, row.RequestID, row.ApprovedBy, attempt.approvedAt)
+	err := c.cfg.PublishApproved(ctx, row.RequestID, row.ApprovedBy, attempt.approvedAt)
 	if err == nil {
 		return
 	}
@@ -26,7 +26,7 @@ func (c *planController) publishApproval(ctx context.Context, attempt *approvalA
 }
 
 // appendViewFailure records the failure even when the request context is done.
-func (c *planController) appendViewFailure(
+func (c *PlanController) appendViewFailure(
 	ctx context.Context, attempt *approvalAttempt, row l1.PlanApprovalState, reason string,
 ) error {
 	id, err := c.newID()

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -31,44 +32,10 @@ import (
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
 	"github.com/dostark/exaix-go/internal/platform/egress"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
-	"github.com/dostark/exaix-go/internal/platform/workeripc"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const liveDaemonKeychainEnv = "EXA_LIVE_SECRET_SERVICE"
-
-type staticIPResolver []netip.Addr
-
-func (r staticIPResolver) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
-	return r, nil
-}
-
-type liveAttemptCompletionHandler struct {
-	broker daemon.ProviderBroker
-}
-
-func (h liveAttemptCompletionHandler) Ping(context.Context) error { return nil }
-
-func (h liveAttemptCompletionHandler) ReportResult(context.Context, attempt.WorkerReport) error {
-	return nil
-}
-
-func (h liveAttemptCompletionHandler) Plan(context.Context, string) (attempt.ProviderCompletion, error) {
-	return attempt.ProviderCompletion{}, attempt.ErrInvalidCompletion
-}
-
-func (h liveAttemptCompletionHandler) Complete(
-	ctx context.Context, prompt string, _ *attempt.CallSite,
-) (attempt.ProviderCompletion, error) {
-	return h.broker.Complete(ctx, daemon.AdmittedCompletion{
-		AttemptID: "attempt-live-keychain",
-		TraceID:   "trace-live-keychain",
-		Mode:      attempt.WorkerModeSandboxed,
-		Prompt:    prompt,
-	})
-}
-
-func (liveAttemptCompletionHandler) Refused(context.Context, attempt.IPCRefusal) {}
 
 func TestLiveDaemonUsesSecretServiceWithoutEnvKey(t *testing.T) {
 	if os.Getenv(liveDaemonKeychainEnv) != "1" {
@@ -90,25 +57,25 @@ func TestLiveDaemonUsesSecretServiceWithoutEnvKey(t *testing.T) {
 
 	var hits atomic.Int32
 	tlsSrv, roots := startLiveOpenAITLSFixture(t, keychainSecret, &hits)
-	sockPath, token, cleanup := startLiveKeychainWorkerChannel(t, tlsSrv, roots)
+	pb, cleanup := startLiveKeychainProviderBroker(t, tlsSrv, roots)
 	defer cleanup()
 
-	prompt := "keychain prompt"
-	resp, err := workeripc.Send(t.Context(), sockPath, workeripc.Request{
-		Op: attempt.IPCOpProviderComplete, Token: token, Prompt: &prompt,
-	})
-	if err != nil || !resp.OK || resp.Completion == nil ||
-		resp.Completion.Content != "keychain completion" || hits.Load() != 1 {
+	req := daemon.AdmittedCompletion{
+		AttemptID: "attempt-live-keychain",
+		TraceID:   "trace-live-keychain",
+		Mode:      attempt.WorkerModeSandboxed,
+		Prompt:    "keychain prompt",
+	}
+	resp, err := pb.Complete(t.Context(), req)
+	if err != nil || resp.Content != "keychain completion" || hits.Load() != 1 {
 		t.Fatalf("unlocked keychain completion = %+v, err=%v, hits=%d", resp, err, hits.Load())
 	}
 
 	lockLiveKeyringCollection(t, gdbusBin)
-	lockedResp, err := workeripc.Send(t.Context(), sockPath, workeripc.Request{
-		Op: attempt.IPCOpProviderComplete, Token: token, Prompt: &prompt,
-	})
-	if err != nil || lockedResp.OK || lockedResp.Error != string(leaf.ProviderCredentialUnavailable) ||
-		hits.Load() != 1 {
-		t.Fatalf("locked keychain resp=%+v, err=%v, hits=%d", lockedResp, err, hits.Load())
+	_, lockedErr := pb.Complete(t.Context(), req)
+	if providerErr, ok := errors.AsType[*attempt.ProviderError](lockedErr); !ok ||
+		providerErr.Reason() != leaf.ProviderCredentialUnavailable || hits.Load() != 1 {
+		t.Fatalf("locked keychain err=%v, hits=%d", lockedErr, hits.Load())
 	}
 }
 
@@ -268,9 +235,9 @@ func startLiveOpenAITLSFixture(
 	return srv, roots
 }
 
-func startLiveKeychainWorkerChannel(
+func startLiveKeychainProviderBroker(
 	t *testing.T, srv *httptest.Server, roots *x509.CertPool,
-) (socketPath, token string, cleanup func()) {
+) (pb daemon.ProviderBroker, cleanup func()) {
 	t.Helper()
 	uid, ok := daemonhost.EffectiveUID()
 	if !ok {
@@ -283,8 +250,10 @@ func startLiveKeychainWorkerChannel(
 		Credentials: credential.NewProfileResolver(
 			credential.NewEnvSource(boot), credential.NewKeychainSource(boot, uid),
 		),
-		RootCAs:  roots,
-		Resolver: staticIPResolver{netip.MustParseAddr("8.8.8.8")},
+		RootCAs: roots,
+		LookupNetIP: func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
+		},
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if network != "tcp" || addr != "8.8.8.8:443" {
 				return nil, fmt.Errorf("unexpected dial %s %s", network, addr)
@@ -319,31 +288,12 @@ max_classification = "internal"
 	if err != nil {
 		t.Fatal(err)
 	}
-	pb, err := daemon.NewProviderBroker(daemon.ProviderConfig{
+	pb, err = daemon.NewProviderBroker(daemon.ProviderConfig{
 		Config: cfg, ConfigGeneration: "live-keychain-gen", Sender: sender,
 		Journal: store, Clock: time.Now, Wait: waitProviderBackoff, Jitter: sampleProviderJitter, NewID: newUUIDv4,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	const workerToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	dir := shortTempDirWithMode(t, 0o711)
-	ch, err := workeripc.NewChannel(workeripc.ChannelConfig{
-		Dir: dir, AttemptID: "attempt-live-keychain", Token: workerToken,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = ch.Serve(ctx, liveAttemptCompletionHandler{broker: pb})
-	}()
-	return ch.SocketPath(), workerToken, func() {
-		cancel()
-		_ = ch.Close()
-		<-done
-		_ = store.Close()
-	}
+	return pb, func() { _ = store.Close() }
 }

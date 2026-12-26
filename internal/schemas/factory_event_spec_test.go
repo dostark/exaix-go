@@ -71,14 +71,6 @@ func TestContentFormsRejectStoredState(t *testing.T) {
 			_, err := DecodeApprovalGrant([]byte(d), DefaultLimits())
 			return err
 		}},
-		"effect status": {effectJSON(`,"status":"intended"`), "status", func(d string) error {
-			_, err := DecodeEffectIntent([]byte(d), DefaultLimits())
-			return err
-		}},
-		"effect result": {effectJSON(`,"observed_result":"ref moved"`), "observed_result", func(d string) error {
-			_, err := DecodeEffectIntent([]byte(d), DefaultLimits())
-			return err
-		}},
 		"escalation resolution": {
 			escalationJSON(
 				`,"resolution":{"outcome":"approved","resolved_by":"u","resolved_at":"2026-01-01T00:00:00Z"}`,
@@ -219,101 +211,6 @@ func TestEffectFinishedEventCarriesObservedResult(t *testing.T) {
 			if _, err := DecodeFactoryEvent([]byte(bad), DefaultLimits()); err == nil {
 				t.Errorf("%s %s: %s must be rejected", tc.eventType, tc.status, name)
 			}
-		}
-	}
-}
-
-func assertStateGraph[S ~string](t *testing.T, got, want map[S][]S, start S) {
-	t.Helper()
-	for from, targets := range want {
-		if !slices.Equal(slices.Sorted(slices.Values(got[from])), slices.Sorted(slices.Values(targets))) {
-			t.Errorf("edges from %s: got %v, want %v", from, got[from], targets)
-		}
-	}
-	for from := range got {
-		if _, ok := want[from]; !ok {
-			t.Errorf("unknown state %q has outgoing edges", from)
-		}
-	}
-	seen := map[S]bool{start: true}
-	pending := []S{start}
-	for len(pending) > 0 {
-		from := pending[0]
-		pending = pending[1:]
-		for _, to := range got[from] {
-			if !seen[to] {
-				seen[to] = true
-				pending = append(pending, to)
-			}
-		}
-	}
-	for state := range want {
-		if !seen[state] {
-			t.Errorf("state %s is unreachable from %s", state, start)
-		}
-	}
-}
-
-func TestGrantStateTransitionsAreClosed(t *testing.T) {
-	t.Parallel()
-	want := map[leaf.ApprovalGrantState][]leaf.ApprovalGrantState{
-		"pending":  {"approved", "revoked", "expired"},
-		"approved": {"consumed", "revoked", "expired"},
-		"consumed": {},
-		"revoked":  {},
-		"expired":  {},
-	}
-	got := make(map[leaf.ApprovalGrantState][]leaf.ApprovalGrantState)
-	for _, edge := range ApprovalGrantStateTransitions() {
-		got[edge.From] = append(got[edge.From], edge.To)
-	}
-	assertStateGraph(t, got, want, leaf.ApprovalGrantState("pending"))
-}
-
-func assertEffectTransitionInvariants(t *testing.T, tr EffectTransition) {
-	t.Helper()
-	if tr.From == leaf.EffectStatusSucceeded || tr.From == leaf.EffectStatusFailed {
-		t.Errorf("a finished effect must have no outgoing transition: %+v", tr)
-	}
-	if tr.From == leaf.EffectStatusOutcomeUnknown && tr.Event != FactoryEventEffectReconciled {
-		t.Errorf("an unknown outcome may leave only through reconciliation: %+v", tr)
-	}
-	if tr.To == leaf.EffectStatusOutcomeUnknown &&
-		(tr.From != leaf.EffectStatusIntended || tr.Event != FactoryEventEffectOutcomeUnknown) {
-		t.Errorf("only an intended effect may become unknown, by its own event: %+v", tr)
-	}
-}
-
-func TestEffectOutcomeUnknownLeavesOnlyByReconciliation(t *testing.T) {
-	t.Parallel()
-
-	table := EffectStatusTransitions()
-	if len(table) == 0 {
-		t.Fatal("the effect transition table is empty")
-	}
-	seen := map[EffectTransition]bool{}
-	for _, tr := range table {
-		if seen[tr] {
-			t.Errorf("duplicate transition %+v", tr)
-		}
-		seen[tr] = true
-		assertEffectTransitionInvariants(t, tr)
-	}
-	want := []EffectTransition{
-		{leaf.EffectStatusIntended, leaf.EffectStatusSucceeded, FactoryEventEffectFinished},
-		{leaf.EffectStatusIntended, leaf.EffectStatusFailed, FactoryEventEffectFinished},
-		{leaf.EffectStatusIntended, leaf.EffectStatusOutcomeUnknown, FactoryEventEffectOutcomeUnknown},
-		{leaf.EffectStatusOutcomeUnknown, leaf.EffectStatusSucceeded, FactoryEventEffectReconciled},
-		{leaf.EffectStatusOutcomeUnknown, leaf.EffectStatusFailed, FactoryEventEffectReconciled},
-	}
-	for _, edge := range want {
-		if !seen[edge] {
-			t.Errorf("transition %+v is missing", edge)
-		}
-	}
-	for edge := range seen {
-		if !slices.Contains(want, edge) {
-			t.Errorf("unexpected effect transition %+v", edge)
 		}
 	}
 }

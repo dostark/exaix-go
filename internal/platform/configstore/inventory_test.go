@@ -2,11 +2,10 @@ package configstore
 
 import "testing"
 
+const configKey = "guardrail.screen_timeout_ms"
+
 func requirePinnedReader(t *testing.T, caseID string) *Store {
 	t.Helper()
-	if _, err := verifyConfigReference(oracleDir()); err != nil {
-		t.Fatal(err)
-	}
 	root, _ := copyStoreFixture(t, caseID)
 	return requireStore(t, root)
 }

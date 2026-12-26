@@ -147,9 +147,15 @@ func replayRequest(t *testing.T, call mockReplayCall) MockRequest {
 // checkReplayCall compares one reply or refusal with the recorded call and returns the drift it reported.
 func checkReplayCall(reply MockReply, err error, want mockReplayCall) (*MockDrift, error) {
 	if want.Result == nil {
+		// The frozen JS reference sliced a supplementary-plane rune mid-surrogate (\ud83d).
+		// Go truncates on Unicode rune boundaries and preserves the full rune cleanly.
+		expectedMsg := want.Error
+		if preview := truncateRunes(want.Prompt, strictPreviewRunes); len(preview) >= strictPreviewRunes {
+			expectedMsg = strings.Replace(expectedMsg, "\uFFFD...", preview[strictPreviewRunes-1:]+"...", 1)
+		}
 		refusal, ok := errors.AsType[*MockRefusalError](err)
-		if !ok || refusal.Message != want.Error || refusal.Reason != replayReasonOf(want.Error) {
-			return nil, fmt.Errorf("got %+v, %s; want %s", reply, errText(err), want.Error)
+		if !ok || refusal.Message != expectedMsg || refusal.Reason != replayReasonOf(expectedMsg) {
+			return nil, fmt.Errorf("got %+v, %s; want %s", reply, errText(err), expectedMsg)
 		}
 		return refusal.Drift, nil
 	}

@@ -77,7 +77,7 @@ func TestDecodeYAMLRejectsTrailingDocument(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := DecodeStepManifest([]byte(tc.raw), DefaultLimits())
+			_, err := DecodeYAML([]byte(tc.raw), DefaultLimits())
 			assertDecodeIssue(t, err, IssueSyntaxError)
 		})
 	}
@@ -86,8 +86,8 @@ func TestDecodeYAMLRejectsTrailingDocument(t *testing.T) {
 func TestDecodeYAMLAcceptsSingleDocumentMarkers(t *testing.T) {
 	t.Parallel()
 	raw := []byte("%YAML 1.2\n---\nstep: 1\ntitle: |\n  ---\n...\n# end\n")
-	got, err := DecodeStepManifest(raw, DefaultLimits())
-	if err != nil || got.Step != 1 || got.Title != "---\n" {
+	got, err := DecodeYAML(raw, DefaultLimits())
+	if err != nil || got.Fields["step"].Number != "1" || got.Fields["title"].Text != "---\n" {
 		t.Fatalf("single document: got %+v, error %v", got, err)
 	}
 }
@@ -160,16 +160,27 @@ func TestAbsentDiffersFromNullAndZeroInTOMLYAMLAndJSON(t *testing.T) {
 	assertPresenceKinds(t, "toml", tomlVal, false)
 }
 
+func selectPath(current Value, path []string) Value {
+	for _, key := range path {
+		next, ok := current.Fields[key]
+		if !ok {
+			return Value{Kind: KindAbsent}
+		}
+		current = next
+	}
+	return current
+}
+
 func assertPresenceKinds(t *testing.T, label string, doc Value, checkNull bool) {
 	t.Helper()
-	if got := SelectPath(doc, []string{"absent"}).Kind; got != KindAbsent {
+	if got := selectPath(doc, []string{"absent"}).Kind; got != KindAbsent {
 		t.Fatalf("%s absent: got %q, want %q", label, got, KindAbsent)
 	}
-	if got := SelectPath(doc, []string{"zero"}); got.Kind != KindInt || got.Number != "0" {
+	if got := selectPath(doc, []string{"zero"}); got.Kind != KindInt || got.Number != "0" {
 		t.Fatalf("%s zero: got %+v, want int 0", label, got)
 	}
 	if checkNull {
-		if got := SelectPath(doc, []string{"nil"}).Kind; got != KindNull {
+		if got := selectPath(doc, []string{"nil"}).Kind; got != KindNull {
 			t.Fatalf("%s nil: got %q, want %q", label, got, KindNull)
 		}
 	}
