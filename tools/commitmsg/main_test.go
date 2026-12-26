@@ -60,6 +60,23 @@ func TestPlanShape(t *testing.T) {
 	}
 }
 
+func TestPublishedExemptions(t *testing.T) {
+	const exempt = "58aacd003e8ad70c2f78a312fb6dbd718248cd84"
+	for sha, want := range map[string]bool{
+		exempt: true,
+		"c00ecf5b71ba89ec0e119b1f033e362115fc16d8": true,
+		"5a37f7829e803bbe029e6bd5b30413b96f78fd8e": true,
+		exempt[:7]:              false,
+		exempt + "0":            false,
+		"":                      false,
+		strings.Repeat("0", 40): false,
+	} {
+		if got := isExemptCommit(sha); got != want {
+			t.Errorf("isExemptCommit(%q) = %t, want %t", sha, got, want)
+		}
+	}
+}
+
 func TestMergeSubject(t *testing.T) {
 	message := strings.Replace(validMessage, "feat(tooling): add the commit validator", "Merge branch 'main'", 1)
 	if err := validate([]byte(message), 1); err != nil {

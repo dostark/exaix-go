@@ -404,6 +404,7 @@ func TestExecutionTurnJournalsParseErrors(t *testing.T) {
 	if admitted.AttemptID != "attempt-1" || admitted.TraceID != "trace-1" ||
 		admitted.Mode != attempt.WorkerModeSandboxed || admitted.Task != AttemptTaskExecuteStep ||
 		admitted.Classification != leaf.DataClassificationInternal || admitted.Request.Prompt != call.Prompt ||
+		admitted.Restriction != leaf.RouteRestrictionPortalContent ||
 		admitted.Request.CallIndex != call.CallIndex ||
 		admitted.Request.MaxTokens == nil || *admitted.Request.MaxTokens != leaf.ReactDefaultMaxTokens ||
 		admitted.Request.Temperature == nil ||
@@ -652,7 +653,11 @@ func TestTerminalMalformedTurnJournalsParseErrorBeforeAttemptFinished(t *testing
 
 type executionTestSender struct{}
 
-func (executionTestSender) Send(context.Context, broker.EgressPermit) (ProviderHTTPResult, error) {
+func (executionTestSender) CredentialAvailable(context.Context, string) bool { return true }
+
+func (executionTestSender) Send(
+	context.Context, broker.EgressPermit, time.Duration,
+) (ProviderHTTPResult, error) {
 	return ProviderHTTPResult{}, errors.New("unexpected send")
 }
 
@@ -661,7 +666,7 @@ func (executionTestSender) SendRound(context.Context, broker.EgressPermit) (Prov
 }
 
 func authorizeTestRound(b *providerBroker, call AdmittedRound) (ordinalOnePlan, bool) {
-	return b.authorizeCallOrdinal(roundCompletion(call), initialPermitOrdinal, roundRequestBuilder(call.Request))
+	return b.authorizeRoundOrdinal(call, initialPermitOrdinal)
 }
 
 func executionTestProviderConfig(journal Journal, sender ProviderSender) ProviderConfig {

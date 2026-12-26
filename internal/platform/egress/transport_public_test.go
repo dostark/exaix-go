@@ -177,7 +177,7 @@ func TestTransportPinsCheckedAddress(t *testing.T) {
 	var logs bytes.Buffer
 	sender := testPublicSender(t, srv, roots, network, &logs)
 	for range 2 {
-		res, err := sender.Send(t.Context(), newPublicPermit(t, len(body)))
+		res, err := sender.Send(t.Context(), newPublicPermit(t, len(body)), testSetupLimit)
 		if err != nil || res.Result.Content != "public reply" {
 			t.Fatalf("public reply = %+v, %v", res, err)
 		}
@@ -227,7 +227,7 @@ func assertTLSVerificationRefused(t *testing.T, certHost string, trustIssuer boo
 	network := &testPublicNetwork{answers: publicAnswers()}
 	var logs bytes.Buffer
 	sender := testPublicSender(t, srv, roots, network, &logs)
-	_, err := sender.Send(t.Context(), newPublicPermit(t, 4096))
+	_, err := sender.Send(t.Context(), newPublicPermit(t, 4096), testSetupLimit)
 	refusal := assertSendReason(t, err, leaf.ProviderAddressNotAllowed)
 	if refusal.WriteMayHaveBegun || hits.Load() != 0 || network.dials != 1 {
 		t.Fatal("TLS verification failure was not refused before the request")
@@ -255,7 +255,7 @@ func TestTransportIgnoresProxyEnvironment(t *testing.T) {
 	}))
 	network := &testPublicNetwork{answers: publicAnswers()}
 	sender := testPublicSender(t, srv, roots, network, io.Discard)
-	res, err := sender.Send(t.Context(), newPublicPermit(t, len(body)))
+	res, err := sender.Send(t.Context(), newPublicPermit(t, len(body)), testSetupLimit)
 	if err != nil || res.Result.Content != "direct reply" || proxyHits.Load() != 0 || network.dials != 1 {
 		t.Fatalf("direct result = %+v, %v, proxy hits %d, dials %d", res, err, proxyHits.Load(), network.dials)
 	}
@@ -276,9 +276,9 @@ func TestTransportRefusesPublicRedirects(t *testing.T) {
 	network := &testPublicNetwork{answers: publicAnswers()}
 	sender := testPublicSender(t, first, roots, network, io.Discard)
 	permit := newPublicPermit(t, 4096)
-	_, err := sender.Send(t.Context(), permit)
+	_, err := sender.Send(t.Context(), permit, testSetupLimit)
 	_ = assertSendReason(t, err, leaf.ProviderRedirectRefused)
-	_, err = sender.Send(t.Context(), permit)
+	_, err = sender.Send(t.Context(), permit, testSetupLimit)
 	_ = assertSendReason(t, err, leaf.ProviderScopeDenied)
 	if firstHits.Load() != 1 || targetHits.Load() != 0 || network.dials != 1 || network.lookups != 1 {
 		t.Fatalf("redirect followed or replayed: first %d, target %d, dials %d, lookups %d",
@@ -292,7 +292,7 @@ func TestTransportRejectsMixedPublicAnswersBeforeDial(t *testing.T) {
 	}))
 	network := &testPublicNetwork{answers: append(publicAnswers(), netip.MustParseAddr("::ffff:127.0.0.1"))}
 	sender := testPublicSender(t, srv, roots, network, io.Discard)
-	_, err := sender.Send(t.Context(), newPublicPermit(t, 4096))
+	_, err := sender.Send(t.Context(), newPublicPermit(t, 4096), testSetupLimit)
 	refusal := assertSendReason(t, err, leaf.ProviderAddressNotAllowed)
 	if refusal.WriteMayHaveBegun || network.dials != 0 || network.lookups != 1 {
 		t.Fatalf("mixed answers reached the dial path: %d dials, %d lookups", network.dials, network.lookups)
@@ -310,7 +310,7 @@ func TestTransportChecksCredentialBeforeDNS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = sender.Send(t.Context(), newPublicPermit(t, 4096))
+	_, err = sender.Send(t.Context(), newPublicPermit(t, 4096), testSetupLimit)
 	refusal := assertSendReason(t, err, leaf.ProviderCredentialMissing)
 	if refusal.WriteMayHaveBegun || network.lookups != 0 || network.dials != 0 {
 		t.Fatal("missing credential reached DNS or a connection")
@@ -360,7 +360,7 @@ func assertPublicResponseRefused(
 	network := &testPublicNetwork{answers: publicAnswers()}
 	var logs bytes.Buffer
 	sender := testPublicSender(t, srv, roots, network, &logs)
-	res, err := sender.Send(t.Context(), newPublicPermit(t, capBytes))
+	res, err := sender.Send(t.Context(), newPublicPermit(t, capBytes), testSetupLimit)
 	refusal := assertSendReason(t, err, want)
 	if !refusal.WriteMayHaveBegun || res.Result.Content != "" || strings.Contains(logs.String(), testFixtureSecret) {
 		t.Fatal("unsafe public response crossed the typed boundary")
@@ -376,7 +376,7 @@ func TestTransportRefusesUnpinnedPublicHost(t *testing.T) {
 	route := newPublicPermit(t, 4096).Route()
 	route.Origin = "https://fixture.invalid"
 	route.Endpoint = route.Origin + "/v1/chat/completions"
-	_, err := sender.Send(t.Context(), authorizePublicRoute(t, route))
+	_, err := sender.Send(t.Context(), authorizePublicRoute(t, route), testSetupLimit)
 	refusal := assertSendReason(t, err, leaf.ProviderProfileMismatch)
 	if refusal.WriteMayHaveBegun || network.dials != 0 || network.lookups != 0 {
 		t.Fatal("unpinned host reached DNS or a connection")
@@ -402,13 +402,14 @@ func TestTransportPinsDeepSeekModels(t *testing.T) {
 		if routeErr != nil {
 			t.Fatalf("ResolveCompatibleRoute(%v): %v", model, routeErr)
 		}
-		res, sendErr := sender.Send(t.Context(), authorizePublicRoute(t, route))
+		res, sendErr := sender.Send(t.Context(), authorizePublicRoute(t, route), testSetupLimit)
 		if sendErr != nil || res.Result.Content != "deepseek reply" {
 			t.Fatalf("Send(%s) = %+v, %v", route.Model, res, sendErr)
 		}
 	}
 	beforeLookups, beforeDials := network.lookups, network.dials
 	unaccepted := l0.CompatibleRoute{
+		Kind:             l0.RouteKindCompatibleChat,
 		Profile:          schemas.CompatibleProfileDeepSeek,
 		ProviderID:       "openai-chat-deepseek-v4-flash",
 		Model:            "deepseek-v4-flash",
@@ -417,7 +418,7 @@ func TestTransportPinsDeepSeekModels(t *testing.T) {
 		KeyEnv:           credential.EnvDeepSeekAPIKey,
 		MaxResponseBytes: len(body),
 	}
-	_, err := sender.Send(t.Context(), authorizePublicRoute(t, unaccepted))
+	_, err := sender.Send(t.Context(), authorizePublicRoute(t, unaccepted), testSetupLimit)
 	refusal := assertSendReason(t, err, leaf.ProviderProfileMismatch)
 	if refusal.WriteMayHaveBegun || network.lookups != beforeLookups || network.dials != beforeDials {
 		t.Fatalf("unaccepted deepseek model reached DNS or dial: lookups=%d dials=%d", network.lookups, network.dials)

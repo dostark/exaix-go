@@ -1,6 +1,10 @@
 package schemas
 
-import "github.com/dostark/exaix-go/internal/leaf"
+import (
+	"reflect"
+
+	"github.com/dostark/exaix-go/internal/leaf"
+)
 
 const (
 	// Config keys.
@@ -208,6 +212,24 @@ func requireFloatBounded(
 	}
 	n, errs := parseFloatBounded(v, p, b)
 	return n, append(issues, errs...)
+}
+
+// ModelsDerivedFromConfig reports whether cfg.Models equals the decoder-derived model table.
+func ModelsDerivedFromConfig(cfg Config) bool {
+	want := defaultModelEntries()
+	if cfg.AI != nil {
+		want = deriveModelsFromAI(*cfg.AI)
+	}
+	if len(cfg.Models) != len(want) {
+		return false
+	}
+	for name, entry := range want {
+		got, ok := cfg.Models[name]
+		if !ok || !reflect.DeepEqual(got, entry) {
+			return false
+		}
+	}
+	return true
 }
 
 // NamedModelConfig holds one entry of the [models] table.

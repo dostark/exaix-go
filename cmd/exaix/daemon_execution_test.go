@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -403,6 +404,22 @@ func testPlanningExecutionApprovedHook(t *testing.T) {
 	requireJournalState(t, store, planControllerRunID, leaf.RunStateExecuting)
 	planning.close()
 	planning.close()
+}
+
+// Planning supports OpenRouter and step execution does not, so the daemon starts without the scheduler.
+func TestOpenExecutionStaysOffForUnsupportedProvider(t *testing.T) {
+	res := newExecutionWiringHarness(t).resources()
+	var logs bytes.Buffer
+	res.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	res.ProviderSelection = l0.ProviderSelection{Provider: leaf.ProviderOpenRouter, Model: "openai/gpt-4o-mini"}
+	execution, err := openExecution(res)
+	if err != nil || execution.handoff != nil || execution.scheduler != nil {
+		t.Fatalf("openExecution = %+v, %v, want no execution and no error", execution, err)
+	}
+	if text := logs.String(); !strings.Contains(text, eventExecutionUnavailable) ||
+		!strings.Contains(text, `"provider":"openrouter"`) {
+		t.Fatalf("logs = %s, want one %s warning", text, eventExecutionUnavailable)
+	}
 }
 
 func requirePlanningExecutionWired(t *testing.T, planning daemonPlanning) {

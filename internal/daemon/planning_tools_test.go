@@ -201,12 +201,16 @@ type countingSender struct {
 	calls int
 }
 
-func (s *countingSender) Send(context.Context, brokerpkg.EgressPermit) (daemon.ProviderHTTPResult, error) {
+func (s *countingSender) Send(
+	context.Context, brokerpkg.EgressPermit, time.Duration,
+) (daemon.ProviderHTTPResult, error) {
 	s.mu.Lock()
 	s.calls++
 	s.mu.Unlock()
 	return daemon.ProviderHTTPResult{}, errors.New("unexpected send")
 }
+
+func (s *countingSender) CredentialAvailable(context.Context, string) bool { return true }
 
 func (s *countingSender) SendRound(
 	context.Context, brokerpkg.EgressPermit,
@@ -1421,6 +1425,162 @@ func TestEmptyFinalFallsBackToSingleCall(t *testing.T) {
 	}
 }
 
+func productionGoalPlanningConfig(t *testing.T) schemas.Config {
+	t.Helper()
+	return decodeFallbackConfig(t, deepSeekOpenRouterConfigRaw(3,
+		"[ai_retry.providers.openai-chat]\nmax_attempts = 1\nbackoff_base_ms = 100\n")+
+		"\n[planning]\ntools_enabled = true\nmax_tool_rounds = 2\n"+
+		"\n[[portals]]\nalias = \"docs\"\ntarget_path = \"/srv/docs\"\noperations = [\"read\"]\n")
+}
+
+func productionGoalPlanningLoop(t *testing.T) l0.PlanningLoopConfig {
+	t.Helper()
+	loop := testLoopConfig(t)
+	loop.Replay = l0.ReplayNativeConversation
+	loop.MaxRounds = 2
+	return loop
+}
+
+type productionPlanningBroker struct {
+	inner         daemon.ProviderBroker
+	replies       []l0.ProviderRoundResponse
+	roundCalls    []daemon.AdmittedRound
+	completeCalls []daemon.AdmittedCompletion
+}
+
+func (b *productionPlanningBroker) Complete(
+	ctx context.Context, call daemon.AdmittedCompletion,
+) (attempt.ProviderCompletion, error) {
+	b.completeCalls = append(b.completeCalls, call)
+	return b.inner.Complete(ctx, call)
+}
+
+func (b *productionPlanningBroker) CompleteRound(
+	ctx context.Context, call daemon.AdmittedRound,
+) (l0.ProviderRoundResponse, error) {
+	b.roundCalls = append(b.roundCalls, call)
+	if len(b.replies) == 0 {
+		return b.inner.CompleteRound(ctx, call)
+	}
+	reply := b.replies[0]
+	b.replies = b.replies[1:]
+	return reply, nil
+}
+
+//nolint:gocognit,gocyclo // The carrier test checks the route plan, round, empty-final and skip rows together.
+func TestProductionPlanToolSessionCarriesRoutePlanAndRestriction(t *testing.T) {
+	cfg := productionGoalPlanningConfig(t)
+	emptyReplies := func() []l0.ProviderRoundResponse {
+		return []l0.ProviderRoundResponse{
+			{Model: "deepseek-flash", FinishReason: leaf.ProviderFinishStop},
+			{Model: "deepseek-flash", FinishReason: leaf.ProviderFinishStop},
+		}
+	}
+	for _, tc := range []struct {
+		name          string
+		restriction   leaf.RouteRestriction
+		want          leaf.RouteRestriction
+		replies       []l0.ProviderRoundResponse
+		wantRounds    int
+		wantCompletes int
+	}{
+		{
+			name: "portal content tool round", restriction: leaf.RouteRestrictionPortalContent,
+			want: leaf.RouteRestrictionPortalContent, wantRounds: 1,
+		},
+		{
+			name: "none tool round", restriction: leaf.RouteRestrictionNone,
+			want: leaf.RouteRestrictionPlanningToolRound, wantRounds: 1,
+		},
+		{
+			name: "portal content empty final", restriction: leaf.RouteRestrictionPortalContent,
+			want: leaf.RouteRestrictionPortalContent, replies: emptyReplies(),
+			wantRounds: 2, wantCompletes: 1,
+		},
+		{
+			name: "none empty final", restriction: leaf.RouteRestrictionNone,
+			want: leaf.RouteRestrictionPlanningToolRound, replies: emptyReplies(),
+			wantRounds: 2, wantCompletes: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sender := &fakeProviderSender{
+				onSend: func(context.Context, brokerpkg.EgressPermit) (daemon.ProviderHTTPResult, error) {
+					return daemon.ProviderHTTPResult{}, preSendDialError()
+				},
+				onSendRound: func(context.Context, brokerpkg.EgressPermit) (daemon.ProviderRoundHTTPResult, error) {
+					return daemon.ProviderRoundHTTPResult{}, preSendDialError()
+				},
+			}
+			journal := &providerTestJournal{}
+			clock := newCircuitFakeClock(circuitEpoch())
+			base := fallbackBrokerConfig(t, cfg, journal, sender, &logBuffer{}, clock)
+			realBroker, err := daemon.NewProviderBroker(base)
+			if err != nil {
+				t.Fatalf("NewProviderBroker: %v", err)
+			}
+			broker := &productionPlanningBroker{inner: realBroker, replies: tc.replies}
+			tokenizer := &recordingTokenizer{}
+			coordinator := productionAttemptCoordinator(t, daemon.AttemptCoordinatorConfig{
+				Journal: journal, Provider: broker,
+				PlanningConfig: daemon.StaticPlanningConfig(l1.StartupConfig{
+					Config: cfg, Generation: "gen-1",
+				}),
+				PortalTools:    (&fakePortalReader{}).ExecuteReadTools,
+				BindingChecker: (&sequenceBindingChecker{}).BindingRefusal,
+				Tokenizer:      tokenizer, ProviderSelection: base.Selection,
+				RoutePlan: base.RoutePlan, Clock: clock.Now,
+			})
+			prompt := "plan the portal tool round"
+			response := coordinator.Run(t.Context(), daemon.AttemptRunRequest{
+				Image: attemptImage, Task: daemon.AttemptTaskPlan, Role: "coder", Prompt: &prompt,
+				Classification:   leaf.DataClassificationRestricted,
+				RouteRestriction: tc.restriction,
+				PlanningTools: &daemon.PlanningToolsSpec{
+					Binding:      daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
+					Loop:         productionGoalPlanningLoop(t),
+					PromptBudget: &l0.PromptBudget{TotalBudgetTokens: 1_000_000},
+				},
+			})
+			if response.Reason == string(leaf.ProviderProfileMismatch) {
+				t.Fatalf("planning tool session failed route resolution: %+v", response)
+			}
+			if response.Category != daemon.AttemptCategoryFailed ||
+				response.Reason != string(leaf.ProviderErrorReason) {
+				t.Fatalf("response = %+v, want provider_error failure", response)
+			}
+			if len(broker.roundCalls) != tc.wantRounds {
+				t.Fatalf("round calls = %d, want %d", len(broker.roundCalls), tc.wantRounds)
+			}
+			for index, call := range broker.roundCalls {
+				if call.Restriction != tc.want {
+					t.Fatalf("round %d restriction = %q, want %q", index, call.Restriction, tc.want)
+				}
+			}
+			if len(broker.completeCalls) != tc.wantCompletes {
+				t.Fatalf("complete calls = %d, want %d", len(broker.completeCalls), tc.wantCompletes)
+			}
+			for index, call := range broker.completeCalls {
+				if call.Restriction != tc.want {
+					t.Fatalf("complete %d restriction = %q, want %q", index, call.Restriction, tc.want)
+				}
+			}
+			if sender.count() != 1 || !slices.Equal(allowedOrdinals(t, journal), []int{1}) {
+				t.Fatalf("sends = %d ordinals = %v, want one primary send",
+					sender.count(), allowedOrdinals(t, journal))
+			}
+			skipped := readFallbackRows(t, journal, daemon.EventProviderFallbackSkipped)
+			if len(skipped) != 1 || skipped[0].Reason != leaf.ProviderContentRestrictedToRoute ||
+				skipped[0].Restriction != tc.want {
+				t.Fatalf("fallback skipped rows = %+v, want restriction %q", skipped, tc.want)
+			}
+			if models := tokenizer.recorded(); !slices.Contains(models, "deepseek-flash") {
+				t.Fatalf("tokenizer models = %v, want resolved deepseek route", models)
+			}
+		})
+	}
+}
+
 func TestConcurrentEngagedPlansKeepSeparateSessions(t *testing.T) {
 	type runOutcome struct {
 		index    int
@@ -1841,6 +2001,298 @@ func TestMemoryToolBoundsResultsFromSearcher(t *testing.T) {
 		}
 		if fields := strings.Fields(result.Snippet); len(fields) > 64 {
 			t.Fatalf("snippet tokens = %d, want <= 64", len(fields))
+		}
+	}
+}
+
+type openRouterPlanningSetup struct {
+	cfg       schemas.Config
+	plan      l0.ProviderRoutePlan
+	selection l0.ProviderSelection
+	source    func() daemon.PlanningConfigSnapshot
+}
+
+func newOpenRouterPlanningSetup(
+	t *testing.T, model string, ceiling leaf.DataClassification, routing string,
+) openRouterPlanningSetup {
+	t.Helper()
+	raw := fmt.Sprintf(`[system]
+root = "."
+allow_net = ["openrouter.ai"]
+
+[planning]
+tools_enabled = true
+max_tool_rounds = 2
+
+[agents]
+default_model = "default"
+
+[ai]
+provider = "openrouter"
+model = %q
+
+[ai_openrouter]
+api_key_env = "OPENROUTER_API_KEY"
+%s
+[[portals]]
+alias = "docs"
+target_path = "/srv/docs"
+operations = ["read"]
+
+[rate_limiting]
+max_cost_per_day = 10
+
+[[security.egress.destinations]]
+id = "openrouter"
+origin = "https://openrouter.ai"
+purposes = ["generation"]
+max_classification = %q
+`, model, routing, ceiling)
+	cfg, err := schemas.DecodeConfig([]byte(raw), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	env := l0.NewSelectionEnv(func(string) (string, bool) { return "", false })
+	plan, err := l0.ResolveProviderRoutePlan(cfg, env)
+	if err != nil {
+		t.Fatalf("ResolveProviderRoutePlan: %v", err)
+	}
+	selection := l0.PrimarySelection(plan, cfg.AI, env)
+	return openRouterPlanningSetup{
+		cfg: cfg, plan: plan, selection: selection,
+		source: daemon.StaticPlanningConfig(l1.StartupConfig{Config: cfg, Generation: "gen-1"}),
+	}
+}
+
+type recordingTokenizer struct {
+	mu     sync.Mutex
+	models []string
+}
+
+func (t *recordingTokenizer) CountTokens(text, model string) (int, error) {
+	t.mu.Lock()
+	t.models = append(t.models, model)
+	t.mu.Unlock()
+	return len(text), nil
+}
+
+func (t *recordingTokenizer) recorded() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.models)
+}
+
+func openRouterPreflightSession(
+	t *testing.T, setup openRouterPlanningSetup, broker daemon.ProviderBroker,
+	journal daemon.Journal, tok l0.Tokenizer, budget *l0.PromptBudget,
+) *daemon.PlanningToolSession {
+	t.Helper()
+	loop := testLoopConfig(t)
+	loop.Replay = l0.ReplayNativeConversation
+	loop.MaxRounds = 2
+	loop.JSONSchema = false
+	loop.Offered = l0.PlanningToolCatalog()[:2]
+	nextID := 0
+	session, err := daemon.NewPlanningToolSession(daemon.PlanningToolSessionConfig{
+		AttemptID: "attempt-1", TraceID: toolsTestTraceID, Role: "coder",
+		ProviderSelection: setup.selection, RoutePlan: setup.plan,
+		Binding: daemon.PortalBinding{Alias: "docs", Generation: 1, GrantID: "grant-1"},
+		Loop:    loop, Classification: leaf.DataClassificationRestricted,
+		ConfigSource: setup.source, BindingChecker: (&sequenceBindingChecker{}).BindingRefusal,
+		Provider: broker, Portal: (&fakePortalReader{}).ExecuteReadTools, Journal: journal,
+		Tokenizer: tok, PromptBudget: budget,
+		Clock: func() time.Time { return time.Unix(10, 0).UTC() },
+		NewID: func() (string, error) { nextID++; return fmt.Sprintf("row-%d", nextID), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+func openRouterRoundBroker(
+	t *testing.T, setup openRouterPlanningSetup, journal *providerTestJournal,
+	sender *fakeProviderSender, tok l0.Tokenizer,
+) daemon.ProviderBroker {
+	t.Helper()
+	base := openRouterTestBrokerConfig(t, setup.cfg, journal, sender, &logBuffer{})
+	base.Tokenizer = tok
+	base.RoutePlan = setup.plan
+	base.Selection = setup.selection
+	broker, err := daemon.NewProviderBroker(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return broker
+}
+
+func TestOpenRouterNonEligibleModelSkipsToolsBeforeOffer(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		model      string
+		ceiling    leaf.DataClassification
+		wantReplay l0.ReplayMode
+		wantSkip   string
+	}{
+		{
+			name: "noneligible model", model: "nvidia/switchyard",
+			ceiling: leaf.DataClassificationRestricted, wantReplay: "",
+			wantSkip: string(leaf.PlanningToolsSkipReasonProviderUnsupported),
+		},
+		{
+			name: "restricted below ceiling", model: "openai/gpt-4o-mini",
+			ceiling: leaf.DataClassificationInternal, wantReplay: l0.ReplayNativeConversation,
+			wantSkip: "classification_exceeds_destination",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			setup := newOpenRouterPlanningSetup(t, tc.model, tc.ceiling, "")
+			if got := l0.RouteReplay(setup.selection); got != tc.wantReplay {
+				t.Fatalf("RouteReplay = %q, want %q", got, tc.wantReplay)
+			}
+			attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+			h := newRetryHarnessWith(t, func(cfg *daemon.PlanContinuationConfig) {
+				configureEngagedTools(cfg, newToolsPortal(), newToolsPortal(), newToolsPortal())
+				cfg.ConfigSource = setup.source
+				cfg.RoutePlan = setup.plan
+				cfg.ProviderSelection = setup.selection
+				cfg.RemoteCeiling = remoteCeilingFromSource(setup.source)
+				cfg.Attempts = attempts.RunPlanAttempt
+			})
+			if err := h.cont.ContinueAdmitted(t.Context(), retryAdmittedFrom(t, portalPlanningRequest)); err != nil {
+				t.Fatal(err)
+			}
+			reasons := skipReasons(t, h.journal.actions(), h.journal)
+			if !slices.Contains(reasons, tc.wantSkip) {
+				t.Fatalf("skip reasons = %v, want %s", reasons, tc.wantSkip)
+			}
+			specs, _ := attempts.recorded()
+			if len(specs) != 1 || specs[0].PlanningTools != nil {
+				t.Fatalf("specs = %+v, want one offer-free single call", specs)
+			}
+		})
+	}
+}
+
+//nolint:gocognit,gocyclo // The preflight test checks the body, headers, model and journal together.
+func TestOpenRouterPreflightCommitsToolRound(t *testing.T) {
+	t.Parallel()
+	setup := newOpenRouterPlanningSetup(
+		t, "openai/gpt-4o-mini", leaf.DataClassificationRestricted,
+		"[ai_openrouter.routing.provider]\nonly = [\"openai\"]\n",
+	)
+	content := toolsTestPlan
+	sender := &fakeProviderSender{onSendRound: func(
+		_ context.Context, _ brokerpkg.EgressPermit,
+	) (daemon.ProviderRoundHTTPResult, error) {
+		return daemon.ProviderRoundHTTPResult{
+			StatusCode: providerTestStatusOK,
+			Result: l0.CompatibleChatToolRoundResult{
+				Model: "openai/gpt-4o-mini", Content: &content, FinishReason: leaf.ProviderFinishStop,
+				Usage: l0.CompatibleChatUsage{PromptTokens: 10, CompletionTokens: 4, TotalTokens: 14},
+			},
+		}, nil
+	}}
+	journal := &providerTestJournal{}
+	tok := &recordingTokenizer{}
+	broker := openRouterRoundBroker(t, setup, journal, sender, tok)
+	session := openRouterPreflightSession(
+		t, setup, broker, journal, tok, &l0.PromptBudget{TotalBudgetTokens: 1_000_000},
+	)
+	response, err := session.Run(t.Context(), "attempt-1")
+	if err != nil {
+		t.Fatalf("session.Run: %v (actions=%v)", err, journal.actions())
+	}
+	if response.Content != toolsTestPlan || sender.count() != 1 {
+		t.Fatalf("response = %+v, sends = %d", response, sender.count())
+	}
+	body := sender.permits[0].Body()
+	var decoded map[string]any
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatalf("body = %s: %v", body, err)
+	}
+	if decoded["model"] != "openai/gpt-4o-mini" {
+		t.Fatalf("body model = %v", decoded["model"])
+	}
+	if _, ok := decoded["tools"].([]any); !ok {
+		t.Fatalf("body tools = %#v", decoded["tools"])
+	}
+	if decoded["tool_choice"] != "auto" {
+		t.Fatalf("body tool_choice = %#v", decoded["tool_choice"])
+	}
+	provider, ok := decoded["provider"].(map[string]any)
+	if !ok {
+		t.Fatalf("body provider = %#v", decoded["provider"])
+	}
+	contractTestBool(t, provider, "zdr", true)
+	contractTestBool(t, provider, "allow_fallbacks", false)
+	contractTestBool(t, provider, "require_parameters", true)
+	if provider["data_collection"] != "deny" {
+		t.Fatalf("body provider = %#v", decoded["provider"])
+	}
+	only, ok := provider["only"].([]any)
+	if !ok || len(only) != 1 || only[0] != "openai" {
+		t.Fatalf("body provider only = %#v", provider["only"])
+	}
+	models := tok.recorded()
+	if len(models) == 0 {
+		t.Fatal("tokenizer was not called")
+	}
+	for _, model := range models {
+		if model != "gpt-4o" {
+			t.Fatalf("tokenizer model = %q, want gpt-4o for %v", model, models)
+		}
+	}
+	if slices.Contains(journal.actions(), daemon.EventContextBudgetExceeded) {
+		t.Fatalf("unexpected budget row: %v", journal.actions())
+	}
+	if count := len(slices.DeleteFunc(slices.Clone(journal.actions()), func(a string) bool {
+		return a != daemon.EventProviderCallSettled && a != l0.CompatibleCallCompleted
+	})); count != 2 {
+		t.Fatalf("provider actions = %v, want one completed call and settlement", journal.actions())
+	}
+}
+
+func TestOpenRouterPreflightOverBudgetJournalsModel(t *testing.T) {
+	t.Parallel()
+	setup := newOpenRouterPlanningSetup(
+		t, "openai/gpt-4o-mini", leaf.DataClassificationRestricted,
+		"[ai_openrouter.routing.provider]\nonly = [\"openai\"]\n",
+	)
+	sender := &fakeProviderSender{}
+	journal := &providerTestJournal{}
+	tok := &recordingTokenizer{}
+	broker := openRouterRoundBroker(t, setup, journal, sender, tok)
+	session := openRouterPreflightSession(
+		t, setup, broker, journal, tok, &l0.PromptBudget{TotalBudgetTokens: 10},
+	)
+	_, err := session.Run(t.Context(), "attempt-1")
+	assertToolProviderReason(t, err, leaf.ProviderContextBudgetExceeded)
+	if sender.count() != 0 {
+		t.Fatalf("over-budget round sent %d requests", sender.count())
+	}
+	row := journal.recordFor(t, daemon.EventContextBudgetExceeded)
+	var payload struct {
+		Model  string `json:"model"`
+		Limit  int64  `json:"limit"`
+		Tokens int64  `json:"input_tokens"`
+	}
+	if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Model != "openai/gpt-4o-mini" || payload.Limit != 10 || payload.Tokens <= 10 {
+		t.Fatalf("context.budget.exceeded payload = %+v", payload)
+	}
+	models := tok.recorded()
+	if len(models) == 0 {
+		t.Fatal("tokenizer was not called")
+	}
+	for _, model := range models {
+		if model != "gpt-4o" {
+			t.Fatalf("tokenizer model = %q, want gpt-4o", model)
 		}
 	}
 }

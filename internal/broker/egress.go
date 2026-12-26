@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -119,41 +121,65 @@ func (p EgressPermit) BodyLen() int { return len(p.body) }
 // BodySHA256 returns the lowercase SHA-256 digest of the authorized HTTP request body.
 func (p EgressPermit) BodySHA256() leaf.Digest { return p.bodySHA256 }
 
+// EvaluateEgress evaluates destination, network, purpose, classification, and size rules without a permit.
+func EvaluateEgress(
+	cfg schemas.SecurityEgressConfig, allowNet []string, req EgressRequest,
+) EgressDecision {
+	return evaluateEgress(cfg, allowNet, req).decision
+}
+
 // AuthorizeEgress evaluates destination, network, purpose, classification, and size rules in order.
 func AuthorizeEgress(
 	cfg schemas.SecurityEgressConfig, allowNet []string, req EgressRequest,
 ) (EgressPermit, EgressDecision) {
-	bodyCopy, digest, ok := validateEgressRequestScope(req)
-	if !ok {
-		return EgressPermit{}, EgressDecision{Reason: leaf.ProviderScopeDenied}
+	evaluated := evaluateEgress(cfg, allowNet, req)
+	if !evaluated.decision.Allowed {
+		return EgressPermit{}, evaluated.decision
 	}
-
-	routeOrigin, routeReason := validateEgressRoute(req.Route)
-	if routeReason != "" {
-		return EgressPermit{}, EgressDecision{Reason: routeReason}
-	}
-
-	dest, denyReason := evaluateDestinationPolicy(cfg, allowNet, routeOrigin, req, len(bodyCopy))
-	if denyReason != "" {
-		return EgressPermit{}, EgressDecision{DestinationID: dest.ID, Reason: denyReason}
-	}
-
 	permit := EgressPermit{
 		claimed:          new(atomic.Bool),
 		attemptID:        req.AttemptID,
 		traceID:          req.TraceID,
 		configGeneration: req.ConfigGeneration,
-		destinationID:    dest.ID,
-		origin:           routeOrigin.Origin,
+		destinationID:    evaluated.decision.DestinationID,
+		origin:           evaluated.origin.Origin,
 		purpose:          req.Purpose,
 		classification:   req.Classification,
 		route:            req.Route,
 		credentialRef:    req.Route.KeyEnv,
 		ordinal:          req.Ordinal,
-		body:             bodyCopy,
-		bodySHA256:       digest,
+		body:             evaluated.bodyCopy,
+		bodySHA256:       evaluated.digest,
 	}
-	return permit, EgressDecision{Allowed: true, DestinationID: dest.ID}
+	return permit, evaluated.decision
+}
+
+type egressEvaluation struct {
+	bodyCopy []byte
+	digest   leaf.Digest
+	origin   leaf.EgressOrigin
+	decision EgressDecision
+}
+
+func evaluateEgress(
+	cfg schemas.SecurityEgressConfig, allowNet []string, req EgressRequest,
+) egressEvaluation {
+	bodyCopy, digest, ok := validateEgressRequestScope(req)
+	if !ok {
+		return egressEvaluation{decision: EgressDecision{Reason: leaf.ProviderScopeDenied}}
+	}
+	routeOrigin, routeReason := validateEgressRoute(req.Route)
+	if routeReason != "" {
+		return egressEvaluation{decision: EgressDecision{Reason: routeReason}}
+	}
+	dest, denyReason := evaluateDestinationPolicy(cfg, allowNet, routeOrigin, req, len(bodyCopy))
+	if denyReason != "" {
+		return egressEvaluation{decision: EgressDecision{DestinationID: dest.ID, Reason: denyReason}}
+	}
+	return egressEvaluation{
+		bodyCopy: bodyCopy, digest: digest, origin: routeOrigin,
+		decision: EgressDecision{Allowed: true, DestinationID: dest.ID},
+	}
 }
 
 // DestinationCeiling returns the registered destination classification ceiling and whether the route
@@ -216,6 +242,17 @@ func evaluateDestinationPolicy(
 }
 
 func validateEgressRoute(route l0.CompatibleRoute) (leaf.EgressOrigin, leaf.ProviderReason) {
+	switch route.Kind {
+	case l0.RouteKindCompatibleChat:
+		return validateCompatibleEgressRoute(route)
+	case l0.RouteKindOpenRouter:
+		return validateOpenRouterEgressRoute(route)
+	default:
+		return leaf.EgressOrigin{}, leaf.ProviderProfileMismatch
+	}
+}
+
+func validateCompatibleEgressRoute(route l0.CompatibleRoute) (leaf.EgressOrigin, leaf.ProviderReason) {
 	if route.Profile == schemas.CompatibleProfileSelfHosted {
 		return leaf.EgressOrigin{}, leaf.ProviderProfileUnsupported
 	}
@@ -233,6 +270,48 @@ func validateEgressRoute(route l0.CompatibleRoute) (leaf.EgressOrigin, leaf.Prov
 		return leaf.EgressOrigin{}, leaf.ProviderProfileMismatch
 	}
 	return parsedOrigin, ""
+}
+
+func validateOpenRouterEgressRoute(route l0.CompatibleRoute) (leaf.EgressOrigin, leaf.ProviderReason) {
+	if route.Profile != schemas.CompatibleProfileOpenRouter || route.Model == "" ||
+		route.ProviderID != "openrouter-"+route.Model || route.Origin != l0.OpenRouterOrigin ||
+		route.Endpoint != route.Origin+l0.OpenRouterChatPath || !validOpenRouterKeyEnv(route.KeyEnv) ||
+		route.MaxResponseBytes < 1 || !validOpenRouterSiteField(route.OpenRouterSiteName) ||
+		!validOpenRouterSiteField(route.OpenRouterSiteURL) {
+		return leaf.EgressOrigin{}, leaf.ProviderProfileMismatch
+	}
+	parsedOrigin, err := leaf.ParseCanonicalEgressOrigin(route.Origin)
+	if err != nil || parsedOrigin.Origin != l0.OpenRouterOrigin {
+		return leaf.EgressOrigin{}, leaf.ProviderProfileMismatch
+	}
+	return parsedOrigin, ""
+}
+
+func validOpenRouterKeyEnv(value string) bool {
+	if value == "" || value[0] < 'A' || value[0] > 'Z' {
+		return false
+	}
+	for i := 1; i < len(value); i++ {
+		ch := value[i]
+		isUpper := ch >= 'A' && ch <= 'Z'
+		isDigit := ch >= '0' && ch <= '9'
+		if !isUpper && !isDigit && ch != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func validOpenRouterSiteField(value string) bool {
+	if value == "" || !utf8.ValidString(value) {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func matchRegisteredDestination(

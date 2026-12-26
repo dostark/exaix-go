@@ -64,20 +64,25 @@ The broker also requires a matching entry in `system.allow_net`. An empty list g
 network access. A host without a port grants the scheme's default port. Other ports require
 an explicit host and port.
 
-The daemon snapshots a fixed environment variable for each profile at startup. A credential
-must contain 1 to 4,096 visible ASCII bytes without whitespace. When `DEEPSEEK_API_KEY` or
-`OPENAI_API_KEY` is absent or empty in the startup environment on Linux, the broker queries
-the Secret Service default collection over the boot-snapshotted `DBUS_SESSION_BUS_ADDRESS`
-(`unix:path=` absolute socket only, 5 s total timeout) for `service=exaix` and
-`username=<variable>`. Locked collections, locked items, duplicate items and missing bus
-endpoints fail closed as `credential_unavailable` without prompting or unlocking.
-`local-test` reads `EXA_COMPAT_TEST_API_KEY` from the startup environment only.
+The daemon snapshots a fixed environment variable for each compatible profile at startup. A
+credential must contain 1 to 4,096 visible ASCII bytes without whitespace. When
+`DEEPSEEK_API_KEY` or `OPENAI_API_KEY` is absent or empty in the startup environment on Linux,
+the broker queries the Secret Service default collection over the boot-snapshotted
+`DBUS_SESSION_BUS_ADDRESS` (`unix:path=` absolute socket only, 5 s total timeout) for
+`service=exaix` and `username=<variable>`. Locked collections, locked items, duplicate items
+and missing bus endpoints fail closed as `credential_unavailable` without prompting or
+unlocking. `local-test` reads `EXA_COMPAT_TEST_API_KEY` from the startup environment only.
+An `openrouter` route reads the variable named by `[ai_openrouter].api_key_env` (default
+`OPENROUTER_API_KEY`). That name must match `^[A-Z][A-Z0-9_]*$`; the daemon snapshots it from
+the startup environment and uses it as the Secret Service username with service `exaix`.
+A value set after start has no effect.
 
 | Profile | Destination | Environment variable |
 | --- | --- | --- |
 | `local-test` | Explicitly opted-in HTTP at `127.0.0.1` | `EXA_COMPAT_TEST_API_KEY` |
 | `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
 | `openai` | `https://api.openai.com` | `OPENAI_API_KEY` |
+| `openrouter` | `https://openrouter.ai` | `[ai_openrouter].api_key_env`, default `OPENROUTER_API_KEY` |
 
 A DeepSeek example opts in through the origin registry and the network permission.
 
@@ -109,14 +114,24 @@ checks every address and dials one checked address. TLS verifies the original ho
 Each connection carries one request. The transport refuses redirects and uses no proxy.
 
 Retries use `[ai_retry]` (`max_attempts`, `backoff_base_ms`, `timeout_per_request_ms` and
-`retry_after_max_ms`) with optional `[ai_retry.providers.openai-chat]` overrides. Total
-attempts default to 3 with a 1,000 ms backoff base; `max_attempts = 1` disables retries.
-Only HTTP `429` and confirmed pre-send connection setup failures retry, and each retry
-journals a new `broker.egress.allowed` ordinal before sending. HTTP `5xx` responses and
-failures after a request write may have begun stop immediately with `outcome_unknown`. Each
-send uses the smallest positive timeout among `ai_retry.timeout_per_request_ms`,
-`[ai_timeout]` (`providers.openai-chat` or `default_ms`), `[ai].timeout_ms` (capped at
-300,000 ms) and the remaining attempt budget.
+`retry_after_max_ms`) with optional `[ai_retry.providers.openai-chat]` and
+`[ai_retry.providers.openrouter]` overrides. Total attempts default to 3 with a 1,000 ms backoff
+base; `max_attempts = 1` disables retries. The global `max_attempts` limits all physical sends of
+one call; a provider override limits only that provider and never raises the global limit. A
+compatible `openai-chat` route retries only HTTP `429` and confirmed pre-send connection setup
+failures with reason `provider_error`, and each retry journals a new `broker.egress.allowed` ordinal
+before sending. An OpenRouter route also retries HTTP `503` routing refusals; neither route retries
+HTTP `408` or another `5xx`. A failure after a request write may have begun with no valid answer
+stops with `outcome_unknown`. Each send uses the smallest positive timeout among
+`ai_retry.timeout_per_request_ms`, `[ai_timeout]` (`providers.openai-chat` or `default_ms`),
+`[ai].timeout_ms` (capped at 300,000 ms) and the remaining attempt budget. A
+`[models.<name>].timeout_ms` of the route target takes the place of `[ai].timeout_ms` in this rule,
+so it can be larger than `[ai].timeout_ms` but never raises the other limits. A long `Retry-After`
+wait or a slow connection setup can end the retries of a route early when a [fallback
+hop](provider-egress.md#fallback-rules) can take the call. For an OpenRouter target, timeout
+precedence is the route target `timeout_ms`, then `[ai].timeout_ms`, then `[ai_timeout.providers]
+openrouter`, then 60,000 ms. The [provider egress
+guide](provider-egress.md#retries-and-unknown-outcomes) lists the full status mapping.
 
 ### Completion rate limits
 
@@ -128,23 +143,72 @@ the setting says. The default is `true`.
 | --- | --- | --- |
 | `max_calls_per_minute` | 60 | Logical calls, including a call that retries |
 | `max_tokens_per_hour` | 100,000 | Estimated input tokens |
-| `max_cost_per_day` | 10 USD | Paid `deepseek` and `openai` calls for the daemon's local calendar day |
+| `max_cost_per_day` | 10 USD | Paid `deepseek`, `openai` and `openrouter` calls for the daemon's local calendar day |
 
 The daemon reserves estimated input tokens when it admits a call and keeps that estimate
-after a reply. It estimates the cost of a paid call using the uncached input rate and
-the configured `[ai] max_tokens` output bound. The default estimate uses 2,000 output tokens.
-The daily cap counts the paid calls in the journal for the local day, so it holds across daemon
-restarts and across a change between `deepseek` and `openai`. A paid call counts on the day of its
-admission, also when it finishes after midnight. The daemon writes the paid ledger rows even when
-`enabled = false`, so the shared cap still applies and counts the earlier spend. An optional
-destination `max_cost_per_day` in USD adds a lower cap for that destination; see the
-[provider egress guide](provider-egress.md#refusal-reasons). Over either cap, the daemon refuses
-the call before send with `budget_exceeded` or `destination_budget_exceeded`. For a config that
-selects `deepseek` or `openai`, a non-finite `max_cost_per_day` is a configuration error
-(`paid_cap_required` at `rate_limiting.max_cost_per_day`). For other profiles, a non-finite
-value keeps the schema `invalid_type` error (`expected number`). Mock and `local-test` calls
-have no paid exposure. The `cost_per_1k_tokens` setting is accepted for config compatibility
-and has no effect on provider admission.
+after a reply. It estimates the cost of a paid call from the measured input tokens and the
+route target `max_tokens` (`[models.<name>] max_tokens` or `[ai] max_tokens`), or 2,000 output
+tokens by default. A compatible `deepseek` or `openai` call uses the built-in per-model rates.
+An OpenRouter call uses the static capability table price; a model or price absent from the
+table refuses the paid call with `pricing_unavailable` before any permit. A Claude 4.7 or later
+OpenRouter model multiplies the input token estimate by 1.3, rounded up, before the price
+calculation.
+
+The daily cap counts the paid calls in the journal for the local day, so it holds across
+daemon restarts and across a change among `deepseek`, `openai` and `openrouter`. A paid call
+counts on the day of its admission, also when it finishes after midnight. The daemon writes
+the paid ledger rows even when `enabled = false`, so the shared cap still applies and counts
+the earlier spend. An optional destination `max_cost_per_day` in USD adds a lower cap for
+that destination; see the [provider egress guide](provider-egress.md#refusal-reasons). Over
+either cap, the daemon refuses the call before send with `budget_exceeded` or
+`destination_budget_exceeded`. For a config that selects `deepseek` or `openai`, a non-finite
+`max_cost_per_day` is a configuration error (`paid_cap_required` at
+`rate_limiting.max_cost_per_day`). For other profiles, a non-finite value keeps the schema
+`invalid_type` error (`expected number`). Mock and `local-test` calls have no paid exposure.
+The `cost_per_1k_tokens` setting is accepted for config compatibility and has no effect on
+provider admission.
+
+Admission holds one mutex for the daemon. Concurrent calls on any routes, including fallback
+hops, check the journaled local-day charged totals, the open estimates of running calls, the
+global cap and the optional destination cap under that lock, then reserve their estimate. The
+global cap counts the open estimate of each running call. A destination cap counts only the running
+calls to that destination, and each running call that has no known destination. An
+estimate that reaches the cap exactly is admitted; one above it is refused with
+`budget_exceeded` or `destination_budget_exceeded` before any egress permit. A confirmed
+pre-send failure frees its reservation at once; a charged or unknown outcome keeps it.
+
+The first paid `broker.egress.allowed` permit of each reservation records `call_id`,
+`budget_day`, `destination_id`, `billing = paid`, `profile` and `estimate_nusd`; later or
+retry permits of the same reservation carry only `call_id`. The terminal batch writes one
+`provider.call.settled` row with `outcome` and `cost_nusd`. A `charged` row adds `reserved_nusd`,
+and `cost_source` and `cost_status` when they have a value. A `released` row has none of these
+three fields:
+
+- `released` with `cost_nusd: 0` applies only to a confirmed pre-send failure, including
+  cancellation before send. An initial permit or audit failure before any send releases the
+  in-memory reservation and writes no permit or settlement row.
+- `charged` applies to a completed call, a post-send rejection and an `outcome_unknown`
+  result. A completed call with an exact cost settles `cost_usd`. A post-send failure, an
+  unknown outcome or an own-key (BYOK) receipt settles the reserved upper bound, with
+  `cost_status` set to `unknown` or `partial` and `cost_source` set to `unknown` or `partial`.
+  On OpenRouter, a paid reply with no reported cost and absent, null or all-zero usage charges
+  the reserved upper bound with `cost_source: estimated` and delivers the reply. On a priced
+  compatible route, only explicit all-zero token counts take that `estimated` settlement; a
+  reply with absent or null usage fails `response_invalid`, is not delivered, and settles
+  `charged` at the reserved upper bound with `cost_status: unknown` and `cost_source: unknown`.
+- `cost_source` values are `provider_reported`, `partial`, `estimated` and `unknown`. A
+  malformed, negative or overflowing settlement row, a duplicate settlement row, or a paid
+  permit without a settlement row refuses capped paid calls with `pricing_unavailable` until
+  the next local day. A restart folds the journal rows, so a charged or partial reservation
+  stays charged and an unresolved one still blocks. An OpenRouter wire reply with an invalid
+  `usage.cost`, `cost_details.upstream_inference_cost` or `cache_discount` fails
+  `response_invalid`; it is not delivered, does not retry or fall back, and settles charged at
+  the reserved bound with `cost_status: unknown` and `cost_source: unknown`. A reported-cost
+  record with an invalid value that reaches settlement maps to `cost_source: unknown` and
+  fails a capped call with `pricing_unavailable` after the rows are recorded.
+- A corrupt permit row can refuse capped paid calls with `pricing_unavailable` on its own local
+  day and on the next one. After an upgrade, a charged row from an earlier version can have no
+  `reserved_nusd`, and it can refuse them until the next local day.
 
 ## Request quality gate settings
 
@@ -211,6 +275,89 @@ The daemon reads these variables from its startup environment:
 `error_message`. The [mock provider guide](mock-provider.md#strategies) gives their defaults and
 effects.
 
+### Models, default_model and fallback
+
+`[agents].default_model` names the active model or chain and defaults to `default`. The value
+must be a built-in target, a `[models]` entry or a `[provider_strategy.fallback_chains]` key.
+An unknown value fails configuration validation with
+`default_model "<name>" not found in models or fallback_chains`.
+
+`[models.<name>]` defines a named route target:
+
+- `provider` (required): a provider type such as `openai-chat`, `openrouter` or `mock`.
+- `model`: the model identifier. It is required unless `provider = "openai-chat"`.
+- `timeout_ms`, `max_tokens`, `temperature` and `base_url`: optional target overrides.
+- `[models.<name>.compatible]`: a compatible profile table, for example `profile = "deepseek"`
+  or `profile = "openai"`.
+
+`[provider_strategy]` holds the route and fallback settings:
+
+| Setting | Default | Behavior |
+| --- | --- | --- |
+| `fallback_enabled` | `true` | When true and `fallback_chains[default_model]` exists, the chain is the active route plan. |
+| `fallback_chains` | built-in `balanced`, `fast` and `local_first` names | Map of chain name to ordered target names. Targets are `[models]` entries, other chain names or built-in targets (`openrouter`, `mock`, `default`, `ollama`, `anthropic`, `openai`, `google`, `vertex-ai`). Blank, duplicate, cyclic, unknown or over-16-flattened-hop chains fail configuration validation with `fallback_chain_invalid` or `unknown fallback target`. |
+| `health_check_enabled` | `true` | Accepted and validated only. It has no effect on fallback admission: both values run the same local route, destination, capability and price checks before a hop, with no probe request or network health call. |
+
+The daemon resolves one route plan at startup. When `EXA_LLM_PROVIDER` or `EXA_LLM_MODEL` is
+set, the selection uses one overridden route and bypasses chains. Otherwise, when
+`fallback_enabled = true` and `[provider_strategy.fallback_chains][default_model]` exists, the
+chain is active: ported chain targets `openai-chat` and `openrouter` can serve fallback calls;
+built-in unported targets (`ollama`, `anthropic`, `openai`, `google`, `vertex-ai`) and a
+chain target whose provider is `mock`, including built-in `mock` and built-in `default` when
+it resolves to the mock, skip with `fallback_unsupported` and issue zero hop permits; a chain
+target that names a `[models]` entry resolves that entry, and a missing target fails
+configuration validation. The `mock` provider remains available as the selected primary
+route. Without an active chain, the daemon resolves `[models][default_model]`, then
+`[models]["default"]`, then `[ai]`, then the mock.
+
+A fallback runs after a fallback-eligible failure: a confirmed pre-send failure without
+cancellation, a plain HTTP `429`, or an HTTP `503` routing refusal. A connection setup that fails or
+times out is a pre-send failure. The failed route first uses its retries within its share of the
+attempt budget. A fallback also runs when the daemon refuses the primary before a send because of a
+`429` cooldown, or because counted failures opened its circuit. A circuit that an auth or billing
+error opened refuses with `circuit_open` and no fallback. Open-at-once statuses, `408`, other `5xx`,
+moderation, cancellation, unknown outcomes, invalid or too-large responses and delivered output
+never fall back. Planning tool rounds and portal content never fall back. Each hop applies one
+admission order: restriction, target support, OpenRouter privacy pins, destination, `allow_net`,
+purpose and ceiling, credential availability, circuit, then token and paid budget. One attempt
+budget, the global `ai_retry.max_attempts`, covers retries and hops. The primary route leaves the
+last send to the chain when a chain is active, a route follows the primary, the failure can start a
+fallback and the call has no route restriction. The default of 3 then gives two primary sends and
+one fallback send, and `max_attempts = 1` gives no fallback after a primary send. Otherwise the
+primary keeps all sends. When a hop can take the call, the primary also leaves up to half of the
+attempt time to it: a long `Retry-After` wait or a slow connection setup then ends the primary's
+retries early. A primary that is refused before a send uses no send, so the hops share the full
+budget. A skipped hop consumes no permit ordinal or attempt. The [provider egress
+guide](provider-egress.md#fallback-rules) lists every skip reason, row and log field.
+
+### OpenRouter options
+
+An `openrouter` route uses the default model `openai/gpt-4o-mini`, the pinned origin
+`https://openrouter.ai`, the path `/api/v1/chat/completions`, a 60,000 ms timeout, 3 attempts
+with a 1,000 ms backoff base and an 8,388,608 byte response cap. `[ai_retry.providers.openrouter]`
+overrides attempts and backoff within the global `ai_retry.max_attempts`. Timeout precedence is the target `timeout_ms`,
+`[ai].timeout_ms`, `[ai_timeout.providers] openrouter`, then 60,000 ms. The [provider egress
+guide](provider-egress.md#openrouter-route-and-fallback) gives the request headers, privacy
+pins, static capability table and refusal rules.
+
+| Key | Default | Rule |
+| --- | --- | --- |
+| `api_key_env` | `OPENROUTER_API_KEY` | Must match `^[A-Z][A-Z0-9_]*$`; snapshotted at startup and used as the keychain username. |
+| `site_name` | `Exaix` | Non-empty UTF-8 without control characters; sent as `X-Title`. |
+| `site_url` | `https://exaix.dev` | A valid URL; sent as `HTTP-Referer`. |
+| `cache_control` | `true` | Adds an explicit cache breakpoint to the leading prompt for listed models. |
+| `routing.zdr` | absent | Boolean; forced `true` at `restricted` and `confidential`. |
+| `routing.data_collection` | absent | `allow` or `deny`; forced `deny` at `restricted` and `confidential`. |
+| `routing.provider.order`, `only`, `ignore` | absent | Non-blank string lists. A managed fallback hop needs singleton `only` and `order` naming the same provider and an empty `ignore`. |
+| `routing.provider.sort` | absent | `throughput`, `latency` or `cost`. |
+| `routing.provider.require_parameters` | `true` when routed | Boolean; operator value wins. |
+| `routing.provider.allow_fallbacks` | absent | Boolean; forced `false` at `restricted` and `confidential`, and on every managed fallback hop. |
+| `routing.provider.quantizations` | absent | `int4`, `int8`, `fp4`, `mxfp4`, `nvfp4`, `fp6`, `fp8`, `mxfp8`, `fp16`, `bf16`, `fp32` or `unknown`. |
+| `routing.provider.max_price.prompt`, `completion`, `request`, `image` | absent | Non-negative numbers. |
+
+`routing.models` is refused at configuration decode: the issue is at
+`ai_openrouter.routing.models` with message `openrouter_routing_models_unsupported`.
+
 ## Registered settings
 
 `l1.ConfigRegistry` holds the settings that are registered once at startup. `Register` takes
@@ -238,7 +385,10 @@ setting, and the registered tier when it sets one.
 
 The core step execution slice reads these existing `[agents]` settings. It registers no new
 configuration section or key. The slice is constructed when `[planning] image` names a
-digest-pinned worker image and the worker runtime is available.
+digest-pinned worker image and the worker runtime is available. Step execution supports the `mock` and
+`openai-chat` providers. With another primary provider, such as `openrouter`, the daemon starts and
+plans, logs `daemon.execution.unavailable` with the provider and runs no approved step. An execution
+round carries portal content, so it never falls back to another route.
 
 | Key | Default | Bounds | Effect in core step execution |
 | --- | --- | --- | --- |
@@ -430,8 +580,8 @@ The options are `--trace <id>`, `--portal <alias>`, `--since <date>`, `--model <
 and `--group-by model|portal|service`. The report joins usage rows and settlement rows by
 trace and provider service. The portal is the trace's `request.portal.bound` alias. The
 service is the provider actor of the rows. `llm.usage.cost_usd` is the authoritative
-cost: a nil cost or an `unknown` settled outcome reports `unknown`, a `released` outcome
-reports zero, and a missing provider, model or portal reports `unknown`, never zero.
+cost: a nil cost reports `unknown`, a `released` outcome reports zero, and a missing
+provider, model or portal reports `unknown`, never zero.
 
 The record table columns are Timestamp, Trace, Portal, Provider/Model, Service,
 Tokens (P/C/T), Cache (Read/Create), Cost (USD) and Source. Cost values print with six
@@ -444,6 +594,18 @@ An unknown total prints `unknown (known subtotal $...)`.
 Cache Create, Cost (USD), Unpriced and Share by source. A group with an unpriced call
 reports `unknown` cost and counts that call in Unpriced. Share by source lists each cost
 source share in percent with one decimal place.
+
+The journal rows carry the cost attribution separately from the report label. `llm.usage`
+has optional `cost_source`, `reported_credits_usd`, `upstream_inference_cost_usd`,
+`cache_discount_usd`, `estimated_usd` and `delta_usd`; `llm.call.completed` adds optional
+`cost_source`, `cost_status` and `reserved_nusd`; a `charged` `provider.call.settled` row can carry
+`cost_source` and `cost_status`, and carries `reserved_nusd`, beside `outcome` and `cost_nusd`. A
+`released` row carries only `outcome` and `cost_nusd: 0` of these fields. `cost_source`
+is `provider_reported`, `partial`, `estimated` or `unknown`, and `cost_status` is `partial` or
+`unknown` when not exact. The report still prints its Source column as `estimate`, `released`
+or `unknown` because it folds `llm.usage.cost_usd` with the settlement outcome: `estimate`
+means a priced usage row, `released` means a zero-cost release and `unknown` means no usable
+cost.
 
 Example record report:
 

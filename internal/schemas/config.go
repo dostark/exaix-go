@@ -2,7 +2,9 @@ package schemas
 
 import (
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 )
 
 const (
@@ -458,19 +460,86 @@ func validateConfigRefinements(cfg Config, explicitModels map[string]NamedModelC
 		}
 		issues = append(issues, issue)
 	}
-	for chainName, chain := range cfg.ProviderStrategy.FallbackChains {
-		for idx, target := range chain {
-			if !slices.Contains(available, target) {
-				issues = append(issues, Issue{
-					Path: base.Append(KeySeg(keyProviderStrategy)).
-						Append(KeySeg(keyFallbackChains)).
-						Append(KeySeg(chainName)).
-						Append(IndexSeg(idx)),
-					Code:    IssueCustom,
-					Message: fmt.Sprintf("unknown fallback target %q", target),
-				})
-			}
-		}
+	return validateFallbackChainRefinements(cfg, available, base, issues)
+}
+
+func validateFallbackChainRefinements(
+	cfg Config, available []string, base Path, issues []Issue,
+) []Issue {
+	chainBase := base.Append(KeySeg(keyProviderStrategy)).Append(KeySeg(keyFallbackChains))
+	for _, chainName := range slices.Sorted(maps.Keys(cfg.ProviderStrategy.FallbackChains)) {
+		issues = validateOneFallbackChain(cfg.ProviderStrategy.FallbackChains, available, chainBase, chainName, issues)
 	}
 	return issues
+}
+
+func validateOneFallbackChain(
+	chains map[string][]string, available []string, chainBase Path, chainName string, issues []Issue,
+) []Issue {
+	chain := chains[chainName]
+	if invalidFallbackChain(chains, chainName) {
+		issues = append(issues, Issue{
+			Path: chainBase.Append(KeySeg(chainName)), Code: IssueCustom, Message: "fallback_chain_invalid",
+		})
+	}
+	for idx, target := range chain {
+		if strings.TrimSpace(target) == "" || slices.Contains(available, target) {
+			continue
+		}
+		issues = append(issues, Issue{
+			Path:    chainBase.Append(KeySeg(chainName)).Append(IndexSeg(idx)),
+			Code:    IssueCustom,
+			Message: fmt.Sprintf("unknown fallback target %q", target),
+		})
+	}
+	return issues
+}
+
+func invalidFallbackChain(chains map[string][]string, chainName string) bool {
+	flattened, ok := flattenFallbackTargets(chains, chainName, map[string]bool{})
+	if !ok || len(flattened) > MaxFallbackChainLength {
+		return true
+	}
+	return fallbackTargetsDuplicate(flattened)
+}
+
+func flattenFallbackTargets(
+	chains map[string][]string, name string, visiting map[string]bool,
+) ([]string, bool) {
+	if visiting[name] {
+		return nil, false
+	}
+	visiting[name] = true
+	defer delete(visiting, name)
+	targets := chains[name]
+	flattened := make([]string, 0, len(targets))
+	for _, target := range targets {
+		if strings.TrimSpace(target) == "" {
+			return nil, false
+		}
+		if _, nested := chains[target]; nested {
+			child, ok := flattenFallbackTargets(chains, target, visiting)
+			if !ok {
+				return nil, false
+			}
+			flattened = append(flattened, child...)
+		} else {
+			flattened = append(flattened, target)
+		}
+		if len(flattened) > MaxFallbackChainLength {
+			return nil, false
+		}
+	}
+	return flattened, true
+}
+
+func fallbackTargetsDuplicate(targets []string) bool {
+	seen := make(map[string]bool, len(targets))
+	for _, target := range targets {
+		if seen[target] {
+			return true
+		}
+		seen[target] = true
+	}
+	return false
 }

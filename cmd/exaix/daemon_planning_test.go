@@ -54,7 +54,8 @@ func TestSuppressedSkillsFromEnvironment(t *testing.T) {
 		Config: startup.Config, Generation: startup.Generation,
 	}}
 	cfg := planningConfig(
-		startup, l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock/model"}, source.Current, lookup,
+		startup, l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock/model"},
+		l0.ProviderRoutePlan{}, source.Current, lookup,
 	)
 	if !slices.Equal(cfg.SuppressedSkills, []string{"a", "b"}) {
 		t.Fatalf("config suppressed skills = %#v, want [a b]", cfg.SuppressedSkills)
@@ -77,7 +78,7 @@ func TestOpenDaemonPlanningSetsProviderSelection(t *testing.T) {
 		Config: startup.Config, Generation: startup.Generation,
 	}}
 	selection := l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock-model"}
-	cfg := planningConfig(startup, selection, source.Current, noEnvironment)
+	cfg := planningConfig(startup, selection, l0.ProviderRoutePlan{}, source.Current, noEnvironment)
 	if l0.RouteReplay(cfg.ProviderSelection) != l0.ReplayGroupedRound {
 		t.Fatalf("RouteReplay = %q, want %q", l0.RouteReplay(cfg.ProviderSelection), l0.ReplayGroupedRound)
 	}
@@ -104,13 +105,15 @@ func TestOpenDaemonPlanningSetsProviderSelection(t *testing.T) {
 		}
 	}
 	remote := planningConfig(
-		startup, l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}, source.Current, noEnvironment,
+		startup, l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}, l0.ProviderRoutePlan{},
+		source.Current, noEnvironment,
 	)
 	if l0.RouteReplay(remote.ProviderSelection) != l0.ReplayNativeConversation {
 		t.Fatalf("remote RouteReplay = %q", l0.RouteReplay(remote.ProviderSelection))
 	}
 	unsupported := planningConfig(
-		startup, l0.ProviderSelection{Provider: leaf.ProviderAnthropic}, source.Current, noEnvironment,
+		startup, l0.ProviderSelection{Provider: leaf.ProviderAnthropic}, l0.ProviderRoutePlan{},
+		source.Current, noEnvironment,
 	)
 	if l0.RouteReplay(unsupported.ProviderSelection) != "" {
 		t.Fatalf("unsupported RouteReplay = %q, want empty", l0.RouteReplay(unsupported.ProviderSelection))
@@ -156,7 +159,7 @@ func TestPlanningConfigRemoteCeilingUsesStartupSnapshot(t *testing.T) {
 		Generation: "gen-reloaded",
 	}}
 	selection := l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat}
-	cfg := planningConfig(startup, selection, source.Current, noEnvironment)
+	cfg := planningConfig(startup, selection, l0.ProviderRoutePlan{}, source.Current, noEnvironment)
 	route, err := l0.ResolveCompatibleRoute(ai)
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +190,7 @@ func TestOpenDaemonPlanningAcceptsCheckpointerDecorator(t *testing.T) {
 	}
 	startup := l1.StartupConfig{Config: schemas.Config{Paths: cfg.Paths}}
 	planning, err := openDaemonPlanning(
-		root, startup, l0.ProviderSelection{}, nil, decorated, nil, testPortalAdapter(t), 0,
+		root, startup, l0.ProviderSelection{}, l0.ProviderRoutePlan{}, nil, decorated, nil, testPortalAdapter(t), 0,
 		slog.New(slog.DiscardHandler),
 	)
 	if err != nil {
@@ -372,4 +375,100 @@ func TestRunSlotReaderWiredToJournalStore(t *testing.T) {
 			t.Fatalf("progress = %+v", progress)
 		}
 	})
+}
+
+//nolint:gocyclo // The replay test checks plan, zero-plan projection and mock compatibility together.
+func TestPlanningConfigOpenRouterReplay(t *testing.T) {
+	t.Parallel()
+	source := &trackingPlanningSource{snapshot: daemon.PlanningConfigSnapshot{
+		Config: schemas.Config{}, Generation: "gen-openrouter",
+	}}
+	routeID := l0.RouteID{Provider: leaf.ProviderOpenRouter, Model: "openai/gpt-4o-mini"}
+	plan := l0.ProviderRoutePlan{
+		Name:  "default",
+		Chain: []l0.RouteID{routeID},
+		Targets: map[l0.RouteID]l0.RouteTarget{routeID: {
+			Provider: leaf.ProviderOpenRouter, Model: "openai/gpt-4o-mini",
+		}},
+		Source: l0.SelectionSourceConfig,
+	}
+	selection := l0.ProviderSelection{
+		Provider: leaf.ProviderOpenRouter, Model: "openai/gpt-4o-mini",
+		RouteID: routeID, ID: "openrouter-openai/gpt-4o-mini", Source: l0.SelectionSourceConfig,
+	}
+	startup := l1.StartupConfig{
+		Config: schemas.Config{
+			AI: &schemas.AiConfig{
+				Provider: string(leaf.ProviderOpenRouter), Model: schemas.Set("openai/gpt-4o-mini"),
+			},
+			Agents: schemas.AgentsConfig{DefaultModel: "default"},
+		},
+		Generation: "gen-openrouter",
+	}
+	cfg := planningConfig(startup, selection, plan, source.Current, noEnvironment)
+	if l0.RouteReplay(cfg.ProviderSelection) != l0.ReplayNativeConversation {
+		t.Fatalf("RouteReplay = %q, want native conversation", l0.RouteReplay(cfg.ProviderSelection))
+	}
+	if cfg.ProviderSelection != selection || len(cfg.RoutePlan.Chain) != 1 ||
+		cfg.RoutePlan.Chain[0] != routeID || cfg.RoutePlan.Name != "default" {
+		t.Fatalf("plan/selection = %+v / %+v", cfg.RoutePlan, cfg.ProviderSelection)
+	}
+	if source.calls != 0 {
+		t.Fatalf("planningConfig read the live source %d times", source.calls)
+	}
+	zeroCompatible := startup
+	zeroCompatible.Config.AI = &schemas.AiConfig{
+		Provider: string(leaf.ProviderMock),
+		Compatible: &schemas.CompatibleChatOverride{
+			Profile: schemas.Set(schemas.CompatibleProfileDeepSeek),
+		},
+	}
+	compatSelection := l0.ProviderSelection{
+		Provider: leaf.ProviderOpenAIChat, Model: "deepseek-v4-pro",
+	}
+	compatCfg := planningConfig(zeroCompatible, compatSelection, l0.ProviderRoutePlan{}, source.Current, noEnvironment)
+	if l0.RouteReplay(compatCfg.ProviderSelection) != l0.ReplayNativeConversation {
+		t.Fatalf("compatible replay = %q", l0.RouteReplay(compatCfg.ProviderSelection))
+	}
+	route, err := l0.ResolveRouteForSelection(
+		zeroCompatible.Config, compatCfg.RoutePlan, compatCfg.ProviderSelection,
+	)
+	if err != nil {
+		t.Fatalf("ResolveRouteForSelection: %v", err)
+	}
+	selected, err := l0.ResolveSelectedRoute(
+		zeroCompatible.Config, compatCfg.RoutePlan,
+		l0.RouteID{Provider: leaf.ProviderOpenAIChat, Model: "deepseek-v4-pro"},
+	)
+	if err != nil {
+		t.Fatalf("ResolveSelectedRoute: %v", err)
+	}
+	projected := daemon.SelectedProviderConfig(zeroCompatible.Config, compatSelection)
+	want, err := l0.ResolveCompatibleRoute(projected.AI)
+	if err != nil {
+		t.Fatalf("projected compatible route: %v", err)
+	}
+	if route != want || selected != want || route.Kind != l0.RouteKindCompatibleChat ||
+		route.Model != "deepseek-v4-pro" || route.Profile != schemas.CompatibleProfileDeepSeek {
+		t.Fatalf("zero-plan route = %+v, selected = %+v, want %+v", route, selected, want)
+	}
+	openRouterRoute, err := l0.ResolveRouteForSelection(
+		startup.Config, cfg.RoutePlan, cfg.ProviderSelection,
+	)
+	if err != nil {
+		t.Fatalf("OpenRouter route: %v", err)
+	}
+	if openRouterRoute.Kind != l0.RouteKindOpenRouter ||
+		openRouterRoute.Origin != l0.OpenRouterOrigin ||
+		openRouterRoute.Endpoint != l0.OpenRouterOrigin+l0.OpenRouterChatPath {
+		t.Fatalf("OpenRouter route = %+v", openRouterRoute)
+	}
+	mockCfg := planningConfig(
+		startup,
+		l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock-model"},
+		l0.ProviderRoutePlan{}, source.Current, noEnvironment,
+	)
+	if l0.RouteReplay(mockCfg.ProviderSelection) != l0.ReplayGroupedRound {
+		t.Fatalf("mock replay = %q, want grouped", l0.RouteReplay(mockCfg.ProviderSelection))
+	}
 }

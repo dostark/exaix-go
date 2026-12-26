@@ -153,7 +153,7 @@ type stepExecutor struct {
 // NewStepExecutor validates the startup image, provider selection and dependencies.
 func NewStepExecutor(cfg StepExecutorConfig) (*stepExecutor, error) {
 	if cfg.Parks == nil || attempt.ValidateImageDigest(cfg.Image) != nil ||
-		!supportedExecutionProvider(cfg.ProviderSelection.Provider) ||
+		!SupportsStepExecution(cfg.ProviderSelection.Provider) ||
 		!hasExecutionDependencies(cfg) {
 		return nil, ErrInvalidStartup
 	}
@@ -161,7 +161,8 @@ func NewStepExecutor(cfg StepExecutorConfig) (*stepExecutor, error) {
 	return &stepExecutor{cfg: cfg}, nil
 }
 
-func supportedExecutionProvider(provider leaf.ProviderType) bool {
+// SupportsStepExecution reports whether an approved step can run on the provider.
+func SupportsStepExecution(provider leaf.ProviderType) bool {
 	return provider == leaf.ProviderMock || provider == leaf.ProviderOpenAIChat
 }
 

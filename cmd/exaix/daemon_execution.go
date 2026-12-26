@@ -10,6 +10,9 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
+// eventExecutionUnavailable warns that approved steps do not run on the selected provider.
+const eventExecutionUnavailable = "daemon.execution.unavailable"
+
 // daemonExecutionJournal is the journal contract consumed by execution handoff, executor and scheduler.
 type daemonExecutionJournal interface {
 	daemon.RunJournal
@@ -55,6 +58,12 @@ func openExecution(res executionResources) (daemonExecution, error) {
 	logger := res.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
+	}
+	// Planning works on each provider. Only step execution stays off, so the daemon still starts.
+	if !daemon.SupportsStepExecution(res.ProviderSelection.Provider) {
+		logger.Warn(eventExecutionUnavailable,
+			"reason", "provider_unsupported", "provider", string(res.ProviderSelection.Provider))
+		return daemonExecution{}, nil
 	}
 	rt := daemon.ExecutionRuntime{
 		Journal: res.Journal, Runs: res.Runs, Clock: res.Clock, NewID: res.NewID, Logger: logger,

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"maps"
 	"math"
 	"sync"
 	"time"
@@ -36,6 +37,19 @@ type providerAdmission struct {
 type providerDay struct {
 	date string
 	open map[string]int64
+	// destinations holds the known destination of each open reservation.
+	destinations map[string]string
+}
+
+// openFor returns the open reservations that count against the cap of one destination. A reservation
+// without a known destination counts against each cap.
+func (d *providerDay) openFor(destinationID string) map[string]int64 {
+	open := maps.Clone(d.open)
+	maps.DeleteFunc(open, func(id string, _ int64) bool {
+		held := d.destinations[id]
+		return held != "" && held != destinationID
+	})
+	return open
 }
 
 type admissionTarget struct {
@@ -46,7 +60,8 @@ type admissionTarget struct {
 }
 
 func (t admissionTarget) paid() bool {
-	return t.profile == schemas.CompatibleProfileDeepSeek || t.profile == schemas.CompatibleProfileOpenAI
+	return t.profile == schemas.CompatibleProfileDeepSeek || t.profile == schemas.CompatibleProfileOpenAI ||
+		t.profile == schemas.CompatibleProfileOpenRouter
 }
 
 type providerReservation struct {
@@ -55,6 +70,8 @@ type providerReservation struct {
 	day           *providerDay
 	id            string
 	capped        bool
+	settled       bool
+	finished      bool
 	destinationID string
 }
 
@@ -150,7 +167,7 @@ func (a *providerAdmission) checkPaid(
 ) leaf.ProviderReason {
 	date, from, to := localDay(now)
 	if a.day == nil || date > a.day.date {
-		a.day = &providerDay{date: date, open: make(map[string]int64)}
+		a.day = &providerDay{date: date, open: make(map[string]int64), destinations: make(map[string]string)}
 	}
 	reservation.day = a.day
 	reservation.destinationID = target.destinationID
@@ -177,7 +194,8 @@ func (a *providerAdmission) checkPaid(
 		return ""
 	}
 	return destinationBudgetReason(
-		caps.destination, usage, a.day.open, reservation.estimate.EstimatedNUSD, target.destinationID,
+		caps.destination, usage, a.day.openFor(target.destinationID),
+		reservation.estimate.EstimatedNUSD, target.destinationID,
 	)
 }
 
@@ -236,6 +254,7 @@ func (b *providerBroker) openPaidReservation(reservation *providerReservation) b
 	}
 	reservation.id = id
 	open[id] = reservation.estimate.EstimatedNUSD
+	reservation.day.destinations[id] = reservation.destinationID
 	return true
 }
 
@@ -244,6 +263,9 @@ func (b *providerBroker) estimatePaidCost(
 ) (int64, bool) {
 	if maxOutput == 0 {
 		maxOutput = leaf.TokenEstimationMaxTokens
+	}
+	if target.profile == schemas.CompatibleProfileOpenRouter {
+		return l0.EstimateOpenRouterCost(target.model, tokens, maxOutput)
 	}
 	price := b.prices[string(target.profile)+":"+target.model]
 	usage := l0.CompatibleChatUsage{PromptTokens: tokens, CompletionTokens: maxOutput}
@@ -271,11 +293,19 @@ func (r *providerReservation) settle() {
 	r.finish(true)
 }
 
-// finish resolves the window reservation and drops the open paid estimate. The settlement row is the charge.
+// finish resolves the window reservation and drops the open paid estimate once.
+// The settlement row is the durable charge.
 func (r *providerReservation) finish(generated bool) {
+	if r == nil || r.owner == nil {
+		return
+	}
 	a := r.owner
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if r.finished {
+		return
+	}
+	r.finished = true
 	if !generated {
 		a.windows.Release(&r.estimate)
 	} else {
@@ -283,6 +313,7 @@ func (r *providerReservation) finish(generated bool) {
 	}
 	if r.day != nil && r.id != "" {
 		delete(r.day.open, r.id)
+		delete(r.day.destinations, r.id)
 		r.id = ""
 	}
 }

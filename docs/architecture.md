@@ -27,7 +27,7 @@ This page shows the processes of one workspace, the channels between them and th
 | `journal.db` | `<root>/<paths.runtime>/` | Daemon, and controller journal commands | Hash-chained SQLite journal. The daemon reports a state change only after its append is acknowledged (`sqlite_acknowledged`). With a signing key in the Secret Service it appends Ed25519-signed `journal.checkpoint` rows every 256 rows and at a clean stop; `exactl log verify` checks the chain and checkpoints read-only, and an exported checkpoint pin detects rollback. |
 | `worker.sock` | The attempt's own `ipc` directory, mode `0666` in a `0711` directory, mounted at `/run/exaix/worker.sock` | Attempt worker and daemon | Every request carries the attempt token from `EXA_ATTEMPT_TOKEN`. A missing, wrong or foreign token gets `unauthorized` and a journal row. One socket serves one attempt. |
 
-| Provider connection | Outbound from the daemon | Daemon and a registered provider | One connection per approved request, to a checked public address with TLS hostname verification, or to an opted-in `127.0.0.1` fixture. No proxy and no redirect. |
+| Provider connection | Outbound from the daemon | Daemon and a registered provider | One connection per approved request, to a checked public address with TLS hostname verification, or to an opted-in `127.0.0.1` fixture. No proxy and no redirect. Each route has its own circuit breaker and each send has its own permit. |
 
 The worker never sees `daemon.sock` or `journal.db`. Its only path back to the daemon is its own `worker.sock`. It has no network, so it reaches a provider only through `provider_complete`.
 
@@ -35,12 +35,42 @@ The worker never sees `daemon.sock` or `journal.db`. Its only path back to the d
 
 - `attempt.run` on `daemon.sock` starts one attempt. The daemon attests the backend, qualifies the image, stages the Blueprint and skills read-only, opens the worker socket and journals each step under one trace ID.
 - `portal.grant.issue` on `daemon.sock` issues a portal grant. A portal file read needs a live grant for that portal. The portal broker in the daemon resolves the path. The controller never opens portal files itself.
-- `provider_complete` on `worker.sock` asks for one model completion. The daemon checks the task and prompt, authorizes the destination, journals the permit, reads the key and sends the request. The [provider egress guide](provider-egress.md) gives the details. When the mock provider is selected, the daemon answers the request itself: it reads no key, opens no provider connection and writes no permit. The [mock provider guide](mock-provider.md) gives the details.
+- `provider_complete` on `worker.sock` asks for one model completion. The daemon checks the task and prompt, resolves the route from its boot route plan, authorizes the destination, journals the permit, reads the key and sends the request; it may fall back to the next chain route when the call is not restricted. The [provider egress guide](provider-egress.md) gives the details. When the mock provider is selected, the daemon answers the request itself: it reads no key, opens no provider connection and writes no permit. The [mock provider guide](mock-provider.md) gives the details.
 - `execution_complete` on `worker.sock` asks for one text-mode ReAct model turn of an `execute-step` attempt. The request carries the prompt, call index, `max_tokens`, `temperature` and bounded parse errors, at most 2 MiB. The daemon verifies the attempt token, task and round overrides, journals each reported parse error as `agent.react_action_parse_failed`, and admits one provider round with no tool definitions and no native conversation. The response carries the model text and is at most 1 MiB. The daemon records no provider turn for a refused request.
 - Planning tool rounds stay inside the daemon and the broker. The daemon holds the planning conversation, appends each round's tool rows and `llm.call.started` in one acknowledged batch, and asks the broker to execute the confined read calls under the run-bound grant, one activation lease and one acknowledged permit per round. The broker's scoped root opens only regular files inside the activated portal, refuses symlinks, files with a link count above one, special files and mount crossings, and returns portal-relative results. The planner worker never sees a tool call or a tool result. Engaged rounds are admitted as `restricted`; a remote round also needs a destination ceiling that allows `restricted`.
 - `config.reload` on `daemon.sock` re-reads the startup config file. The daemon journals `config.reload.applied` with `previous_generation` and `generation`, or `config.reload.failed` with a bounded `reason` while keeping the last good config. `SIGHUP` triggers the same reload. `[tools]` policy changes apply from the next planning round; `[planning]` and `[request_analysis]` changes apply from the next run.
 - `plan.show` and `plan.approve` on `daemon.sock` read a stored plan and record its approval. Only the daemon owner can call them. After the approval transaction commits, the daemon runs the approved-run handoff and notifies the execution scheduler.
 - `stop` and `status` on `daemon.sock` need the same peer UID as every other operation.
+
+## Provider routes, fallback and circuits
+
+The daemon resolves one immutable route plan at startup from `[agents].default_model`,
+`[models]` and `[provider_strategy]`. `EXA_LLM_PROVIDER` and `EXA_LLM_MODEL` select one
+overridden route and bypass chains. A chain runs in its configured order after a failed route
+only when the failure is fallback-eligible; planning tool rounds and portal content stay on
+their route and send no fallback permit.
+
+A route is a compatible `openai-chat` route or an `openrouter` route. The OpenRouter route
+uses the pinned origin `https://openrouter.ai` and path `/api/v1/chat/completions` and reads
+its model capabilities and prices from a recorded static table. The daemon never fetches the
+model catalog. A model absent from the table is unpriced and fails closed with
+`pricing_unavailable` for a paid call; a recorded entry without `tools` refuses a tool-bearing
+request and suppresses planning tool offers. OpenRouter privacy pins and forced `zdr`,
+`data_collection` and `allow_fallbacks` values are evaluated before any request body or
+egress permit exists.
+
+The daemon owns the fallback loop and the circuit breaker. Each candidate hop passes one
+ordered admission: restriction, target support, OpenRouter privacy, destination registry,
+`allow_net`, purpose and classification ceiling, credential availability, circuit, then token
+and paid budget. Every dispatched hop gets its own permit ordinal, body digest, destination
+and budget reservation; skipped hops send nothing and consume no permit. One attempt budget
+covers retries and hops of the logical call. A separate in-memory circuit breaker per
+`destination_id`, `provider_id` and `model` opens after 5 counted failures for 60 s or after
+an open-at-once status for 15 min, allows one half-open probe after the wait, and closes
+after 2 half-open successes. A plain HTTP `429` starts a 60 s route cooldown with no usable
+`Retry-After`. Restart starts every circuit closed. Fallback, circuit and paid settlement
+state is durable in the journal rows; static capability lookup, route resolution and privacy
+planning emit no log record.
 
 ## Residual risk
 

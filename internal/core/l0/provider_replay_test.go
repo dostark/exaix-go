@@ -36,3 +36,28 @@ func TestRouteReplayMatchesProviderMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestRouteReplayOpenRouterEligibility(t *testing.T) {
+	cases := []struct {
+		name       string
+		model      string
+		wantReplay ReplayMode
+	}{
+		{name: "default model lists tools", model: "openai/gpt-4o-mini", wantReplay: ReplayNativeConversation},
+		{name: "qwen lists tools", model: "qwen/qwen3.7-flash", wantReplay: ReplayNativeConversation},
+		{name: "no tools capability", model: "nvidia/switchyard", wantReplay: ""},
+		{
+			name:       "unknown model defaults to native tools",
+			model:      "nobody/no-such-model",
+			wantReplay: ReplayNativeConversation,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			selection := ProviderSelection{Provider: leaf.ProviderOpenRouter, Model: tc.model}
+			if got := RouteReplay(selection); got != tc.wantReplay {
+				t.Fatalf("RouteReplay(%+v) = %q, want %q", selection, got, tc.wantReplay)
+			}
+		})
+	}
+}

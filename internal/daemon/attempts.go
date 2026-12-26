@@ -249,6 +249,8 @@ type AttemptRunRequest struct {
 	RunID       leaf.RunID       `json:"-"`
 	Step        int              `json:"-"`
 	ExecuteStep *ExecuteStepSpec `json:"-"`
+	// RouteRestriction pins content-bound attempts to their selected route. The control wire never sets it.
+	RouteRestriction leaf.RouteRestriction `json:"-"`
 }
 
 // EffectiveTimeout returns the attempt timeout, or attempt.DefaultAttemptTimeout when TimeoutMS is zero.
@@ -291,10 +293,12 @@ type AttemptCoordinatorConfig struct {
 	Tokenizer         l0.Tokenizer
 	BindingChecker    func(ctx context.Context, binding PortalBinding) string
 	ProviderSelection l0.ProviderSelection
-	Attempts          *AttemptSeams
-	Clock             func() time.Time
-	NewID             func() (string, error)
-	Logger            *slog.Logger
+	// RoutePlan is the immutable boot resolution of the active provider route chain.
+	RoutePlan l0.ProviderRoutePlan
+	Attempts  *AttemptSeams
+	Clock     func() time.Time
+	NewID     func() (string, error)
+	Logger    *slog.Logger
 }
 
 // AttemptCoordinator runs isolated worker attempts against the injected seams and journals every outcome.
@@ -352,7 +356,7 @@ func planAttemptRequest(spec PlanAttemptSpec) AttemptRunRequest {
 		Image: spec.Image, Task: AttemptTaskPlan, Role: spec.Role,
 		Lang: attempt.AttemptLanguage(spec.Lang), Prompt: &prompt,
 		Classification: spec.Classification, TraceID: spec.TraceID,
-		PlanningTools: spec.PlanningTools,
+		PlanningTools: spec.PlanningTools, RouteRestriction: spec.RouteRestriction,
 	}
 	if spec.PlanningTools != nil {
 		req.TimeoutMS = attempt.MaxAttemptTimeout.Milliseconds()

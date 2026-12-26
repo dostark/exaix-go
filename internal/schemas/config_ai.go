@@ -128,6 +128,8 @@ const (
 	CompatibleProfileDeepSeek   CompatibleChatProfile = "deepseek"
 	CompatibleProfileLocalTest  CompatibleChatProfile = "local-test"
 	CompatibleProfileSelfHosted CompatibleChatProfile = "self-hosted"
+	// CompatibleProfileOpenRouter marks an OpenRouter route metadata profile; ParseCompatibleChatProfile rejects it.
+	CompatibleProfileOpenRouter CompatibleChatProfile = "openrouter"
 )
 
 // ParseCompatibleChatProfile validates a CompatibleChatProfile string.

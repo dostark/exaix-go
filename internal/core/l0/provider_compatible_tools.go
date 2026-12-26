@@ -505,6 +505,11 @@ func parseCompatibleReasoningDetails(raw json.RawMessage) ([]json.RawMessage, er
 	if err := json.Unmarshal(trimmed, &details); err != nil {
 		return nil, ErrCompatibleResponseInvalid
 	}
+	for _, detail := range details {
+		if openRouterJSONHasForbiddenControl(detail) {
+			return nil, ErrCompatibleResponseInvalid
+		}
+	}
 	return details, nil
 }
 
@@ -514,6 +519,9 @@ func parseCompatibleToolCalls(raw json.RawMessage) ([]ProviderToolCall, json.Raw
 		return nil, nil, nil
 	}
 	if trimmed[0] != '[' {
+		return nil, nil, ErrCompatibleResponseInvalid
+	}
+	if openRouterJSONHasForbiddenControl(trimmed) {
 		return nil, nil, ErrCompatibleResponseInvalid
 	}
 	var rawCalls []json.RawMessage
@@ -541,7 +549,7 @@ func parseCompatibleToolCall(raw json.RawMessage) (ProviderToolCall, error) {
 		return ProviderToolCall{}, ErrCompatibleResponseInvalid
 	}
 	id, ok := decodeJSONString(wire.ID)
-	if !ok || id == "" {
+	if !ok || id == "" || openRouterHasStrictControl(id) {
 		return ProviderToolCall{}, ErrCompatibleResponseInvalid
 	}
 	callType, ok := decodeJSONString(wire.Type)
@@ -556,11 +564,14 @@ func parseCompatibleToolCall(raw json.RawMessage) (ProviderToolCall, error) {
 		return ProviderToolCall{}, ErrCompatibleResponseInvalid
 	}
 	name, ok := decodeJSONString(function.Name)
-	if !ok || name == "" {
+	if !ok || name == "" || openRouterHasStrictControl(name) {
 		return ProviderToolCall{}, ErrCompatibleResponseInvalid
 	}
 	arguments, ok := decodeJSONString(function.Arguments)
 	if !ok {
+		return ProviderToolCall{}, ErrCompatibleResponseInvalid
+	}
+	if openRouterJSONHasForbiddenControl([]byte(arguments)) {
 		return ProviderToolCall{}, ErrCompatibleResponseInvalid
 	}
 	var input ToolParams

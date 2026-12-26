@@ -16,7 +16,8 @@
   ],
   "ported_providers": [
     "mock",
-    "openai-chat"
+    "openai-chat",
+    "openrouter"
   ],
   "cases": [
     {
@@ -498,6 +499,31 @@
       "divergence": null
     },
     {
+      "id": "env-openrouter",
+      "config": "[system]\n",
+      "env": {
+        "EXA_LLM_PROVIDER": "openrouter"
+      },
+      "reference": {
+        "provider": "openrouter",
+        "model": "openrouter-model",
+        "source": "env",
+        "provider_id": "openrouter-openrouter-model",
+        "fell_back": false,
+        "mock": {
+          "strategy": "recorded",
+          "fixtures_dir": null,
+          "strict": false
+        },
+        "warnings": []
+      },
+      "go": {
+        "model": "openai/gpt-4o-mini",
+        "provider_id": "openrouter-openai/gpt-4o-mini"
+      },
+      "divergence": "Go defaults the openrouter provider to the recorded OpenRouter default model openai/gpt-4o-mini."
+    },
+    {
       "id": "env-openai-chat-without-profile",
       "config": "[system]\n",
       "env": {
@@ -594,30 +620,6 @@
         "model": "ollama-model",
         "source": "env",
         "provider_id": "ollama-ollama-model",
-        "fell_back": false,
-        "mock": {
-          "strategy": "recorded",
-          "fixtures_dir": null,
-          "strict": false
-        },
-        "warnings": []
-      },
-      "go": {
-        "reason": "provider_unsupported"
-      },
-      "divergence": null
-    },
-    {
-      "id": "env-unported-openrouter",
-      "config": "[system]\n",
-      "env": {
-        "EXA_LLM_PROVIDER": "openrouter"
-      },
-      "reference": {
-        "provider": "openrouter",
-        "model": "openrouter-model",
-        "source": "env",
-        "provider_id": "openrouter-openrouter-model",
         "fell_back": false,
         "mock": {
           "strategy": "recorded",

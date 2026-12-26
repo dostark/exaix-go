@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,25 +57,28 @@ type dbusSecretValue struct {
 
 // Keychain reads provider credentials and journal signing seeds from the Linux Secret Service.
 type Keychain struct {
-	boot    platform.BootEnvironment
-	uid     uint32
-	timeout time.Duration
+	boot       platform.BootEnvironment
+	uid        uint32
+	timeout    time.Duration
+	extraNames []string
 }
 
 var _ Source = (*Keychain)(nil)
 
 // NewKeychainSource builds a bounded Linux Secret Service reader over a boot session-bus snapshot.
-func NewKeychainSource(boot platform.BootEnvironment, uid uint32) *Keychain {
-	return newKeychainSourceWithTimeout(boot, uid, DefaultCredentialLookupTimeout)
+func NewKeychainSource(boot platform.BootEnvironment, uid uint32, extraKeyNames ...string) *Keychain {
+	return newKeychainSourceWithTimeout(boot, uid, DefaultCredentialLookupTimeout, extraKeyNames...)
 }
 
 func newKeychainSourceWithTimeout(
-	boot platform.BootEnvironment, uid uint32, timeout time.Duration,
+	boot platform.BootEnvironment, uid uint32, timeout time.Duration, extraKeyNames ...string,
 ) *Keychain {
 	if timeout <= 0 {
 		timeout = DefaultCredentialLookupTimeout
 	}
-	return &Keychain{boot: boot, uid: uid, timeout: timeout}
+	return &Keychain{
+		boot: boot, uid: uid, timeout: timeout, extraNames: validExtraCredentialNames(extraKeyNames),
+	}
 }
 
 // Lookup reads one named provider credential from the Secret Service.
@@ -82,7 +86,7 @@ func (s *Keychain) Lookup(ctx context.Context, name string) (LookupResult, error
 	if err := ctx.Err(); err != nil {
 		return LookupResult{Source: SourceKeychain}, err
 	}
-	if !ValidKeychainCredentialName(name) {
+	if !ValidKeychainCredentialName(name) && !slices.Contains(s.extraNames, name) {
 		return LookupResult{Source: SourceKeychain}, ErrUnavailable
 	}
 	attrs := map[string]string{

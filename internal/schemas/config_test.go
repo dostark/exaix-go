@@ -2,6 +2,7 @@ package schemas
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -548,6 +549,242 @@ func TestConfigAuditHitlValidation(t *testing.T) {
 		"[system]\nroot=\"/w\"\n[[hitl.mandatory_rules]]\ntool=\"list_symbols\"\n",
 		"[system]\nroot=\"/w\"\n[[hitl.mandatory_rules]]\ntool=\"deno_task\"\n",
 		"[system]\nroot=\"/w\"\n[[hitl.mandatory_rules]]\ntool=\"who_depends_on\"\n",
+	})
+}
+
+func TestOpenRouterProviderRoutingPinsRejectBlankValues(t *testing.T) {
+	t.Parallel()
+	cfg := mustDecodeConfig(t, []byte("[system]\nroot=\"/w\"\n"+
+		"[ai_openrouter.routing.provider]\norder=[\"OpenAI\"]\nonly=[\"openai\"]\nignore=[\"other\"]\n"))
+	if _, ok := cfg.ProviderOptions[string(leaf.ProviderOpenRouter)]; !ok {
+		t.Fatalf("missing openrouter provider options")
+	}
+	cases := []struct {
+		name string
+		line string
+		path string
+	}{
+		{"blank order", `order=[""]`, "ai_openrouter.routing.provider.order[0]"},
+		{"whitespace order", `order=["   "]`, "ai_openrouter.routing.provider.order[0]"},
+		{"second blank only entry", `only=["openai", "\t"]`, "ai_openrouter.routing.provider.only[1]"},
+		{"blank ignore", `ignore=[" "]`, "ai_openrouter.routing.provider.ignore[0]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			raw := "[system]\nroot=\"/w\"\n[ai_openrouter.routing.provider]\n" + tc.line + "\n"
+			assertValidationIssueAt(t, "config.ConfigSchema", raw, tc.path, IssueInvalidString)
+		})
+	}
+}
+
+//nolint:gocyclo // The test checks defaults, explicit fields and every validation rejection together.
+func TestOpenRouterConfigDefaultsAndValidation(t *testing.T) {
+	t.Parallel()
+	defaults := DefaultAIOpenRouterConfig()
+	if defaults.APIKeyEnv != "OPENROUTER_API_KEY" || defaults.SiteName != "Exaix" ||
+		defaults.SiteURL != "https://exaix.dev" || !defaults.CacheControl || defaults.Routing != nil {
+		t.Fatalf("DefaultAIOpenRouterConfig = %+v", defaults)
+	}
+	defaultCfg := mustDecodeConfig(t, []byte("[system]\nroot=\"/w\"\n"))
+	fromDefaults, err := OpenRouterConfigFrom(defaultCfg)
+	if err != nil || !reflect.DeepEqual(fromDefaults, defaults) {
+		t.Fatalf("OpenRouterConfigFrom defaults = %+v, %v", fromDefaults, err)
+	}
+	authored := mustDecodeConfig(t, []byte("[system]\nroot=\"/w\"\n"+
+		"[ai_openrouter]\napi_key_env=\"MY_OPENROUTER_KEY\"\nsite_name=\"Exaix Custom\"\n"+
+		"site_url=\"https://example.test\"\ncache_control=false\n"+
+		"[ai_openrouter.routing]\nzdr=true\ndata_collection=\"deny\"\n"+
+		"[ai_openrouter.routing.provider]\norder=[\"OpenAI\"]\nonly=[\"openai\"]\nignore=[\"other\"]\n"+
+		"sort=\"throughput\"\nrequire_parameters=false\nallow_fallbacks=false\nquantizations=[\"fp8\",\"bf16\"]\n"+
+		"[ai_openrouter.routing.provider.max_price]\nprompt=1.0\ncompletion=2.0\nrequest=3.0\nimage=4.0\n"))
+	explicit, err := OpenRouterConfigFrom(authored)
+	if err != nil {
+		t.Fatalf("OpenRouterConfigFrom authored: %v", err)
+	}
+	if explicit.APIKeyEnv != "MY_OPENROUTER_KEY" || explicit.SiteName != "Exaix Custom" ||
+		explicit.SiteURL != "https://example.test" || explicit.CacheControl || explicit.Routing == nil {
+		t.Fatalf("explicit OpenRouter config = %+v", explicit)
+	}
+	routing := explicit.Routing
+	if !routing.ZDR.IsSet() || !routing.ZDR.Value || !routing.DataCollection.IsSet() ||
+		routing.DataCollection.Value != "deny" || routing.Provider == nil {
+		t.Fatalf("explicit routing = %+v", routing)
+	}
+	provider := routing.Provider
+	if !slices.Equal(provider.Order, []string{"OpenAI"}) || !slices.Equal(provider.Only, []string{"openai"}) ||
+		!slices.Equal(provider.Ignore, []string{"other"}) || !provider.Sort.IsSet() ||
+		provider.Sort.Value != "throughput" || !provider.RequireParameters.IsSet() ||
+		provider.RequireParameters.Value || !provider.AllowFallbacks.IsSet() || provider.AllowFallbacks.Value ||
+		!slices.Equal(provider.Quantizations, []string{"fp8", "bf16"}) || provider.MaxPrice == nil ||
+		!provider.MaxPrice.Prompt.IsSet() || provider.MaxPrice.Prompt.Value != 1 ||
+		!provider.MaxPrice.Completion.IsSet() || provider.MaxPrice.Completion.Value != 2 ||
+		!provider.MaxPrice.Request.IsSet() || provider.MaxPrice.Request.Value != 3 ||
+		!provider.MaxPrice.Image.IsSet() || provider.MaxPrice.Image.Value != 4 {
+		t.Fatalf("explicit routing provider = %+v", provider)
+	}
+	invalid := []struct {
+		name string
+		line string
+		path string
+	}{
+		{"empty api key env", `api_key_env=""`, "ai_openrouter.api_key_env"},
+		{"space api key env", `api_key_env="MY KEY"`, "ai_openrouter.api_key_env"},
+		{"lowercase api key env", `api_key_env="openrouter_key"`, "ai_openrouter.api_key_env"},
+		{"digit api key env", `api_key_env="1OPENROUTER_KEY"`, "ai_openrouter.api_key_env"},
+		{"newline api key env", `api_key_env="OPEN\nKEY"`, "ai_openrouter.api_key_env"},
+		{"carriage return api key env", `api_key_env="OPEN\rKEY"`, "ai_openrouter.api_key_env"},
+		{"empty site name", `site_name=""`, "ai_openrouter.site_name"},
+		{"newline site name", `site_name="Exa\nix"`, "ai_openrouter.site_name"},
+		{"carriage return site name", `site_name="Exa\r"`, "ai_openrouter.site_name"},
+		{"control site name", `site_name="Exa\u001bix"`, "ai_openrouter.site_name"},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			raw := "[system]\nroot=\"/w\"\n[ai_openrouter]\n" + tc.line + "\n"
+			assertValidationIssueAt(t, "config.ConfigSchema", raw, tc.path, IssueInvalidString)
+		})
+	}
+}
+
+func TestOpenRouterConfigRejectsRoutingModels(t *testing.T) {
+	t.Parallel()
+	for name, value := range map[string]string{
+		"list":   `["openai/gpt-4o-mini"]`,
+		"empty":  `[]`,
+		"string": `"openai/gpt-4o-mini"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			raw := "[system]\nroot=\"/w\"\n[ai_openrouter.routing]\nmodels=" + value + "\n"
+			_, err := DecodeConfig([]byte(raw), DefaultLimits())
+			verr, ok := errors.AsType[*ValidationError](err)
+			if !ok {
+				t.Fatalf("DecodeConfig(%s) error = %v, want ValidationError", name, err)
+			}
+			found := false
+			for _, issue := range verr.Issues {
+				if issue.Path.String() == "ai_openrouter.routing.models" && issue.Code == IssueCustom &&
+					issue.Message == "openrouter_routing_models_unsupported" {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("issues = %+v, want openrouter_routing_models_unsupported at ai_openrouter.routing.models",
+					verr.Issues)
+			}
+		})
+	}
+}
+
+//nolint:gocognit,gocyclo // The test checks duplicate, blank, cycle, depth and unknown chain cases in one table.
+func TestFallbackChainValidationRejectsCyclesDuplicatesAndDepth(t *testing.T) {
+	t.Parallel()
+	base := "[system]\nroot=\"/w\"\n"
+	for name, tc := range map[string]struct {
+		raw  string
+		path string
+	}{
+		"duplicate targets": {
+			raw:  base + "[provider_strategy.fallback_chains]\nbad=[\"openrouter\",\"openrouter\"]\n",
+			path: "provider_strategy.fallback_chains.bad",
+		},
+		"blank target": {
+			raw:  base + "[provider_strategy.fallback_chains]\nbad=[\"\"]\n",
+			path: "provider_strategy.fallback_chains.bad",
+		},
+		"whitespace target": {
+			raw:  base + "[provider_strategy.fallback_chains]\nbad=[\"   \"]\n",
+			path: "provider_strategy.fallback_chains.bad",
+		},
+		"self cycle": {
+			raw:  base + "[provider_strategy.fallback_chains]\nself=[\"self\"]\n",
+			path: "provider_strategy.fallback_chains.self",
+		},
+		"mutual cycle": {
+			raw:  base + "[provider_strategy.fallback_chains]\na=[\"b\"]\nb=[\"a\"]\n",
+			path: "provider_strategy.fallback_chains.a",
+		},
+		"nested duplicate targets": {
+			raw: base + "[provider_strategy.fallback_chains]\ninner=[\"openrouter\"]\n" +
+				"outer=[\"openrouter\",\"inner\"]\n",
+			path: "provider_strategy.fallback_chains.outer",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := DecodeConfig([]byte(tc.raw), DefaultLimits())
+			verr, ok := errors.AsType[*ValidationError](err)
+			if !ok {
+				t.Fatalf("DecodeConfig(%s) error = %v, want ValidationError", name, err)
+			}
+			found := false
+			for _, issue := range verr.Issues {
+				if issue.Path.String() == tc.path && issue.Code == IssueCustom &&
+					issue.Message == "fallback_chain_invalid" {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("issues = %+v, want fallback_chain_invalid at %s", verr.Issues, tc.path)
+			}
+		})
+	}
+	t.Run("unknown target", func(t *testing.T) {
+		t.Parallel()
+		raw := base + "[provider_strategy.fallback_chains]\nbad=[\"deepseek\"]\n"
+		_, err := DecodeConfig([]byte(raw), DefaultLimits())
+		verr, ok := errors.AsType[*ValidationError](err)
+		if !ok || len(verr.Issues) == 0 {
+			t.Fatalf("unknown target error = %v", err)
+		}
+		found := false
+		for _, issue := range verr.Issues {
+			if issue.Path.String() == "provider_strategy.fallback_chains.bad[0]" &&
+				strings.Contains(issue.Message, "unknown fallback target") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("issues = %+v, want unknown fallback target at bad[0]", verr.Issues)
+		}
+	})
+	t.Run("accepted built-in model and chain targets", func(t *testing.T) {
+		t.Parallel()
+		raw := base + "[models.custom]\nprovider=\"mock\"\nmodel=\"mock-model\"\n" +
+			"[provider_strategy.fallback_chains]\ninner=[\"openrouter\"]\n" +
+			"outer=[\"inner\",\"custom\",\"default\",\"openai\"]\n"
+		if _, err := DecodeConfig([]byte(raw), DefaultLimits()); err != nil {
+			t.Fatalf("valid chains rejected: %v", err)
+		}
+	})
+	t.Run("flattened chain over bound", func(t *testing.T) {
+		t.Parallel()
+		var b strings.Builder
+		b.WriteString(base)
+		targets := make([]string, 0, MaxFallbackChainLength+1)
+		for i := range MaxFallbackChainLength + 1 {
+			name := fmt.Sprintf("m%d", i)
+			targets = append(targets, `"`+name+`"`)
+			fmt.Fprintf(&b, "[models.%s]\nprovider=\"mock\"\nmodel=\"mock-model\"\n", name)
+		}
+		fmt.Fprintf(&b, "[provider_strategy.fallback_chains]\nbig=[%s]\n", strings.Join(targets, ","))
+		_, err := DecodeConfig([]byte(b.String()), DefaultLimits())
+		verr, ok := errors.AsType[*ValidationError](err)
+		if !ok {
+			t.Fatalf("over-bound chain error = %v, want ValidationError", err)
+		}
+		found := false
+		for _, issue := range verr.Issues {
+			if issue.Path.String() == "provider_strategy.fallback_chains.big" && issue.Code == IssueCustom &&
+				issue.Message == "fallback_chain_invalid" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("issues = %+v, want fallback_chain_invalid at big", verr.Issues)
+		}
 	})
 }
 

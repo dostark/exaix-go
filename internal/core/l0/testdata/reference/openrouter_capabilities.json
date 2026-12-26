@@ -1,0 +1,182 @@
+{
+  "suite": "openrouter-capabilities-v1",
+  "reference_parent": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lock_sha256": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "recorded_at": "2026-12-22",
+  "entries": [
+    {
+      "id": "inclusionai/ling-3.0-flash",
+      "context_length": 262144,
+      "supported_parameters": [
+        "frequency_penalty",
+        "include_reasoning",
+        "logit_bias",
+        "logprobs",
+        "max_tokens",
+        "min_p",
+        "presence_penalty",
+        "reasoning",
+        "repetition_penalty",
+        "response_format",
+        "seed",
+        "stop",
+        "temperature",
+        "tool_choice",
+        "tools",
+        "top_k",
+        "top_logprobs",
+        "top_p"
+      ],
+      "reasoning": {
+        "mandatory": false,
+        "supported_efforts": [],
+        "default_effort": "",
+        "supports_max_tokens": false
+      },
+      "tokenizer": "Other",
+      "pricing": {
+        "prompt_per_token": "0.000000021",
+        "completion_per_token": "0.000000063"
+      }
+    },
+    {
+      "id": "~deepseek/deepseek-flash-latest",
+      "context_length": 1048576,
+      "supported_parameters": [
+        "frequency_penalty",
+        "include_reasoning",
+        "logit_bias",
+        "logprobs",
+        "max_tokens",
+        "min_p",
+        "presence_penalty",
+        "reasoning",
+        "reasoning_effort",
+        "repetition_penalty",
+        "response_format",
+        "seed",
+        "stop",
+        "structured_outputs",
+        "temperature",
+        "tool_choice",
+        "tools",
+        "top_k",
+        "top_logprobs",
+        "top_p"
+      ],
+      "reasoning": {
+        "mandatory": false,
+        "supported_efforts": [
+          "max",
+          "high",
+          "low"
+        ],
+        "default_effort": "high",
+        "supports_max_tokens": false
+      },
+      "tokenizer": "Router",
+      "pricing": {
+        "prompt_per_token": "0.0000000336",
+        "completion_per_token": "0.000001188"
+      }
+    },
+    {
+      "id": "upstage/solar-mini4",
+      "context_length": 524288,
+      "supported_parameters": [
+        "frequency_penalty",
+        "include_reasoning",
+        "max_tokens",
+        "parallel_tool_calls",
+        "presence_penalty",
+        "reasoning",
+        "reasoning_effort",
+        "response_format",
+        "structured_outputs",
+        "temperature",
+        "tool_choice",
+        "tools",
+        "top_p"
+      ],
+      "reasoning": {
+        "mandatory": false,
+        "supported_efforts": [
+          "max",
+          "xhigh",
+          "high",
+          "medium",
+          "low",
+          "minimal",
+          "none"
+        ],
+        "default_effort": "medium",
+        "supports_max_tokens": false
+      },
+      "tokenizer": "Other",
+      "pricing": {
+        "prompt_per_token": "0.00000005",
+        "completion_per_token": "0.0000002"
+      }
+    },
+    {
+      "id": "qwen/qwen3.7-flash",
+      "context_length": 1000000,
+      "supported_parameters": [
+        "include_reasoning",
+        "logprobs",
+        "max_tokens",
+        "presence_penalty",
+        "reasoning",
+        "response_format",
+        "seed",
+        "temperature",
+        "tool_choice",
+        "tools",
+        "top_logprobs",
+        "top_p"
+      ],
+      "reasoning": {
+        "mandatory": false,
+        "supported_efforts": [],
+        "default_effort": "",
+        "supports_max_tokens": true
+      },
+      "tokenizer": "Qwen",
+      "pricing": {
+        "prompt_per_token": "0.00000003",
+        "completion_per_token": "0.00000013"
+      }
+    },
+    {
+      "id": "nvidia/switchyard",
+      "context_length": 1000000,
+      "supported_parameters": [],
+      "reasoning": null,
+      "tokenizer": "Router",
+      "pricing": {
+        "prompt_per_token": "-1",
+        "completion_per_token": "-1"
+      }
+    },
+    {
+      "id": "openai/gpt-4o-mini",
+      "context_length": 128000,
+      "supported_parameters": [
+        "temperature",
+        "top_p",
+        "stop",
+        "max_tokens",
+        "tools",
+        "tool_choice",
+        "parallel_tool_calls",
+        "response_format"
+      ],
+      "reasoning": null,
+      "tokenizer": "GPT",
+      "pricing": {
+        "prompt_per_token": "0.00000015",
+        "completion_per_token": "0.0000006"
+      }
+    }
+  ]
+}

@@ -73,6 +73,8 @@ func (h *attemptHandler) ExecutionTurn(
 	response, err := h.coordinator.cfg.Provider.CompleteRound(ctx, AdmittedRound{
 		AttemptID: h.run.attemptID, TraceID: h.run.traceID, Mode: attempt.WorkerModeSandboxed,
 		Task: AttemptTaskExecuteStep, Classification: leaf.DataClassificationInternal, Request: call,
+		// The prompt carries portal content, so the round never falls back to another destination.
+		Restriction: leaf.RouteRestrictionPortalContent,
 	})
 	if err != nil {
 		return l0.ProviderRoundResponse{}, h.recordRoundRefusal(err)

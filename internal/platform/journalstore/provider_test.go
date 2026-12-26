@@ -59,7 +59,7 @@ type realStoreSender struct {
 }
 
 func (s *realStoreSender) Send(
-	ctx context.Context, permit broker.EgressPermit,
+	ctx context.Context, permit broker.EgressPermit, _ time.Duration,
 ) (daemon.ProviderHTTPResult, error) {
 	s.calls++
 	rows, err := s.store.ChainRows(ctx)
@@ -87,6 +87,8 @@ func (s *realStoreSender) Send(
 		},
 	}, nil
 }
+
+func (s *realStoreSender) CredentialAvailable(context.Context, string) bool { return true }
 
 func (s *realStoreSender) SendRound(
 	context.Context, broker.EgressPermit,

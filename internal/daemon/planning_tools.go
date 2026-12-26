@@ -94,10 +94,12 @@ type PlanningToolSessionConfig struct {
 	AttemptID, TraceID string
 	Role               string
 	ProviderSelection  l0.ProviderSelection
+	RoutePlan          l0.ProviderRoutePlan
 	Binding            PortalBinding
 	Loop               l0.PlanningLoopConfig
 	PromptBudget       *l0.PromptBudget
 	Classification     leaf.DataClassification
+	RouteRestriction   leaf.RouteRestriction
 	ConfigSource       func() PlanningConfigSnapshot
 	BindingChecker     func(ctx context.Context, binding PortalBinding) string
 	Tokenizer          l0.Tokenizer
@@ -201,6 +203,109 @@ type planningStepResult struct {
 	done    bool
 }
 
+func (s *PlanningToolSession) emptyFinalFallback(
+	ctx context.Context, attemptID string,
+) (planningStepResult, *planningSessionError) {
+	completion, err := s.cfg.Provider.Complete(ctx, AdmittedCompletion{
+		AttemptID: attemptID, TraceID: s.cfg.TraceID, Mode: attempt.WorkerModeSandboxed,
+		Prompt: s.cfg.Loop.BasePrompt, Task: AttemptTaskPlan, Classification: s.cfg.Classification,
+		Restriction: toolRoundRouteRestriction(s.cfg.RouteRestriction),
+	})
+	if err != nil {
+		return planningStepResult{}, sessionFailureFromError(ctx, err)
+	}
+	return planningStepResult{
+		final: l0.ProviderRoundResponse{
+			Model: completion.Model, Content: completion.Content, FinishReason: completion.FinishReason,
+		},
+		done: true,
+	}, nil
+}
+
+func (s *PlanningToolSession) completeRound(
+	ctx context.Context, attemptID string, pending []l1.JournalInput, req l0.ProviderRoundRequest,
+) (l0.ProviderRoundResponse, *planningSessionError) {
+	resp, err := s.cfg.Provider.CompleteRound(ctx, AdmittedRound{
+		AttemptID: attemptID, TraceID: s.cfg.TraceID, Mode: attempt.WorkerModeSandboxed,
+		Task: AttemptTaskPlan, Classification: s.cfg.Classification,
+		PendingInputs: pending, Request: req,
+		Restriction: toolRoundRouteRestriction(s.cfg.RouteRestriction),
+	})
+	if err != nil {
+		return l0.ProviderRoundResponse{}, sessionFailureFromError(ctx, err)
+	}
+	return resp, nil
+}
+
+// toolRoundRouteRestriction keeps a portal carrier and pins a plain tool round to its route.
+func toolRoundRouteRestriction(restriction leaf.RouteRestriction) leaf.RouteRestriction {
+	if restriction == leaf.RouteRestrictionNone {
+		return leaf.RouteRestrictionPlanningToolRound
+	}
+	return restriction
+}
+
+func (s *PlanningToolSession) preflightNativeRound(
+	snapshot PlanningConfigSnapshot, req l0.ProviderRoundRequest,
+) (*l1.JournalInput, *planningSessionError) {
+	if s.cfg.PromptBudget == nil {
+		return nil, nil
+	}
+	route, err := l0.ResolveRouteForSelection(snapshot.Config, s.cfg.RoutePlan, s.cfg.ProviderSelection)
+	if err != nil {
+		return nil, &planningSessionError{text: err.Error(), reason: mapRouteError(err)}
+	}
+	body, err := s.preflightRoundBody(snapshot, route, req)
+	if err != nil {
+		return nil, &planningSessionError{text: err.Error(), reason: mapBuildError(err)}
+	}
+	measureModel := measureModelForRoute(route)
+	measure, err := l0.MeasureCompatibleInput(s.cfg.Tokenizer, measureModel, req.Prompt, body.Body)
+	if err != nil {
+		return nil, &planningSessionError{text: err.Error(), reason: leaf.ProviderResponseInvalid}
+	}
+	budget := *s.cfg.PromptBudget
+	limit := max(int64(0), budget.TotalBudgetTokens-budget.SafetyBufferTokens)
+	if measure.Tokens <= limit {
+		return nil, nil
+	}
+	sections := nativeSectionCounts(s.cfg.Tokenizer, measureModel, req, body.Body, measure.Tokens)
+	input, err := s.newInput(EventContextBudgetExceeded, route.Model, planningBudgetExceededPayload{
+		Model: route.Model, SectionCounts: sections, Limit: limit,
+		InputTokens: measure.Tokens, TokenSource: planningTokenSource,
+	})
+	if err != nil {
+		return nil, &planningSessionError{
+			text: string(leaf.ProviderAuditUnavailable), reason: leaf.ProviderAuditUnavailable,
+		}
+	}
+	return &input, &planningSessionError{
+		text: string(leaf.ProviderContextBudgetExceeded), reason: leaf.ProviderContextBudgetExceeded,
+	}
+}
+
+func (s *PlanningToolSession) preflightRoundBody(
+	snapshot PlanningConfigSnapshot, route l0.CompatibleRoute, req l0.ProviderRoundRequest,
+) (l0.CompatibleChatRequest, error) {
+	if route.Kind == l0.RouteKindOpenRouter {
+		routeID := s.cfg.ProviderSelection.RouteID
+		if routeID == (l0.RouteID{}) {
+			routeID = l0.RouteID{
+				Provider: s.cfg.ProviderSelection.Provider, Model: s.cfg.ProviderSelection.Model,
+			}
+		}
+		return buildRouteRequest(
+			snapshot.Config, s.cfg.RoutePlan, routeID, route,
+			l0.RouteRequest{
+				TraceID: s.cfg.TraceID, Classification: s.cfg.Classification,
+				Prompt: req.Prompt, Round: &req,
+			},
+			false,
+		)
+	}
+	return l0.BuildCompatibleChatToolRequest(route, req)
+}
+
 func (s *PlanningToolSession) driveLoop(
 	ctx context.Context, loop *l0.PlanningToolLoop, attemptID string,
 ) ([]l1.JournalInput, l0.ProviderRoundResponse, *planningSessionError) {
@@ -297,77 +402,6 @@ func (s *PlanningToolSession) refreshRoundPolicy(
 	}
 	loop.SetPolicy(policy)
 	return nil
-}
-
-func (s *PlanningToolSession) emptyFinalFallback(
-	ctx context.Context, attemptID string,
-) (planningStepResult, *planningSessionError) {
-	completion, err := s.cfg.Provider.Complete(ctx, AdmittedCompletion{
-		AttemptID: attemptID, TraceID: s.cfg.TraceID, Mode: attempt.WorkerModeSandboxed,
-		Prompt: s.cfg.Loop.BasePrompt, Task: AttemptTaskPlan, Classification: s.cfg.Classification,
-	})
-	if err != nil {
-		return planningStepResult{}, sessionFailureFromError(ctx, err)
-	}
-	return planningStepResult{
-		final: l0.ProviderRoundResponse{
-			Model: completion.Model, Content: completion.Content, FinishReason: completion.FinishReason,
-		},
-		done: true,
-	}, nil
-}
-
-func (s *PlanningToolSession) completeRound(
-	ctx context.Context, attemptID string, pending []l1.JournalInput, req l0.ProviderRoundRequest,
-) (l0.ProviderRoundResponse, *planningSessionError) {
-	resp, err := s.cfg.Provider.CompleteRound(ctx, AdmittedRound{
-		AttemptID: attemptID, TraceID: s.cfg.TraceID, Mode: attempt.WorkerModeSandboxed,
-		Task: AttemptTaskPlan, Classification: s.cfg.Classification,
-		PendingInputs: pending, Request: req,
-	})
-	if err != nil {
-		return l0.ProviderRoundResponse{}, sessionFailureFromError(ctx, err)
-	}
-	return resp, nil
-}
-
-func (s *PlanningToolSession) preflightNativeRound(
-	snapshot PlanningConfigSnapshot, req l0.ProviderRoundRequest,
-) (*l1.JournalInput, *planningSessionError) {
-	if s.cfg.PromptBudget == nil {
-		return nil, nil
-	}
-	selected := SelectedProviderConfig(snapshot.Config, s.cfg.ProviderSelection)
-	route, err := l0.ResolveCompatibleRoute(selected.AI)
-	if err != nil {
-		return nil, &planningSessionError{text: err.Error(), reason: mapRouteError(err)}
-	}
-	body, err := l0.BuildCompatibleChatToolRequest(route, req)
-	if err != nil {
-		return nil, &planningSessionError{text: err.Error(), reason: mapBuildError(err)}
-	}
-	measure, err := l0.MeasureCompatibleInput(s.cfg.Tokenizer, route.Model, req.Prompt, body.Body)
-	if err != nil {
-		return nil, &planningSessionError{text: err.Error(), reason: leaf.ProviderResponseInvalid}
-	}
-	budget := *s.cfg.PromptBudget
-	limit := max(int64(0), budget.TotalBudgetTokens-budget.SafetyBufferTokens)
-	if measure.Tokens <= limit {
-		return nil, nil
-	}
-	sections := nativeSectionCounts(s.cfg.Tokenizer, route.Model, req, body.Body, measure.Tokens)
-	input, err := s.newInput(EventContextBudgetExceeded, route.Model, planningBudgetExceededPayload{
-		Model: route.Model, SectionCounts: sections, Limit: limit,
-		InputTokens: measure.Tokens, TokenSource: planningTokenSource,
-	})
-	if err != nil {
-		return nil, &planningSessionError{
-			text: string(leaf.ProviderAuditUnavailable), reason: leaf.ProviderAuditUnavailable,
-		}
-	}
-	return &input, &planningSessionError{
-		text: string(leaf.ProviderContextBudgetExceeded), reason: leaf.ProviderContextBudgetExceeded,
-	}
 }
 
 func nativeSectionCounts(

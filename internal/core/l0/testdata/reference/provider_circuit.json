@@ -1,0 +1,796 @@
+{
+  "suite": "provider-circuit-v1",
+  "reference_parent": "a956e0c8a413919cd0be3099eaec83e2b100b9fc",
+  "lock_sha256": "7dfc040c77813c791a86d7c79162438668e33a7a1688ef3cb6961bf6d5dae6ef",
+  "limits": {
+    "failure_threshold": 5,
+    "reset_timeout_ms": 60000,
+    "half_open_success_threshold": 2,
+    "open_at_once_cooldown_ms": 900000,
+    "plain_429_cooldown_ms": 60000
+  },
+  "ts_observations": [
+    {
+      "id": "four_failures_then_success_resets",
+      "state": "closed",
+      "failure_count": 0,
+      "error_name": ""
+    },
+    {
+      "id": "fifth_failure_opens",
+      "state": "open",
+      "failure_count": 5,
+      "error_name": ""
+    },
+    {
+      "id": "open_refuses_before_timeout",
+      "state": "open",
+      "failure_count": 5,
+      "error_name": "CircuitOpenError"
+    },
+    {
+      "id": "half_open_after_timeout",
+      "state": "half-open",
+      "failure_count": 5,
+      "error_name": ""
+    },
+    {
+      "id": "two_half_open_successes_close",
+      "state": "closed",
+      "failure_count": 0,
+      "error_name": ""
+    }
+  ],
+  "matrix": [
+    {
+      "id": "closed-success-resets-failure-count",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 1000
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 2000
+        }
+      ],
+      "op": {
+        "kind": "record",
+        "result": "success",
+        "cause": "",
+        "now_ms": 3000
+      },
+      "want": {
+        "state": "closed",
+        "from_state": "closed",
+        "changed": false,
+        "failure_count": 0,
+        "open_until_ms": null
+      }
+    },
+    {
+      "id": "closed-counted-failure-increments",
+      "prefix": [],
+      "op": {
+        "kind": "record",
+        "result": "counted_failure",
+        "cause": "provider_error",
+        "now_ms": 1000
+      },
+      "want": {
+        "state": "closed",
+        "from_state": "closed",
+        "changed": false,
+        "failure_count": 1,
+        "open_until_ms": null,
+        "cause": "provider_error"
+      }
+    },
+    {
+      "id": "closed-fifth-counted-failure-opens-60s",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 0
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 1
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 2
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 3
+        }
+      ],
+      "op": {
+        "kind": "record",
+        "result": "counted_failure",
+        "cause": "outcome_unknown",
+        "now_ms": 10000
+      },
+      "want": {
+        "state": "open",
+        "from_state": "closed",
+        "changed": true,
+        "failure_count": 5,
+        "open_until_ms": 70000,
+        "cause": "outcome_unknown"
+      }
+    },
+    {
+      "id": "closed-open-at-once-opens-15min",
+      "prefix": [],
+      "op": {
+        "kind": "record",
+        "result": "open_at_once",
+        "cause": "provider_auth_failed",
+        "now_ms": 1000
+      },
+      "want": {
+        "state": "open",
+        "from_state": "closed",
+        "changed": true,
+        "failure_count": 1,
+        "open_until_ms": 901000,
+        "cause": "provider_auth_failed"
+      }
+    },
+    {
+      "id": "closed-cooldown-stays-closed",
+      "prefix": [],
+      "op": {
+        "kind": "record",
+        "result": "cooldown",
+        "cause": "provider_error",
+        "now_ms": 1000,
+        "cooldown_ms": 5000
+      },
+      "want": {
+        "state": "closed",
+        "from_state": "closed",
+        "changed": false,
+        "failure_count": 0,
+        "open_until_ms": 6000,
+        "cause": "provider_error"
+      }
+    },
+    {
+      "id": "closed-cooldown-default-60s",
+      "prefix": [],
+      "op": {
+        "kind": "record",
+        "result": "cooldown",
+        "cause": "provider_error",
+        "now_ms": 1000
+      },
+      "want": {
+        "state": "closed",
+        "from_state": "closed",
+        "changed": false,
+        "failure_count": 0,
+        "open_until_ms": 61000,
+        "cause": "provider_error"
+      }
+    },
+    {
+      "id": "closed-cooldown-denies-allow-before-until",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "cooldown",
+          "cause": "provider_error",
+          "now_ms": 1000,
+          "cooldown_ms": 5000
+        }
+      ],
+      "op": {
+        "kind": "allow",
+        "now_ms": 5999
+      },
+      "want": {
+        "decision": "denied_cooldown",
+        "state": "closed",
+        "from_state": "closed",
+        "changed": false,
+        "failure_count": 0,
+        "open_until_ms": 6000
+      }
+    },
+    {
+      "id": "closed-cooldown-allows-at-until",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "cooldown",
+          "cause": "provider_error",
+          "now_ms": 1000,
+          "cooldown_ms": 5000
+        }
+      ],
+      "op": {
+        "kind": "allow",
+        "now_ms": 6000
+      },
+      "want": {
+        "decision": "allowed_closed",
+        "state": "closed",
+        "from_state": "closed",
+        "changed": false,
+        "failure_count": 0
+      }
+    },
+    {
+      "id": "closed-not-counted-stays-closed",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 1000
+        }
+      ],
+      "op": {
+        "kind": "record",
+        "result": "not_counted",
+        "cause": "response_invalid",
+        "now_ms": 2000
+      },
+      "want": {
+        "state": "closed",
+        "from_state": "closed",
+        "changed": false,
+        "failure_count": 1,
+        "open_until_ms": null
+      }
+    },
+    {
+      "id": "closed-cancel-before-send-stays-closed",
+      "prefix": [],
+      "op": {
+        "kind": "record",
+        "result": "not_counted",
+        "cause": "cancelled",
+        "now_ms": 2000
+      },
+      "want": {
+        "state": "closed",
+        "from_state": "closed",
+        "changed": false,
+        "failure_count": 0,
+        "open_until_ms": null
+      }
+    },
+    {
+      "id": "open-allow-before-until-denied",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 0
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 1
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 2
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 3
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 4
+        }
+      ],
+      "op": {
+        "kind": "allow",
+        "now_ms": 59999
+      },
+      "want": {
+        "decision": "denied_open",
+        "state": "open",
+        "from_state": "open",
+        "changed": false
+      }
+    },
+    {
+      "id": "open-allow-at-until-half-opens",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 0
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 1
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 2
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 3
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 4
+        }
+      ],
+      "op": {
+        "kind": "allow",
+        "now_ms": 60004
+      },
+      "want": {
+        "decision": "allowed_half_open_probe",
+        "state": "half-open",
+        "from_state": "open",
+        "changed": true,
+        "failure_count": 5
+      }
+    },
+    {
+      "id": "half-open-probe-in-flight-denies-second",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 0
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 1
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 2
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 3
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 4
+        },
+        {
+          "kind": "allow",
+          "now_ms": 60004
+        }
+      ],
+      "op": {
+        "kind": "allow",
+        "now_ms": 60004
+      },
+      "want": {
+        "decision": "denied_probe_in_flight",
+        "state": "half-open",
+        "from_state": "half-open",
+        "changed": false
+      }
+    },
+    {
+      "id": "half-open-success-keeps-open-until-threshold",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 0
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 1
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 2
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 3
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 4
+        },
+        {
+          "kind": "allow",
+          "now_ms": 60004
+        }
+      ],
+      "op": {
+        "kind": "record",
+        "result": "success",
+        "cause": "",
+        "now_ms": 60005
+      },
+      "want": {
+        "state": "half-open",
+        "from_state": "half-open",
+        "changed": false,
+        "failure_count": 5
+      }
+    },
+    {
+      "id": "half-open-released-probe-grants-without-change",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 0
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 1
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 2
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 3
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 4
+        },
+        {
+          "kind": "allow",
+          "now_ms": 60004
+        },
+        {
+          "kind": "record",
+          "result": "success",
+          "cause": "",
+          "now_ms": 60005
+        }
+      ],
+      "op": {
+        "kind": "allow",
+        "now_ms": 60006
+      },
+      "want": {
+        "decision": "allowed_half_open_probe",
+        "state": "half-open",
+        "from_state": "half-open",
+        "changed": false
+      }
+    },
+    {
+      "id": "half-open-two-successes-close",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 0
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 1
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 2
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 3
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 4
+        },
+        {
+          "kind": "allow",
+          "now_ms": 60004
+        },
+        {
+          "kind": "record",
+          "result": "success",
+          "cause": "",
+          "now_ms": 60005
+        },
+        {
+          "kind": "allow",
+          "now_ms": 60006
+        }
+      ],
+      "op": {
+        "kind": "record",
+        "result": "success",
+        "cause": "",
+        "now_ms": 60007
+      },
+      "want": {
+        "state": "closed",
+        "from_state": "half-open",
+        "changed": true,
+        "failure_count": 0,
+        "open_until_ms": null
+      }
+    },
+    {
+      "id": "half-open-counted-failure-reopens-60s",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 0
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 1
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 2
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 3
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 4
+        },
+        {
+          "kind": "allow",
+          "now_ms": 60004
+        }
+      ],
+      "op": {
+        "kind": "record",
+        "result": "counted_failure",
+        "cause": "outcome_unknown",
+        "now_ms": 60005
+      },
+      "want": {
+        "state": "open",
+        "from_state": "half-open",
+        "changed": true,
+        "failure_count": 6,
+        "open_until_ms": 120005,
+        "cause": "outcome_unknown"
+      }
+    },
+    {
+      "id": "half-open-open-at-once-reopens-15min",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 0
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 1
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 2
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 3
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 4
+        },
+        {
+          "kind": "allow",
+          "now_ms": 60004
+        }
+      ],
+      "op": {
+        "kind": "record",
+        "result": "open_at_once",
+        "cause": "provider_billing_failed",
+        "now_ms": 60005
+      },
+      "want": {
+        "state": "open",
+        "from_state": "half-open",
+        "changed": true,
+        "failure_count": 6,
+        "open_until_ms": 960005,
+        "cause": "provider_billing_failed"
+      }
+    },
+    {
+      "id": "half-open-not-counted-releases-probe",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 0
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 1
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 2
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 3
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 4
+        },
+        {
+          "kind": "allow",
+          "now_ms": 60004
+        }
+      ],
+      "op": {
+        "kind": "record",
+        "result": "not_counted",
+        "cause": "cancelled",
+        "now_ms": 60005
+      },
+      "want": {
+        "state": "half-open",
+        "from_state": "half-open",
+        "changed": false,
+        "failure_count": 5
+      }
+    },
+    {
+      "id": "half-open-probe-released-stays-half-open",
+      "prefix": [
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 0
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 1
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 2
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 3
+        },
+        {
+          "kind": "record",
+          "result": "counted_failure",
+          "cause": "provider_error",
+          "now_ms": 4
+        },
+        {
+          "kind": "allow",
+          "now_ms": 60004
+        }
+      ],
+      "op": {
+        "kind": "record",
+        "result": "probe_released",
+        "cause": "audit_unavailable",
+        "now_ms": 60005
+      },
+      "want": {
+        "state": "half-open",
+        "from_state": "half-open",
+        "changed": false,
+        "failure_count": 5
+      }
+    }
+  ]
+}

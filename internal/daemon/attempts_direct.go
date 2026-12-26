@@ -92,6 +92,7 @@ func (c *AttemptCoordinator) executeDirectProviderCall(
 			AttemptID: run.attemptID, TraceID: run.traceID, Mode: attempt.WorkerModeSandboxed,
 			Prompt: *run.req.Prompt, CallSite: run.req.CallSite,
 			Task: AttemptTaskComplete, Classification: leaf.DataClassificationInternal,
+			Restriction: run.req.RouteRestriction,
 		})
 	}
 	if run.req.PlanningTools != nil {
@@ -100,6 +101,7 @@ func (c *AttemptCoordinator) executeDirectProviderCall(
 	return c.cfg.Provider.Complete(ctx, AdmittedCompletion{
 		AttemptID: run.attemptID, TraceID: run.traceID, Mode: attempt.WorkerModeSandboxed,
 		Prompt: *run.req.Prompt, Task: AttemptTaskPlan, Classification: run.req.Classification,
+		Restriction: run.req.RouteRestriction,
 	})
 }
 
@@ -110,10 +112,10 @@ func (c *AttemptCoordinator) executeDirectPlanTools(
 	cfg := c.cfg
 	session, err := NewPlanningToolSession(PlanningToolSessionConfig{
 		AttemptID: run.attemptID, TraceID: run.traceID, Role: run.req.Role,
-		ProviderSelection: cfg.ProviderSelection,
-		Binding:           spec.Binding, Loop: spec.Loop, PromptBudget: spec.PromptBudget,
-		Classification: run.req.Classification,
-		ConfigSource:   cfg.PlanningConfig, BindingChecker: cfg.BindingChecker,
+		ProviderSelection: cfg.ProviderSelection, RoutePlan: cfg.RoutePlan,
+		Binding: spec.Binding, Loop: spec.Loop, PromptBudget: spec.PromptBudget,
+		Classification: run.req.Classification, RouteRestriction: run.req.RouteRestriction,
+		ConfigSource: cfg.PlanningConfig, BindingChecker: cfg.BindingChecker,
 		Tokenizer: cfg.Tokenizer, Provider: cfg.Provider, Portal: cfg.PortalTools,
 		MemorySearch: cfg.MemorySearch,
 		Journal:      cfg.Journal, Clock: cfg.Clock, NewID: cfg.NewID, Logger: cfg.Logger,
@@ -172,7 +174,8 @@ func directExitCode(category string) int {
 }
 
 func validAttemptRequest(req *AttemptRunRequest) bool {
-	if attempt.ValidateImageDigest(req.Image) != nil || !ValidAttemptTimeoutMS(req.TimeoutMS) {
+	if attempt.ValidateImageDigest(req.Image) != nil || !ValidAttemptTimeoutMS(req.TimeoutMS) ||
+		!req.RouteRestriction.Valid() {
 		return false
 	}
 	switch req.Task {

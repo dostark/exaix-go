@@ -432,6 +432,9 @@ func TestStepExecutorSourcesImageTimeoutAndProvider(t *testing.T) {
 	refuse("unsupported provider", func(c *daemon.StepExecutorConfig) {
 		c.ProviderSelection = l0.ProviderSelection{Provider: leaf.ProviderAnthropic}
 	})
+	refuse("OpenRouter provider", func(c *daemon.StepExecutorConfig) {
+		c.ProviderSelection = l0.ProviderSelection{Provider: leaf.ProviderOpenRouter}
+	})
 	refuse("nil parks", func(c *daemon.StepExecutorConfig) { c.Parks = nil })
 
 	for _, provider := range []leaf.ProviderType{leaf.ProviderMock, leaf.ProviderOpenAIChat} {

@@ -19,8 +19,9 @@ The selected name then decides the route:
 | Name | Result |
 | --- | --- |
 | `mock` | The mock route. |
-| `openai-chat` | The remote route of the [provider egress guide](provider-egress.md). |
-| `ollama`, `anthropic`, `openai`, `google`, `openrouter`, `claude-cli`, `opencode-cli`, `codex-cli` | The start stops with `provider_unsupported`. This build does not implement these providers. |
+| `openai-chat` | The compatible remote route of the [provider egress guide](provider-egress.md). |
+| `openrouter` | The OpenRouter route of the [provider egress guide](provider-egress.md#openrouter-route-and-fallback). |
+| `ollama`, `anthropic`, `openai`, `google`, `claude-cli`, `opencode-cli`, `codex-cli` | The start stops with `provider_unsupported`. This build does not implement these providers. |
 | Any other name | The mock route. The daemon logs `provider.selection` as a warning, with `fell_back` set to `true`. |
 
 `EXA_LLM_MODEL` overrides `[ai] model`. For the mock, the model only names the route in the
