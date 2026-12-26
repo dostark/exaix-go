@@ -273,7 +273,8 @@ func assertPlanRefusals(t *testing.T, server *planCLIServer, run planRun, show, 
 		daemon.PlanReasonUnauthorized: 4, daemon.PlanReasonStateConflict: 4, daemon.PlanReasonStaleDigest: 4,
 		daemon.PlanReasonUnsupportedRepository: 4, daemon.PlanReasonApprovalBindingMissing: 4,
 		daemon.PlanReasonUnsupportedExecutionPlan: 4, daemon.PlanReasonUnsupportedExecutionTool: 4,
-		daemon.PlanReasonStoreError: 4, daemon.ControlReasonNotReady: 4, daemon.ControlReasonStopping: 4,
+		daemon.PlanReasonInvalidWriteAction: 4,
+		daemon.PlanReasonStoreError:         4, daemon.ControlReasonNotReady: 4, daemon.ControlReasonStopping: 4,
 		daemon.ControlReasonBusy: 4,
 	}
 	for reason, code := range codes {

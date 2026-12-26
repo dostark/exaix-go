@@ -96,6 +96,7 @@ func executeStepAndStage(
 	defer func() { _ = workRoot.Close() }()
 	executor := newCoreToolExecutorWithActions(workRoot, task.Actions)
 	executor.maxFileBytes = task.MaxFileBytes
+	executor.grepMaxResults, executor.grepExcludeDirs = task.GrepMaxResults, task.GrepExcludeDirs
 	result, parseErrors := runReactLoop(ctx, paths.socket, token, task, executor)
 	data, err := attempt.EncodeStepResult(result)
 	if err != nil {
@@ -390,11 +391,15 @@ func (l *reactLoop) recordAction(
 	})
 }
 
-// recordWrittenFile adds the file that a successful write, patch, move or copy made or changed.
+// recordWrittenFile adds the file that a successful write, patch, move or copy made or changed. A move
+// removes its source from the list.
 func (l *reactLoop) recordWrittenFile(action l0.ReactAction) {
 	write, ok, err := l0.ExecutionWriteCallOf(action.Tool, action.Params)
 	if err != nil || !ok {
 		return
+	}
+	if write.Tool == string(leaf.ToolMoveFile) {
+		delete(l.written, write.Source)
 	}
 	switch write.Tool {
 	case string(leaf.ToolWriteFile), string(leaf.ToolPatchFile),

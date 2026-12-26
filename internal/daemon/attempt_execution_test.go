@@ -133,6 +133,8 @@ func executionTestTask(maxIterations int) attempt.ExecutionTask {
 		MaxIterations:             maxIterations,
 		MaxToolCalls:              attempt.DefaultExecutionMaxToolCalls,
 		MaxFileBytes:              attempt.DefaultExecutionMaxFileBytes,
+		GrepMaxResults:            50,
+		GrepExcludeDirs:           []string{".git", "node_modules"},
 		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax,
 		Temperature:               leaf.ReactDefaultTemperature,
 		MaxTokens:                 leaf.ReactDefaultMaxTokens,

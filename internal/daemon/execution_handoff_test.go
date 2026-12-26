@@ -242,31 +242,42 @@ func swapApprovedPlan(t *testing.T, f *planFixture, plan schemas.Plan) {
 
 //nolint:gocognit // The test checks every deferred tool refusal.
 func TestExecutionHandoffRejectsDeferredPlanTool(t *testing.T) {
+	type refusedPlan struct {
+		plan   schemas.Plan
+		reason string
+	}
+	cases := map[string]refusedPlan{}
 	for _, tool := range []string{"run_command", "fetch_url", "git_info"} {
-		t.Run(tool, func(t *testing.T) {
+		cases[tool] = refusedPlan{plan: planWithTools(tool), reason: "unsupported_execution_tool"}
+	}
+	for name, action := range invalidWriteActions() {
+		cases[name] = refusedPlan{plan: planWithActions(action), reason: "invalid_write_action"}
+	}
+	for name, tt := range cases {
+		t.Run(name, func(t *testing.T) {
 			f := corePlanFixture(t)
 			f.approved()
-			swapApprovedPlan(t, f, planWithTools(tool))
+			swapApprovedPlan(t, f, tt.plan)
 			before := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged))
 			scanner := &handoffScanner{runs: []leaf.RunID{planRunIDValue}}
 			handoff := newTestHandoff(t, f, scanner, nil)
 			err := handoff.StartApprovedRun(t.Context(), planRunIDValue)
 			refusal, ok := errors.AsType[*daemon.HandoffRefusal](err)
-			if !ok || refusal.Reason != "unsupported_execution_tool" {
-				t.Fatalf("deferred tool error = %v, want unsupported_execution_tool refusal", err)
+			if !ok || refusal.Reason != tt.reason {
+				t.Fatalf("handoff error = %v, want refusal %s", err, tt.reason)
 			}
 			if len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged)) != before {
-				t.Fatal("deferred tool appended a transition")
+				t.Fatal("a refused plan appended a transition")
 			}
 			if err := handoff.ReconcileApproved(t.Context()); err != nil {
 				t.Fatalf("ReconcileApproved: %v", err)
 			}
 			if len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged)) != before {
-				t.Fatal("ReconcileApproved transitioned a deferred plan")
+				t.Fatal("ReconcileApproved transitioned a refused plan")
 			}
 			records := f.records(daemon.RecordExecutionHandoffFailed)
 			if len(records) != 1 || records[0]["run_id"] != planRunIDValue ||
-				records[0]["reason"] != "unsupported_execution_tool" || records[0]["level"] != "WARN" {
+				records[0]["reason"] != tt.reason || records[0]["level"] != "WARN" {
 				t.Fatalf("handoff failed records = %v", records)
 			}
 		})

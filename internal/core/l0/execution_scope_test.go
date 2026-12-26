@@ -184,6 +184,11 @@ func testParamAction(tool string, params map[string]string) schemas.PlanAction {
 	return schemas.PlanAction{Tool: tool, Params: values}
 }
 
+// testToolAction returns an action whose paths satisfy each write tool.
+func testToolAction(tool string) schemas.PlanAction {
+	return testParamAction(tool, map[string]string{"path": "a.go", "from": "a.go", "to": "b.go"})
+}
+
 func TestStepScopeOfCanonicalizesAndRejectsDeferredTools(t *testing.T) {
 	t.Parallel()
 	step := testScopeStep(t, testParamAction("write", map[string]string{"file_path": "src/write.go"}))

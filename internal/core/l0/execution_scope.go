@@ -2,6 +2,7 @@ package l0
 
 import (
 	"encoding/json"
+	"errors"
 	pathpkg "path"
 	"slices"
 	"sort"
@@ -21,6 +22,8 @@ const (
 type StepScope struct {
 	Paths []string
 	Dirs  []string
+	// Moves holds the destinations of the move actions. They are also in Paths.
+	Moves []string
 }
 
 // ScopeDecision classifies the tree changes of one step.
@@ -31,6 +34,9 @@ type ScopeDecision struct {
 	NewSymlinks       []TreeChange
 	ExecutableChanges []TreeChange
 	IgnoredDropped    []string
+	// IgnoredMoves holds the move destinations in IgnoredDropped. A commit would delete the source of such a
+	// move and lose its content.
+	IgnoredMoves []string
 }
 
 // StepScopeOf returns the paths and widened directories that the write actions of a plan step permit.
@@ -42,6 +48,7 @@ func StepScopeOf(step schemas.PlanStep) (StepScope, error) {
 	}
 	paths := make(map[string]struct{})
 	dirs := make(map[string]struct{})
+	moves := make(map[string]struct{})
 	for _, action := range step.Actions.Value {
 		call, ok, err := planActionWrite(action)
 		if err != nil {
@@ -54,6 +61,7 @@ func StepScopeOf(step schemas.PlanStep) (StepScope, error) {
 		switch call.Tool {
 		case string(leaf.ToolMoveFile):
 			paths[call.Source] = struct{}{}
+			moves[call.Target] = struct{}{}
 		case string(leaf.ToolCopyFile):
 		default:
 			if slash := strings.LastIndexByte(call.Target, '/'); slash > 0 {
@@ -61,7 +69,20 @@ func StepScopeOf(step schemas.PlanStep) (StepScope, error) {
 			}
 		}
 	}
-	return StepScope{Paths: sortedMapKeys(paths), Dirs: sortedMapKeys(dirs)}, nil
+	return StepScope{Paths: sortedMapKeys(paths), Dirs: sortedMapKeys(dirs), Moves: sortedMapKeys(moves)}, nil
+}
+
+// validatePlanWrite refuses an action that StepScopeOf refuses. Without this check, that refusal comes only
+// after the attempt.
+func validatePlanWrite(action schemas.PlanAction) error {
+	_, _, err := planActionWrite(action)
+	if err == nil {
+		return nil
+	}
+	if refused, ok := errors.AsType[*PlanApprovalError](err); ok {
+		return refused
+	}
+	return &PlanApprovalError{Reason: PlanApprovalReasonInvalidWriteAction}
 }
 
 func planActionWrite(action schemas.PlanAction) (call ExecutionWriteCall, ok bool, err error) {
@@ -134,6 +155,18 @@ func CheckStepScope(scope StepScope, changes []TreeChange) ScopeDecision {
 	sortTreeChanges(decision.NewSymlinks)
 	sortTreeChanges(decision.ExecutableChanges)
 	return decision
+}
+
+// WithIgnored records the dropped paths of FilterIgnoredNew and the move destinations among them.
+func (d ScopeDecision) WithIgnored(scope StepScope, dropped []string) ScopeDecision {
+	d.IgnoredDropped = dropped
+	d.IgnoredMoves = nil
+	for _, path := range dropped {
+		if slices.Contains(scope.Moves, path) {
+			d.IgnoredMoves = append(d.IgnoredMoves, path)
+		}
+	}
+	return d
 }
 
 func pathInDirs(path string, dirs []string) bool {

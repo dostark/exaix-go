@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -38,6 +39,10 @@ const (
 	MinExecutionMaxFileBytes int64 = 1024
 	// MaxExecutionMaxFileBytes is the largest file byte bound of a task.
 	MaxExecutionMaxFileBytes int64 = 32 << 20
+	// MinExecutionGrepResults is the smallest text search match limit of a task.
+	MinExecutionGrepResults = 1
+	// MaxExecutionGrepResults is the largest text search match limit of a task.
+	MaxExecutionGrepResults = 200
 	// MaxRefusedCalls bounds the refused write-call entries of one report.
 	MaxRefusedCalls = 16
 	// MaxRefusedPathBytes bounds the canonical path of one refused call.
@@ -103,6 +108,8 @@ type ExecutionTask struct {
 	MaxIterations             int               `json:"max_iterations"`
 	MaxToolCalls              int               `json:"max_tool_calls"`
 	MaxFileBytes              int64             `json:"max_file_bytes"`
+	GrepMaxResults            int               `json:"grep_max_results"`
+	GrepExcludeDirs           []string          `json:"grep_exclude_dirs"` // required; can be empty
 	ToolResultHistoryMaxChars int               `json:"tool_result_history_max_chars"`
 	Temperature               float64           `json:"temperature"`
 	MaxTokens                 int               `json:"max_tokens"`
@@ -198,6 +205,8 @@ type executionTaskWire struct {
 	MaxIterations             *int                   `json:"max_iterations"`
 	MaxToolCalls              *int                   `json:"max_tool_calls"`
 	MaxFileBytes              *int64                 `json:"max_file_bytes"`
+	GrepMaxResults            *int                   `json:"grep_max_results"`
+	GrepExcludeDirs           *[]string              `json:"grep_exclude_dirs"`
 	ToolResultHistoryMaxChars *int                   `json:"tool_result_history_max_chars"`
 	Temperature               *float64               `json:"temperature"`
 	MaxTokens                 *int                   `json:"max_tokens"`
@@ -227,7 +236,12 @@ func executionTaskWireComplete(wire executionTaskWire) bool {
 	return wire.SchemaVersion != nil && wire.RunID != nil && wire.RequestID != nil && wire.Step != nil &&
 		wire.Title != nil && wire.Prompt != nil && wire.Actions != nil && wire.AllowedTools != nil &&
 		wire.MaxIterations != nil && wire.MaxToolCalls != nil && wire.MaxFileBytes != nil &&
-		wire.ToolResultHistoryMaxChars != nil && wire.Temperature != nil && wire.MaxTokens != nil
+		wire.ToolResultHistoryMaxChars != nil && wire.Temperature != nil && wire.MaxTokens != nil &&
+		grepLimitsWireComplete(wire)
+}
+
+func grepLimitsWireComplete(wire executionTaskWire) bool {
+	return wire.GrepMaxResults != nil && wire.GrepExcludeDirs != nil
 }
 
 func decodeExecutionTaskWire(data []byte) (decodedExecutionTask, bool) {
@@ -256,6 +270,8 @@ func decodeExecutionTaskWire(data []byte) (decodedExecutionTask, bool) {
 		MaxIterations:             *wire.MaxIterations,
 		MaxToolCalls:              *wire.MaxToolCalls,
 		MaxFileBytes:              *wire.MaxFileBytes,
+		GrepMaxResults:            *wire.GrepMaxResults,
+		GrepExcludeDirs:           append([]string{}, (*wire.GrepExcludeDirs)...),
 		ToolResultHistoryMaxChars: *wire.ToolResultHistoryMaxChars,
 		Temperature:               *wire.Temperature,
 		MaxTokens:                 *wire.MaxTokens,
@@ -415,7 +431,7 @@ func validateExecutionTaskBounds(task ExecutionTask) error {
 	}
 	if task.MaxToolCalls != DefaultExecutionMaxToolCalls ||
 		task.MaxFileBytes < MinExecutionMaxFileBytes || task.MaxFileBytes > MaxExecutionMaxFileBytes ||
-		task.ToolResultHistoryMaxChars != leaf.ReactToolResultHistoryMax {
+		task.ToolResultHistoryMaxChars != leaf.ReactToolResultHistoryMax || !validGrepLimits(task) {
 		return ErrInvalidExecutionTask
 	}
 	if math.IsNaN(task.Temperature) || math.IsInf(task.Temperature, 0) ||
@@ -426,6 +442,12 @@ func validateExecutionTaskBounds(task ExecutionTask) error {
 		return ErrInvalidExecutionTask
 	}
 	return nil
+}
+
+func validGrepLimits(task ExecutionTask) bool {
+	return task.GrepMaxResults >= MinExecutionGrepResults && task.GrepMaxResults <= MaxExecutionGrepResults &&
+		task.GrepExcludeDirs != nil &&
+		!slices.ContainsFunc(task.GrepExcludeDirs, func(dir string) bool { return !utf8.ValidString(dir) })
 }
 
 func validateStepResult(result StepResult) error {

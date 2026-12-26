@@ -37,7 +37,7 @@ type ToolLimits struct {
 	CallDeadline    time.Duration
 	// MaxFileBytes bounds one file read. Zero keeps MaxSearchFileBytes.
 	MaxFileBytes int
-	// MaxContentBytes bounds the file text of one result before encoding. Zero sets no bound.
+	// MaxContentBytes bounds the file text or the found paths of one result before encoding. Zero sets no bound.
 	MaxContentBytes int
 }
 

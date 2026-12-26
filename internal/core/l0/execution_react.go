@@ -343,16 +343,30 @@ func buildExecutionInstructions(in PromptInput) string {
 // FormatToolResultHistoryLine formats one tool result history entry and caps it to maxChars runes.
 // A non-positive maxChars uses leaf.ReactToolResultHistoryMax. Invalid UTF-8 input is returned unchanged.
 func FormatToolResultHistoryLine(tool, result string, maxChars int) string {
-	line := "Tool " + tool + " result: " + result
-	if !utf8.ValidString(line) {
-		return line
+	prefix := "Tool " + tool + " result: "
+	if !utf8.ValidString(prefix) || !utf8.ValidString(result) {
+		return prefix + result
 	}
 	if maxChars <= 0 {
 		maxChars = leaf.ReactToolResultHistoryMax
 	}
-	runes := []rune(line)
-	if len(runes) <= maxChars {
-		return line
+	// A result can have some megabytes. One rune more than the cap shows that the line is too long.
+	head, _ := cutRunes(result, maxChars+1)
+	line, cut := cutRunes(prefix+head, maxChars)
+	if cut {
+		return line + "..."
 	}
-	return string(runes[:maxChars]) + "..."
+	return line
+}
+
+// cutRunes returns the first limit runes of text without a copy, and reports whether it cut the text.
+func cutRunes(text string, limit int) (string, bool) {
+	count := 0
+	for offset := range text {
+		if count == limit {
+			return text[:offset], true
+		}
+		count++
+	}
+	return text, false
 }

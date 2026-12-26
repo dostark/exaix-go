@@ -20,6 +20,7 @@ const (
 	parkEscalationIDPrefix           = "esc-"
 	parkReasonEffectFailed           = "effect_failed"
 	parkReasonUnsupportedTreeEntry   = "unsupported_tree_entry"
+	parkReasonMoveIgnored            = "move_destination_ignored"
 )
 
 // ParkWriterConfig carries the shared durable park writer dependencies.

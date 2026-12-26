@@ -537,7 +537,7 @@ type planFixture struct {
 func planWithTools(tools ...string) schemas.Plan {
 	actions := make([]schemas.PlanAction, 0, len(tools))
 	for _, tool := range tools {
-		actions = append(actions, schemas.PlanAction{Tool: tool, Params: map[string]schemas.Value{}})
+		actions = append(actions, textParamAction(tool, "path", "src/a.go", "from", "src/a.go", "to", "src/b.go"))
 	}
 	return schemas.Plan{
 		Description: "Change one file.",

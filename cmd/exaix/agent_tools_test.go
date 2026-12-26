@@ -858,6 +858,7 @@ func TestExecutionToolsStayInsideWorkerMemory(t *testing.T) {
 	control := bytes.Repeat([]byte{1}, workerMemoryMaxFile-1)
 	requireNoError(t, os.WriteFile(filepath.Join(dir, "control.bin"), append(control, 'x'), 0o600))
 	requireNoError(t, os.WriteFile(filepath.Join(dir, "lines.txt"), bytes.Repeat([]byte("\n"), 8<<20), 0o600))
+	writeLongPathTree(t, filepath.Join(dir, "long"))
 	child := exec.CommandContext(
 		t.Context(), os.Args[0], "-test.run=^TestExecutionToolsStayInsideWorkerMemory$", "-test.v",
 	)
@@ -878,6 +879,24 @@ func TestExecutionToolsStayInsideWorkerMemory(t *testing.T) {
 	}
 }
 
+// writeLongPathTree makes almost as many files as one search visits. Each path has about 1.2 KB, and JSON
+// doubles each quotation mark of a name.
+func writeLongPathTree(t *testing.T, dir string) {
+	t.Helper()
+	const directories, files, nameBytes = 19, 1000, 240
+	for range 3 {
+		dir = filepath.Join(dir, strings.Repeat(`"`, nameBytes))
+	}
+	for index := range directories {
+		leafDir := filepath.Join(dir, fmt.Sprintf("%02d", index)+strings.Repeat(`"`, nameBytes))
+		requireNoError(t, os.MkdirAll(leafDir, 0o700))
+		for file := range files {
+			name := fmt.Sprintf("%04d", file) + strings.Repeat(`"`, nameBytes)
+			requireNoError(t, os.WriteFile(filepath.Join(leafDir, name), nil, 0o600))
+		}
+	}
+}
+
 func runWorkerMemoryChild(t *testing.T, dir string) {
 	t.Helper()
 	limitWorkerMemory()
@@ -893,6 +912,11 @@ func runWorkerMemoryChild(t *testing.T, dir string) {
 		toolCallJSON(t, "search_text", `{"pattern":"^$","path":"."}`),
 	} {
 		requireToolSuccess(t, executeCoreTool(t.Context(), executor, call))
+	}
+	search := toolCallJSON(t, "search_files", `{"pattern":"**","path":"long"}`)
+	loop := &reactLoop{ctx: t.Context(), executor: executor, task: execTestTask()}
+	if ok, failure := loop.executeActions([]l0.ReactAction{{Tool: search.Name, Params: search.Input}}); !ok {
+		t.Fatalf("search_files failed: %+v", failure)
 	}
 	status, err := os.ReadFile("/proc/self/status")
 	requireNoError(t, err)

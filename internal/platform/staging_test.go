@@ -381,6 +381,7 @@ func executionTestTask() attempt.ExecutionTask {
 		},
 		MaxIterations: 10, MaxToolCalls: attempt.DefaultExecutionMaxToolCalls,
 		MaxFileBytes: attempt.DefaultExecutionMaxFileBytes, ToolResultHistoryMaxChars: 4000,
+		GrepMaxResults: 50, GrepExcludeDirs: []string{},
 		Temperature: 0.1, MaxTokens: 8192,
 	}
 }

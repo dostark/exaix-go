@@ -218,18 +218,21 @@ type coreToolCall struct {
 
 // coreToolExecutor runs the execution tools over one work root.
 type coreToolExecutor struct {
-	root           *os.Root
-	fsys           workFS
-	maxFileBytes   int64
-	enforceHITL    bool
-	approvedWrites map[l0.ExecutionWriteCall]struct{}
-	refusedCalls   []attempt.RefusedCall
-	refusedSeen    map[string]struct{}
+	root            *os.Root
+	fsys            workFS
+	maxFileBytes    int64
+	grepMaxResults  int
+	grepExcludeDirs []string
+	enforceHITL     bool
+	approvedWrites  map[l0.ExecutionWriteCall]struct{}
+	refusedCalls    []attempt.RefusedCall
+	refusedSeen     map[string]struct{}
 }
 
 func newCoreToolExecutor(root *os.Root) *coreToolExecutor {
 	return &coreToolExecutor{
 		root: root, fsys: workFS{root: root}, maxFileBytes: attempt.DefaultExecutionMaxFileBytes,
+		grepExcludeDirs: schemas.DefaultGrepExcludeDirs(),
 	}
 }
 
@@ -429,7 +432,7 @@ func coreToolListPathParam(params l0.ToolParams) (value string, present, valid b
 func coreRunReadTool(ctx context.Context, executor *coreToolExecutor, call l0.ProviderToolCall) l0.ToolResult {
 	result := broker.ExecuteTool(ctx, workToolFS{inner: executor.fsys}, call, broker.ToolLimits{
 		MaxFileBytes: int(executor.maxFileBytes), MaxContentBytes: coreToolMaxContentBytes,
-		GrepExcludeDirs: schemas.DefaultGrepExcludeDirs(),
+		GrepMaxResults: executor.grepMaxResults, GrepExcludeDirs: executor.grepExcludeDirs,
 	})
 	if !result.Success && result.Error != nil && *result.Error == broker.PathDeniedMessage {
 		denied := l0.ExecutionPathAccessDeniedMessage

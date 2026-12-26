@@ -31,6 +31,7 @@ const (
 	PlanReasonApprovalBindingMissing   = "approval_binding_missing"
 	PlanReasonUnsupportedExecutionPlan = l0.PlanApprovalReasonUnsupportedExecutionPlan
 	PlanReasonUnsupportedExecutionTool = l0.PlanApprovalReasonUnsupportedExecutionTool
+	PlanReasonInvalidWriteAction       = l0.PlanApprovalReasonInvalidWriteAction
 	PlanReasonUnauthorized             = ControlReasonUnauthorized
 	PlanReasonBadRequest               = ControlReasonBadRequest
 	PlanReasonStoreError               = "store_error"

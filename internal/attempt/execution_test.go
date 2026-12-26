@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -43,6 +44,8 @@ func validExecutionTask() ExecutionTask {
 		MaxIterations:             10,
 		MaxToolCalls:              DefaultExecutionMaxToolCalls,
 		MaxFileBytes:              DefaultExecutionMaxFileBytes,
+		GrepMaxResults:            50,
+		GrepExcludeDirs:           []string{".git", "node_modules"},
 		ToolResultHistoryMaxChars: 4000,
 		Temperature:               0.1,
 		MaxTokens:                 8192,
@@ -80,17 +83,24 @@ func assertExecutionTaskRawRefusals(t *testing.T, raw []byte) {
 	if unmarshalErr := json.Unmarshal(raw, &missing); unmarshalErr != nil {
 		t.Fatal(unmarshalErr)
 	}
-	delete(missing, "allowed_tools")
-	missingRaw, err := json.Marshal(missing)
-	if err != nil {
-		t.Fatal(err)
+	without := func(member string) []byte {
+		t.Helper()
+		rest := maps.Clone(missing)
+		delete(rest, member)
+		restRaw, err := json.Marshal(rest)
+		if err != nil || len(rest) != len(missing)-1 {
+			t.Fatalf("remove %s: %d members, %v", member, len(rest), err)
+		}
+		return restRaw
 	}
 	cases := map[string][]byte{
+		"missing grep max results":  without("grep_max_results"),
+		"missing grep exclude dirs": without("grep_exclude_dirs"),
 		"duplicate member": bytes.Replace(raw, []byte(`"title":"Write file"`),
 			[]byte(`"title":"Write file","title":"Other"`), 1),
 		"unknown member": bytes.Replace(raw, []byte(`"schema_version":1`),
 			[]byte(`"schema_version":1,"extra":true`), 1),
-		"missing field": missingRaw,
+		"missing field": without("allowed_tools"),
 		"invalid utf8":  bytes.Replace(raw, []byte(`"Write file"`), []byte("\"bad\xff\""), 1),
 		"invalid prompt utf8": bytes.Replace(raw, []byte(`"request":"write a file"`),
 			[]byte("\"request\":\"bad\xff\""), 1),
@@ -134,12 +144,18 @@ func executionTaskMutations() map[string]func(*ExecutionTask) {
 		"file bytes above maximum": func(task *ExecutionTask) {
 			task.MaxFileBytes = MaxExecutionMaxFileBytes + 1
 		},
-		"history max below fixed": func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 3999 },
-		"history max above fixed": func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 4001 },
-		"temperature negative":    func(task *ExecutionTask) { task.Temperature = -0.1 },
-		"temperature over":        func(task *ExecutionTask) { task.Temperature = 2.1 },
-		"max tokens below":        func(task *ExecutionTask) { task.MaxTokens = 99 },
-		"max tokens above":        func(task *ExecutionTask) { task.MaxTokens = 100001 },
+		"grep results zero": func(task *ExecutionTask) { task.GrepMaxResults = 0 },
+		"grep results over": func(task *ExecutionTask) {
+			task.GrepMaxResults = MaxExecutionGrepResults + 1
+		},
+		"nil grep exclude dirs":         func(task *ExecutionTask) { task.GrepExcludeDirs = nil },
+		"invalid grep exclude dir utf8": func(task *ExecutionTask) { task.GrepExcludeDirs = []string{"bad\xff"} },
+		"history max below fixed":       func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 3999 },
+		"history max above fixed":       func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 4001 },
+		"temperature negative":          func(task *ExecutionTask) { task.Temperature = -0.1 },
+		"temperature over":              func(task *ExecutionTask) { task.Temperature = 2.1 },
+		"max tokens below":              func(task *ExecutionTask) { task.MaxTokens = 99 },
+		"max tokens above":              func(task *ExecutionTask) { task.MaxTokens = 100001 },
 		"duplicate capabilities": func(task *ExecutionTask) {
 			task.Prompt.Capabilities = []string{"coder", "coder"}
 		},

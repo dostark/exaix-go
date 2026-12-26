@@ -93,7 +93,7 @@ func TestValidateApprovalPlan(t *testing.T) {
 	toolPlan := func(tool string) schemas.Plan {
 		return schemas.Plan{Steps: schemas.Set([]schemas.PlanStep{{
 			Step: 1, Title: "t", Description: "d",
-			Actions: schemas.Set([]schemas.PlanAction{{Tool: tool}}),
+			Actions: schemas.Set([]schemas.PlanAction{testToolAction(tool)}),
 		}})}
 	}
 	for _, plan := range []schemas.Plan{
@@ -149,6 +149,58 @@ func TestValidateApprovalPlan(t *testing.T) {
 		{Step: 2, Title: "t", Description: "d", Actions: schemas.Set([]schemas.PlanAction{{Tool: "run_command"}})},
 	})}
 	assertPlanApprovalReason(t, ValidateApprovalPlan(mixed), PlanApprovalReasonUnsupportedExecutionTool)
+}
+
+// TestPlanValidationRefusesInvalidWriteAction checks that both plan checks refuse exactly the write actions
+// that StepScopeOf refuses after an attempt.
+func TestPlanValidationRefusesInvalidWriteAction(t *testing.T) {
+	t.Parallel()
+	move := func(overwrite schemas.Value) schemas.PlanAction {
+		action := testParamAction("move_file", map[string]string{"from": "a", "to": "b"})
+		action.Params["overwrite"] = overwrite
+		return action
+	}
+	tests := map[string]struct {
+		action  schemas.PlanAction
+		refused bool
+	}{
+		"overwrite true":        {action: move(schemas.Value{Kind: schemas.KindBool, Bool: true})},
+		"overwrite false":       {action: move(schemas.Value{Kind: schemas.KindBool})},
+		"overwrite null":        {action: move(schemas.Value{Kind: schemas.KindNull})},
+		"overwrite text true":   {action: move(schemas.Value{Kind: schemas.KindString, Text: "true"}), refused: true},
+		"overwrite text false":  {action: move(schemas.Value{Kind: schemas.KindString, Text: "false"}), refused: true},
+		"overwrite number":      {action: move(schemas.Value{Kind: schemas.KindInt, Number: "1"}), refused: true},
+		"write without content": {action: testPathAction("write_file", "src/a.go")},
+		"read without a path":   {action: schemas.PlanAction{Tool: "read_file"}},
+		"search of the root":    {action: testPathAction("search_text", ".")},
+		"write to the root":     {action: testPathAction("write_file", "."), refused: true},
+		"write without a path":  {action: schemas.PlanAction{Tool: "write_file"}, refused: true},
+		"move without to": {
+			action: testParamAction("move_file", map[string]string{"from": "a"}), refused: true,
+		},
+		"two aliases of one path": {
+			action: testParamAction("write", map[string]string{"file_path": "a", "directory": "b"}), refused: true,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			step := testScopeStep(t, tt.action)
+			if _, err := StepScopeOf(step); (err != nil) != tt.refused {
+				t.Fatalf("StepScopeOf error = %v, want refusal %t", err, tt.refused)
+			}
+			plan := testCorePlan(step)
+			approval, persisted := ValidateApprovalPlan(plan), ValidateCoreExecutionPlan(plan)
+			if !tt.refused {
+				if approval != nil || persisted != nil {
+					t.Fatalf("valid action refused: %v, %v", approval, persisted)
+				}
+				return
+			}
+			assertPlanApprovalReason(t, approval, PlanApprovalReasonInvalidWriteAction)
+			assertPlanApprovalReason(t, persisted, PlanApprovalReasonInvalidWriteAction)
+		})
+	}
 }
 
 func assertPlanApprovalReason(t *testing.T, err error, want string) {

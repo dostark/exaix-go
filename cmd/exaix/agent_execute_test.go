@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -64,6 +65,8 @@ func execTestTask() attempt.ExecutionTask {
 		MaxIterations:             10,
 		MaxToolCalls:              attempt.DefaultExecutionMaxToolCalls,
 		MaxFileBytes:              attempt.DefaultExecutionMaxFileBytes,
+		GrepMaxResults:            50,
+		GrepExcludeDirs:           []string{".git", "node_modules"},
 		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax,
 		Temperature:               leaf.ReactDefaultTemperature,
 		MaxTokens:                 leaf.ReactDefaultMaxTokens,
@@ -398,6 +401,82 @@ func TestExecuteStepRemainingToolsAndCap(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt history lacks %q", want)
 		}
+	}
+}
+
+// TestExecuteStepUsesTaskToolLimits runs the worker with a value that differs from the default for each tool limit.
+func TestExecuteStepUsesTaskToolLimits(t *testing.T) {
+	task := execTestTask()
+	task.MaxFileBytes = 2048
+	task.GrepMaxResults = 3
+	task.GrepExcludeDirs = []string{"skipped"}
+	action := func(tool, params string) string {
+		return "[[actions]]\ntool = \"" + tool + "\"\n[actions.params]\n" + params + "\n\n"
+	}
+	handler := &execTestHandler{replies: []string{
+		"THOUGHT: read\n```toml\n" + action("read_file", "path = \"fits.txt\"") +
+			action("read_file", "path = \"over.txt\"") + action("search_text", "pattern = \"needle\"") + "```",
+		"THOUGHT: done\nSTATUS: COMPLETE\nSUMMARY: read",
+	}}
+	fixture := newExecTestFixture(t, execTestTaskFiles(t, task), handler)
+	for name, content := range map[string]string{
+		"fits.txt": strings.Repeat("a", 2048), "over.txt": strings.Repeat("b", 2049),
+		"node_modules/x.txt": "needle", "skipped/x.txt": "needle", "z.txt": strings.Repeat("needle\n", 4),
+	} {
+		path := filepath.Join(fixture.work, name)
+		requireNoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		requireNoError(t, os.WriteFile(path, []byte(content), 0o600))
+	}
+	if run := fixture.run(); run.code != exitOK {
+		t.Fatalf("code = %d, stderr = %q", run.code, fixture.stderr.String())
+	}
+	prompt := handler.turnsSnapshot()[1].call.Prompt
+	for _, want := range []string{
+		`read_file result: {"content":"` + strings.Repeat("a", 2048) + `"}`,
+		"read_file result: File: over.txt too large",
+		`search_text result: [{"file":"node_modules/x.txt","line":1,"content":"needle"},` +
+			`{"file":"z.txt","line":1,"content":"needle"},{"file":"z.txt","line":2,"content":"needle"}]`,
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt history lacks %q", want)
+		}
+	}
+}
+
+// TestExecuteStepSetsSoftMemoryLimit starts the entry point without a token, so it stops after its first action.
+func TestExecuteStepSetsSoftMemoryLimit(t *testing.T) {
+	t.Setenv(attempt.EnvAttemptToken, "")
+	previous := debug.SetMemoryLimit(-1)
+	t.Cleanup(func() { debug.SetMemoryLimit(previous) })
+	if code := runAgent([]string{agentWord + "-other"}, io.Discard); code != exitUsage ||
+		debug.SetMemoryLimit(-1) != previous {
+		t.Fatalf("unknown command: code = %d, limit = %d", code, debug.SetMemoryLimit(-1))
+	}
+	if code := runAgent([]string{agentExecuteWord}, io.Discard); code != exitFailure {
+		t.Fatalf("code = %d, want %d", code, exitFailure)
+	}
+	if got := debug.SetMemoryLimit(-1); got != 192<<20 {
+		t.Fatalf("soft memory limit = %d, want %d", got, 192<<20)
+	}
+}
+
+// TestStepResultOmitsMovedAwaySource writes a file and moves it. Only the destination stays in the list.
+func TestStepResultOmitsMovedAwaySource(t *testing.T) {
+	root, _ := toolWorkRoot(t)
+	loop := &reactLoop{
+		ctx: t.Context(), executor: newCoreToolExecutor(root), task: execTestTask(), written: map[string]struct{}{},
+	}
+	for _, call := range []l0.ProviderToolCall{
+		toolCallJSON(t, "write_file", `{"path":"a.txt","content":"x"}`),
+		toolCallJSON(t, "mv", `{"source":"a.txt","destination":"b.txt"}`),
+		toolCallJSON(t, "move_file", `{"from":"b.txt","to":"b.txt","overwrite":true}`),
+	} {
+		if ok, _ := loop.executeActions([]l0.ReactAction{{Tool: call.Name, Params: call.Input}}); !ok {
+			t.Fatalf("%s failed: %+v", call.Name, loop.history)
+		}
+	}
+	if got := loop.finish(execOutcomeCompleted, "").Files; !slices.Equal(got, []string{"b.txt"}) {
+		t.Fatalf("written files = %v, want only b.txt", got)
 	}
 }
 

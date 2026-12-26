@@ -488,3 +488,27 @@ func TestSearchTextKeepsLineNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestFixSearchFilesBoundsKeptPaths(t *testing.T) {
+	const files = 40
+	entries := make(map[string][]byte, files)
+	for index := range files {
+		entries["f"+itoa(10+index)+strings.Repeat("n", 97)] = []byte("x")
+	}
+	fsys := virtualFileFS{base: treeFS{source: portalTree(), root: portalTreeRoot}, files: entries}
+	for name, tt := range map[string]struct{ limit, want int }{
+		"ten paths fit": {limit: 1000, want: 10}, "one byte less": {limit: 999, want: 9},
+		"zero is no bound": {want: files},
+	} {
+		t.Run(name, func(t *testing.T) {
+			limits := ToolLimits{MaxContentBytes: tt.limit}
+			got := ExecuteTool(t.Context(), fsys, searchCall(t, "s", "search_files", `{"pattern":"f*n"}`), limits)
+			if !got.Success {
+				t.Fatalf("search_files = %+v", got)
+			}
+			if paths := decodeSearchFiles(t, got.Data); len(paths) != tt.want {
+				t.Fatalf("kept %d paths, want %d", len(paths), tt.want)
+			}
+		})
+	}
+}

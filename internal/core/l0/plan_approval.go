@@ -2,7 +2,6 @@ package l0
 
 import (
 	"regexp"
-	"slices"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -13,7 +12,10 @@ const (
 	PlanApprovalReasonUnsupportedExecutionPlan = "unsupported_execution_plan"
 	// PlanApprovalReasonUnsupportedExecutionTool reports a plan action tool outside the offered ten names.
 	PlanApprovalReasonUnsupportedExecutionTool = "unsupported_execution_tool"
-	planApprovalConflictPrefix                 = "Only plans with status='review' can be approved. Current status: "
+	// PlanApprovalReasonInvalidWriteAction reports a write action that does not identify one permitted write:
+	// a missing, unsafe or ambiguous path, or an overwrite value that is not a boolean.
+	PlanApprovalReasonInvalidWriteAction = "invalid_write_action"
+	planApprovalConflictPrefix           = "Only plans with status='review' can be approved. Current status: "
 )
 
 var portalAliasPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -62,7 +64,7 @@ func RepositoryAlias(repositoryID leaf.ResourceID) (string, bool) {
 	return alias, true
 }
 
-// ValidateApprovalPlan checks plan step presence and offered action tools.
+// ValidateApprovalPlan checks plan step presence, offered action tools and the write of each write action.
 func ValidateApprovalPlan(plan schemas.Plan) error {
 	if !plan.Steps.IsSet() || len(plan.Steps.Value) == 0 {
 		return &PlanApprovalError{Reason: PlanApprovalReasonUnsupportedExecutionPlan}
@@ -75,9 +77,8 @@ func ValidateApprovalPlan(plan schemas.Plan) error {
 			if action.Tool == "" {
 				continue
 			}
-			canonical := CanonicalizeToolName(action.Tool)
-			if !slices.Contains(CoreExecutionToolNames(), canonical) {
-				return &PlanApprovalError{Reason: PlanApprovalReasonUnsupportedExecutionTool}
+			if err := validatePlanWrite(action); err != nil {
+				return err
 			}
 		}
 	}

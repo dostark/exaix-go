@@ -1264,7 +1264,8 @@ func executionTaskFor(runID leaf.RunID, step int) attempt.ExecutionTask {
 		AllowedTools: l0.CoreExecutionToolNames(), MaxIterations: 10,
 		MaxToolCalls: attempt.DefaultExecutionMaxToolCalls, MaxFileBytes: attempt.DefaultExecutionMaxFileBytes,
 		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax,
-		Temperature:               leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
+		GrepMaxResults:            50, GrepExcludeDirs: []string{},
+		Temperature: leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
 	}
 }
 

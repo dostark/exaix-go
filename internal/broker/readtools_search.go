@@ -78,10 +78,10 @@ func executeSearchFiles(
 	if err != nil {
 		return toolFailure(call.ID, err.Error())
 	}
-	walker := searchWalker{ctx: ctx, fsys: fsys, root: root}
+	walker := searchWalker{ctx: ctx, fsys: fsys, root: root, maxContent: limits.MaxContentBytes}
 	err = walker.walk(root, "", 0, func(childRelative string) error {
 		if globRe.MatchString(childRelative) {
-			walker.files = append(walker.files, joinResultPath(walker.root, childRelative))
+			walker.keepFile(joinResultPath(walker.root, childRelative))
 		}
 		return nil
 	})
@@ -303,6 +303,15 @@ func (w *searchWalker) scanFile(name string, re *regexp.Regexp) error {
 		}
 	}
 	return nil
+}
+
+// keepFile records one path. It stops the walk when the kept paths exceed the content limit.
+func (w *searchWalker) keepFile(name string) {
+	if w.content += len(name); w.maxContent > 0 && w.content > w.maxContent {
+		w.limit = true
+		return
+	}
+	w.files = append(w.files, name)
 }
 
 // keep records one match and reports whether the walker has room for more. It copies the line, so that a

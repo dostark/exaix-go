@@ -137,6 +137,8 @@ func walkWorkspace(t *testing.T) *AttemptWorkspace {
 		MaxIterations:             10,
 		MaxToolCalls:              attempt.DefaultExecutionMaxToolCalls,
 		MaxFileBytes:              attempt.DefaultExecutionMaxFileBytes,
+		GrepMaxResults:            50,
+		GrepExcludeDirs:           []string{".git", "node_modules"},
 		ToolResultHistoryMaxChars: 4000,
 		Temperature:               0.1,
 		MaxTokens:                 8192,

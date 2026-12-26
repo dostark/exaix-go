@@ -679,6 +679,16 @@ func TestApproveRefusesUnsupportedActionTool(t *testing.T) {
 	})
 }
 
+func TestFixApproveRefusesInvalidWriteAction(t *testing.T) {
+	for name, action := range invalidWriteActions() {
+		t.Run(name, func(t *testing.T) {
+			f := newPlanFixture(t, func(s *planFixtureSpec) { s.plan = planWithActions(action) })
+			assertRefused(t, f.approve(), daemon.PlanReasonInvalidWriteAction, "")
+			f.assertNoApproval()
+		})
+	}
+}
+
 func (f *planFixture) objects() []string {
 	return f.store.names("runs/" + planRunIDValue + "/objects/")
 }

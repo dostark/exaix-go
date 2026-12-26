@@ -510,6 +510,40 @@ func TestSanitizeUserInputMatchesCoreRules(t *testing.T) {
 	})
 }
 
+// historyLineReference cuts the full rune slice of the line.
+func historyLineReference(tool, result string, limit int) string {
+	line := "Tool " + tool + " result: " + result
+	if runes := []rune(line); utf8.ValidString(line) && len(runes) > limit {
+		return string(runes[:limit]) + "..."
+	}
+	return line
+}
+
+func TestFormatToolResultHistoryLineCutsWithoutFullCopy(t *testing.T) {
+	t.Parallel()
+	tools := []string{"t", "écrire", "bad\xff"}
+	results := []string{"", "ab", "é😀é😀é", strings.Repeat("字", 60), "bad\xff" + strings.Repeat("x", 60)}
+	for index := range len(tools) * len(results) {
+		tool, result := tools[index%len(tools)], results[index/len(tools)]
+		for limit := 1; limit < 70; limit++ {
+			want := historyLineReference(tool, result, limit)
+			if got := FormatToolResultHistoryLine(tool, result, limit); got != want {
+				t.Fatalf("limit %d of %q and %q = %q, want %q", limit, tool, result, got, want)
+			}
+		}
+	}
+	large := strings.Repeat("x", 4<<20)
+	cost := testing.Benchmark(func(b *testing.B) {
+		b.Helper()
+		for b.Loop() {
+			FormatToolResultHistoryLine("search_files", large, leaf.ReactToolResultHistoryMax)
+		}
+	}).AllocedBytesPerOp()
+	if cost > 64<<10 {
+		t.Fatalf("one line of a 4 MiB result allocates %d bytes, want at most 64 KiB", cost)
+	}
+}
+
 func TestFormatToolResultHistoryLineCoreCap(t *testing.T) {
 	t.Parallel()
 

@@ -477,13 +477,25 @@ func loadPlanStep(
 		return schemas.PlanStep{}, schemas.Plan{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
 	plan, err := schemas.DecodePlan(planBytes, schemas.DefaultLimits())
-	if err != nil || l0.ValidateCoreExecutionPlan(plan) != nil {
-		return schemas.PlanStep{}, schemas.Plan{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	if err == nil {
+		err = l0.ValidateCoreExecutionPlan(plan)
+	}
+	if err != nil {
+		return schemas.PlanStep{}, schemas.Plan{}, storedPlanRefusal(err)
 	}
 	if !plan.Steps.IsSet() || step > len(plan.Steps.Value) || plan.Steps.Value[step-1].Step != step {
 		return schemas.PlanStep{}, schemas.Plan{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
 	return plan.Steps.Value[step-1], plan, nil
+}
+
+// storedPlanRefusal names an invalid write action. Every other fault of a stored plan is a lost binding.
+func storedPlanRefusal(err error) error {
+	refused, ok := errors.AsType[*l0.PlanApprovalError](err)
+	if ok && refused.Reason == PlanReasonInvalidWriteAction {
+		return &executionBindingError{reason: refused.Reason}
+	}
+	return &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 }
 
 func bindingReadError(err error) error {
@@ -644,6 +656,7 @@ func buildCoreExecutionTask(
 	if err != nil {
 		return attempt.ExecutionTask{}, "", err
 	}
+	grep := portalToolLimits(snapshot.Config.Tools)
 	task := attempt.ExecutionTask{
 		SchemaVersion: 1, RunID: runID, RequestID: binding.run.RequestID, Step: step,
 		Title: binding.step.Title,
@@ -654,6 +667,7 @@ func buildCoreExecutionTask(
 		},
 		Actions: actions, AllowedTools: allowedTools, MaxIterations: maxIterations,
 		MaxToolCalls: attempt.DefaultExecutionMaxToolCalls, MaxFileBytes: int64(snapshot.Config.Tools.MaxFileBytes),
+		GrepMaxResults: grep.GrepMaxResults, GrepExcludeDirs: append([]string{}, grep.GrepExcludeDirs...),
 		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax,
 		Temperature:               leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
 	}
@@ -784,20 +798,10 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 	if reason != "" {
 		return s.failAccepted(ctx, state, reason)
 	}
-	changes, err := l0.DiffTrees(state.base.Manifest, candidate)
+	decision, kept, err := s.checkCandidateScope(ctx, state.base.Manifest, candidate, state.stepPlan)
 	if err != nil {
 		return s.failAccepted(ctx, state, parkReasonExportFailed)
 	}
-	kept, dropped, err := l0.FilterIgnoredNew(ctx, state.base.Manifest, candidate, changes, s.cfg.IgnoreCheck)
-	if err != nil {
-		return s.failAccepted(ctx, state, parkReasonExportFailed)
-	}
-	scope, err := l0.StepScopeOf(state.stepPlan)
-	if err != nil {
-		return s.failAccepted(ctx, state, parkReasonExportFailed)
-	}
-	decision := l0.CheckStepScope(scope, kept)
-	decision.IgnoredDropped = dropped
 	outcome := StepOutcome{
 		Base: state.base, Candidate: candidate, ScopeDecision: decision, Changes: kept,
 		AdvisoryFiles: append([]string(nil), result.Files...),
@@ -815,8 +819,11 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 		}
 		return held, err
 	}
+	if len(decision.IgnoredMoves) > 0 {
+		return s.failAccepted(ctx, state, parkReasonMoveIgnored)
+	}
 	// An ignored link can keep a committed link inside the tree, so the tree without it needs its own check.
-	if _, err := l0.TreeObjectOID(l0.WithoutIgnored(candidate, dropped)); err != nil {
+	if _, err := l0.TreeObjectOID(l0.WithoutIgnored(candidate, decision.IgnoredDropped)); err != nil {
 		return s.failAccepted(ctx, state, parkReasonUnsupportedTreeEntry)
 	}
 	if err := s.recordScopeFlags(ctx, state.runID, state.step, decision); err != nil {
@@ -939,18 +946,18 @@ func (s *stepExecutor) CommitAcceptedStep(
 	run, _, err := loadRunAndAlias(ctx, directory, runID)
 	if err != nil {
 		if _, ok := errors.AsType[*executionBindingError](err); ok {
-			return s.parkCommitBinding(ctx, runID, grant, outcome)
+			return s.parkCommit(ctx, runID, grant, outcome, PlanReasonApprovalBindingMissing)
 		}
 		return CommitStepOutcome{}, err
 	}
 	planStep, plan, err := loadPlanStep(ctx, directory, step, grant)
 	if err != nil {
-		if _, ok := errors.AsType[*executionBindingError](err); ok {
-			return s.parkCommitBinding(ctx, runID, grant, outcome)
+		if refused, ok := errors.AsType[*executionBindingError](err); ok {
+			return s.parkCommit(ctx, runID, grant, outcome, refused.reason)
 		}
 		return CommitStepOutcome{}, err
 	}
-	decision, kept, err := s.recheckCommitScope(ctx, outcome, planStep)
+	decision, kept, err := s.checkCandidateScope(ctx, outcome.Base.Manifest, outcome.Candidate, planStep)
 	if err != nil {
 		return CommitStepOutcome{}, err
 	}
@@ -976,6 +983,9 @@ func (s *stepExecutor) CommitAcceptedStep(
 			Round: quarantined.Round, Parked: true, Reason: parkReasonOutOfScopeChange,
 			ScopeDecision: decision, Changes: kept, Progress: progress,
 		}, nil
+	}
+	if len(decision.IgnoredMoves) > 0 {
+		return s.parkCommit(ctx, runID, grant, outcome, parkReasonMoveIgnored)
 	}
 	// The intent and the commit use one manifest without ignored output. A held change above keeps the full tree.
 	outcome.Candidate = l0.WithoutIgnored(outcome.Candidate, decision.IgnoredDropped)
@@ -1016,25 +1026,24 @@ func (s *stepExecutor) CommitAcceptedStep(
 	}
 }
 
-func (s *stepExecutor) parkCommitBinding(
-	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, outcome StepOutcome,
+func (s *stepExecutor) parkCommit(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, outcome StepOutcome, reason string,
 ) (CommitStepOutcome, error) {
-	if err := s.park(ctx, runID, PlanReasonApprovalBindingMissing, grant); err != nil {
+	if err := s.park(ctx, runID, reason, grant); err != nil {
 		return CommitStepOutcome{}, err
 	}
-	return CommitStepOutcome{
-		Round: outcome.Round, Parked: true, Reason: PlanReasonApprovalBindingMissing,
-	}, nil
+	return CommitStepOutcome{Round: outcome.Round, Parked: true, Reason: reason}, nil
 }
 
-func (s *stepExecutor) recheckCommitScope(
-	ctx context.Context, outcome StepOutcome, planStep schemas.PlanStep,
+// checkCandidateScope judges the changes from the base to the candidate and returns those that Git does not ignore.
+func (s *stepExecutor) checkCandidateScope(
+	ctx context.Context, base, candidate l0.TreeManifest, planStep schemas.PlanStep,
 ) (l0.ScopeDecision, []l0.TreeChange, error) {
-	changes, err := l0.DiffTrees(outcome.Base.Manifest, outcome.Candidate)
+	changes, err := l0.DiffTrees(base, candidate)
 	if err != nil {
 		return l0.ScopeDecision{}, nil, err
 	}
-	kept, dropped, err := l0.FilterIgnoredNew(ctx, outcome.Base.Manifest, outcome.Candidate, changes, s.cfg.IgnoreCheck)
+	kept, dropped, err := l0.FilterIgnoredNew(ctx, base, candidate, changes, s.cfg.IgnoreCheck)
 	if err != nil {
 		return l0.ScopeDecision{}, nil, err
 	}
@@ -1042,9 +1051,7 @@ func (s *stepExecutor) recheckCommitScope(
 	if err != nil {
 		return l0.ScopeDecision{}, nil, err
 	}
-	decision := l0.CheckStepScope(scope, kept)
-	decision.IgnoredDropped = dropped
-	return decision, kept, nil
+	return l0.CheckStepScope(scope, kept).WithIgnored(scope, dropped), kept, nil
 }
 
 //nolint:revive // Commit helper carries validated request state.

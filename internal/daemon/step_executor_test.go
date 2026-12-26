@@ -231,6 +231,7 @@ type executorOptions struct {
 	progress      l1.StepProgress
 	step          int
 	maxFileBytes  int
+	grep          schemas.GrepSearchConfig
 }
 
 func executorPlan() schemas.Plan {
@@ -278,6 +279,7 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		image: executorImage, provider: leaf.ProviderMock,
 		progress: l1.StepProgress{PendingStep: 1, PendingRound: 1}, step: 1,
 		maxFileBytes: int(attempt.DefaultExecutionMaxFileBytes),
+		grep:         schemas.GrepSearchConfig{MaxResults: 50, ExcludeDirs: schemas.DefaultGrepExcludeDirs()},
 	}
 	for _, edit := range edits {
 		edit(&opts)
@@ -294,6 +296,7 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 			DefaultModel: "mock", MaxIterations: opts.maxIterations, TimeoutSec: opts.timeoutSec,
 		}
 		snap.Config.Tools.MaxFileBytes = opts.maxFileBytes
+		snap.Config.Tools.GrepSearch = opts.grep
 	})
 	factoryRequest := schemas.FactoryRequest{
 		RequestID: planRequestID, Deliverable: leaf.DeliverablePlan, Objective: opts.objective,
@@ -368,6 +371,7 @@ func expectedExecutorTask(t *testing.T, opts executorOptions) attempt.ExecutionT
 		}},
 		AllowedTools: l0.CoreExecutionToolNames(), MaxIterations: int(opts.maxIterations),
 		MaxToolCalls: attempt.DefaultExecutionMaxToolCalls, MaxFileBytes: attempt.DefaultExecutionMaxFileBytes,
+		GrepMaxResults: 50, GrepExcludeDirs: schemas.DefaultGrepExcludeDirs(),
 		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax,
 		Temperature:               leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
 	}
@@ -1197,6 +1201,181 @@ func TestExecutionTaskPropagatesMaxFileBytes(t *testing.T) {
 	cfg, err := schemas.DecodeConfig([]byte("[system]\n"), schemas.DefaultLimits())
 	if err != nil || int64(cfg.Tools.MaxFileBytes) != attempt.DefaultExecutionMaxFileBytes {
 		t.Fatalf("default config max_file_bytes = %d, %v", cfg.Tools.MaxFileBytes, err)
+	}
+}
+
+func TestExecutionTaskPropagatesGrepSearchLimits(t *testing.T) {
+	defaults := schemas.DefaultGrepExcludeDirs()
+	for name, tt := range map[string]struct {
+		grep string
+		max  int
+		dirs []string
+	}{
+		"default":           {max: 50, dirs: defaults},
+		"configured":        {grep: "max_results = 7\nexclude_dirs = [\"lib\"]", max: 7, dirs: []string{"lib"}},
+		"largest and empty": {grep: "max_results = 200\nexclude_dirs = []\n", max: 200, dirs: []string{}},
+		"fraction":          {grep: "max_results = 7.9\n", max: 7, dirs: defaults},
+		"outside the range": {grep: "max_results = 201\n", max: 50, dirs: defaults},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := schemas.DecodeConfig([]byte("[system]\n[tools.grep_search]\n"+tt.grep), schemas.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := newExecutorFixture(t, func(o *executorOptions) { o.grep = cfg.Tools.GrepSearch })
+			if _, execErr := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); execErr != nil {
+				t.Fatalf("ExecuteStep: %v", execErr)
+			}
+			task, err := attempt.DecodeExecutionTask(f.h.workspaces.lastAssets(t).Files[attempt.ExecutionTaskPath])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if task.GrepMaxResults != tt.max || !slices.Equal(task.GrepExcludeDirs, tt.dirs) {
+				t.Fatalf("task grep limits = %d, %v, want %d, %v",
+					task.GrepMaxResults, task.GrepExcludeDirs, tt.max, tt.dirs)
+			}
+		})
+	}
+}
+
+func textParamAction(tool string, pairs ...string) schemas.PlanAction {
+	params := make(map[string]schemas.Value, len(pairs)/2)
+	for index := 0; index+1 < len(pairs); index += 2 {
+		params[pairs[index]] = schemas.Value{Kind: schemas.KindString, Text: pairs[index+1]}
+	}
+	return schemas.PlanAction{Tool: tool, Params: params}
+}
+
+// TestFixStepExecutorRefusesInvalidWriteActionBeforeAttempt starts a run that another build approved and moved
+// to executing. Approval and the handoff do not read its plan again.
+func TestFixStepExecutorRefusesInvalidWriteActionBeforeAttempt(t *testing.T) {
+	for name, action := range invalidWriteActions() {
+		t.Run(name, func(t *testing.T) {
+			f := newExecutorFixture(t)
+			swapApprovedPlan(t, f.f, planWithActions(writePlanAction("src/a.txt"), action))
+			f.grant = f.f.grant(f.f.grantSlots()[0])
+			outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+			if err != nil || outcome.AttemptID != "" {
+				t.Fatalf("ExecuteStep = %+v, %v, want no attempt", outcome, err)
+			}
+			if len(f.h.workspaces.prepared) != 0 || len(f.broker.refs) != 0 ||
+				len(f.f.journal.rowsOf(daemon.EventExecutionStepStarted)) != 0 {
+				t.Fatal("an invalid write action prepared or started an attempt")
+			}
+			if state := lastParkRunState(f.f); state != leaf.RunStateParked {
+				t.Fatalf("run state = %q, want parked", state)
+			}
+			mustEscalation(t, f.f, "invalid_write_action")
+		})
+	}
+}
+
+func invalidWriteActions() map[string]schemas.PlanAction {
+	return map[string]schemas.PlanAction{
+		"move without a destination": textParamAction("move_file", "from", "src/a.go"),
+		"write without a path":       textParamAction("write_file", "content", "x"),
+		"overwrite as text":          textParamAction("mv", "from", "a", "to", "b", "overwrite", "true"),
+		"two aliases of one path":    textParamAction("write_file", "file_path", "a", "directory", "b", "content", "x"),
+		"write to the root":          textParamAction("create_directory", "path", "."),
+		"path outside the tree":      textParamAction("copy_file", "source", "a", "destination", "../b"),
+	}
+}
+
+type ignoredMoveCase struct {
+	action          schemas.PlanAction
+	base, candidate l0.TreeManifest
+	parked          bool
+}
+
+func ignoredMoveCases(t *testing.T) map[string]ignoredMoveCase {
+	t.Helper()
+	file := func(path, body string) l0.TreeEntry {
+		return scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, path, 0o100644, body)
+	}
+	rules := file(".gitignore", "a.log\nbuild/\n")
+	source := file("src/a.go", "body")
+	return map[string]ignoredMoveCase{
+		"ignored destination": {
+			action: textParamAction("move_file", "from", "src/a.go", "to", "src/a.log"), parked: true,
+			base: scopeManifest(t, rules, source), candidate: scopeManifest(t, rules, file("src/a.log", "body")),
+		},
+		"aliases and an ignored directory": {
+			action: textParamAction("mv", "source", "src/a.go", "destination", "build/a.go"), parked: true,
+			base: scopeManifest(t, rules, source), candidate: scopeManifest(t, rules, file("build/a.go", "body")),
+		},
+		"tracked destination that matches a rule": {
+			action:    textParamAction("move_file", "from", "src/a.go", "to", "src/a.log"),
+			base:      scopeManifest(t, rules, source, file("src/a.log", "old")),
+			candidate: scopeManifest(t, rules, file("src/a.log", "body")),
+		},
+		"build output beside a move": {
+			action:    textParamAction("move_file", "from", "src/a.go", "to", "src/b.go"),
+			base:      scopeManifest(t, rules, source),
+			candidate: scopeManifest(t, rules, file("src/b.go", "body"), file("build/out.o", "bin")),
+		},
+		"copy to an ignored path": {
+			action:    textParamAction("copy_file", "source", "src/a.go", "destination", "src/a.log"),
+			base:      scopeManifest(t, rules, source),
+			candidate: scopeManifest(t, rules, source, file("src/a.log", "body")),
+		},
+	}
+}
+
+// TestFixIgnoredMoveDestinationParks proves that a commit never deletes the source of a move whose moved
+// content it does not hold.
+//
+//nolint:gocognit // The table checks the refused and the accepted moves together.
+func TestFixIgnoredMoveDestinationParks(t *testing.T) {
+	for name, tt := range ignoredMoveCases(t) {
+		t.Run(name, func(t *testing.T) {
+			f := newExecutorFixture(t, func(o *executorOptions) { o.plan = planWithActions(tt.action) })
+			configureScopeAttempt(t, f, tt.base, tt.candidate, nil, nil)
+			outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+			if err != nil {
+				t.Fatalf("ExecuteStep: %v", err)
+			}
+			if !tt.parked {
+				if outcome.Workspace == nil || lastParkRunState(f.f) != leaf.RunStateExecuting {
+					t.Fatalf("outcome = %+v, want an accepted step", outcome)
+				}
+				return
+			}
+			rows := f.f.journal.rowsOf(daemon.EventExecutionStepFailed)
+			if len(rows) != 1 || decodeRowPayload(t, rows[0])["reason"] != "move_destination_ignored" ||
+				outcome.Workspace != nil {
+				t.Fatalf("step failed rows = %+v, outcome = %+v, want move_destination_ignored", rows, outcome)
+			}
+			assertIgnoredMoveParked(t, f)
+		})
+	}
+}
+
+func TestFixCommitRecheckParksIgnoredMoveDestination(t *testing.T) {
+	tt := ignoredMoveCases(t)["ignored destination"]
+	f := newExecutorFixture(t, func(o *executorOptions) { o.plan = planWithActions(tt.action) })
+	ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+	outcome := outcomeForEffectTest(t, f, tt.base, tt.candidate, ws, 1, f.opts.resolved)
+	result, err := f.exec.CommitAcceptedStep(t.Context(), planRunIDValue, 1, f.grant, outcome)
+	if err != nil {
+		t.Fatalf("CommitAcceptedStep: %v", err)
+	}
+	if !result.Parked || result.Reason != "move_destination_ignored" || result.Commit != "" {
+		t.Fatalf("outcome = %+v, want parked move_destination_ignored", result)
+	}
+	if !slices.Equal(ws.released, []bool{false}) {
+		t.Fatalf("workspace releases = %v, want [false]", ws.released)
+	}
+	assertIgnoredMoveParked(t, f)
+}
+
+func assertIgnoredMoveParked(t *testing.T, f *executorFixture) {
+	t.Helper()
+	if state := lastParkRunState(f.f); state != leaf.RunStateParked {
+		t.Fatalf("run state = %q, want parked", state)
+	}
+	mustEscalation(t, f.f, "move_destination_ignored")
+	if len(f.broker.commitReqs) != 0 || len(f.f.journal.eventsOf(schemas.FactoryEventEffectIntended)) != 0 {
+		t.Fatal("a move to an ignored path made a commit or an effect intent")
 	}
 }
 

@@ -202,7 +202,7 @@ func testCorePlan(steps ...schemas.PlanStep) schemas.Plan {
 func testPlanStep(step int, tools ...string) schemas.PlanStep {
 	actions := make([]schemas.PlanAction, len(tools))
 	for index, tool := range tools {
-		actions[index] = schemas.PlanAction{Tool: tool}
+		actions[index] = testToolAction(tool)
 	}
 	return schemas.PlanStep{
 		Step: step, Title: "step", Description: "step", Actions: schemas.Set(actions),

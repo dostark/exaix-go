@@ -260,7 +260,7 @@ func ValidateCoreExecutionAction(action schemas.PlanAction) error {
 	return nil
 }
 
-// ValidateCoreExecutionPlan validates the steps and action tools of a persisted plan for the core offer.
+// ValidateCoreExecutionPlan validates the steps, action tools and writes of a persisted plan for the core offer.
 func ValidateCoreExecutionPlan(plan schemas.Plan) error {
 	if !plan.Steps.IsSet() || len(plan.Steps.Value) == 0 {
 		return &PlanApprovalError{Reason: PlanApprovalReasonUnsupportedExecutionPlan}
@@ -277,12 +277,19 @@ func ValidateCoreExecutionPlan(plan schemas.Plan) error {
 			continue
 		}
 		for _, action := range step.Actions.Value {
-			if err := ValidateCoreExecutionAction(action); err != nil {
+			if err := validatePersistedAction(action); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+func validatePersistedAction(action schemas.PlanAction) error {
+	if err := ValidateCoreExecutionAction(action); err != nil {
+		return err
+	}
+	return validatePlanWrite(action)
 }
 
 // CanonicalizeCoreExecutionCall canonicalizes a core tool name and its parameter aliases.
