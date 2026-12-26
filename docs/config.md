@@ -170,7 +170,9 @@ provider admission.
 
 Admission holds one mutex for the daemon. Concurrent calls on any routes, including fallback
 hops, check the journaled local-day charged totals, the open estimates of running calls, the
-global cap and the optional destination cap under that lock, then reserve their estimate. An
+global cap and the optional destination cap under that lock, then reserve their estimate. The
+global cap counts the open estimate of each running call. A destination cap counts only the running
+calls to that destination, and each running call that has no known destination. An
 estimate that reaches the cap exactly is admitted; one above it is refused with
 `budget_exceeded` or `destination_budget_exceeded` before any egress permit. A confirmed
 pre-send failure frees its reservation at once; a charged or unknown outcome keeps it.
@@ -178,8 +180,9 @@ pre-send failure frees its reservation at once; a charged or unknown outcome kee
 The first paid `broker.egress.allowed` permit of each reservation records `call_id`,
 `budget_day`, `destination_id`, `billing = paid`, `profile` and `estimate_nusd`; later or
 retry permits of the same reservation carry only `call_id`. The terminal batch writes one
-`provider.call.settled` row with `outcome`, `cost_nusd`, `cost_source`, `cost_status` and
-`reserved_nusd`:
+`provider.call.settled` row with `outcome` and `cost_nusd`. A `charged` row adds `reserved_nusd`,
+and `cost_source` and `cost_status` when they have a value. A `released` row has none of these
+three fields:
 
 - `released` with `cost_nusd: 0` applies only to a confirmed pre-send failure, including
   cancellation before send. An initial permit or audit failure before any send releases the
@@ -203,6 +206,9 @@ retry permits of the same reservation carry only `call_id`. The terminal batch w
   the reserved bound with `cost_status: unknown` and `cost_source: unknown`. A reported-cost
   record with an invalid value that reaches settlement maps to `cost_source: unknown` and
   fails a capped call with `pricing_unavailable` after the rows are recorded.
+- A corrupt permit row can refuse capped paid calls with `pricing_unavailable` on its own local
+  day and on the next one. After an upgrade, a charged row from an earlier version can have no
+  `reserved_nusd`, and it can refuse them until the next local day.
 
 ## Request quality gate settings
 
@@ -571,8 +577,9 @@ source share in percent with one decimal place.
 The journal rows carry the cost attribution separately from the report label. `llm.usage`
 has optional `cost_source`, `reported_credits_usd`, `upstream_inference_cost_usd`,
 `cache_discount_usd`, `estimated_usd` and `delta_usd`; `llm.call.completed` adds optional
-`cost_source`, `cost_status` and `reserved_nusd`; `provider.call.settled` carries
-`cost_source`, `cost_status` and `reserved_nusd` beside `outcome` and `cost_nusd`. `cost_source`
+`cost_source`, `cost_status` and `reserved_nusd`; a `charged` `provider.call.settled` row can carry
+`cost_source` and `cost_status`, and carries `reserved_nusd`, beside `outcome` and `cost_nusd`. A
+`released` row carries only `outcome` and `cost_nusd: 0` of these fields. `cost_source`
 is `provider_reported`, `partial`, `estimated` or `unknown`, and `cost_status` is `partial` or
 `unknown` when not exact. The report still prints its Source column as `estimate`, `released`
 or `unknown` because it folds `llm.usage.cost_usd` with the settlement outcome: `estimate`

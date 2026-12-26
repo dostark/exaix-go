@@ -13,7 +13,8 @@ quick steps. This section gives the reasons and the failure modes.
 **Host tools.** The gates call `git`, `make`, `find`, `curl`, `tar` and `sha256sum`. The
 tests in `make test` run with `CGO_ENABLED=1`, and `RACE=1` adds the race detector, so they
 also need a C compiler (`gcc` or `clang`). Without one, report the missing compiler. Do not
-drop `RACE=1` where a gate requires it.
+drop `RACE=1` where a gate requires it. `make test` stops with a failure when the tests of one
+package run for more than 20 minutes (`-timeout 20m`).
 
 **Install.** Download the archive for the host from <https://go.dev/dl/>. Compare its
 SHA-256 with the digest on that page before you extract it. The user-level layout keeps one

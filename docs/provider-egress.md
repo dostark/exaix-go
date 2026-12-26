@@ -753,6 +753,12 @@ After the request is written, a lost reply, a timeout or an HTTP `5xx` answer en
 `outcome_unknown`. The provider may have done the work and charged for it. The daemon does not
 send the request again. Check the provider account before you run the attempt again.
 
+This has an effect when a provider answers each request with a counted `5xx` status. The first five
+calls fail with `outcome_unknown`, because the provider may have done the work. The fifth failure
+opens the circuit. The next calls then use the active fallback chain, as
+[Fallback rules](#fallback-rules) describes. After each open wait, the half-open probe goes to the
+primary route and can fail one more call.
+
 ## Refusal reasons
 
 A refusal exits 1 and prints the reason in the result.
@@ -836,8 +842,10 @@ A paid `deepseek`, `openai` or `openrouter` call writes a paid ledger in the jou
 `estimate_nusd` (the admitted estimate in nano-USD), `budget_day`, the local date of admission,
 and `destination_id`; this is true at any permit ordinal, including a fallback hop that starts
 at ordinal 2. A later or retry permit adds only the same `call_id`. The terminal batch adds one
-`provider.call.settled` row with `call_id`, `budget_day`, `destination_id`, `outcome`,
-`cost_nusd`, `cost_status` and `cost_source`, plus `reserved_nusd` when a reservation exists:
+`provider.call.settled` row with `call_id`, `budget_day`, `destination_id`, `outcome` and
+`cost_nusd`. A `charged` row adds `reserved_nusd`, and `cost_source` and `cost_status` when they
+have a value. A `released` row has `cost_nusd: 0` and has no `cost_source`, `cost_status` or
+`reserved_nusd`:
 
 | Outcome | When | Cost |
 | --- | --- | --- |
@@ -853,10 +861,18 @@ Under a daily cap, the daemon reads these rows for the local day before each pai
 admits the call when the charged cost, the open estimates of running calls and the new estimate
 fit the cap. The shared workspace cap applies across providers and restarts, also when
 `[rate_limiting] enabled = false`. An optional destination `max_cost_per_day` applies a second
-cap to that destination plus historical paid rows without a destination attribution. A
+cap to that destination plus historical paid rows without a destination attribution. A running
+call to another destination does not use that cap. A
 malformed or duplicate settlement row, or a paid permit without a settlement row, refuses
 capped paid calls with `pricing_unavailable` until the next local day. A daemon that stops
 during a paid call leaves such a permit. Mock and `local-test` calls write no paid ledger.
+
+Two cases can refuse capped paid calls with `pricing_unavailable` for a different time:
+
+- A corrupt permit row, for example one that is not valid JSON, can refuse them on its own local
+  day and on the next one. The daemon also reads the permits of the day before.
+- After an upgrade, a charged row from an earlier version can have no `reserved_nusd`. Its cost is
+  then unknown, so it can refuse them until the next local day.
 
 When a limit prevents dispatch, the daemon writes `provider.admission.refused` with the
 attempt, provider, model, `destination_id` when resolved and reason. At debug level,

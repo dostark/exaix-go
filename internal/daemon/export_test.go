@@ -29,7 +29,6 @@ type RetrySettingsView struct {
 	MaxAttempts    int
 	InitialDelayMs float64
 	RetryAfterCap  time.Duration
-	RequestTimeout time.Duration
 }
 
 // ResolveProviderRetrySettingsFor exposes provider-aware retry settings to external daemon tests.
@@ -39,7 +38,7 @@ func ResolveProviderRetrySettingsFor(
 	settings := resolveProviderRetrySettingsFor(cfg, provider)
 	return RetrySettingsView{
 		MaxAttempts: settings.maxAttempts, InitialDelayMs: settings.policy.InitialDelayMs,
-		RetryAfterCap: settings.retryAfterCap, RequestTimeout: settings.requestTimeout,
+		RetryAfterCap: settings.retryAfterCap,
 	}
 }
 

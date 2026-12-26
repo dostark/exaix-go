@@ -29,14 +29,8 @@ const (
 	OpenRouterChatPath = "/api/v1/chat/completions"
 	// OpenRouterDefaultTimeoutMs is the default OpenRouter timeout in milliseconds.
 	OpenRouterDefaultTimeoutMs = 60_000
-	// OpenRouterDefaultRetryMaxAttempts is the default OpenRouter retry attempt count.
-	OpenRouterDefaultRetryMaxAttempts = 3
-	// OpenRouterDefaultRetryBackoffMs is the default OpenRouter retry backoff in milliseconds.
-	OpenRouterDefaultRetryBackoffMs = 1000
 	// OpenRouterDefaultResponseBytes is the default raw response size cap.
 	OpenRouterDefaultResponseBytes = leaf.OpenaiCompatibleMaxResponseBytes
-	// OpenRouterPrivacyMinClassification is the first classification that forces privacy pins.
-	OpenRouterPrivacyMinClassification = leaf.DataClassificationConfidential
 	// OpenRouterSessionMaxChars bounds the sticky session identifier.
 	OpenRouterSessionMaxChars = 256
 	// OpenRouterErrorFieldMaxChars bounds one cleaned upstream error field.
@@ -57,10 +51,6 @@ const (
 	OpenRouterHeaderReferer = "HTTP-Referer"
 	// OpenRouterHeaderTitle carries the ranking site name.
 	OpenRouterHeaderTitle = "X-Title"
-	// OpenRouterDefaultSiteName is the default ranking site name.
-	OpenRouterDefaultSiteName = "Exaix"
-	// OpenRouterDefaultSiteURL is the default ranking site URL.
-	OpenRouterDefaultSiteURL = "https://exaix.dev"
 	// OpenRouterFinishReasonLength marks a reply cut off at the token limit.
 	OpenRouterFinishReasonLength = "length"
 	// OpenRouterToolsParameter names the capability parameter that allows tool definitions.
@@ -68,9 +58,8 @@ const (
 	// OpenRouterNativeFinishRefusal is the native finish reason that maps to refusal.
 	OpenRouterNativeFinishRefusal = "refusal"
 
-	openRouterStructuredSchemaMaxBytes   = 64 << 10
-	openRouterStructuredSchemaMaxNesting = 64
-	openRouterJSONModeInstruction        = "Respond with a single json object matching the supplied schema. " +
+	openRouterStructuredSchemaMaxBytes = 64 << 10
+	openRouterJSONModeInstruction      = "Respond with a single json object matching the supplied schema. " +
 		"This overrides any earlier instruction to use <content> or other wrapper tags. The first character of your " +
 		"reply must be {. No prose, no markdown fence."
 	openRouterStructuredSchemaName         = "exaix_structured_output"

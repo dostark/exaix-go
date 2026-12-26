@@ -638,7 +638,7 @@ func TestOpenRouterCodecMatchesKept(t *testing.T) {
 	if OpenRouterDefaultModel != "openai/gpt-4o-mini" || OpenRouterOrigin != "https://openrouter.ai" ||
 		OpenRouterChatPath != "/api/v1/chat/completions" ||
 		OpenRouterDefaultTimeoutMs != 60_000 ||
-		OpenRouterDefaultRetryMaxAttempts != 3 || OpenRouterDefaultRetryBackoffMs != 1000 ||
+		schemas.DefaultAIRetryMaxAttempts != 3 || schemas.DefaultAIRetryBackoffBaseMs != 1000 ||
 		OpenRouterDefaultResponseBytes != leaf.OpenaiCompatibleMaxResponseBytes {
 		t.Fatal("OpenRouter defaults differ from the pinned values")
 	}
@@ -1527,8 +1527,7 @@ func TestOpenRouterRouteDefaults(t *testing.T) {
 	t.Parallel()
 	if OpenRouterDefaultModel != "openai/gpt-4o-mini" || OpenRouterOrigin != "https://openrouter.ai" ||
 		OpenRouterChatPath != "/api/v1/chat/completions" || OpenRouterDefaultTimeoutMs != 60_000 ||
-		OpenRouterDefaultRetryMaxAttempts != 3 || OpenRouterDefaultRetryBackoffMs != 1_000 ||
-		OpenRouterDefaultSiteName != "Exaix" || OpenRouterDefaultSiteURL != "https://exaix.dev" ||
+		schemas.DefaultAIRetryMaxAttempts != 3 || schemas.DefaultAIRetryBackoffBaseMs != 1_000 ||
 		OpenRouterDefaultResponseBytes != 8<<20 {
 		t.Fatal("OpenRouter defaults differ from the pinned values")
 	}
@@ -1560,8 +1559,8 @@ func TestOpenRouterRouteDefaults(t *testing.T) {
 	}
 	if route.ProviderID != "openrouter-"+OpenRouterDefaultModel || route.Model != OpenRouterDefaultModel ||
 		route.Origin != OpenRouterOrigin || route.Endpoint != OpenRouterOrigin+OpenRouterChatPath ||
-		route.KeyEnv != "OPENROUTER_API_KEY" || route.OpenRouterSiteName != OpenRouterDefaultSiteName ||
-		route.OpenRouterSiteURL != OpenRouterDefaultSiteURL ||
+		route.KeyEnv != "OPENROUTER_API_KEY" || route.OpenRouterSiteName != "Exaix" ||
+		route.OpenRouterSiteURL != "https://exaix.dev" ||
 		route.MaxResponseBytes != OpenRouterDefaultResponseBytes {
 		t.Fatalf("default route = %+v", route)
 	}

@@ -34,9 +34,10 @@ type retryStep struct {
 }
 
 type providerRetrySettings struct {
-	maxAttempts    int
-	policy         l0.RetryPolicyConfig
-	retryAfterCap  time.Duration
+	maxAttempts   int
+	policy        l0.RetryPolicyConfig
+	retryAfterCap time.Duration
+	// requestTimeout depends on the route target, so the caller sets it with resolveProviderRequestTimeoutFor.
 	requestTimeout time.Duration
 }
 
@@ -75,10 +76,9 @@ func resolveProviderRetrySettingsFor(
 		schemas.MinAIRetryAfterMaxMs, schemas.MaxAIRetryAfterMaxMs, schemas.DefaultAIRetryAfterMaxMs,
 	)
 	return providerRetrySettings{
-		maxAttempts:    maxAttempts,
-		policy:         policy,
-		retryAfterCap:  time.Duration(int64(retryAfterMs)) * time.Millisecond,
-		requestTimeout: resolveCompatibleRequestTimeout(cfg, l0.RouteTarget{}),
+		maxAttempts:   maxAttempts,
+		policy:        policy,
+		retryAfterCap: time.Duration(int64(retryAfterMs)) * time.Millisecond,
 	}
 }
 

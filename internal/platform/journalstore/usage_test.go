@@ -990,15 +990,15 @@ func reopenedUsage(t *testing.T, path string, from, to time.Time) l0.DailyUsage 
 func TestDailyUsageIgnoresNoDuplicateRowsOnRestart(t *testing.T) {
 	from, to := localDayBounds(t)
 	rows := &usageRows{t: t}
-	charged := func(id, destination, source string, cost int, at time.Time) {
-		rows.reserveDestination(id, "openrouter", usageDay, destination, at)
+	charged := func(id, profile, destination, source string, cost int, at time.Time) {
+		rows.reserveDestination(id, profile, usageDay, destination, at)
 		rows.add(daemon.EventProviderCallSettled, at.Add(time.Minute), map[string]any{
 			"call_id": id, "budget_day": usageDay, "outcome": l0.SettlementCharged,
 			"cost_nusd": cost, "reserved_nusd": cost, "cost_status": source, "cost_source": source,
 		})
 	}
-	charged("partial", "openrouter", l0.UsageCostSourcePartial, 500, from.Add(time.Hour))
-	charged("unknown", "deepseek", l0.UsageCostSourceUnknown, 300, from.Add(2*time.Hour))
+	charged("partial", "openrouter", "openrouter", l0.UsageCostSourcePartial, 500, from.Add(time.Hour))
+	charged("unknown", "deepseek", "deepseek", l0.UsageCostSourceUnknown, 300, from.Add(2*time.Hour))
 	// A cost record of a call is not a ledger row, so it must not add spend.
 	rows.add("provider.cost", from.Add(3*time.Hour), map[string]any{
 		"call_id": "partial", "budget_day": usageDay, "outcome": l0.SettlementCharged, "cost_nusd": 9000,

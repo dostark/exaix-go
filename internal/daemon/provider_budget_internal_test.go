@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 func settlementTestBroker() *providerBroker {
@@ -179,6 +181,197 @@ func TestReservationFinishIsIdempotent(t *testing.T) {
 	var nilReservation *providerReservation
 	nilReservation.release()
 	nilReservation.settle()
+}
+
+type emptyLedger struct{}
+
+func (emptyLedger) DailyUsage(context.Context, string, time.Time, time.Time) (l0.DailyUsage, error) {
+	return l0.DailyUsage{}, nil
+}
+
+const (
+	capDeepSeek   = "deepseek"
+	capOpenRouter = "openrouter"
+)
+
+// destinationCapBroker admits paid calls under a global cap and one cap for each of the two destinations.
+func destinationCapBroker(now *time.Time, globalNUSD, destinationNUSD int64) *providerBroker {
+	usd := func(nusd int64) float64 { return float64(nusd) / nanoUSDPerUSD }
+	rowID := 0
+	return &providerBroker{
+		cfg: ProviderConfig{
+			NewID: func() (string, error) {
+				rowID++
+				return fmt.Sprintf("call-%d", rowID), nil
+			},
+			Clock: func() time.Time { return *now },
+			Usage: emptyLedger{},
+		},
+		admission: &providerAdmission{
+			limits:  l0.RateLimits{CostPerDay: usd(globalNUSD)},
+			windows: l0.NewRateWindows(*now),
+			destinationCaps: map[string]float64{
+				capDeepSeek: usd(destinationNUSD), capOpenRouter: usd(destinationNUSD),
+			},
+		},
+	}
+}
+
+func reserveFor(
+	t *testing.T, b *providerBroker, destinationID string, nusd int64,
+) (*providerReservation, leaf.ProviderReason) {
+	t.Helper()
+	return b.reserveAdmission(t.Context(), admissionTarget{
+		profile: schemas.CompatibleProfileOpenRouter, destinationID: destinationID,
+	}, l0.Admission{EstimatedNUSD: nusd}, true)
+}
+
+func holdFor(t *testing.T, b *providerBroker, destinationID string, nusd int64) *providerReservation {
+	t.Helper()
+	reservation, reason := reserveFor(t, b, destinationID, nusd)
+	if reason != "" {
+		t.Fatalf("reserve %d for %q = %s, want admission", nusd, destinationID, reason)
+	}
+	return reservation
+}
+
+func assertReserveReason(
+	t *testing.T, b *providerBroker, destinationID string, nusd int64, want leaf.ProviderReason,
+) {
+	t.Helper()
+	reservation, reason := reserveFor(t, b, destinationID, nusd)
+	if reason != want {
+		t.Fatalf("reserve %d for %q = %q, want %q", nusd, destinationID, reason, want)
+	}
+	reservation.release()
+}
+
+// TestOpenReservationsCountAgainstCaps checks which running calls use each daily cap. Each case has one
+// amount that fits exactly and one that is 1 nano-USD too large.
+func TestOpenReservationsCountAgainstCaps(t *testing.T) {
+	t.Parallel()
+	type hold struct {
+		destination string
+		nusd        int64
+	}
+	const roomy = 10_000
+	cases := []struct {
+		name                string
+		global, destination int64
+		held                []hold
+		target              string
+		fits                int64
+		refusal             leaf.ProviderReason
+	}{
+		{
+			"other destination", roomy, 1000,
+			[]hold{{capDeepSeek, 900}},
+			capOpenRouter, 1000,
+			leaf.ProviderDestinationBudgetExceeded,
+		},
+		{
+			"same destination", roomy, 1000,
+			[]hold{{capDeepSeek, 300}, {capOpenRouter, 900}, {capDeepSeek, 200}},
+			capDeepSeek, 500, leaf.ProviderDestinationBudgetExceeded,
+		},
+		{
+			"no destination counts for DeepSeek", roomy, 1000,
+			[]hold{{"", 400}},
+			capDeepSeek, 600,
+			leaf.ProviderDestinationBudgetExceeded,
+		},
+		{
+			"no destination counts for OpenRouter", roomy, 1000,
+			[]hold{{"", 400}},
+			capOpenRouter, 600,
+			leaf.ProviderDestinationBudgetExceeded,
+		},
+		{
+			"global cap counts every call", 1000, 1000,
+			[]hold{{capDeepSeek, 300}, {capOpenRouter, 200}, {"", 100}},
+			capOpenRouter, 400,
+			leaf.ProviderBudgetExceeded,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+			b := destinationCapBroker(&now, tc.global, tc.destination)
+			for _, held := range tc.held {
+				holdFor(t, b, held.destination, held.nusd)
+			}
+			assertReserveReason(t, b, tc.target, tc.fits+1, tc.refusal)
+			assertReserveReason(t, b, tc.target, tc.fits, "")
+		})
+	}
+}
+
+// TestFinishedReservationFreesItsDestinationCap checks that a finished call frees only its own destination.
+func TestFinishedReservationFreesItsDestinationCap(t *testing.T) {
+	t.Parallel()
+	for name, finish := range map[string]func(*providerReservation){
+		"release": (*providerReservation).release, "settle": (*providerReservation).settle,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+			b := destinationCapBroker(&now, 10_000, 1000)
+			deepSeek := holdFor(t, b, capDeepSeek, 1000)
+			openRouter := holdFor(t, b, capOpenRouter, 1000)
+			finish(deepSeek)
+			assertReserveReason(t, b, capOpenRouter, 1, leaf.ProviderDestinationBudgetExceeded)
+			assertReserveReason(t, b, capDeepSeek, 1000, "")
+			finish(openRouter)
+			assertReserveReason(t, b, capOpenRouter, 1000, "")
+			if day := b.admission.day; len(day.open) != 0 || len(day.destinations) != 0 {
+				t.Fatalf("finished calls left open = %v, destinations = %v", day.open, day.destinations)
+			}
+		})
+	}
+}
+
+// TestDestinationCapDayRollover checks that a call counts on the day of its admission. A call that ends
+// after midnight does not free a reservation of the new day.
+func TestDestinationCapDayRollover(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 8, 23, 59, 0, 0, time.UTC)
+	b := destinationCapBroker(&now, 10_000, 1000)
+	yesterday := holdFor(t, b, capDeepSeek, 1000)
+	assertReserveReason(t, b, capDeepSeek, 1, leaf.ProviderDestinationBudgetExceeded)
+	now = now.Add(2 * time.Minute)
+	today := holdFor(t, b, capDeepSeek, 1000)
+	yesterday.settle()
+	assertReserveReason(t, b, capDeepSeek, 1, leaf.ProviderDestinationBudgetExceeded)
+	assertReserveReason(t, b, capOpenRouter, 1000, "")
+	today.release()
+	assertReserveReason(t, b, capDeepSeek, 1000, "")
+}
+
+// TestConcurrentReservationsShareOneDestinationCap starts callers at the same time under a destination cap
+// that has room for one of them.
+func TestConcurrentReservationsShareOneDestinationCap(t *testing.T) {
+	t.Parallel()
+	const callers = 8
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	b := destinationCapBroker(&now, 10_000, 1000)
+	start := make(chan struct{})
+	reasons := make(chan leaf.ProviderReason, callers)
+	for range callers {
+		go func() {
+			<-start
+			_, reason := reserveFor(t, b, capDeepSeek, 501)
+			reasons <- reason
+		}()
+	}
+	close(start)
+	got := map[leaf.ProviderReason]int{}
+	for range callers {
+		got[<-reasons]++
+	}
+	if got[""] != 1 || got[leaf.ProviderDestinationBudgetExceeded] != callers-1 {
+		t.Fatalf("reservation results = %v, want one admission and %d refusals", got, callers-1)
+	}
 }
 
 // TestSendMayHaveStartedFailsClosed checks that only confirmed pre-send policy or dial failures return false.

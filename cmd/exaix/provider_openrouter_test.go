@@ -338,7 +338,6 @@ func TestOpenRouterRefusedDestinationSendsNothing(t *testing.T) {
 	})
 }
 
-//nolint:gocognit // The denial test checks three refusal cases and their secret hygiene together.
 func TestBuiltOpenRouterPrivacyAndDestinationDenials(t *testing.T) {
 	cases := []struct {
 		name string
@@ -392,14 +391,7 @@ func TestBuiltOpenRouterPrivacyAndDestinationDenials(t *testing.T) {
 			if len(matched) != 1 {
 				t.Fatalf("denied rows = %+v, want one %s row", matched, tc.want)
 			}
-			if strings.Contains(res.logs, builtTestSecret) {
-				t.Fatal("credential value appeared in logs")
-			}
-			for _, row := range res.rows {
-				if strings.Contains(row.Payload, builtTestSecret) {
-					t.Fatalf("credential value appeared in %s row", row.ActionType)
-				}
-			}
+			assertBuiltNoSecret(t, res.rows, res.logs)
 		})
 	}
 }

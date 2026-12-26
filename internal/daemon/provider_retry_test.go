@@ -550,8 +550,8 @@ func openRouterErrorBody(status int, message, metadata string) []byte {
 func TestOpenRouterTimeoutAndRetryDefaults(t *testing.T) {
 	t.Parallel()
 	settings := daemon.ResolveProviderRetrySettingsFor(schemas.Config{}, leaf.ProviderOpenRouter)
-	if settings.MaxAttempts != l0.OpenRouterDefaultRetryMaxAttempts ||
-		settings.InitialDelayMs != l0.OpenRouterDefaultRetryBackoffMs ||
+	if settings.MaxAttempts != schemas.DefaultAIRetryMaxAttempts ||
+		settings.InitialDelayMs != schemas.DefaultAIRetryBackoffBaseMs ||
 		settings.RetryAfterCap != schemas.DefaultAIRetryAfterMaxMs*time.Millisecond {
 		t.Fatalf("OpenRouter defaults = %+v", settings)
 	}
@@ -932,12 +932,12 @@ func TestOpenRouterPlain429RetryDelay(t *testing.T) {
 		{
 			name: "absent retry-after uses default backoff", retryAfter: 0,
 			wantDecisionAfter: 0, wantFailureAfter: l0.CircuitDefaultPlain429Cooldown,
-			wantDelay: l0.OpenRouterDefaultRetryBackoffMs * time.Millisecond,
+			wantDelay: schemas.DefaultAIRetryBackoffBaseMs * time.Millisecond,
 		},
 		{
 			name: "invalid retry-after uses default backoff", retryAfter: -time.Second,
 			wantDecisionAfter: 0, wantFailureAfter: l0.CircuitDefaultPlain429Cooldown,
-			wantDelay: l0.OpenRouterDefaultRetryBackoffMs * time.Millisecond,
+			wantDelay: schemas.DefaultAIRetryBackoffBaseMs * time.Millisecond,
 		},
 		{
 			name: "valid retry-after sets retry delay", retryAfter: 5 * time.Second,

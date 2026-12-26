@@ -342,9 +342,6 @@ func (b *providerBroker) finishCompletionFallback(
 	if reason := fallbackSkipResult(candidates, &loop); reason != "" {
 		return attempt.ProviderCompletion{}, providerReasonErr(reason)
 	}
-	if loop.lastTerminal == nil {
-		loop.lastTerminal = originalErr
-	}
 	return attempt.ProviderCompletion{}, loop.lastTerminal
 }
 

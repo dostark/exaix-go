@@ -772,6 +772,14 @@ func TestConcurrentRoutesShareCap(t *testing.T) {
 		t.Parallel()
 		assertRoutesKeepDestinationCaps(t, deepSeek, openRouter)
 	})
+	t.Run("one destination cap", func(t *testing.T) {
+		t.Parallel()
+		assertConcurrentCallsShareDestinationCap(t, deepSeek)
+	})
+	t.Run("destination caps with a held DeepSeek call", func(t *testing.T) {
+		t.Parallel()
+		assertHeldDeepSeekKeepsOpenRouterCap(t, deepSeek, openRouter)
+	})
 }
 
 // assertRoutesShareGlobalCap holds an OpenRouter hop and refuses a DeepSeek call that no longer fits.
@@ -806,8 +814,9 @@ func assertRoutesShareGlobalCap(t *testing.T, deepSeek, openRouter int64) {
 	assertOneSettlementPerCall(t, h.journal, 4)
 }
 
-// assertRoutesKeepDestinationCaps holds an OpenRouter hop: the DeepSeek destination stays free and a
-// second hop to OpenRouter does not fit.
+// assertRoutesKeepDestinationCaps holds an OpenRouter hop. The hop does not use the DeepSeek cap, and a
+// second hop to OpenRouter does not fit the OpenRouter cap. The opposite case
+// is in assertHeldDeepSeekKeepsOpenRouterCap.
 func assertRoutesKeepDestinationCaps(t *testing.T, deepSeek, openRouter int64) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -832,6 +841,72 @@ func assertRoutesKeepDestinationCaps(t *testing.T, deepSeek, openRouter int64) {
 		t.Fatal(err)
 	}
 	assertOneSettlementPerCall(t, h.journal, 4)
+}
+
+// assertHeldDeepSeekKeepsOpenRouterCap holds DeepSeek calls that fill the DeepSeek cap. They do not use
+// the OpenRouter cap, which fits one hop exactly, and one more DeepSeek call does not fit.
+func assertHeldDeepSeekKeepsOpenRouterCap(t *testing.T, deepSeek, openRouter int64) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	parked := make(chan parkedSend, 8)
+	falling := fallbackCall(2)
+	sender := parkingSender(parked, func(permit broker.EgressPermit) bool {
+		return permit.DestinationID() == "deepseek" && permit.AttemptID() == falling.AttemptID
+	})
+	h := newFallbackHarness(t, chainCapConfig(t, nanoUSDPerUSD, 2*deepSeek, openRouter), sender)
+	first := startCall(ctx, h.broker, fallbackCall(1))
+	firstSend := await(ctx, t, parked)
+	chained := startCall(ctx, h.broker, falling)
+	var hop parkedSend
+	select {
+	case hop = <-parked:
+	case err := <-chained:
+		t.Fatalf("a held DeepSeek reservation used the OpenRouter destination cap: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if firstSend.permit.DestinationID() != "deepseek" || hop.permit.DestinationID() != "openrouter" {
+		t.Fatalf("held sends = %s and %s, want deepseek and openrouter",
+			firstSend.permit.DestinationID(), hop.permit.DestinationID())
+	}
+	second := startCall(ctx, h.broker, fallbackCall(3))
+	secondSend := await(ctx, t, parked)
+	_, err := h.broker.Complete(ctx, fallbackCall(4))
+	assertProviderReason(t, err, leaf.ProviderDestinationBudgetExceeded)
+	for _, send := range []parkedSend{firstSend, hop, secondSend} {
+		send.succeed()
+	}
+	for _, done := range []<-chan error{first, chained, second} {
+		if err = await(ctx, t, done); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertOneSettlementPerCall(t, h.journal, 4)
+}
+
+// assertConcurrentCallsShareDestinationCap starts two DeepSeek calls at once under a DeepSeek cap that has
+// room for one of them.
+func assertConcurrentCallsShareDestinationCap(t *testing.T, deepSeek int64) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	parked := make(chan parkedSend, 2)
+	h := newFallbackHarness(t, chainCapConfig(t, nanoUSDPerUSD, 2*deepSeek-1, 0), parkingSender(parked, nil))
+	results := make(chan error, 2)
+	for number := 1; number <= 2; number++ {
+		go func() {
+			_, err := h.broker.Complete(ctx, fallbackCall(number))
+			results <- err
+		}()
+	}
+	held := await(ctx, t, parked)
+	assertProviderReason(t, await(ctx, t, results), leaf.ProviderDestinationBudgetExceeded)
+	held.succeed()
+	if err := await(ctx, t, results); err != nil {
+		t.Fatal(err)
+	}
+	assertOneSettlementPerCall(t, h.journal, 1)
 }
 
 // admitOrRefuse collects one outcome per started call: a parked send or a budget refusal.

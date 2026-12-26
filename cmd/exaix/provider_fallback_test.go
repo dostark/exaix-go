@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -566,14 +567,23 @@ func builtNormalizedPermits(t *testing.T, rows []journalstore.ActivityRow) []str
 }
 
 // builtSecretLeak names the first place that holds the credential value, or returns an empty string.
-// It never returns the content of that place.
-func builtSecretLeak(rows []journalstore.ActivityRow, logs string) string {
+// It scans each text column of a row and never returns the content of that place.
+func builtSecretLeak(rows []journalstore.ActivityRow, logs, secret string) string {
 	for _, row := range rows {
-		if strings.Contains(row.Payload, builtTestSecret) {
+		if strings.Contains(row.ActionType, secret) {
+			return "the action type of a row"
+		}
+		columns := []string{row.ID, row.TraceID, row.Payload, row.Timestamp}
+		for _, column := range []*string{row.Actor, row.ActorType, row.AgentRole, row.RunnerKind, row.Target} {
+			if column != nil {
+				columns = append(columns, *column)
+			}
+		}
+		if slices.ContainsFunc(columns, func(text string) bool { return strings.Contains(text, secret) }) {
 			return row.ActionType + " row"
 		}
 	}
-	if strings.Contains(logs, builtTestSecret) {
+	if strings.Contains(logs, secret) {
 		return "logs"
 	}
 	return ""
@@ -581,7 +591,7 @@ func builtSecretLeak(rows []journalstore.ActivityRow, logs string) string {
 
 func assertBuiltNoSecret(t *testing.T, rows []journalstore.ActivityRow, logs string) {
 	t.Helper()
-	if leak := builtSecretLeak(rows, logs); leak != "" {
+	if leak := builtSecretLeak(rows, logs, builtTestSecret); leak != "" {
 		t.Fatalf("credential value appeared in %s", leak)
 	}
 }
@@ -1045,6 +1055,42 @@ func appendBuiltJournalRows(t *testing.T, store *journalstore.Store, prefix, pay
 	}
 }
 
+// TestBuiltSecretLeakScansEachTextColumn plants the credential value in each text field of a row, so a
+// new column that the scan does not read fails here.
+func TestBuiltSecretLeakScansEachTextColumn(t *testing.T) {
+	t.Parallel()
+	const action = "fixture.row"
+	clean := journalstore.ActivityRow{ID: "row-1", TraceID: "trace-1", ActionType: action, Payload: "{}"}
+	if leak := builtSecretLeak([]journalstore.ActivityRow{clean}, "clean log", builtTestSecret); leak != "" {
+		t.Fatalf("clean row and log reported a leak in %q", leak)
+	}
+	if leak := builtSecretLeak(nil, "log "+builtTestSecret, builtTestSecret); leak != "logs" {
+		t.Fatalf("log leak = %q, want logs", leak)
+	}
+	planted := "before " + builtTestSecret + " after"
+	columns := 0
+	for index, field := range reflect.VisibleFields(reflect.TypeFor[journalstore.ActivityRow]()) {
+		row := clean
+		value := reflect.ValueOf(&row).Elem().Field(index)
+		switch value.Interface().(type) {
+		case string:
+			value.SetString(planted)
+		case *string:
+			value.Set(reflect.ValueOf(&planted))
+		default:
+			continue
+		}
+		columns++
+		leak := builtSecretLeak([]journalstore.ActivityRow{clean, row}, "", builtTestSecret)
+		if leak == "" || strings.Contains(leak, builtTestSecret) {
+			t.Errorf("leak in column %s = %q, want a place name without the value", field.Name, leak)
+		}
+	}
+	if columns == 0 {
+		t.Fatal("no text column was checked")
+	}
+}
+
 func TestBuiltProviderRowsScanFullJournal(t *testing.T) {
 	const oldestAction, fillerAction = "fixture.oldest", "fixture.filler"
 	unsetSelectionEnv(t)
@@ -1060,7 +1106,7 @@ func TestBuiltProviderRowsScanFullJournal(t *testing.T) {
 	if got := rows[len(rows)-1].ActionType; got != oldestAction {
 		t.Fatalf("last listed row = %s, want %s", got, oldestAction)
 	}
-	if leak := builtSecretLeak(rows, ""); leak != oldestAction+" row" {
+	if leak := builtSecretLeak(rows, "", builtTestSecret); leak != oldestAction+" row" {
 		t.Fatalf("secret scan result = %q, want the %s row", leak, oldestAction)
 	}
 

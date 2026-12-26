@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"maps"
 	"math"
 	"sync"
 	"time"
@@ -36,6 +37,19 @@ type providerAdmission struct {
 type providerDay struct {
 	date string
 	open map[string]int64
+	// destinations holds the known destination of each open reservation.
+	destinations map[string]string
+}
+
+// openFor returns the open reservations that count against the cap of one destination. A reservation
+// without a known destination counts against each cap.
+func (d *providerDay) openFor(destinationID string) map[string]int64 {
+	open := maps.Clone(d.open)
+	maps.DeleteFunc(open, func(id string, _ int64) bool {
+		held := d.destinations[id]
+		return held != "" && held != destinationID
+	})
+	return open
 }
 
 type admissionTarget struct {
@@ -153,7 +167,7 @@ func (a *providerAdmission) checkPaid(
 ) leaf.ProviderReason {
 	date, from, to := localDay(now)
 	if a.day == nil || date > a.day.date {
-		a.day = &providerDay{date: date, open: make(map[string]int64)}
+		a.day = &providerDay{date: date, open: make(map[string]int64), destinations: make(map[string]string)}
 	}
 	reservation.day = a.day
 	reservation.destinationID = target.destinationID
@@ -180,7 +194,8 @@ func (a *providerAdmission) checkPaid(
 		return ""
 	}
 	return destinationBudgetReason(
-		caps.destination, usage, a.day.open, reservation.estimate.EstimatedNUSD, target.destinationID,
+		caps.destination, usage, a.day.openFor(target.destinationID),
+		reservation.estimate.EstimatedNUSD, target.destinationID,
 	)
 }
 
@@ -239,6 +254,7 @@ func (b *providerBroker) openPaidReservation(reservation *providerReservation) b
 	}
 	reservation.id = id
 	open[id] = reservation.estimate.EstimatedNUSD
+	reservation.day.destinations[id] = reservation.destinationID
 	return true
 }
 
@@ -297,6 +313,7 @@ func (r *providerReservation) finish(generated bool) {
 	}
 	if r.day != nil && r.id != "" {
 		delete(r.day.open, r.id)
+		delete(r.day.destinations, r.id)
 		r.id = ""
 	}
 }

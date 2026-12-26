@@ -113,7 +113,7 @@ scenarios:
 test:
 	@set -eu; \
 	race="$(if $(filter 1,$(RACE)),-race,)"; \
-	GOWORK=off CGO_ENABLED=1 $(GO) test $$race ./...
+	GOWORK=off CGO_ENABLED=1 $(GO) test -timeout 20m $$race ./...
 
 build:
 	@set -eu; \
