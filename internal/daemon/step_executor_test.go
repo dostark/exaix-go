@@ -1214,6 +1214,7 @@ func TestExecutionTaskPropagatesGrepSearchLimits(t *testing.T) {
 		"default":           {max: 50, dirs: defaults},
 		"configured":        {grep: "max_results = 7\nexclude_dirs = [\"lib\"]", max: 7, dirs: []string{"lib"}},
 		"largest and empty": {grep: "max_results = 200\nexclude_dirs = []\n", max: 200, dirs: []string{}},
+		"empty element":     {grep: "exclude_dirs = [\"\", \"lib\"]\n", max: 50, dirs: []string{"lib"}},
 		"fraction":          {grep: "max_results = 7.9\n", max: 7, dirs: defaults},
 		"outside the range": {grep: "max_results = 201\n", max: 50, dirs: defaults},
 	} {
@@ -1267,6 +1268,22 @@ func TestFixStepExecutorRefusesInvalidWriteActionBeforeAttempt(t *testing.T) {
 			}
 			mustEscalation(t, f.f, "invalid_write_action")
 		})
+	}
+}
+
+func TestCommitAcceptedStepNamesInvalidWriteAction(t *testing.T) {
+	f := newExecutorFixture(t)
+	swapApprovedPlan(t, f.f, planWithActions(textParamAction("write_file", "content", "x")))
+	f.grant = f.f.grant(f.f.grantSlots()[0])
+	format := f.opts.format
+	outcome := outcomeForEffectTest(t, f, emptyBase(format), candidateForAction(t, format, "hello"), nil, 1,
+		f.opts.resolved)
+	result, err := f.exec.CommitAcceptedStep(t.Context(), planRunIDValue, 1, f.grant, outcome)
+	if err != nil || !result.Parked || result.Reason != "invalid_write_action" {
+		t.Fatalf("CommitAcceptedStep = %+v, %v, want parked with invalid_write_action", result, err)
+	}
+	if len(f.broker.commitReqs) != 0 {
+		t.Fatal("an invalid write action requested a commit")
 	}
 }
 

@@ -273,6 +273,19 @@ func TestSearchToolsRefuseEscapesAndBound(t *testing.T) {
 			t.Fatal("byte bound kept no search_text result")
 		}
 	})
+	t.Run("pattern length", func(t *testing.T) {
+		worker := limits
+		worker.MaxContentBytes = 1 << 20
+		for name, callerLimits := range map[string]ToolLimits{"planning": limits, "worker": worker} {
+			for length, refused := range map[int]bool{512: false, 513: true} {
+				input := `{"pattern":"` + strings.Repeat("a", length) + `","path":".","case_sensitive":false}`
+				got := ExecuteTool(t.Context(), fsys, searchCall(t, "g", "search_text", input), callerLimits)
+				if got.Success == refused || (refused && (got.Error == nil || *got.Error != "invalid search pattern")) {
+					t.Errorf("%s: pattern of %d bytes = %+v, want refusal %t", name, length, got, refused)
+				}
+			}
+		}
+	})
 	t.Run("invalid pattern and NUL byte skip", func(t *testing.T) {
 		call := searchCall(t, "g", "search_text", `{"pattern":"[unclosed","path":"."}`)
 		got := ExecuteTool(t.Context(), fsys, call, limits)

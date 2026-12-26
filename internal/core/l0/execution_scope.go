@@ -18,6 +18,8 @@ const (
 	codeWorkspaceSuffix   = ".code-workspace"
 )
 
+var errInvalidWritePath = errors.New("write path is not a valid work path")
+
 // StepScope is the set of exact action paths and widened directories of one step.
 type StepScope struct {
 	Paths []string
@@ -109,8 +111,8 @@ func planActionWrite(action schemas.PlanAction) (call ExecutionWriteCall, ok boo
 		paths = append(paths, call.Source)
 	}
 	for _, path := range paths {
-		if pathErr := validateTreePath(path); pathErr != nil {
-			return ExecutionWriteCall{}, false, pathErr
+		if _, valid := CanonicalWorkPath(path); !valid {
+			return ExecutionWriteCall{}, false, errInvalidWritePath
 		}
 	}
 	return call, ok, nil

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -657,6 +658,9 @@ func buildCoreExecutionTask(
 		return attempt.ExecutionTask{}, "", err
 	}
 	grep := portalToolLimits(snapshot.Config.Tools)
+	// The configuration permits an empty name. It matches no directory, and the task refuses it.
+	excludeDirs := slices.DeleteFunc(append([]string{}, grep.GrepExcludeDirs...),
+		func(dir string) bool { return dir == "" })
 	task := attempt.ExecutionTask{
 		SchemaVersion: 1, RunID: runID, RequestID: binding.run.RequestID, Step: step,
 		Title: binding.step.Title,
@@ -667,7 +671,7 @@ func buildCoreExecutionTask(
 		},
 		Actions: actions, AllowedTools: allowedTools, MaxIterations: maxIterations,
 		MaxToolCalls: attempt.DefaultExecutionMaxToolCalls, MaxFileBytes: int64(snapshot.Config.Tools.MaxFileBytes),
-		GrepMaxResults: grep.GrepMaxResults, GrepExcludeDirs: append([]string{}, grep.GrepExcludeDirs...),
+		GrepMaxResults: grep.GrepMaxResults, GrepExcludeDirs: excludeDirs,
 		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax,
 		Temperature:               leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
 	}

@@ -539,8 +539,9 @@ func TestFormatToolResultHistoryLineCutsWithoutFullCopy(t *testing.T) {
 			FormatToolResultHistoryLine("search_files", large, leaf.ReactToolResultHistoryMax)
 		}
 	}).AllocedBytesPerOp()
-	if cost > 64<<10 {
-		t.Fatalf("one line of a 4 MiB result allocates %d bytes, want at most 64 KiB", cost)
+	// The counter covers the whole process, so the limit leaves room for the parallel tests.
+	if cost > 1<<20 {
+		t.Fatalf("one line of a 4 MiB result allocates %d bytes, want at most 1 MiB", cost)
 	}
 }
 

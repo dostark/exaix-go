@@ -149,6 +149,7 @@ func executionTaskMutations() map[string]func(*ExecutionTask) {
 			task.GrepMaxResults = MaxExecutionGrepResults + 1
 		},
 		"nil grep exclude dirs":         func(task *ExecutionTask) { task.GrepExcludeDirs = nil },
+		"empty grep exclude dir":        func(task *ExecutionTask) { task.GrepExcludeDirs = []string{"lib", ""} },
 		"invalid grep exclude dir utf8": func(task *ExecutionTask) { task.GrepExcludeDirs = []string{"bad\xff"} },
 		"history max below fixed":       func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 3999 },
 		"history max above fixed":       func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 4001 },

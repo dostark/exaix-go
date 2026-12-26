@@ -910,6 +910,8 @@ func runWorkerMemoryChild(t *testing.T, dir string) {
 		toolCallJSON(t, "patch_file", `{"path":"control.bin","search":"x","replace":"y"}`),
 		toolCallJSON(t, "copy_file", `{"source":"control.bin","destination":"copy.bin"}`),
 		toolCallJSON(t, "search_text", `{"pattern":"^$","path":"."}`),
+		// This is the pattern of at most 512 bytes that uses the most memory of those measured.
+		toolCallJSON(t, "search_text", `{"pattern":"(`+strings.Repeat("()?", 168)+`){1000}","path":"."}`),
 	} {
 		requireToolSuccess(t, executeCoreTool(t.Context(), executor, call))
 	}

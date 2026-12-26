@@ -174,7 +174,13 @@ func TestPlanValidationRefusesInvalidWriteAction(t *testing.T) {
 		"read without a path":   {action: schemas.PlanAction{Tool: "read_file"}},
 		"search of the root":    {action: testPathAction("search_text", ".")},
 		"write to the root":     {action: testPathAction("write_file", "."), refused: true},
-		"write without a path":  {action: schemas.PlanAction{Tool: "write_file"}, refused: true},
+		"path at the worker limit": {
+			action: testPathAction("write_file", strings.Repeat("a", leaf.MaxPortalPathBytes)),
+		},
+		"path over the worker limit": {
+			action: testPathAction("write_file", strings.Repeat("a", leaf.MaxPortalPathBytes+1)), refused: true,
+		},
+		"write without a path": {action: schemas.PlanAction{Tool: "write_file"}, refused: true},
 		"move without to": {
 			action: testParamAction("move_file", map[string]string{"from": "a"}), refused: true,
 		},

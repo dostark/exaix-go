@@ -447,7 +447,9 @@ func validateExecutionTaskBounds(task ExecutionTask) error {
 func validGrepLimits(task ExecutionTask) bool {
 	return task.GrepMaxResults >= MinExecutionGrepResults && task.GrepMaxResults <= MaxExecutionGrepResults &&
 		task.GrepExcludeDirs != nil &&
-		!slices.ContainsFunc(task.GrepExcludeDirs, func(dir string) bool { return !utf8.ValidString(dir) })
+		!slices.ContainsFunc(task.GrepExcludeDirs, func(dir string) bool {
+			return dir == "" || !utf8.ValidString(dir)
+		})
 }
 
 func validateStepResult(result StepResult) error {
