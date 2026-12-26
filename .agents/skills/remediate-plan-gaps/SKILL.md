@@ -112,7 +112,7 @@ Do / Don't
   prose or inline code.
 
 Related: #review-phase-plan (produces the gaps); #next-steps; #review-phase-code; #commit;
-#go-test-development; #conformance-corpus.
+#go-test-development.
 
 Workflow chain: #plan → #review-phase-plan → **#remediate-plan-gaps** → #next-steps →
 #review-phase-code → #remediate-code-gaps → #commit → #self-improvement

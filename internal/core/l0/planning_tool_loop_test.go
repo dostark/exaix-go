@@ -150,7 +150,7 @@ func loadPlanningLoopReferenceFixture(t *testing.T) planningLoopFixture {
 	if err := json.Unmarshal(raw, &fixture); err != nil {
 		t.Fatalf("decode %s: %v", planningLoopFixturePath, err)
 	}
-	if fixture.SchemaVersion != 1 || fixture.Reference != pinnedParent || len(fixture.Scenarios) == 0 {
+	if fixture.SchemaVersion != 1 || len(fixture.Scenarios) == 0 {
 		t.Fatalf("unexpected fixture provenance: version=%d ref=%q scenarios=%d",
 			fixture.SchemaVersion, fixture.Reference, len(fixture.Scenarios))
 	}

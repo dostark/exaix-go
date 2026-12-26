@@ -127,9 +127,6 @@ type fixtureRepeat struct {
 
 func loadRequestAnalysisReference(t *testing.T) fixtureRequestAnalysis {
 	t.Helper()
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	raw, err := fs.ReadFile(referenceTree, requestAnalysisFixturePath)
 	if err != nil {
 		t.Fatal(err)

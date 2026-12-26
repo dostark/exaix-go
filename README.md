@@ -89,7 +89,7 @@ unstaged edits. Stage or revert them first.
 
 ## Layout
 
-- `cmd/` — edition entry points, including the reserved `cmd/exaix_native` addon.
+- `cmd/` — edition entry points (`cmd/exaix`).
 - `internal/leaf` — leaf layer with no internal imports.
 - `internal/schemas` — schema layer that imports only leaf.
 - `internal/core/l0` — Layer 0 with no Layer 1 or platform I/O imports.
@@ -107,12 +107,9 @@ unstaged edits. Stage or revert them first.
 make check        # local gate list; RACE=1 adds the race detector
 make ci           # check with the race detector, the vulnerability scan and every release target
 make hooks        # install the pre-commit and commit-msg hooks
-make docs-check   # check the generated inventory flag reference
-make docs-update  # refresh the inventory flag reference
 make lint         # pinned golangci-lint and formatters
-make pkgdoc       # package comments with purpose and boundary
-make layercheck   # package layers and the addon boundary
-make vuln         # pinned govulncheck against both modules
+make layercheck   # cross-OS cgo and pure-layer test checks
+make vuln         # pinned govulncheck against the module
 make test         # host test suite; RACE=1 adds the race detector
 ```
 

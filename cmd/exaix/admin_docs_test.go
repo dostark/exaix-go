@@ -18,8 +18,6 @@ const (
 	documentedLockAdd       = "exactl config lock add guardrail.screen_timeout_ms --reason managed"
 	documentedLockRemove    = "exactl config lock remove guardrail.screen_timeout_ms"
 	documentedRollback      = "exactl config rollback guardrail.screen_timeout_ms 1"
-	documentedBlockAdd      = `exactl config block add "guardrail.*" --reason fixed`
-	documentedBlockRemove   = `exactl config block remove "guardrail.*"`
 	documentedMemorySearch  = "exactl memory search config -o json"
 	documentedMemoryDelete  = "exactl memory delete 00000000-0000-4000-8000-000000000002 --reason operator_requested"
 	documentedLearningID    = "00000000-0000-4000-8000-000000000002"

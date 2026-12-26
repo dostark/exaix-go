@@ -3,8 +3,8 @@
 This repository is the Go side of Exaix. The TypeScript repository remains the shipping
 implementation. No production Go package lands before its phase plan says so.
 
-This repository contains no Deno or TypeScript source. The parent owns the exaport
-prototype and the conformance-case generator. The Go tools consume frozen JSON.
+This repository contains no Deno or TypeScript source. Go tests verify runtime and schema
+behavior directly against committed fixtures under `testdata/`.
 
 ## Branches and owner actions
 
@@ -44,7 +44,6 @@ Read this file and the task skill before editing code. The skill chain mirrors t
 - [Attack overengineering](.agents/skills/attack-overengineering/SKILL.md)
 - [Explore](.agents/skills/explore/SKILL.md)
 - [Security audit](.agents/skills/audit-security/SKILL.md)
-- [Conformance corpus](.agents/skills/conformance-corpus/SKILL.md)
 - [Commit](.agents/skills/commit/SKILL.md)
 - [Self improvement](.agents/skills/self-improvement/SKILL.md)
 - [Documentation](.agents/skills/doc/SKILL.md)
@@ -54,8 +53,8 @@ Read this file and the task skill before editing code. The skill chain mirrors t
 The runtime processes, channels and trust boundaries are in [docs/architecture.md](docs/architecture.md).
 The layer contract is in [docs/layout.md](docs/layout.md). The Factory classification is in
 [docs/factory-model.md](docs/factory-model.md). The reserved trees are
-`internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and
-`cmd/exaix_native`. `import "C"` is allowed only under `cmd/exaix_native`.
+`internal/leaf`, `internal/schemas`, `internal/core/l0` and `internal/core/l1`.
+`import "C"` is forbidden across the entire module (`tools/layercheck`).
 
 ## Gates
 
@@ -86,10 +85,8 @@ Put fixtures under `testdata`. Run `make test` for the host race suite. A behavi
 starts with a failing test. End-to-end acceptance scenarios live in `cmd/exaix/scenarios_e2e_test.go`
 and run via `make scenarios` and `make test`.
 
-Keep verification in this repository. A Go test verifies each committed fixture: the manifest,
-the exact file set, every digest and the values its author chose. Include tamper cases that
-change a file and refresh its digest. The parent holds only the code that records fixtures
-from the reference, and tests of that code. A parent test never checks a committed Go fixture.
+Keep verification in this repository. Go tests exercise production code directly against
+committed fixtures under `testdata/`, and Git tracks fixture integrity.
 
 ## Plans and cross-repository commits
 

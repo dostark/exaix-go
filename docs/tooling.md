@@ -73,9 +73,8 @@ version or its build Go version does not match the lock.
 
 ## Go formatters
 
-`goimports` is pinned by the `tool` directive in `go.mod` and by `go.sum`.
-`make fmt` runs `gofmt` and `goimports` in list mode over every Go file.
-Nonempty output or a tool error fails the gate.
+`make fmt` runs `go run ./tools/lint fmt --diff` (pinned `golangci-lint fmt`, covering `gofmt`
+and `goimports` formatting) over every Go file. Nonempty output or a tool error fails the gate.
 
 ## Lint configuration
 
@@ -844,52 +843,6 @@ The two Secret Service tests need `gnome-keyring-daemon`, `secret-tool` and `gdb
 EXA_LIVE_SECRET_SERVICE=1 dbus-run-session -- go test -count=1 -run TestLiveSecretServiceReadsSecretToolItem ./internal/platform/credential/
 EXA_LIVE_SECRET_SERVICE=1 dbus-run-session -- go test -count=1 -run TestLiveDaemonUsesSecretServiceWithoutEnvKey ./cmd/exaix/
 ```
-
-## Core Layer 1 replay cases
-
-[internal/core/l1/testdata/reference/core_l1_cases.json](../internal/core/l1/testdata/reference/core_l1_cases.json) holds the unpublished
-version 2 cases for the kept Layer 1 operations. The conformance tool reads it,
-seeds a temporary root and compares the actual Go consumer result with the
-recorded reference. It writes nothing in the reference directory.
-
-```json
-{
-  "schema_version": 2,
-  "suite": "core-l1",
-  "reference": {"parent": "<pinned commit>", "lockfile": "<pinned lockfile digest>"},
-  "cases": [
-    {
-      "id": "config-explicit-root",
-      "schema": "config-load",
-      "input": {"kind": "json", "content": "{\"operation\":\"config-load\",\"seed\":[...],\"request\":{...}}"},
-      "reference": {"kind": "value", "value": {"result": {}, "before": {}, "after": {}}}
-    }
-  ]
-}
-```
-
-The `input.content` member names one operation, a bounded seed tree and the typed
-request. Supported operations are `config-load`, `config-writes`, `journal`,
-`blueprint-load`, `blueprint-fragments`, `context-load`, `context-card`,
-`process-request` and `prompt-budget`. A seed path is relative, contains no `..` segment, and stays
-below the replay root. A case holds at most 64 seed files and 1 MiB of seed
-content.
-
-`reference.value.result` is the typed consumer result or a stable issue
-category. `before` and `after` map every relative file to its SHA-256 digest.
-The replay fails on a changed result, a missing file, an unexpected file or a
-result from another operation. A mismatch reports the case ID and the first
-differing field, such as `value.after["exa.config.toml"]`.
-
-The `blueprint-fragments` case records the pinned nested, missing and cyclic output.
-Go adds the tighter host bounds and path policy from [Layout](layout.md#blueprint-fragments).
-This D28 security narrowing is intentional: the case keeps the safe pinned marker and
-warning behavior but refuses an unbounded read or a hostile path.
-
-The process case uses the pinned raw child observation at the recorder seam.
-Stage 4 owns the live launcher. Step 23 publishes the strict `core-l1`
-generation and owns the required replay gate. Step 24 closes the inventory
-against the executed evidence.
 
 ## Strict core-l1 replay
 

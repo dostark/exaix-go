@@ -2,7 +2,6 @@ package main
 
 import (
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -276,7 +275,6 @@ func TestLayercheckRejectsArgs(t *testing.T) {
 		"go.mod":                   "module " + testModulePath + "\n\ngo 1.27\n",
 		"tools/layercheck/main.go": "package main\n",
 	}
-	maps.Copy(files, map[string]string{})
 	writeFixtureFiles(t, root, files)
 	cmd := exec.CommandContext(t.Context(), bin, "-unknown")
 	cmd.Dir = root

@@ -537,7 +537,7 @@ withheld, and `planning.tools.completed` with the final `rounds`, `toolCalls`, `
 `promptTokens` and `completionTokens` when the loop ends. Calls that change a tool alias journal
 `tool.alias.rewritten`; calls refused by daemon confinement or by the broker journal
 `security.path_access_denied` with `tool`, `params` and `error`. When the loop ends with
-`empty_final`, the session makes one Phase 261 single call with the base prompt and returns that
+`empty_final`, the session makes one single-call request with the base prompt and returns that
 reply instead. The fallback carries no tool results, and a revoked binding, paid-cap refusal or
 access-policy refusal parks the run instead of falling back.
 
@@ -545,7 +545,7 @@ access-policy refusal parks the run instead of falling back.
 
 A skipped gate journals `planning.tools.skipped` with one of these reasons. Checks 1–4 run
 before `planContext`; checks 5–7 run after `buildPrompt`. `tools_enabled = false` or
-`max_tool_rounds <= 1` skips without a row. Every skip continues on the Phase 261 single-call
+`max_tool_rounds <= 1` skips without a row. Every skip continues on the single-call
 path, which applies its own binding and destination checks to the base prompt.
 
 `planning.tools.skipped`, `planning.tools.unported`, `skills.match_completed` and
@@ -578,14 +578,14 @@ below names its kept caller, its release owner and the kept scenario that would 
 
 | Capability | Kept caller | Owner or disposition | Demonstrating scenario |
 | --- | --- | --- | --- |
-| `query_relationships` | `ToolRegistry.queryRelationshipsTool` | Unported; Phase 278 release disposition | `tools-relationship-query`, `portal-knowledge-strategies` |
-| `find_dependents` | `ToolRegistry.whoDependsOnTool` | Unported; Phase 278 release disposition | `tools-relationship-query` |
-| `query_symbols` | `ToolRegistry.querySymbolsTool` | Unported; Phase 278 release disposition | `portal-knowledge-adaptive-tools`, `tools-portal-symbols` |
-| `get_module_dependencies` | `ToolRegistry.getModuleDependenciesTool` | Unported; Phase 278 release disposition | No kept planning scenario; a cached-graph scenario is needed |
-| `guardrail_unported` skip | `PlanningToolLoop` guardrail runner | Unported; Phase 278 release disposition; an enabled guardrail skips before any tool result reaches the model | `guardrail-block-violation` (provider-live and Team; not passing) |
+| `query_relationships` | `ToolRegistry.queryRelationshipsTool` | Unported; deferred to future portal-knowledge release | `tools-relationship-query`, `portal-knowledge-strategies` |
+| `find_dependents` | `ToolRegistry.whoDependsOnTool` | Unported; deferred to future portal-knowledge release | `tools-relationship-query` |
+| `query_symbols` | `ToolRegistry.querySymbolsTool` | Unported; deferred to future portal-knowledge release | `portal-knowledge-adaptive-tools`, `tools-portal-symbols` |
+| `get_module_dependencies` | `ToolRegistry.getModuleDependenciesTool` | Unported; deferred to future portal-knowledge release | No kept planning scenario; a cached-graph scenario is needed |
+| `guardrail_unported` skip | `PlanningToolLoop` guardrail runner | Unported; an enabled guardrail skips before any tool result reaches the model | `guardrail-block-violation` (provider-live and Team; not passing) |
 
-`git_info` is reserved for broker Git reads in Phase 265, and `search_memory` is reserved for
-Phase 271. The text ReAct execution loop is also Phase 265 work, not a planning-tool path.
+`git_info` is reserved for future broker Git reads; `search_memory` is ported for read-only
+planning memory lookups. The text ReAct execution loop is separate from the planning-tool path.
 
 ### Provider capabilities for tool rounds
 

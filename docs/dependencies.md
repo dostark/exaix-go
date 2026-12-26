@@ -15,8 +15,7 @@
 
 `golang.org/x/vuln`, `golang.org/x/tools`, `golang.org/x/mod`, `golang.org/x/sync`,
 `golang.org/x/sys` and `golang.org/x/telemetry` are pinned tool or indirect modules under
-their BSD-3-Clause licences. `github.com/google/go-cmp` is an indirect BSD-3-Clause test
-dependency. `github.com/dlclark/regexp2/v2 v2.5.1` is an indirect MIT dependency of the tokenizer.
+their BSD-3-Clause licences. `github.com/dlclark/regexp2/v2 v2.5.1` is an indirect MIT dependency of the tokenizer.
 
 Only these modules may be imported directly: the standard library, this module, the two
 parser libraries above, `modernc.org/sqlite`, `github.com/godbus/dbus/v5`, and

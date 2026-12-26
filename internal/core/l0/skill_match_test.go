@@ -93,9 +93,6 @@ type fixtureSettings struct {
 
 func loadSkillMatchReference(t *testing.T) skillMatchFixture {
 	t.Helper()
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	raw, err := fs.ReadFile(referenceTree, skillMatchFixturePath)
 	if err != nil {
 		t.Fatal(err)

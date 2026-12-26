@@ -266,7 +266,6 @@ repository first.
 - [review-phase-code](../review-phase-code/SKILL.md) — post-implementation review
 - [go-development](../go-development/SKILL.md) — layers, gates, Factory classes
 - [go-test-development](../go-test-development/SKILL.md) — placement, table cases, fixtures
-- [conformance-corpus](../conformance-corpus/SKILL.md) — frozen suites and digests
 
 ---
 
@@ -367,7 +366,7 @@ unclear without its rationale. Do not create an ADR or a glossary hierarchy auto
 
    **`skills:` constraint — Go skills only.** Use a folder name from `.agents/skills/*/SKILL.md`
    for each entry. Examples: `go-development`, `go-tdd-workflow`, `go-test-development`,
-   `conformance-corpus`, `commit`, `review-phase-code`, `fix-bug`, `refactor` and `plan`.
+   `commit`, `review-phase-code`, `fix-bug`, `refactor` and `plan`.
    Do not list parent-only runtime skills such as `exaix-development` or `tdd-methodology`;
    they describe TypeScript packages and load no Go guidance.
 

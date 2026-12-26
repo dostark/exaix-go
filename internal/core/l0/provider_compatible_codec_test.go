@@ -62,9 +62,6 @@ const (
 
 func loadCodecReference(t *testing.T) codecReference {
 	t.Helper()
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	data, err := fs.ReadFile(referenceTree, compatibleFixturePath)
 	if err != nil {
 		t.Fatal(err)
@@ -577,9 +574,6 @@ type chatToolsFixture struct {
 
 func loadChatToolsFixture(t *testing.T) chatToolsFixture {
 	t.Helper()
-	if err := verifyReferenceManifest(referenceTree); err != nil {
-		t.Fatal(err)
-	}
 	raw, err := fs.ReadFile(referenceTree, referenceFolder+"/compatible_chat_tools.json")
 	if err != nil {
 		t.Fatal(err)

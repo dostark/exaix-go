@@ -101,7 +101,6 @@ Related
 - [Go review](../go-review-code/SKILL.md)
 - [Review phase code](../review-phase-code/SKILL.md)
 - [Fix a bug](../fix-bug/SKILL.md)
-- [Conformance corpus](../conformance-corpus/SKILL.md)
 - [AGENTS.md](../../../AGENTS.md)
 - [Layout](../../../docs/layout.md)
 ```

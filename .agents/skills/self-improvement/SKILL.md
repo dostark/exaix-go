@@ -74,7 +74,7 @@ Use this at the start of a session or before a multi-step change.
      `review-phase-plan`, `next-steps`, `go-development`, `go-tdd-workflow`,
      `go-test-development`, `go-review-code`, `review-phase-code`,
      `remediate-plan-gaps`, `remediate-code-gaps`, `fix-bug`, `refactor`, `explore`,
-     `audit-security`, `conformance-corpus`, `commit`, `self-improvement` and `doc`.
+     `audit-security`, `commit`, `self-improvement` and `doc`.
    - Read the owning fact document: [docs/layout.md](../../../docs/layout.md) for layers,
      [docs/tooling.md](../../../docs/tooling.md) for gates, and
      [docs/dependencies.md](../../../docs/dependencies.md) for pinned modules and parser

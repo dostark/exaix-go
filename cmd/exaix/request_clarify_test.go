@@ -20,10 +20,7 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
-const (
-	clarifyAnswer   = "q1-1=Update src/parser.go to parse JSON and verify that the API returns the expected result."
-	readmeRequestID = "request-1a2b3c4d"
-)
+const clarifyAnswer = "q1-1=Update src/parser.go to parse JSON and verify that the API returns the expected result."
 
 func startHeuristicGateDaemon(t *testing.T) planDaemon {
 	t.Helper()
@@ -43,31 +40,6 @@ func (d planDaemon) holdRequest(t *testing.T) requestCreateOutput {
 		t.Fatal(wait)
 	}
 	return held
-}
-
-// readmeClarifyArgs returns the arguments of the README listing and answer commands for one request ID.
-func readmeClarifyArgs(t *testing.T, requestID string) (list, answer []string) {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	const command = "exactl request clarify " + readmeRequestID
-	for line := range strings.Lines(string(raw)) {
-		rest, found := strings.CutPrefix(strings.TrimSpace(line), command)
-		switch {
-		case !found:
-		case rest == "":
-			list = []string{"request", "clarify", requestID}
-		case strings.HasPrefix(rest, ` --answer "`) && strings.HasSuffix(rest, `"`):
-			value := strings.TrimSuffix(strings.TrimPrefix(rest, ` --answer "`), `"`)
-			answer = []string{"request", "clarify", requestID, "--answer", value}
-		}
-	}
-	if list == nil || answer == nil {
-		t.Fatal("README omits the request clarify examples")
-	}
-	return list, answer
 }
 
 func countRows(t *testing.T, d planDaemon, action string) int {
@@ -90,10 +62,11 @@ func TestClarifyAdmitsAfterAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listArgs, answerArgs := readmeClarifyArgs(t, held.RequestID)
+	listArgs := []string{"request", "clarify", held.RequestID}
 	assertListingWritesNothing(t, d, listArgs, requestPath, original)
 	assertHostileIDsRefused(t, d)
-	answer := runExactl(t, d.binary, append(answerArgs, "--config", d.config)...)
+	answer := runExactl(t, d.binary, "request", "clarify", held.RequestID, "--answer", clarifyAnswer,
+		"--config", d.config)
 	if answer.code != wantOK || answer.stdout != "request "+held.RequestID+" answered round 1\n" {
 		t.Fatal(answer)
 	}

@@ -19,7 +19,6 @@ The reserved trees are:
 | `internal/platform/egress` | Sends approved provider requests. It is the only runtime package that may import `net/http`. |
 | `internal/platform/credential` | Reads provider keys from the startup environment and the Linux Secret Service. It is the only package that may import `github.com/godbus/dbus/v5`. |
 | `internal/platform/tokenizer` | Counts `o200k_base` input tokens with an embedded vocabulary. It is the only package that may import `github.com/tiktoken-go/tokenizer`. |
-| `cmd/exaix_native`     | The only package tree that may contain `import "C"`.                                        |
 
 ## Why this layout
 
@@ -33,7 +32,7 @@ organization, the module with its import graph, and not a workspace of separate 
   package, so the directory enforces the module boundary directly. Public extension packages
   will be added only when an external edition consumes them.
 - **Commands live in `cmd/`.** An application is a `main` package under `cmd/`, for example
-  `cmd/exaix` and `cmd/exaix_native`.
+  `cmd/exaix`. `import "C"` is forbidden across the entire module.
 - **Few packages, placed with their consumers.** A service lives in the package that it
   depends on and not in a catch-all `core`. An interface sits with its consumer and appears
   when a second implementation exists. These rules keep the package count low and the import
@@ -57,10 +56,8 @@ organized by file, one file per domain.
 - **Facts come in as arguments.** A function reads no clock, file, environment variable or random
   source. The caller passes the journal events, the identifiers, the time and the random values.
 - **Reference fixtures prove parity.** `internal/core/l0/testdata/reference` holds the expected
-  results that the tests compare with the output of the functions. A manifest records the SHA-256
-  digest of each fixture file. [internal/core/l1/testdata/reference/core_l1_cases.json](../internal/core/l1/testdata/reference/core_l1_cases.json) holds the
-  unpublished replay cases for the kept Layer 1 operations. [Tooling](tooling.md#core-layer-1-replay-cases)
-  names the case envelope and the operation tags.
+  results that the tests compare with the output of the functions. Layer 1 behavior and
+  journal-chain fixtures are verified directly by Go tests under `internal/core/l1/`.
 - **One extra module.** The portal knowledge functions normalize text with
   `golang.org/x/text/unicode/norm`. [Dependencies](dependencies.md) records the decision.
 - **Service interfaces do not live here.** An interface appears in the package of its first
@@ -344,9 +341,11 @@ It evaluates the four supported target contexts: `linux/amd64`, `linux/arm64`,
 `darwin/arm64` and `windows/amd64`. It skips `.build`, `vendor`, VCS directories and
 `testdata`.
 
-Each diagnostic names the file, the rule and the offending import. The rules are `leaf`,
-`schemas`, `l0-layer`, `l0-io`, `l0-platform`, `l1-host`, `l1-clock`, `l1-exemption`, `cgo`,
-`sqlite-driver`, `http-egress`, `dbus-keychain`, `tokenizer-module`, `parse` and `walk`.
+Each diagnostic names the file, the rule and the offending import. `.golangci.yml` `depguard`
+and `forbidigo` enforce the module import and wall-clock rules on host targets; `tools/layercheck`
+enforces the cross-OS rules that `depguard` cannot evaluate across build tags (`cgo`, `l1-host`,
+`l1-clock`, `l1-exemption`, `l0-platform`, pure-service `-host`/`-platform`/`-clock`, `parse`,
+and `walk`).
 
 Runtime HTTP, keychain and tokenizer boundaries:
 
