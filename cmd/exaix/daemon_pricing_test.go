@@ -45,12 +45,6 @@ const (
 	pricingComparisonDelta = 1e-15
 )
 
-type pricingResolverFunc func(context.Context, string, string) ([]netip.Addr, error)
-
-func (f pricingResolverFunc) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
-	return f(ctx, network, host)
-}
-
 type pricingServer struct {
 	origin       string
 	senderOpts   egress.SenderOptions
@@ -91,12 +85,12 @@ func startPinnedPricingTLS(t *testing.T, host, reply string) *pricingServer {
 
 	ps.senderOpts = egress.SenderOptions{
 		RootCAs: roots,
-		Resolver: pricingResolverFunc(func(_ context.Context, network, lookup string) ([]netip.Addr, error) {
+		LookupNetIP: func(_ context.Context, network, lookup string) ([]netip.Addr, error) {
 			if network != "ip" || lookup != host {
 				return nil, fmt.Errorf("unexpected DNS lookup %s %s", network, lookup)
 			}
 			return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
-		}),
+		},
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if network != "tcp" || addr != pricingPublicDialAddr {
 				return nil, fmt.Errorf("unexpected dial %s %s", network, addr)

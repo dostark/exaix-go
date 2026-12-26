@@ -5,17 +5,13 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
-	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -66,16 +62,11 @@ var ErrInvalidSenderOptions = errors.New("invalid_egress_sender_options")
 // errUnexpectedDialTarget rejects any dial attempt outside the single approved authority.
 var errUnexpectedDialTarget = errors.New("unexpected_dial_target")
 
-// AddressResolver resolves the IP answers for one approved provider hostname.
-type AddressResolver interface {
-	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
-}
-
 // SenderOptions configures a platform HTTP sender.
 type SenderOptions struct {
 	Credentials credential.Source
 	Logger      *slog.Logger
-	Resolver    AddressResolver
+	LookupNetIP func(ctx context.Context, network, host string) ([]netip.Addr, error)
 	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
 	RootCAs     *x509.CertPool
 }
@@ -84,7 +75,7 @@ type SenderOptions struct {
 type Sender struct {
 	credentials credential.Source
 	logger      *slog.Logger
-	resolver    AddressResolver
+	lookupNetIP func(ctx context.Context, network, host string) ([]netip.Addr, error)
 	dialContext func(ctx context.Context, network, address string) (net.Conn, error)
 	rootCAs     *x509.CertPool
 }
@@ -98,18 +89,21 @@ func NewSender(opts SenderOptions) (*Sender, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	if opts.Resolver == nil {
-		opts.Resolver = new(net.Resolver)
+	lookupNetIP := opts.LookupNetIP
+	if lookupNetIP == nil {
+		lookupNetIP = new(net.Resolver).LookupNetIP
 	}
-	if opts.DialContext == nil {
-		opts.DialContext = new(net.Dialer).DialContext
+	dialContext := opts.DialContext
+	if dialContext == nil {
+		dialContext = new(net.Dialer).DialContext
 	}
+	var rootCAs *x509.CertPool
 	if opts.RootCAs != nil {
-		opts.RootCAs = opts.RootCAs.Clone()
+		rootCAs = opts.RootCAs.Clone()
 	}
 	return &Sender{
-		credentials: opts.Credentials, logger: logger, resolver: opts.Resolver,
-		dialContext: opts.DialContext, rootCAs: opts.RootCAs,
+		credentials: opts.Credentials, logger: logger, lookupNetIP: lookupNetIP,
+		dialContext: dialContext, rootCAs: rootCAs,
 	}, nil
 }
 
@@ -308,191 +302,11 @@ func sendOnce[T any](
 	return handle(route, resp)
 }
 
-type screenedHTTPResponse struct {
-	code       int
-	retryAfter time.Duration
-	rawBody    []byte
-	bodyRead   bool
-	refusal    leaf.ProviderReason
-}
-
-func (s *Sender) readHTTPResponse(
-	permit broker.EgressPermit, route l0.CompatibleRoute, resp *http.Response,
-) screenedHTTPResponse {
-	code := resp.StatusCode
-	if code >= http.StatusMultipleChoices && code < http.StatusBadRequest {
-		s.logRefused(permit, leaf.ProviderRedirectRefused)
-		return screenedHTTPResponse{code: code, refusal: leaf.ProviderRedirectRefused}
-	}
-	if code < http.StatusOK || code >= http.StatusMultipleChoices {
-		return screenedHTTPResponse{
-			code: code, retryAfter: parseRetryAfterDelta(resp.Header.Values(retryAfterHeader)),
-		}
-	}
-	if !hasIdentityEncoding(resp.Header.Values(contentEncodingHeader)) {
-		s.logRefused(permit, leaf.ProviderResponseInvalid)
-		return screenedHTTPResponse{code: code, refusal: leaf.ProviderResponseInvalid}
-	}
-	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, int64(route.MaxResponseBytes)+1))
-	if err != nil {
-		s.logRefused(permit, leaf.ProviderOutcomeUnknown)
-		return screenedHTTPResponse{code: code, refusal: leaf.ProviderOutcomeUnknown}
-	}
-	return screenedHTTPResponse{code: code, rawBody: rawBody, bodyRead: true}
-}
-
-func (s *Sender) handleRoundHTTPResponse(
-	permit broker.EgressPermit,
-	route l0.CompatibleRoute,
-	resp *http.Response,
-	secretBytes []byte,
-) (daemon.ProviderRoundHTTPResult, error) {
-	response := s.readHTTPResponse(permit, route, resp)
-	if response.refusal != "" {
-		return daemon.ProviderRoundHTTPResult{}, postWriteError(response.refusal, response.code)
-	}
-	if !response.bodyRead {
-		return daemon.ProviderRoundHTTPResult{
-			StatusCode: response.code, RetryAfter: response.retryAfter,
-			Stage: daemon.ProviderSendStagePostWrite,
-		}, nil
-	}
-	return s.parseAndScreenRoundSuccess(permit, route, response.code, response.rawBody, secretBytes)
-}
-
-func (s *Sender) parseAndScreenRoundSuccess(
-	permit broker.EgressPermit,
-	route l0.CompatibleRoute,
-	code int,
-	rawBody, secretBytes []byte,
-) (daemon.ProviderRoundHTTPResult, error) {
-	if reason, failed := s.screenRawResponse(permit, rawBody, secretBytes, route.MaxResponseBytes); failed {
-		return daemon.ProviderRoundHTTPResult{}, postWriteError(reason, code)
-	}
-	parsed, err := l0.ParseCompatibleChatToolRoundResponse(rawBody, route)
-	if err != nil {
-		reason := compatibleResponseReason(err)
-		s.logRefused(permit, reason)
-		return daemon.ProviderRoundHTTPResult{}, postWriteError(reason, code)
-	}
-	if containsReflectedSecretRound(secretBytes, parsed) {
-		s.logRefused(permit, leaf.ProviderResponseInvalid)
-		return daemon.ProviderRoundHTTPResult{}, postWriteError(leaf.ProviderResponseInvalid, code)
-	}
-	return daemon.ProviderRoundHTTPResult{
-		StatusCode: code, Result: parsed, Stage: daemon.ProviderSendStagePostWrite,
-	}, nil
-}
-
-func (s *Sender) screenRawResponse(
-	permit broker.EgressPermit, rawBody, secretBytes []byte, maxBytes int,
-) (leaf.ProviderReason, bool) {
-	if bytes.Contains(rawBody, secretBytes) {
-		s.logRefused(permit, leaf.ProviderResponseInvalid)
-		return leaf.ProviderResponseInvalid, true
-	}
-	if len(rawBody) > maxBytes {
-		s.logRefused(permit, leaf.ProviderResponseTooLarge)
-		return leaf.ProviderResponseTooLarge, true
-	}
-	return "", false
-}
-
-func compatibleResponseReason(err error) leaf.ProviderReason {
-	if errors.Is(err, l0.ErrCompatibleResponseTooLarge) {
-		return leaf.ProviderResponseTooLarge
-	}
-	return leaf.ProviderResponseInvalid
-}
-
-func containsReflectedSecretRound(
-	secretBytes []byte, result l0.CompatibleChatToolRoundResult,
-) bool {
-	if len(secretBytes) == 0 {
-		return false
-	}
-	return roundScalarsContainSecret(secretBytes, result) ||
-		roundJSONFieldsContainSecret(secretBytes, result) ||
-		roundToolCallsContainSecret(secretBytes, result.ToolCalls)
-}
-
-func roundScalarsContainSecret(
-	secretBytes []byte, result l0.CompatibleChatToolRoundResult,
-) bool {
-	if containsReflectedSecret(secretBytes, result.Model, result.FinishReason, result.Refusal) {
-		return true
-	}
-	if result.Content != nil && containsReflectedSecret(secretBytes, *result.Content) {
-		return true
-	}
-	return result.ReasoningContent != nil && containsReflectedSecret(secretBytes, *result.ReasoningContent)
-}
-
-func roundJSONFieldsContainSecret(
-	secretBytes []byte, result l0.CompatibleChatToolRoundResult,
-) bool {
-	for _, detail := range result.ReasoningDetails {
-		if containsReflectedSecretJSON(secretBytes, detail) {
-			return true
-		}
-	}
-	return containsReflectedSecretJSON(secretBytes, result.RawToolCalls)
-}
-
-func roundToolCallsContainSecret(secretBytes []byte, calls []l0.ProviderToolCall) bool {
-	for _, call := range calls {
-		if containsReflectedSecret(secretBytes, call.ID, call.Name) ||
-			containsReflectedSecretJSON(secretBytes, []byte(call.RawArguments)) {
-			return true
-		}
-		for _, param := range call.Input {
-			if containsReflectedSecret(secretBytes, param.Key) ||
-				containsReflectedSecretJSON(secretBytes, param.Value) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func containsReflectedSecretJSON(secretBytes, raw []byte) bool {
-	if len(secretBytes) == 0 || len(bytes.TrimSpace(raw)) == 0 {
-		return false
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var value any
-	if decoder.Decode(&value) != nil {
-		return false
-	}
-	return decodedValueContainsSecret(secretBytes, value)
-}
-
-func decodedValueContainsSecret(secretBytes []byte, value any) bool {
-	switch typed := value.(type) {
-	case string:
-		return bytes.Contains([]byte(typed), secretBytes)
-	case []any:
-		for _, item := range typed {
-			if decodedValueContainsSecret(secretBytes, item) {
-				return true
-			}
-		}
-	case map[string]any:
-		for key, item := range typed {
-			if bytes.Contains([]byte(key), secretBytes) || decodedValueContainsSecret(secretBytes, item) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func (s *Sender) checkedDialAddress(ctx context.Context, origin leaf.EgressOrigin) (string, bool) {
 	if origin.Scheme == loopbackScheme {
 		return origin.HostPort(), true
 	}
-	answers, err := s.resolver.LookupNetIP(ctx, "ip", origin.Host)
+	answers, err := s.lookupNetIP(ctx, "ip", origin.Host)
 	if err != nil {
 		return "", false
 	}
@@ -579,95 +393,6 @@ func buildAuthorizedPOST(
 	req.Header.Set("Accept-Encoding", identityEncoding)
 	req.Header.Set("Authorization", bearerPrefix+string(secretBytes))
 	return req, nil
-}
-
-func (s *Sender) handleHTTPResponse(
-	permit broker.EgressPermit,
-	route l0.CompatibleRoute,
-	resp *http.Response,
-	secretBytes []byte,
-) (daemon.ProviderHTTPResult, error) {
-	response := s.readHTTPResponse(permit, route, resp)
-	if response.refusal != "" {
-		return daemon.ProviderHTTPResult{}, postWriteError(response.refusal, response.code)
-	}
-	if !response.bodyRead {
-		return daemon.ProviderHTTPResult{
-			StatusCode: response.code,
-			RetryAfter: response.retryAfter,
-			Stage:      daemon.ProviderSendStagePostWrite,
-		}, nil
-	}
-	return s.parseAndScreenSuccess(permit, route, response.code, response.rawBody, secretBytes)
-}
-
-func (s *Sender) parseAndScreenSuccess(
-	permit broker.EgressPermit,
-	route l0.CompatibleRoute,
-	code int,
-	rawBody, secretBytes []byte,
-) (daemon.ProviderHTTPResult, error) {
-	if reason, failed := s.screenRawResponse(permit, rawBody, secretBytes, route.MaxResponseBytes); failed {
-		return daemon.ProviderHTTPResult{}, postWriteError(reason, code)
-	}
-	parsed, err := l0.ParseCompatibleChatResponse(rawBody, route)
-	if err != nil {
-		reason := compatibleResponseReason(err)
-		s.logRefused(permit, reason)
-		return daemon.ProviderHTTPResult{}, postWriteError(reason, code)
-	}
-	if containsReflectedSecret(secretBytes, parsed.Model, parsed.Content, parsed.FinishReason) {
-		s.logRefused(permit, leaf.ProviderResponseInvalid)
-		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderResponseInvalid, code)
-	}
-	return daemon.ProviderHTTPResult{
-		StatusCode: code,
-		Result:     parsed,
-		Stage:      daemon.ProviderSendStagePostWrite,
-	}, nil
-}
-
-func containsReflectedSecret(secretBytes []byte, values ...string) bool {
-	if len(secretBytes) == 0 {
-		return false
-	}
-	for _, v := range values {
-		if bytes.Contains([]byte(v), secretBytes) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasIdentityEncoding(values []string) bool {
-	return len(values) == 0 || (len(values) == 1 && strings.EqualFold(strings.TrimSpace(values[0]), identityEncoding))
-}
-
-func parseRetryAfterDelta(values []string) time.Duration {
-	if len(values) != 1 {
-		return 0
-	}
-	trimmed := strings.TrimSpace(values[0])
-	if trimmed == "" {
-		return 0
-	}
-	for i := range len(trimmed) {
-		if trimmed[i] < '0' || trimmed[i] > '9' {
-			return 0
-		}
-	}
-	const maxSafeSeconds = int64(time.Hour / time.Second)
-	seconds, err := strconv.ParseInt(trimmed, 10, 64)
-	if errors.Is(err, strconv.ErrRange) {
-		return time.Duration(maxSafeSeconds) * time.Second
-	}
-	if err != nil || seconds < 0 {
-		return 0
-	}
-	if seconds > maxSafeSeconds {
-		seconds = maxSafeSeconds
-	}
-	return time.Duration(seconds) * time.Second
 }
 
 func (s *Sender) logCredentialLookup(

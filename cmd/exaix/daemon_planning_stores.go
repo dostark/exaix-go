@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"os"
 	"path"
@@ -398,47 +396,14 @@ func (f daemonRequestFiles) ListRequestFiles(_ context.Context) ([]string, error
 
 // WritePlanView writes the rendered view atomically below the plans root.
 func (f daemonRequestFiles) WritePlanView(_ context.Context, filename string, data []byte) error {
-	temp, err := writePlanViewTemp(f.plansRoot, data)
-	if err != nil {
-		return err
-	}
-	if err = f.plansRoot.Rename(temp, filename); err != nil {
-		_ = f.plansRoot.Remove(temp)
-		return err
-	}
-	return nil
+	return platform.WriteRootFileAtomic(f.plansRoot, "", filename, planningViewTemp, planningViewMode, data, false)
 }
 
 // writePlanViewTemp writes data to a new synced temporary file in root and returns its name.
 func writePlanViewTemp(root *os.Root, data []byte) (string, error) {
-	temp, err := planningTempName()
+	temp, err := platform.WriteRootTempFile(root, "", planningViewTemp, planningViewMode, data)
 	if err != nil {
-		return "", err
-	}
-	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, planningViewMode)
-	if err != nil {
-		return "", err
-	}
-	writeErr := planningWriteAndSync(file, data)
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil {
-		_ = root.Remove(temp)
 		return "", errors.New("plan view write failed")
 	}
 	return temp, nil
-}
-
-func planningTempName() (string, error) {
-	raw := make([]byte, planningViewTempByte)
-	if _, err := rand.Read(raw); err != nil {
-		return "", err
-	}
-	return planningViewTemp + hex.EncodeToString(raw), nil
-}
-
-func planningWriteAndSync(file *os.File, data []byte) error {
-	if _, err := file.Write(data); err != nil {
-		return err
-	}
-	return file.Sync()
 }

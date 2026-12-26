@@ -2,7 +2,6 @@ package platform
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -29,7 +28,6 @@ var (
 
 const (
 	requestTempPrefix = ".publish-"
-	requestTempBytes  = 8
 	requestFileMode   = 0o600
 )
 
@@ -60,22 +58,11 @@ func ReadBoundedRequestFile(ctx context.Context, root *os.Root, name string, lim
 
 // WriteRequestFileNoReplace publishes one regular file in the verified directory.
 func WriteRequestFileNoReplace(root *os.Root, name string, data []byte) error {
-	files := rootFiles{}
-	if _, ok := files.components(name); !ok {
+	if _, ok := (&rootFiles{}).components(name); !ok {
 		return ErrRequestInputInvalid
 	}
-	temp, err := requestTempName()
+	temp, err := WriteRootTempFile(root, "", requestTempPrefix, requestFileMode, data)
 	if err != nil {
-		return ErrRequestInputInvalid
-	}
-	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, requestFileMode)
-	if err != nil {
-		return ErrRequestInputInvalid
-	}
-	writeErr := writeAndSync(file, data)
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil {
-		_ = root.Remove(temp)
 		return ErrRequestInputInvalid
 	}
 	if linkErr := root.Link(temp, name); linkErr != nil {
@@ -105,38 +92,8 @@ func ReplaceRequestFile(ctx context.Context, root *os.Root, name string, data []
 	if leaf.Digest(hex.EncodeToString(sum[:])) != expected {
 		return ErrRequestChanged
 	}
-	temp, err := requestTempName()
-	if err != nil {
-		return ErrRequestWriteFailed
-	}
-	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, requestFileMode)
-	if err != nil {
-		return ErrRequestWriteFailed
-	}
-	writeErr := writeAndSync(file, data)
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil {
-		_ = root.Remove(temp)
-		return ErrRequestWriteFailed
-	}
-	if err = root.Rename(temp, name); err != nil {
-		_ = root.Remove(temp)
+	if err := WriteRootFileAtomic(root, "", name, requestTempPrefix, requestFileMode, data, false); err != nil {
 		return ErrRequestWriteFailed
 	}
 	return nil
-}
-
-func writeAndSync(file *os.File, data []byte) error {
-	if _, err := file.Write(data); err != nil {
-		return err
-	}
-	return file.Sync()
-}
-
-func requestTempName() (string, error) {
-	raw := make([]byte, requestTempBytes)
-	if _, err := rand.Read(raw); err != nil {
-		return "", err
-	}
-	return requestTempPrefix + hex.EncodeToString(raw), nil
 }

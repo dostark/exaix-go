@@ -3,13 +3,13 @@ package memorystore
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/sqlitefile"
 )
 
@@ -122,29 +122,21 @@ func safeRead(root *os.Root, rel string, limit int64) ([]byte, error) {
 	if root == nil {
 		return nil, fs.ErrNotExist
 	}
-	if err := checkComponents(root, rel, false); err != nil {
-		return nil, err
+	data, err := platform.ReadBoundedNestedFile(root, filepath.ToSlash(rel), int(limit))
+	if err == nil {
+		return data, nil
 	}
-	file, err := root.Open(rel)
-	if err != nil {
-		return nil, err
+	if readErr, ok := errors.AsType[*platform.FileReadError](err); ok {
+		switch readErr.Kind {
+		case platform.FileReadMissing:
+			return nil, fs.ErrNotExist
+		case platform.FileReadTooLarge:
+			return nil, ErrFileTooLarge
+		default:
+			return nil, fmt.Errorf("%w: %s", ErrPathRefused, readErr.Kind)
+		}
 	}
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: not a regular file", ErrPathRefused)
-	}
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, ErrFileTooLarge
-	}
-	return data, nil
+	return nil, err
 }
 
 func readOptionalFile(root *os.Root, rel string) ([]byte, error) {

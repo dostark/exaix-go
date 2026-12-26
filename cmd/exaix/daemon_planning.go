@@ -22,7 +22,6 @@ const (
 	planningRunsResource  = "runs"
 	planningViewMode      = 0o600
 	planningViewTemp      = ".plan-"
-	planningViewTempByte  = 8
 	planningRequestLimit  = 4 << 20
 	requestMarkdownSuffix = ".md"
 	evalSuppressSkillsEnv = "EXA_EVAL_SUPPRESS_SKILLS"

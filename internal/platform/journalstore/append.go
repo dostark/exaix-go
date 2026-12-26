@@ -26,49 +26,13 @@ func (s *Store) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.
 	if len(inputs) == 0 {
 		return l1.JournalAck{}, nil
 	}
-	traceID := inputs[len(inputs)-1].TraceID
 	if err := s.records.refuseFactoryInputs(inputs); err != nil {
 		return l1.JournalAck{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err = checkSchema(ctx, tx); err != nil {
-		s.records.refusedSchema(err, traceID)
-		return l1.JournalAck{}, err
-	}
-	head, err := chainHead(ctx, tx)
-	if err != nil {
-		return l1.JournalAck{}, s.records.headFailure(ctx, err, traceID)
-	}
-	ack := l1.JournalAck{Rows: len(inputs)}
-	for index, input := range inputs {
-		ack.LastRowID = input.ID
-		record, encodeErr := l1.EncodeJournalRecord(input, head)
-		if encodeErr != nil {
-			s.records.refused(causeInvalidRecord, input.TraceID)
-			return l1.JournalAck{}, encodeErr
-		}
-		sequence, insertErr := insertRecord(ctx, tx, record)
-		if insertErr != nil {
-			s.records.rolledBack(causeWriteFailed, input.TraceID, index)
-			return l1.JournalAck{}, failure(ctx, insertErr, StoreWriteFailed)
-		}
-		if index == 0 {
-			ack.FirstSequence = sequence
-		}
-		ack.LastSequence = sequence
-		head = record.RowHash
-	}
-	if err = tx.Commit(); err != nil {
-		s.records.rolledBack(causeCommitFailed, traceID, ack.Rows)
-		return l1.JournalAck{}, failure(ctx, err, StoreWriteFailed)
-	}
-	ack.HeadHash = head
-	s.records.appended(ack, traceID)
-	return ack, nil
+	traceID := inputs[len(inputs)-1].TraceID
+	return s.withWriteTx(ctx, traceID, func(tx l1.JournalTx) error {
+		return tx.AppendInputs(inputs)
+	})
 }
 
 func (r recorder) refuseFactoryInputs(inputs []l1.JournalInput) error {

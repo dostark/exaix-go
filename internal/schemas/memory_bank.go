@@ -77,116 +77,116 @@ const (
 
 // ExecutionChanges lists the files that an execution touched.
 type ExecutionChanges struct {
-	FilesCreated  []string
-	FilesModified []string
-	FilesDeleted  []string
+	FilesCreated  []string `json:"files_created"`
+	FilesModified []string `json:"files_modified"`
+	FilesDeleted  []string `json:"files_deleted"`
 }
 
 // AmendmentSummary summarizes a plan amendment of an execution.
 type AmendmentSummary struct {
-	ID       string
-	Trigger  string
-	Summary  string
-	Decision string
+	ID       string `json:"id"`
+	Trigger  string `json:"trigger"`
+	Summary  string `json:"summary"`
+	Decision string `json:"decision"`
 }
 
 // ExecutionMemory is the record of one execution.
 type ExecutionMemory struct {
-	TraceID        string
-	RequestID      string
-	StartedAt      string
-	CompletedAt    Field[string]
-	Status         leaf.ExecutionStatus
-	Portal         string
-	AgentRole      string
-	RunnerID       Field[string]
-	Summary        string
-	ContextFiles   []string
-	ContextPortals []string
-	Changes        ExecutionChanges
-	LessonsLearned Field[[]string]
-	ErrorMessage   Field[string]
-	Amendments     Field[[]AmendmentSummary]
+	TraceID        string                    `json:"trace_id"`
+	RequestID      string                    `json:"request_id"`
+	StartedAt      string                    `json:"started_at"`
+	CompletedAt    Field[string]             `json:"completed_at,omitzero"`
+	Status         leaf.ExecutionStatus      `json:"status"`
+	Portal         string                    `json:"portal"`
+	AgentRole      string                    `json:"agent_role"`
+	RunnerID       Field[string]             `json:"runner_id,omitzero"`
+	Summary        string                    `json:"summary"`
+	ContextFiles   []string                  `json:"context_files"`
+	ContextPortals []string                  `json:"context_portals"`
+	Changes        ExecutionChanges          `json:"changes"`
+	LessonsLearned Field[[]string]           `json:"lessons_learned,omitzero"`
+	ErrorMessage   Field[string]             `json:"error_message,omitzero"`
+	Amendments     Field[[]AmendmentSummary] `json:"amendments,omitzero"`
 }
 
 // LearningReference is supporting evidence for a learning.
 type LearningReference struct {
-	Type leaf.MemoryReferenceType
-	Path string
+	Type leaf.MemoryReferenceType `json:"type"`
+	Path string                   `json:"path"`
 }
 
 // LearningLink is a typed edge between two learnings.
 type LearningLink struct {
-	TargetID string
-	Type     string
+	TargetID string `json:"target_id"`
+	Type     string `json:"type"`
 }
 
 // LearningProvenance says where a learning came from. Retrieval keeps it with the learning so a
 // reader can tell a user note from an agent guess or a reviewed document.
 type LearningProvenance struct {
-	Source   leaf.MemoryBankSource
-	SourceID Field[string]
-	Scope    leaf.MemoryScope
-	Project  Field[string]
+	Source   leaf.MemoryBankSource `json:"source"`
+	SourceID Field[string]         `json:"source_id,omitzero"`
+	Scope    leaf.MemoryScope      `json:"scope"`
+	Project  Field[string]         `json:"project,omitzero"`
 }
 
 // Learning is one stored learning. Trust is untrusted: the stored document records no review.
 type Learning struct {
+	ID        string `json:"id"`
+	CreatedAt string `json:"created_at"`
 	LearningProvenance
-	Trust        leaf.ContentTrust
-	ID           string
-	CreatedAt    string
-	Title        string
-	Description  string
-	Category     leaf.LearningCategory
-	Tags         []string
-	Confidence   leaf.ConfidenceAssessmentLevel
-	QualityScore Field[float64]
-	References   Field[[]LearningReference]
-	Status       leaf.MemoryStatus
-	ApprovedAt   Field[string]
-	ArchivedAt   Field[string]
-	Supersedes   Field[string]
-	SupersededBy Field[string]
-	Links        Field[[]LearningLink]
-	DeletedAt    Field[string]
-	DeleteReason Field[string]
+	Trust        leaf.ContentTrust              `json:"-"`
+	Title        string                         `json:"title"`
+	Description  string                         `json:"description"`
+	Category     leaf.LearningCategory          `json:"category"`
+	Tags         []string                       `json:"tags"`
+	Confidence   leaf.ConfidenceAssessmentLevel `json:"confidence"`
+	QualityScore Field[float64]                 `json:"quality_score,omitzero"`
+	References   Field[[]LearningReference]     `json:"references,omitzero"`
+	Status       leaf.MemoryStatus              `json:"status"`
+	ApprovedAt   Field[string]                  `json:"approved_at,omitzero"`
+	ArchivedAt   Field[string]                  `json:"archived_at,omitzero"`
+	Supersedes   Field[string]                  `json:"supersedes,omitzero"`
+	SupersededBy Field[string]                  `json:"superseded_by,omitzero"`
+	Links        Field[[]LearningLink]          `json:"links,omitzero"`
+	DeletedAt    Field[string]                  `json:"deleted_at,omitzero"`
+	DeleteReason Field[string]                  `json:"delete_reason,omitzero"`
 }
 
 // GlobalPattern is a pattern of the global memory.
 type GlobalPattern struct {
-	Name        string
-	Description string
-	AppliesTo   []string
-	Examples    []string
-	Tags        []string
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	AppliesTo   []string `json:"applies_to"`
+	Examples    []string `json:"examples"`
+	Tags        []string `json:"tags"`
 }
 
 // GlobalAntiPattern is an anti-pattern of the global memory.
 type GlobalAntiPattern struct {
-	Name        string
-	Description string
-	Reason      string
-	Alternative string
-	Tags        []string
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Reason      string   `json:"reason"`
+	Alternative string   `json:"alternative"`
+	Tags        []string `json:"tags"`
 }
 
 // GlobalMemoryStats counts the learnings of the global memory.
 type GlobalMemoryStats struct {
-	TotalLearnings float64
-	ByCategory     map[string]float64
-	ByProject      map[string]float64
-	LastActivity   string
+	TotalLearnings float64            `json:"total_learnings"`
+	ByCategory     map[string]float64 `json:"by_category"`
+	ByProject      map[string]float64 `json:"by_project"`
+	LastActivity   string             `json:"last_activity"`
 }
 
 // GlobalMemory is the global memory document.
 type GlobalMemory struct {
-	Version      string
-	UpdatedAt    string
-	Learnings    []Learning
-	Patterns     []GlobalPattern
-	AntiPatterns []GlobalAntiPattern
-	Statistics   GlobalMemoryStats
+	Version      string              `json:"version"`
+	UpdatedAt    string              `json:"updated_at"`
+	Learnings    []Learning          `json:"learnings"`
+	Patterns     []GlobalPattern     `json:"patterns"`
+	AntiPatterns []GlobalAntiPattern `json:"anti_patterns"`
+	Statistics   GlobalMemoryStats   `json:"statistics"`
 }
 
 // DecodeExecutionMemory decodes one execution memory document under limits.

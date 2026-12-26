@@ -54,29 +54,31 @@ type dbusSecretValue struct {
 	ContentType string
 }
 
-type keychainSource struct {
+// Keychain reads provider credentials and journal signing seeds from the Linux Secret Service.
+type Keychain struct {
 	boot    platform.BootEnvironment
 	uid     uint32
 	timeout time.Duration
 }
 
-var _ KeychainSource = keychainSource{}
+var _ Source = (*Keychain)(nil)
 
 // NewKeychainSource builds a bounded Linux Secret Service reader over a boot session-bus snapshot.
-func NewKeychainSource(boot platform.BootEnvironment, uid uint32) KeychainSource {
+func NewKeychainSource(boot platform.BootEnvironment, uid uint32) *Keychain {
 	return newKeychainSourceWithTimeout(boot, uid, DefaultCredentialLookupTimeout)
 }
 
 func newKeychainSourceWithTimeout(
 	boot platform.BootEnvironment, uid uint32, timeout time.Duration,
-) KeychainSource {
+) *Keychain {
 	if timeout <= 0 {
 		timeout = DefaultCredentialLookupTimeout
 	}
-	return keychainSource{boot: boot, uid: uid, timeout: timeout}
+	return &Keychain{boot: boot, uid: uid, timeout: timeout}
 }
 
-func (s keychainSource) Lookup(ctx context.Context, name string) (LookupResult, error) {
+// Lookup reads one named provider credential from the Secret Service.
+func (s *Keychain) Lookup(ctx context.Context, name string) (LookupResult, error) {
 	if err := ctx.Err(); err != nil {
 		return LookupResult{Source: SourceKeychain}, err
 	}
@@ -92,7 +94,7 @@ func (s keychainSource) Lookup(ctx context.Context, name string) (LookupResult, 
 
 // LookupAttributes reads the journal signing item selected by the exact attributes.
 // It trims CR/LF around the returned value before validation and keeps named Lookup unchanged.
-func (s keychainSource) LookupAttributes(ctx context.Context, query AttributeQuery) (LookupResult, error) {
+func (s *Keychain) LookupAttributes(ctx context.Context, query AttributeQuery) (LookupResult, error) {
 	if err := ctx.Err(); err != nil {
 		return LookupResult{Source: SourceKeychain}, err
 	}
@@ -102,7 +104,7 @@ func (s keychainSource) LookupAttributes(ctx context.Context, query AttributeQue
 	return s.lookupByAttrs(ctx, attributeMap(query), true)
 }
 
-func (s keychainSource) lookupByAttrs(
+func (s *Keychain) lookupByAttrs(
 	ctx context.Context, attrs map[string]string, trim bool,
 ) (LookupResult, error) {
 	res := LookupResult{Source: SourceKeychain}
@@ -157,7 +159,7 @@ func attributeMap(query AttributeQuery) map[string]string {
 	}
 }
 
-func (s keychainSource) openPrivateConn(ctx context.Context, socketPath string) (*dbus.Conn, error) {
+func (s *Keychain) openPrivateConn(ctx context.Context, socketPath string) (*dbus.Conn, error) {
 	deadline, hasDeadline := ctx.Deadline()
 	var dialer net.Dialer
 	rawConn, err := dialer.DialContext(ctx, "unix", socketPath)

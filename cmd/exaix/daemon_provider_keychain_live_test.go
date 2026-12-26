@@ -37,12 +37,6 @@ import (
 
 const liveDaemonKeychainEnv = "EXA_LIVE_SECRET_SERVICE"
 
-type staticIPResolver []netip.Addr
-
-func (r staticIPResolver) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
-	return r, nil
-}
-
 func TestLiveDaemonUsesSecretServiceWithoutEnvKey(t *testing.T) {
 	if os.Getenv(liveDaemonKeychainEnv) != "1" {
 		t.Skip("set EXA_LIVE_SECRET_SERVICE=1 under dbus-run-session to run live daemon keychain test")
@@ -256,8 +250,10 @@ func startLiveKeychainProviderBroker(
 		Credentials: credential.NewProfileResolver(
 			credential.NewEnvSource(boot), credential.NewKeychainSource(boot, uid),
 		),
-		RootCAs:  roots,
-		Resolver: staticIPResolver{netip.MustParseAddr("8.8.8.8")},
+		RootCAs: roots,
+		LookupNetIP: func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
+		},
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if network != "tcp" || addr != "8.8.8.8:443" {
 				return nil, fmt.Errorf("unexpected dial %s %s", network, addr)

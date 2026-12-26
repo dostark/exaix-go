@@ -2,12 +2,9 @@ package platform
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -15,7 +12,6 @@ import (
 
 const (
 	publishTempPrefix = ".publish-"
-	publishTempBytes  = 8
 	publishFileMode   = 0o600
 	directoryMode     = 0o700
 )
@@ -197,40 +193,11 @@ func (r *rootFiles) writeNew(ctx context.Context, to string, parts []string, dat
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return classifyRead(to, err)
 	}
-	temp, err := temporaryName(parts)
-	if err != nil {
-		return err
-	}
-	if err := r.writeFile(temp, data); err != nil {
-		_ = r.root.Remove(temp)
-		return classifyRead(to, err)
-	}
-	if err := r.root.Rename(temp, to); err != nil {
-		_ = r.root.Remove(temp)
+	dir := strings.Join(parts[:len(parts)-1], "/")
+	if err := WriteRootFileAtomic(r.root, dir, to, publishTempPrefix, publishFileMode, data, false); err != nil {
 		return classifyRead(to, err)
 	}
 	return nil
-}
-
-func (r *rootFiles) writeFile(name string, data []byte) error {
-	file, err := r.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, publishFileMode)
-	if err != nil {
-		return err
-	}
-	_, writeErr := file.Write(data)
-	if writeErr == nil {
-		writeErr = file.Sync()
-	}
-	return errors.Join(writeErr, file.Close())
-}
-
-func temporaryName(parts []string) (string, error) {
-	suffix := make([]byte, publishTempBytes)
-	if _, err := rand.Read(suffix); err != nil {
-		return "", fmt.Errorf("temporary name: %w", err)
-	}
-	name := publishTempPrefix + hex.EncodeToString(suffix)
-	return strings.Join(append(slices.Clone(parts[:len(parts)-1]), name), "/"), nil
 }
 
 func (r *rootFiles) removeRegular(ctx context.Context, name string, parts []string) error {
