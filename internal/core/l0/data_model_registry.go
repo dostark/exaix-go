@@ -5,10 +5,8 @@ type PricingProvenance string
 
 // PricingProvenance values are the closed set of price origins.
 const (
-	PricingProvenanceEndpoint     PricingProvenance = "endpoint"
-	PricingProvenanceStatic       PricingProvenance = "static"
-	PricingProvenanceRemoteStatic PricingProvenance = "remote_static"
-	PricingProvenanceUnknown      PricingProvenance = "unknown"
+	PricingProvenanceStatic  PricingProvenance = "static"
+	PricingProvenanceUnknown PricingProvenance = "unknown"
 )
 
 // ModelPricing is the price of one model in USD per million tokens.

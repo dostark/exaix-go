@@ -118,8 +118,6 @@ func roundTrips() map[string]func(*testing.T, json.RawMessage) {
 		"ToolParameterSchema":    assertRoundTrip[ToolParameterSchema],
 		"ToolSchema":             assertRoundTrip[ToolSchema],
 		"Tool":                   assertRoundTrip[Tool],
-		"ToolResult":             assertRoundTrip[ToolResult],
-		"SharedToolOperation":    assertRoundTrip[SharedToolOperation],
 		"SkillsContext":          assertRoundTrip[SkillsContext],
 	}
 }
@@ -171,9 +169,6 @@ func TestKeptToolAliasHelpersMatchReference(t *testing.T) {
 	for _, tc := range ref.ToolNameMessage {
 		if got := RetiredToolRenameSuffix(tc.Names); got != tc.Suffix {
 			t.Errorf("RetiredToolRenameSuffix(%q) = %q, want %q", tc.Names, got, tc.Suffix)
-		}
-		if got := InvalidNativeToolNamesMessage(tc.Names); got != tc.Message {
-			t.Errorf("InvalidNativeToolNamesMessage(%q) = %q, want %q", tc.Names, got, tc.Message)
 		}
 	}
 }

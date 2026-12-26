@@ -1,19 +1,5 @@
 package leaf
 
-// ActivityActor identifies whether a human or system initiated an activity.
-type ActivityActor string
-
-// ActivityActor values match the kept reference strings.
-const (
-	ActivityActorHuman  ActivityActor = "human"
-	ActivityActorSystem ActivityActor = "system"
-)
-
-// ParseActivityActor validates an ActivityActor string.
-func ParseActivityActor(raw string) (ActivityActor, error) {
-	return parseEnum("activity actor", raw, ActivityActorHuman, ActivityActorSystem)
-}
-
 // AnalysisMode selects how request analysis executes.
 type AnalysisMode string
 
@@ -379,22 +365,5 @@ const (
 func ParseVotingModelSlot(raw string) (VotingModelSlot, error) {
 	return parseEnum("voting model slot", raw,
 		VotingModelSlotDefault, VotingModelSlotFast, VotingModelSlotLocal,
-	)
-}
-
-// VotingStrategy selects how multi-agent votes combine.
-type VotingStrategy string
-
-// VotingStrategy values match the kept reference strings.
-const (
-	VotingStrategyMajority VotingStrategy = "majority"
-	VotingStrategyWeighted VotingStrategy = "weighted"
-	VotingStrategyLLMJudge VotingStrategy = "llm-judge"
-)
-
-// ParseVotingStrategy validates a VotingStrategy string.
-func ParseVotingStrategy(raw string) (VotingStrategy, error) {
-	return parseEnum("voting strategy", raw,
-		VotingStrategyMajority, VotingStrategyWeighted, VotingStrategyLLMJudge,
 	)
 }

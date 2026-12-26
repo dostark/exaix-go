@@ -187,20 +187,11 @@ func TestAIConfigAndModelIntentDecoders(t *testing.T) {
 
 	t.Run("accepts valid ai_config and intent values", func(t *testing.T) {
 		t.Parallel()
-		assertDecodeOK(t, "ai_config.ProviderTypeSchema", `"anthropic"`)
 		if got := assertDecodeOK(t, "model_intent.EffortTierSchema", `"xhigh"`); got != EffortTierXHigh {
 			t.Fatalf("EffortTierSchema = %v, want %q", got, EffortTierXHigh)
 		}
 		if got := assertDecodeOK(t, "model_intent.EffortDeclarationSchema", `"auto"`); got != EffortDeclarationAuto {
 			t.Fatalf("EffortDeclarationSchema = %v, want %q", got, EffortDeclarationAuto)
-		}
-		gotTrue := assertDecodeOK(t, "model_intent.ThinkingDeclarationSchema", `"true"`)
-		if gotTrue != (ThinkingDeclaration{Enabled: true}) {
-			t.Fatalf("ThinkingDeclarationSchema = %#v, want enabled=true", gotTrue)
-		}
-		gotAuto := assertDecodeOK(t, "model_intent.ThinkingDeclarationSchema", `"auto"`)
-		if gotAuto != (ThinkingDeclaration{Auto: true}) {
-			t.Fatalf("ThinkingDeclarationSchema auto = %#v, want auto=true", gotAuto)
 		}
 		compat := "profile = \"self-hosted\"\nendpoint = \"http://localhost:8000\"\n" +
 			"model = \"qwen\"\nkey_env = \"LOCAL_KEY\"\n"
@@ -215,7 +206,6 @@ func TestAIConfigAndModelIntentDecoders(t *testing.T) {
 			name, decoder, raw string
 			code               IssueCode
 		}{
-			{"empty provider", "ai_config.ProviderTypeSchema", `""`, IssueTooSmall},
 			{
 				"self-hosted missing endpoint", "ai_config.CompatibleChatConfigSchema",
 				"profile = \"self-hosted\"\nmodel = \"qwen\"\n", IssueCustom,
@@ -230,7 +220,6 @@ func TestAIConfigAndModelIntentDecoders(t *testing.T) {
 			},
 			{"temperature above max", "ai_config.AiConfigSchema", "temperature = 2.5\n", IssueTooBig},
 			{"bad effort tier", "model_intent.EffortTierSchema", `"extreme"`, IssueInvalidValue},
-			{"bad thinking", "model_intent.ThinkingDeclarationSchema", `"maybe"`, IssueInvalidValue},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -525,12 +514,9 @@ func TestConfigAuditFlowAndOpenRouterValidation(t *testing.T) {
 		"[ai_anthropic]\ndefault_model=\"claude-sonnet-4-6\"\nmax_tokens_default=8192\n"+
 		"[ai_vertex]\nregion=\"us-central1\"\n"))
 	orRaw, ok := orCfg.ProviderOptions[string(leaf.ProviderOpenRouter)]
-	if !ok {
-		t.Fatalf("missing ProviderOptions[%q] in %#v", leaf.ProviderOpenRouter, orCfg.ProviderOptions)
-	}
-	orOpts, err := DecodeOpenRouterOptions(orRaw)
-	if err != nil || orOpts.CacheControl || orOpts.Routing == nil || orOpts.Routing.Provider == nil {
-		t.Fatalf("DecodeOpenRouterOptions = %+v, %v; want cache_control=false and routing.provider", orOpts, err)
+	if !ok || orRaw.Kind != KindMap || orRaw.Fields["cache_control"].Bool ||
+		orRaw.Fields["routing"].Kind != KindMap {
+		t.Fatalf("ProviderOptions[%q] = %+v; want cache_control=false and routing", leaf.ProviderOpenRouter, orRaw)
 	}
 	if _, hasAnthropic := orCfg.ProviderOptions[string(leaf.ProviderAnthropic)]; !hasAnthropic {
 		t.Fatalf("missing ProviderOptions[%q]", leaf.ProviderAnthropic)

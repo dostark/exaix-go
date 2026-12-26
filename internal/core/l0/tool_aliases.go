@@ -96,11 +96,6 @@ func RetiredToolRenameSuffix(names []string) string {
 	return ""
 }
 
-// InvalidNativeToolNamesMessage returns the validation message for a tool list with a rejected native tool.
-func InvalidNativeToolNamesMessage(names []string) string {
-	return leaf.InvalidNativeToolNameMessage + "." + RetiredToolRenameSuffix(names)
-}
-
 // CanonicalizeToolName maps a tool name or alias to its canonical name. An unknown name is returned unchanged.
 // A case or whitespace variant of a native name does not normalize.
 func CanonicalizeToolName(name string) string {

@@ -37,11 +37,17 @@ func portalTree() fs.FS {
 	}
 }
 
+type fixtureToolResult struct {
+	Success bool            `json:"success"`
+	Data    json.RawMessage `json:"data,omitzero"`
+	Error   *string         `json:"error,omitzero"`
+}
+
 type readToolsFixtureCase struct {
-	ID     string          `json:"id"`
-	Tool   string          `json:"tool"`
-	Params json.RawMessage `json:"params"`
-	Result l0.ToolResult   `json:"result"`
+	ID     string            `json:"id"`
+	Tool   string            `json:"tool"`
+	Params json.RawMessage   `json:"params"`
+	Result fixtureToolResult `json:"result"`
 }
 
 type readToolsFixture struct {
@@ -130,7 +136,7 @@ func executeFixtureCase(
 	return ExecuteTool(t.Context(), fsys, call, limits)
 }
 
-func assertToolResultMatches(t *testing.T, id string, got l0.ToolCallResult, want l0.ToolResult) {
+func assertToolResultMatches(t *testing.T, id string, got l0.ToolCallResult, want fixtureToolResult) {
 	t.Helper()
 	if got.ID != id || got.Success != want.Success {
 		t.Fatalf("%s: result id=%q success=%t, want id=%q success=%t",

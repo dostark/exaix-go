@@ -72,23 +72,12 @@ func withTotal(ctx *SkillsContext, total int64) *SkillsContext {
 	return ctx
 }
 
-func equalOptional(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
 func TestSkillBodySplitAndStripMatchReference(t *testing.T) {
 	ref := loadPrompts(t)
 	if SkillExamplesHeading != "## Examples" {
 		t.Fatalf("heading: %q", SkillExamplesHeading)
 	}
 	for _, tc := range ref.SplitAndStrip {
-		instructions, examples := SplitInstructionsAndExamples(tc.Body)
-		if instructions != tc.Split.Instructions || !equalOptional(examples, tc.Split.Examples) {
-			t.Errorf("split %q: got %q %v", tc.Body, instructions, examples)
-		}
 		if got := StripExamplesSection(tc.Body); got != tc.Stripped {
 			t.Errorf("strip %q: got %q, want %q", tc.Body, got, tc.Stripped)
 		}

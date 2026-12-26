@@ -149,7 +149,7 @@ func defaultQualityThresholds() schemas.QualityGateThresholds {
 // gateConfig applies a recorded TOML table over the kept defaults of buildQualityGateConfig.
 func (c recordedGateConfig) gateConfig() schemas.QualityGateConfig {
 	cfg := schemas.QualityGateConfig{
-		Enabled: true, Mode: leaf.QualityGateMode(leaf.DefaultQgMode), AutoEnrich: true,
+		Enabled: true, Mode: leaf.QualityGateHybrid, AutoEnrich: true,
 		Thresholds: defaultQualityThresholds(),
 	}
 	setIf(&cfg.Enabled, c.Enabled)

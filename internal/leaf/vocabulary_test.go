@@ -78,11 +78,6 @@ func TestFactoryVocabularyIsAClosedSetWithAStableStringForm(t *testing.T) {
 			},
 		},
 		{
-			name:    "ContentTrust",
-			parse:   wrapParser(ParseContentTrust),
-			members: []string{"untrusted", "reviewed_untrusted", "operator_authored"},
-		},
-		{
 			name:  "IngressSourceKind",
 			parse: wrapParser(ParseIngressSourceKind),
 			members: []string{
@@ -161,16 +156,6 @@ func TestFactoryVocabularyIsAClosedSetWithAStableStringForm(t *testing.T) {
 				string(EffectKindArtifactWrite),
 				string(EffectKindRefUpdate),
 				string(EffectKindExternalDispatch),
-			},
-		},
-		{
-			name:  "EffectStatus",
-			parse: wrapParser(ParseEffectStatus),
-			members: []string{
-				string(EffectStatusIntended),
-				string(EffectStatusSucceeded),
-				string(EffectStatusFailed),
-				string(EffectStatusOutcomeUnknown),
 			},
 		},
 		{
@@ -345,7 +330,6 @@ func TestKeptEnumValuesKeepTheReferenceStrings(t *testing.T) {
 
 func keptConfigAndAIReferenceCases() []enumCase {
 	return []enumCase{
-		{"ActivityActor", wrapParser(ParseActivityActor), []string{"human", "system"}},
 		{"AnalysisMode", wrapParser(ParseAnalysisMode), []string{"heuristic", "llm", "hybrid"}},
 		{"ConfidenceAssessmentLevel", wrapParser(ParseConfidenceAssessmentLevel), []string{
 			"very_low", "low", "medium", "high", "very_high",
@@ -380,7 +364,6 @@ func keptConfigAndAIReferenceCases() []enumCase {
 		{"ToolsRoundLoop", wrapParser(ParseToolsRoundLoop), []string{"planning", "react"}},
 		{"ToolsRoundMode", wrapParser(ParseToolsRoundMode), []string{"auto", "off"}},
 		{"VotingModelSlot", wrapParser(ParseVotingModelSlot), []string{"default", "fast", "local"}},
-		{"VotingStrategy", wrapParser(ParseVotingStrategy), []string{"majority", "weighted", "llm-judge"}},
 	}
 }
 
@@ -394,9 +377,6 @@ func keptWorkflowAndSkillReferenceCases() []enumCase {
 		}},
 		{"MemoryBankSource", wrapParser(ParseMemoryBankSource), []string{
 			"execution", "user", "agent", "learned", "core", "project", "file", "database", "llm",
-		}},
-		{"MemoryOperation", wrapParser(ParseMemoryOperation), []string{
-			"add", "update", "promote", "demote", "archive", "delete", "supersede",
 		}},
 		{"MemoryReferenceType", wrapParser(ParseMemoryReferenceType), []string{
 			"file", "api", "doc", "url", "execution",
@@ -413,7 +393,6 @@ func keptWorkflowAndSkillReferenceCases() []enumCase {
 			"pending", "planned", "in_progress", "completed", "failed", "cancelled",
 			"needs_clarification", "refining", "enriching", "analyzing",
 		}},
-		{"ReviewSource", wrapParser(ParseReviewSource), []string{"user", "auto"}},
 		{"SkillMatchSource", wrapParser(ParseSkillMatchSource), []string{
 			"matched", "default", "pinned", "plan_pinned",
 		}},
@@ -428,25 +407,6 @@ func keptWorkflowAndSkillReferenceCases() []enumCase {
 
 func keptProtocolAndToolReferenceCases() []enumCase {
 	return []enumCase{
-		{"ActorType", wrapParser(ParseActorType), []string{
-			"user", "service", "mcp-client", "system", "agent",
-		}},
-		{"CostGroupBy", wrapParser(ParseCostGroupBy), []string{
-			"model", "portal", "service", "role",
-		}},
-		{"MemoryType", wrapParser(ParseMemoryType), []string{
-			"project", "execution", "proposal", "system", "relevant", "pattern",
-			"decision", "learning", "insight", "anti-pattern", "troubleshooting",
-		}},
-		{"PlanningToolLoopStopReason", wrapParser(ParsePlanningToolLoopStopReason), []string{
-			"no_tool_calls", "round_cap", "guardrail_blocked", "empty_final",
-		}},
-		{"PlanningToolsSkipReason", wrapParser(ParsePlanningToolsSkipReason), []string{
-			"provider_unsupported", "no_portal", "no_registry", "portal_read_denied",
-		}},
-		{"ToolCallEntryPoint", wrapParser(ParseToolCallEntryPoint), []string{
-			"registry", "planning_loop", "react_loop", "mcp",
-		}},
 		{"MCPToolName", wrapParser(ParseMCPToolName), []string{
 			"read_file", "write_file", "run_command", "list_directory", "search_files",
 			"create_directory", "patch_file", "delete_file", "move_file",
@@ -464,9 +424,6 @@ func keptProtocolAndToolReferenceCases() []enumCase {
 			"git_checkout", "git_merge", "git_push", "git_pull", "git_stash",
 			"query_relationships", "find_dependents", "query_symbols", "query_symbol_references",
 			"get_module_dependencies", "remember_fact", "search_memory", "list_available_tools",
-		}},
-		{"ToolSideEffectScope", wrapParser(ParseToolSideEffectScope), []string{
-			"none", "portal", "git", "network", "system",
 		}},
 	}
 }

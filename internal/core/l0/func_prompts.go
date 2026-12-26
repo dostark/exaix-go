@@ -80,16 +80,6 @@ func splitExamples(body string, index int) (before, examples, after string) {
 	return before, strings.TrimRight(rest[:next[0]], "\n"), strings.TrimLeft(rest[next[0]:], "\n")
 }
 
-// SplitInstructionsAndExamples keeps the whole body as the instructions and also returns the examples section.
-func SplitInstructionsAndExamples(body string) (instructions string, examples *string) {
-	index, found := examplesHeadingIndex(body)
-	if !found {
-		return body, nil
-	}
-	_, section, _ := splitExamples(body, index)
-	return body, &section
-}
-
 // StripExamplesSection removes the examples section and joins the other sections with one blank line.
 func StripExamplesSection(body string) string {
 	index, found := examplesHeadingIndex(body)

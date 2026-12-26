@@ -1,10 +1,6 @@
 package l0
 
-import (
-	"encoding/json"
-
-	"github.com/dostark/exaix-go/internal/leaf"
-)
+import "github.com/dostark/exaix-go/internal/leaf"
 
 // ToolParameterSchema describes one tool parameter.
 type ToolParameterSchema struct {
@@ -24,26 +20,10 @@ type ToolSchema struct {
 }
 
 // Tool is the definition of one tool that an agent can call.
-// AciDoc holds the guidance block, which the schemas AciDoc decoder validates.
 type Tool struct {
 	Name              string                    `json:"name"`
 	Description       string                    `json:"description"`
 	Parameters        ToolSchema                `json:"parameters"`
 	NativeDescription *string                   `json:"nativeDescription,omitzero"`
-	AciDoc            json.RawMessage           `json:"aciDoc,omitzero"`
 	SideEffectScope   *leaf.ToolSideEffectScope `json:"sideEffectScope,omitzero"`
-}
-
-// ToolResult is the outcome of one tool call.
-type ToolResult struct {
-	Success bool            `json:"success"`
-	Data    json.RawMessage `json:"data,omitzero"`
-	Error   *string         `json:"error,omitzero"`
-}
-
-// SharedToolOperation names one operation that the tool registry and the MCP export share.
-type SharedToolOperation struct {
-	Canonical         string `json:"canonical"`
-	ToolNameMember    string `json:"toolNameMember"`
-	McpToolNameMember string `json:"mcpToolNameMember"`
 }

@@ -64,28 +64,6 @@ func ParseMemoryBankSource(raw string) (MemoryBankSource, error) {
 	)
 }
 
-// MemoryOperation names a mutation verb on a memory bank entry.
-type MemoryOperation string
-
-// MemoryOperation values match the kept reference strings.
-const (
-	MemoryOpAdd       MemoryOperation = "add"
-	MemoryOpUpdate    MemoryOperation = "update"
-	MemoryOpPromote   MemoryOperation = "promote"
-	MemoryOpDemote    MemoryOperation = "demote"
-	MemoryOpArchive   MemoryOperation = "archive"
-	MemoryOpDelete    MemoryOperation = "delete"
-	MemoryOpSupersede MemoryOperation = "supersede"
-)
-
-// ParseMemoryOperation validates a MemoryOperation string.
-func ParseMemoryOperation(raw string) (MemoryOperation, error) {
-	return parseEnum("memory operation", raw,
-		MemoryOpAdd, MemoryOpUpdate, MemoryOpPromote, MemoryOpDemote,
-		MemoryOpArchive, MemoryOpDelete, MemoryOpSupersede,
-	)
-}
-
 // MemoryReferenceType classifies a linked memory reference.
 type MemoryReferenceType string
 
@@ -190,20 +168,6 @@ func ParseRequestStatus(raw string) (RequestStatus, error) {
 		RequestStatusFailed, RequestStatusCancelled, RequestStatusNeedsClarification,
 		RequestStatusRefining, RequestStatusEnriching, RequestStatusAnalyzing,
 	)
-}
-
-// ReviewSource identifies whether a review came from a user or automation.
-type ReviewSource string
-
-// ReviewSource values match the kept reference strings.
-const (
-	ReviewSourceUser ReviewSource = "user"
-	ReviewSourceAuto ReviewSource = "auto"
-)
-
-// ParseReviewSource validates a ReviewSource string.
-func ParseReviewSource(raw string) (ReviewSource, error) {
-	return parseEnum("review source", raw, ReviewSourceUser, ReviewSourceAuto)
 }
 
 // SkillMatchSource records how a skill was selected for a run.

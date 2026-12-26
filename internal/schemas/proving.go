@@ -68,15 +68,6 @@ type GuardrailConfig struct {
 	ScreenFinalOutput       bool
 }
 
-// DecodeGuardrailConfig decodes a TOML guardrail config block under limits.
-func DecodeGuardrailConfig(raw []byte, limits Limits) (GuardrailConfig, error) {
-	val, err := DecodeTOML(raw, limits)
-	if err != nil {
-		return GuardrailConfig{}, err
-	}
-	return decodeGuardrailConfigValue(val, nil)
-}
-
 func decodeGuardrailConfigValue(val Value, base Path) (GuardrailConfig, error) {
 	if val.Kind != KindMap {
 		return GuardrailConfig{}, &ValidationError{Issues: []Issue{{
@@ -114,16 +105,6 @@ func decodeGuardrailConfigValue(val Value, base Path) (GuardrailConfig, error) {
 		return GuardrailConfig{}, &ValidationError{Issues: issues}
 	}
 	return out, nil
-}
-
-func optionalBool(fields map[string]Value, key string, fallback bool, base Path, issues []Issue) (bool, []Issue) {
-	v := ApplyDefault(objectField(fields, key), Value{Kind: KindBool, Bool: fallback})
-	if v.Kind != KindBool {
-		return fallback, append(issues, Issue{
-			Path: base.Append(KeySeg(key)), Code: IssueInvalidType, Message: msgExpectedBool,
-		})
-	}
-	return v.Bool, issues
 }
 
 func decodeGuardrailPolicies(val Value, base Path) ([]GuardrailPolicy, error) {
@@ -179,17 +160,6 @@ func decodeGuardrailPolicyValue(val Value, base Path) (GuardrailPolicy, error) {
 		return GuardrailPolicy{}, &ValidationError{Issues: issues}
 	}
 	return out, nil
-}
-
-func objectField(fields map[string]Value, key string) Field[Value] {
-	value, ok := fields[key]
-	if !ok {
-		return Absent[Value]()
-	}
-	if value.Kind == KindNull {
-		return Null[Value]()
-	}
-	return Set(value)
 }
 
 func requireNonEmptyString(fields map[string]Value, key string, base Path, issues []Issue) (string, []Issue) {

@@ -14,8 +14,6 @@ import (
 )
 
 const (
-	// RequestSourceCLI marks a request created from command-line text.
-	RequestSourceCLI = "cli"
 	// RequestSourceFile marks a request created from a file.
 	RequestSourceFile = "file"
 	// RequestStatusPendingValue is the initial request status of a formatted file.

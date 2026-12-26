@@ -485,14 +485,6 @@ func factorySubjects() []sensitivitySubject {
 			opt: sensitivity{Fixed: oneVersion()},
 		},
 		{
-			name: "effect intent", decode: adaptDecoder(DecodeEffectIntent),
-			sample: effectJSON(`,"pinned_commit_date":"2026-01-01T00:00:00Z"`), opt: sensitivity{
-				Fixed: oneVersion(),
-				Alternatives: map[string][]any{"kind": texts(leaf.EffectKindMerge, leaf.EffectKindBranchDelete,
-					leaf.EffectKindArtifactWrite, leaf.EffectKindRefUpdate, leaf.EffectKindExternalDispatch)},
-			},
-		},
-		{
 			name: "evidence", decode: adaptDecoder(DecodeEvidence),
 			sample: evidenceJSON(`,"journal_rows":[4,5],"cost_usd":0.02`), opt: sensitivity{
 				Fixed: oneVersion(),
@@ -597,16 +589,7 @@ func realFileKinds() []realFileKind {
 			name: "skill sidecar", schema: "skill_folder.SkillSidecarSchema", dir: filepath.Join("skills", "*"),
 			pattern: "exaix.yaml", opt: sidecarSensitivity(),
 		},
-		{
-			name: "plan frontmatter", schema: "plan_schema.PlanFrontmatterSchema", dir: "plans", pattern: "*.md",
-			front: true, opt: planSensitivity(),
-		},
 	}
-}
-
-func planSensitivity() sensitivity {
-	return sensitivity{Alternatives: map[string][]any{"status": texts(leaf.PlanStatusReview, leaf.PlanStatusApproved,
-		leaf.PlanStatusActive, leaf.PlanStatusCompleted, leaf.PlanStatusFailed, leaf.PlanStatusRejected)}}
 }
 
 func sidecarSensitivity() sensitivity {

@@ -17,9 +17,7 @@ const (
 	keySiteURL       = "site_url"
 
 	// Defaults.
-	defaultOpenRouterKeyEnv   = "OPENROUTER_API_KEY"
-	defaultOpenRouterSiteName = "Exaix"
-	defaultOpenRouterSiteURL  = "https://exaix.dev"
+	defaultOpenRouterSiteURL = "https://exaix.dev"
 
 	// OpenRouter.
 	maxOpenRouterModels = 3
@@ -109,52 +107,6 @@ type ProviderStrategyConfig struct {
 	RateLimitWeight    float64
 }
 
-// OpenRouterMaxPrice holds optional OpenRouter per-million-token ceilings.
-type OpenRouterMaxPrice struct {
-	Prompt     Field[float64]
-	Completion Field[float64]
-	Request    Field[float64]
-	Image      Field[float64]
-}
-
-// OpenRouterProviderRouting holds [ai_openrouter.routing.provider] settings.
-type OpenRouterProviderRouting struct {
-	Order             []string
-	Only              []string
-	Ignore            []string
-	Sort              Field[string]
-	RequireParameters Field[bool]
-	AllowFallbacks    Field[bool]
-	Quantizations     []string
-	MaxPrice          *OpenRouterMaxPrice
-}
-
-// OpenRouterRoutingConfig holds [ai_openrouter.routing] settings.
-type OpenRouterRoutingConfig struct {
-	Models         []string
-	Provider       *OpenRouterProviderRouting
-	ZDR            Field[bool]
-	DataCollection Field[string]
-}
-
-// AIOpenRouterConfig holds the [ai_openrouter] configuration section.
-type AIOpenRouterConfig struct {
-	APIKeyEnv    string
-	SiteName     string
-	SiteURL      string
-	CacheControl bool
-	Routing      *OpenRouterRoutingConfig
-}
-
-// DecodeOpenRouterOptions decodes an OpenRouter provider-options value from Config.ProviderOptions.
-func DecodeOpenRouterOptions(val Value) (AIOpenRouterConfig, error) {
-	cfg, issues := decodeAIOpenRouterConfig(val, defaultAIOpenRouterConfig(), nil, nil)
-	if len(issues) > 0 {
-		return AIOpenRouterConfig{}, &ValidationError{Issues: issues}
-	}
-	return cfg, nil
-}
-
 func decodeProviderOptions(
 	kept map[string]Value,
 	base Path,
@@ -168,10 +120,7 @@ func decodeProviderOptions(
 		{
 			section:  keyAIOpenRouter,
 			provider: string(leaf.ProviderOpenRouter),
-			validate: func(v Value, p Path, iss []Issue) []Issue {
-				_, next := decodeAIOpenRouterConfig(v, defaultAIOpenRouterConfig(), p, iss)
-				return next
-			},
+			validate: validateAIOpenRouterOptions,
 		},
 		{
 			section:  keyAIAnthropic,
@@ -225,131 +174,103 @@ func validateAIVertexOptions(val Value, base Path, issues []Issue) []Issue {
 	return issues
 }
 
-func defaultAIOpenRouterConfig() AIOpenRouterConfig {
-	return AIOpenRouterConfig{
-		APIKeyEnv:    defaultOpenRouterKeyEnv,
-		SiteName:     defaultOpenRouterSiteName,
-		SiteURL:      defaultOpenRouterSiteURL,
-		CacheControl: true,
-	}
-}
-
-func decodeAIOpenRouterConfig(
-	val Value,
-	fallback AIOpenRouterConfig,
-	base Path,
-	issues []Issue,
-) (AIOpenRouterConfig, []Issue) {
+func validateAIOpenRouterOptions(val Value, base Path, issues []Issue) []Issue {
 	known := []string{"api_key_env", "site_name", keySiteURL, "cache_control", keyRouting}
 	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
 	issues = append(issues, kIssues...)
 	if val.Kind != KindMap {
-		return fallback, issues
+		return issues
 	}
-	out := fallback
-	out.APIKeyEnv, issues = optionalStringDefault(kept, "api_key_env", out.APIKeyEnv, base, issues)
-	out.SiteName, issues = optionalStringDefault(kept, "site_name", out.SiteName, base, issues)
-	out.SiteURL, issues = optionalStringDefault(kept, keySiteURL, out.SiteURL, base, issues)
-	if !isValidURL(out.SiteURL) {
+	_, issues = optionalStringField(kept, "api_key_env", base, issues)
+	_, issues = optionalStringField(kept, "site_name", base, issues)
+	siteURL, issues := optionalStringDefault(kept, keySiteURL, defaultOpenRouterSiteURL, base, issues)
+	if !isValidURL(siteURL) {
 		issues = append(issues, Issue{
 			Path: base.Append(KeySeg(keySiteURL)), Code: IssueInvalidString, Message: msgInvalidURL,
 		})
 	}
-	out.CacheControl, issues = optionalBool(kept, "cache_control", out.CacheControl, base, issues)
+	_, issues = optionalBoolField(kept, "cache_control", base, issues)
 	if rv, ok := kept[keyRouting]; ok {
-		routing, rIssues := decodeOpenRouterRouting(rv, base.Append(KeySeg(keyRouting)))
-		issues = append(issues, rIssues...)
-		out.Routing = &routing
+		issues = validateOpenRouterRouting(rv, base.Append(KeySeg(keyRouting)), issues)
 	}
-	return out, issues
+	return issues
 }
 
-func decodeOpenRouterRouting(val Value, base Path) (OpenRouterRoutingConfig, []Issue) {
+func validateOpenRouterRouting(val Value, base Path, issues []Issue) []Issue {
 	known := []string{keyModels, keyProvider, "zdr", "data_collection"}
-	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
+	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
+	issues = append(issues, kIssues...)
 	if val.Kind != KindMap {
-		return OpenRouterRoutingConfig{}, issues
+		return issues
 	}
-	var out OpenRouterRoutingConfig
-	out.Models, issues = optionalStringSlice(kept, keyModels, base, issues)
-	if len(out.Models) > maxOpenRouterModels {
+	models, issues := optionalStringSlice(kept, keyModels, base, issues)
+	if len(models) > maxOpenRouterModels {
 		issues = append(issues, Issue{
 			Path: base.Append(KeySeg(keyModels)), Code: IssueTooBig,
 			Message: fmt.Sprintf("must have at most %d items", maxOpenRouterModels),
 		})
 	}
 	if pv, ok := kept[keyProvider]; ok {
-		prov, pIssues := decodeOpenRouterProviderRouting(pv, base.Append(KeySeg(keyProvider)))
-		issues = append(issues, pIssues...)
-		out.Provider = &prov
+		issues = validateOpenRouterProviderRouting(pv, base.Append(KeySeg(keyProvider)), issues)
 	}
-	out.ZDR, issues = optionalBoolField(kept, "zdr", base, issues)
-	out.DataCollection, issues = optionalEnumField(
-		kept, "data_collection", parseOpenRouterDataCollection, base, issues,
-	)
-	return out, issues
+	_, issues = optionalBoolField(kept, "zdr", base, issues)
+	_, issues = optionalEnumField(kept, "data_collection", parseOpenRouterDataCollection, base, issues)
+	return issues
 }
 
-func decodeOpenRouterProviderRouting(val Value, base Path) (OpenRouterProviderRouting, []Issue) {
+func validateOpenRouterProviderRouting(val Value, base Path, issues []Issue) []Issue {
 	known := []string{
 		"order", "only", "ignore", "sort",
 		"require_parameters", "allow_fallbacks", keyQuantizations, keyMaxPrice,
 	}
-	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
+	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
+	issues = append(issues, kIssues...)
 	if val.Kind != KindMap {
-		return OpenRouterProviderRouting{}, issues
+		return issues
 	}
-	var out OpenRouterProviderRouting
-	out.Order, issues = optionalStringSlice(kept, "order", base, issues)
-	out.Only, issues = optionalStringSlice(kept, "only", base, issues)
-	out.Ignore, issues = optionalStringSlice(kept, "ignore", base, issues)
-	out.Sort, issues = optionalEnumField(kept, "sort", parseOpenRouterSort, base, issues)
-	out.RequireParameters, issues = optionalBoolField(kept, "require_parameters", base, issues)
-	out.AllowFallbacks, issues = optionalBoolField(kept, "allow_fallbacks", base, issues)
+	_, issues = optionalStringSlice(kept, "order", base, issues)
+	_, issues = optionalStringSlice(kept, "only", base, issues)
+	_, issues = optionalStringSlice(kept, "ignore", base, issues)
+	_, issues = optionalEnumField(kept, "sort", parseOpenRouterSort, base, issues)
+	_, issues = optionalBoolField(kept, "require_parameters", base, issues)
+	_, issues = optionalBoolField(kept, "allow_fallbacks", base, issues)
 	if qv, ok := kept[keyQuantizations]; ok {
-		out.Quantizations, issues = decodeOpenRouterQuantizations(
-			qv, base.Append(KeySeg(keyQuantizations)), issues,
-		)
+		issues = validateOpenRouterQuantizations(qv, base.Append(KeySeg(keyQuantizations)), issues)
 	}
 	if mpv, ok := kept[keyMaxPrice]; ok {
-		mp, mpIssues := decodeOpenRouterMaxPrice(mpv, base.Append(KeySeg(keyMaxPrice)))
-		issues = append(issues, mpIssues...)
-		out.MaxPrice = &mp
+		issues = validateOpenRouterMaxPrice(mpv, base.Append(KeySeg(keyMaxPrice)), issues)
 	}
-	return out, issues
+	return issues
 }
 
-func decodeOpenRouterQuantizations(val Value, base Path, issues []Issue) ([]string, []Issue) {
+func validateOpenRouterQuantizations(val Value, base Path, issues []Issue) []Issue {
 	if val.Kind != KindList {
-		return nil, append(issues, Issue{Path: base, Code: IssueInvalidType, Message: msgExpectedArray})
+		return append(issues, Issue{Path: base, Code: IssueInvalidType, Message: msgExpectedArray})
 	}
 	allowed := []string{
 		"int4", "int8", "fp4", "mxfp4", "nvfp4", "fp6",
 		"fp8", "mxfp8", "fp16", "bf16", "fp32", "unknown",
 	}
-	out := make([]string, 0, len(val.Items))
 	for i, item := range val.Items {
-		ip := base.Append(IndexSeg(i))
 		if item.Kind != KindString || !slices.Contains(allowed, item.Text) {
-			issues = append(issues, Issue{Path: ip, Code: IssueInvalidValue, Message: "invalid quantization"})
-			continue
+			issues = append(issues, Issue{
+				Path: base.Append(IndexSeg(i)), Code: IssueInvalidValue, Message: "invalid quantization",
+			})
 		}
-		out = append(out, item.Text)
 	}
-	return out, issues
+	return issues
 }
 
-func decodeOpenRouterMaxPrice(val Value, base Path) (OpenRouterMaxPrice, []Issue) {
-	kept, issues := decodeObjectKeys(val, []string{"prompt", "completion", "request", "image"}, UnknownKeysStrip, base)
+func validateOpenRouterMaxPrice(val Value, base Path, issues []Issue) []Issue {
+	kept, kIssues := decodeObjectKeys(val, []string{"prompt", "completion", "request", "image"}, UnknownKeysStrip, base)
+	issues = append(issues, kIssues...)
 	if val.Kind != KindMap {
-		return OpenRouterMaxPrice{}, issues
+		return issues
 	}
-	var out OpenRouterMaxPrice
-	out.Prompt, issues = optionalFloatField(kept, "prompt", minFloat(0), base, issues)
-	out.Completion, issues = optionalFloatField(kept, "completion", minFloat(0), base, issues)
-	out.Request, issues = optionalFloatField(kept, "request", minFloat(0), base, issues)
-	out.Image, issues = optionalFloatField(kept, "image", minFloat(0), base, issues)
-	return out, issues
+	for _, key := range []string{"prompt", "completion", "request", "image"} {
+		_, issues = optionalFloatField(kept, key, minFloat(0), base, issues)
+	}
+	return issues
 }
 
 func parseOpenRouterSort(raw string) (string, error) {

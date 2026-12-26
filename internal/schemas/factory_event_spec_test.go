@@ -71,14 +71,6 @@ func TestContentFormsRejectStoredState(t *testing.T) {
 			_, err := DecodeApprovalGrant([]byte(d), DefaultLimits())
 			return err
 		}},
-		"effect status": {effectJSON(`,"status":"intended"`), "status", func(d string) error {
-			_, err := DecodeEffectIntent([]byte(d), DefaultLimits())
-			return err
-		}},
-		"effect result": {effectJSON(`,"observed_result":"ref moved"`), "observed_result", func(d string) error {
-			_, err := DecodeEffectIntent([]byte(d), DefaultLimits())
-			return err
-		}},
 		"escalation resolution": {
 			escalationJSON(
 				`,"resolution":{"outcome":"approved","resolved_by":"u","resolved_at":"2026-01-01T00:00:00Z"}`,

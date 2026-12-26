@@ -74,25 +74,12 @@ func decodeSkillQualityCriterionValue(val Value, base Path) (SkillQualityCriteri
 	return out, nil
 }
 
-func decodeSkillCompatibilityValue(val Value, base Path) (SkillCompatibility, error) {
-	known := []string{keyAgents, keyFlows}
-	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
-	if val.Kind != KindMap {
-		return SkillCompatibility{}, &ValidationError{Issues: issues}
-	}
-	return finishCompatibility(kept, base, issues)
-}
-
 func decodeStrictSkillCompatibilityValue(val Value, base Path) (SkillCompatibility, error) {
 	known := []string{keyAgents, keyFlows}
 	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrict, base)
 	if val.Kind != KindMap {
 		return SkillCompatibility{}, &ValidationError{Issues: issues}
 	}
-	return finishCompatibility(kept, base, issues)
-}
-
-func finishCompatibility(kept map[string]Value, base Path, issues []Issue) (SkillCompatibility, error) {
 	var out SkillCompatibility
 	out.Agents, issues = optionalStringSliceDefault(kept, keyAgents, []string{wildcardAgent}, base, issues)
 	out.Flows, issues = optionalStringList(kept, keyFlows, base, issues)
@@ -110,8 +97,3 @@ const (
 	SkillTriggersSourceAuthored    SkillTriggersSource = "authored"
 	SkillTriggersSourceDescription SkillTriggersSource = "description"
 )
-
-// ParseSkillTriggersSource validates a SkillTriggersSource string.
-func ParseSkillTriggersSource(raw string) (SkillTriggersSource, error) {
-	return parseLocalEnum("skill triggers source", raw, SkillTriggersSourceAuthored, SkillTriggersSourceDescription)
-}

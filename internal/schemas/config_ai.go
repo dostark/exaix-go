@@ -199,14 +199,6 @@ type BudgetPolicy struct {
 	CostTargetTokens Field[int]
 }
 
-func decodeProviderTypeValue(val Value, base Path) (string, error) {
-	s, issues := nonEmptyString(val, base, nil)
-	if len(issues) > 0 {
-		return "", &ValidationError{Issues: issues}
-	}
-	return s, nil
-}
-
 func compatibleChatKnownKeys() []string {
 	return []string{
 		keyProfile, keyEndpoint, keyModel, keyAllowInsecureLoopback, keySupportsToolChoice,
@@ -424,12 +416,4 @@ func optionalNonEmptyStringField(
 		return Absent[string](), append(issues, sIssues...)
 	}
 	return Set(s), issues
-}
-
-func decodeThinkingDeclarationDecoder(val Value, base Path) (ThinkingDeclaration, error) {
-	decl, issues := decodeThinkingDeclarationValue(val, base)
-	if len(issues) > 0 {
-		return ThinkingDeclaration{}, &ValidationError{Issues: issues}
-	}
-	return decl, nil
 }

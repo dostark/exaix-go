@@ -133,9 +133,4 @@ func TestSkillPartDecoders(t *testing.T) {
 	}
 	assertRejected(t, "memory_bank.SkillQualityCriterionSchema", `{"name":"n","weight":101}`, "weight")
 	assertRejected(t, "memory_bank.SkillQualityCriterionSchema", `{"weight":5}`, "name")
-	compat, err := decodeAs[SkillCompatibility](t, "memory_bank.SkillCompatibilitySchema", `{}`)
-	if err != nil || len(compat.Agents) != 1 || compat.Agents[0] != "*" {
-		t.Errorf("compatibility default agents: %v %+v", err, compat)
-	}
-	assertRejected(t, "memory_bank.SkillCompatibilitySchema", `{"agents":[1]}`, "agents[0]")
 }

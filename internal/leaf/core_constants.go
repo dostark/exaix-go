@@ -16,19 +16,9 @@ const (
 	BindingTransportCloud              = "cloud"
 	CostBudgetReasonExceeded           = "budget_exceeded"
 	CostBudgetReasonPricingUnavailable = "pricing_unavailable"
-	CostRateAnthropic                  = 0.005
-	CostRateGoogle                     = 0.00375
-	CostRateGoogleInput                = 0.00075
-	CostRateLlamacpp                   = 0
-	CostRateMock                       = 0
-	CostRateOllama                     = 0
-	CostRateOpenai                     = 0.002
-	CostRateOpenrouter                 = 0
-	CostRateVertex                     = 0.0025
 	DefaultActionabilityThreshold      = 60
 	DefaultAgentRole                   = "default"
 	DefaultAiModel                     = "gemini-3.8-flash"
-	DefaultCostDivergenceTolerancePct  = 5
 	DefaultMockModel                   = "mock-model"
 	DefaultMockStrategy                = "recorded"
 	DefaultNoneValue                   = "none"
@@ -38,7 +28,6 @@ const (
 	DefaultPlanningMaxToolRounds        = 2
 	DefaultQgEnrichmentThreshold        = 50
 	DefaultQgMinimumThreshold           = 20
-	DefaultQgMode                       = "hybrid"
 	DefaultQgProceedThreshold           = 70
 	DefaultToolsMaxCallsPerTurn         = 4
 	DefaultToolsMaxCallArgumentBytes    = 65536
@@ -58,7 +47,6 @@ const (
 	MockInputTokens                   = 100
 	MockOutputTokens                  = 200
 	OpenaiCompatibleMaxResponseBytes  = 8388608
-	PercentScale                      = 100
 	PlanningToolResultTag             = "planning_tool_result"
 	PlanningToolResultTruncatedSuffix = " [truncated]"
 	PortalAliasWorkspace              = "workspace"
@@ -87,7 +75,6 @@ const (
 	SurplusPlanRatio                  = 0.5
 	SurplusPortalKnowledgeRatio       = 0.3
 	SurplusSystemRatio                = 0.2
-	TokensPerCostUnit                 = 1000
 	TokensPerMtok                     = 1000000
 	TokenEstimationCharsPerToken      = 4
 	TokenEstimationMaxTokens          = 2000
@@ -287,17 +274,6 @@ func ToolNameVerbs() []string {
 		string(ActionKindRead), string(ActionKindWrite), "list", paramSearch, "create", "run", "fetch",
 		"move", "copy", string(PermissionActionDelete), "patch", "find", paramQuery, "get", "remember",
 		string(PortalOperationGit), "exaix",
-	}
-}
-
-// ExecutionToolNames returns a fresh copy of execution tool names.
-func ExecutionToolNames() []string {
-	return []string{
-		string(ToolReadFile), string(ToolWriteFile), string(ToolListDirectory), string(ToolSearchFiles),
-		string(ToolCreateDirectory), string(ToolRunCommand), string(ToolFetchURL), string(ToolGrepSearch),
-		string(ToolMoveFile), string(ToolCopyFile), string(ToolDeleteFile), string(ToolGitInfo),
-		string(ToolDenoTask), string(ToolPatchFile), string(ToolQueryRelationships), string(ToolWhoDependsOn),
-		string(ToolQuerySymbols), string(ToolGetModuleDependencies), string(ToolRememberFact), string(ToolSearchMemory),
 	}
 }
 

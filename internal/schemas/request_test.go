@@ -8,84 +8,12 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
-const validRequestJSON = `{"trace_id":"123e4567-e89b-42d3-a456-426614174000","agent_role":"coder","status":"pending"}`
-
 const validAnalysisCoreJSON = `"goals":[{"description":"g","explicit":true,"priority":1}],` +
 	`"requirements":[{"description":"r","confidence":0.5}],"constraints":[],"acceptanceCriteria":["a"],` +
 	`"ambiguities":[{"description":"d","impact":"high"}],"actionabilityScore":80,` +
 	`"complexity":"medium","taskType":"feature","tags":[],"referencedFiles":["a.ts"]`
 
 const validAnalysisMetaJSON = `"metadata":{"analyzedAt":"2026-01-01T00:00:00Z","durationMs":5,"mode":"heuristic"}`
-
-func TestRequestDecoder(t *testing.T) {
-	t.Parallel()
-	const schema = "request.RequestSchema"
-
-	got, err := decodeAs[Request](t, schema, validRequestJSON)
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	req := got
-	if req.Priority != 5 || req.Tags == nil || len(req.Tags) != 0 || req.Status != leaf.RequestStatusPending {
-		t.Errorf("defaults = %+v", req)
-	}
-	full := strings.TrimSuffix(validRequestJSON, "}") + `,"priority":10,"tags":["x"],"skills":["s"],"runner_kind":"",` +
-		`"created_at":"2026-01-01T00:00:00Z","plan_context_ref":".exa/PlanContext/a-b.md","extra":1}`
-	want := Request{
-		TraceID: "123e4567-e89b-42d3-a456-426614174000", AgentRole: "coder", Status: "pending",
-		Priority: 10, Tags: []string{"x"}, Skills: Set([]string{"s"}), RunnerKind: Set(""),
-		CreatedAt: Set("2026-01-01T00:00:00Z"), PlanContextRef: Set(".exa/PlanContext/a-b.md"),
-	}
-	if actual, err := decodeAs[Request](t, schema, full); err != nil || !reflect.DeepEqual(actual, want) {
-		t.Errorf("full request = %+v, want %+v, error %v", actual, want, err)
-	}
-	assertRejected(
-		t, schema, strings.Replace(validRequestJSON, "123e4567-e89b-42d3-a456-426614174000", "nope", 1), "trace_id",
-	)
-	assertRejected(t, schema, strings.Replace(validRequestJSON, `"coder"`, `""`, 1), "agent_role")
-	assertRejected(t, schema, strings.Replace(validRequestJSON, `"pending"`, `"later"`, 1), "status")
-	assertRejected(t, schema, strings.TrimSuffix(validRequestJSON, "}")+`,"priority":11}`, "priority")
-	assertRejected(t, schema, strings.TrimSuffix(validRequestJSON, "}")+`,"priority":"normal"}`, "priority")
-	assertRejected(
-		t, schema, strings.TrimSuffix(validRequestJSON, "}")+`,"plan_context_ref":"../x.md"}`, "plan_context_ref",
-	)
-	assertRejected(t, schema, strings.TrimSuffix(validRequestJSON, "}")+`,"created_at":"yesterday"}`, "created_at")
-}
-
-func TestPlanContextRefDecoder(t *testing.T) {
-	t.Parallel()
-	const schema = "request.PlanContextRefSchema"
-	if _, err := decodeNamed(t, schema, `".exa/PlanContext/phase-1.md"`); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	assertRejected(t, schema, `".exa/PlanContext/a/b.md"`, "invalid string format")
-	assertRejected(t, schema, `7`, "expected string")
-}
-
-func TestRequestSpecificationDecoder(t *testing.T) {
-	t.Parallel()
-	const schema = "request_specification.RequestSpecificationSchema"
-
-	valid := `{"summary":"s","goals":[],"successCriteria":[],"scope":{"includes":[],"excludes":["x"]},` +
-		`"constraints":[],"context":[],"originalBody":""}`
-	got, err := decodeAs[RequestSpecification](t, schema, valid)
-	want := RequestSpecification{
-		Summary: "s", Goals: []string{}, SuccessCriteria: []string{}, Scope: RequestScope{[]string{}, []string{"x"}},
-		Constraints: []string{}, Context: []string{},
-	}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("request specification = %+v, want %+v, error %v", got, want, err)
-	}
-	assertRejected(t, schema, strings.Replace(valid, `"summary":"s"`, `"summary":""`, 1), "summary")
-	assertRejected(
-		t,
-		schema,
-		strings.Replace(valid, `"scope":{"includes":[],"excludes":["x"]}`, `"scope":{"includes":[]}`, 1),
-		"scope.excludes",
-	)
-	assertRejected(t, schema, strings.Replace(valid, `"originalBody":""`, `"originalBody":1`, 1), "originalBody")
-	assertRejected(t, schema, strings.Replace(valid, `"goals":[]`, `"goals":[1]`, 1), "goals[0]")
-}
 
 func TestRequestQualityDecoders(t *testing.T) {
 	t.Parallel()

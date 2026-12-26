@@ -49,20 +49,6 @@ func stringEnumDecoder[T ~string](parse func(string) (T, error)) Decoder {
 	}
 }
 
-func patternDecoder(pattern string) Decoder {
-	return func(raw []byte, limits Limits) (any, error) {
-		val, err := DecodeJSON(raw, limits)
-		if err != nil {
-			return nil, err
-		}
-		s, issues := validatePatternString(val, pattern, nil)
-		if len(issues) > 0 {
-			return nil, &ValidationError{Issues: issues}
-		}
-		return s, nil
-	}
-}
-
 func directDecoder[T any](fn func([]byte, Limits) (T, error)) Decoder {
 	return func(raw []byte, limits Limits) (any, error) { return fn(raw, limits) }
 }
@@ -70,21 +56,18 @@ func directDecoder[T any](fn func([]byte, Limits) (T, error)) Decoder {
 //nolint:gochecknoglobals // Test-only decoder lookup table initialized once.
 var cachedTestDecoders = sync.OnceValue(func() map[string]Decoder {
 	m := make(map[string]Decoder)
-	m["voting.VotingStrategySchema"] = stringEnumDecoder(leaf.ParseVotingStrategy)
 	m["tool_name.DeclaredToolNameSchema"] = stringEnumDecoder(leaf.ParseToolName)
 	m["leaf.ProviderType"] = stringEnumDecoder(leaf.ParseProviderType)
 	m["leaf.SecurityMode"] = stringEnumDecoder(leaf.ParseSecurityMode)
 	m["leaf.RunState"] = stringEnumDecoder(leaf.ParseRunState)
 	m["guardrail.GuardrailSeveritySchema"] = stringEnumDecoder(ParseGuardrailSeverity)
 	m["guardrail.GuardrailPolicySchema"] = tomlStructuredDecoder(decodeGuardrailPolicyValue)
-	m["guardrail.GuardrailConfigSchema"] = directDecoder(DecodeGuardrailConfig)
-	m["ai_config.ProviderTypeSchema"] = structuredDecoder(decodeProviderTypeValue)
+	m["guardrail.GuardrailConfigSchema"] = tomlStructuredDecoder(decodeGuardrailConfigValue)
 	m["ai_config.CompatibleChatOverrideSchema"] = structuredDecoder(decodeCompatibleChatOverrideValue)
 	m["ai_config.CompatibleChatConfigSchema"] = structuredDecoder(decodeCompatibleChatConfigValue)
 	m["ai_config.AiConfigSchema"] = structuredDecoder(decodeAiConfigValue)
 	m["model_intent.EffortTierSchema"] = stringEnumDecoder(ParseEffortTier)
 	m["model_intent.EffortDeclarationSchema"] = stringEnumDecoder(ParseEffortDeclaration)
-	m["model_intent.ThinkingDeclarationSchema"] = structuredDecoder(decodeThinkingDeclarationDecoder)
 	m["prompt_budget.ZBudgetPolicy"] = structuredDecoder(decodeBudgetPolicyValue)
 	m["session_delegate.SessionToolSchema"] = stringEnumDecoder(ParseSessionTool)
 	m["session_delegate.SessionLaunchModeSchema"] = stringEnumDecoder(ParseSessionLaunchMode)
@@ -107,12 +90,6 @@ var cachedTestDecoders = sync.OnceValue(func() map[string]Decoder {
 	m["skill_folder.SkillFrontmatterSchema"] = yamlStructuredDecoder(decodeSkillFrontmatterValue)
 	m["skill_folder.SkillSidecarSchema"] = yamlStructuredDecoder(decodeSkillSidecarValue)
 	m["skill_folder.SkillToolListSchema"] = yamlStructuredDecoder(decodeSkillToolList)
-	m["skill_pin.SkillPinSchema"] = structuredDecoder(decodeSkillPinValue)
-	m["skill_pin.SkillPinVectorSchema"] = structuredDecoder(decodeSkillPinVectorValue)
-	m["runtime_skill.SkillTriggersSourceSchema"] = stringEnumDecoder(ParseSkillTriggersSource)
-	m["request.RequestSchema"] = yamlStructuredDecoder(decodeRequestValue)
-	m["request.PlanContextRefSchema"] = patternDecoder(planContextRefPattern)
-	m["request_specification.RequestSpecificationSchema"] = structuredDecoder(decodeRequestSpecificationValue)
 	m["request_quality_assessment.RequestQualityIssueSchema"] = structuredDecoder(decodeRequestQualityIssueValue)
 	m["request_quality_assessment.RequestQualityAssessmentSchema"] = structuredDecoder(
 		decodeRequestQualityAssessmentValue,
@@ -125,7 +102,6 @@ var cachedTestDecoders = sync.OnceValue(func() map[string]Decoder {
 	m["plan_schema.PlanActionSchema"] = yamlStructuredDecoder(decodePlanActionValue)
 	m["plan_schema.PlanStepSchema"] = yamlStructuredDecoder(decodePlanStepValue)
 	m["plan_schema.PlanSchema"] = yamlStructuredDecoder(decodePlanValue)
-	m["plan_schema.PlanFrontmatterSchema"] = yamlStructuredDecoder(decodePlanFrontmatterValue)
 	m["factory.FactoryRequest"] = structuredDecoder(decodeFactoryRequestValue)
 	m["factory.ChildDecisionBinding"] = structuredDecoder(decodeChildDecisionBindingValue)
 	m["portal_verification.DenoLintCheckSchema"] = yamlStructuredDecoder(decodeDenoLintCheckValue)
@@ -137,7 +113,6 @@ var cachedTestDecoders = sync.OnceValue(func() map[string]Decoder {
 	m["memory_bank.GlobalMemorySchema"] = structuredDecoder(decodeGlobalMemoryValue)
 	m["memory_bank.SkillTriggersSchema"] = structuredDecoder(decodeSkillTriggersValue)
 	m["memory_bank.SkillQualityCriterionSchema"] = structuredDecoder(decodeSkillQualityCriterionValue)
-	m["memory_bank.SkillCompatibilitySchema"] = structuredDecoder(decodeSkillCompatibilityValue)
 	return m
 })
 

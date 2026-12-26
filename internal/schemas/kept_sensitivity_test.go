@@ -1,7 +1,6 @@
 package schemas
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -86,7 +85,6 @@ func keptSubjectList() []keptSubject {
 				"confidence": texts(leaf.ConfidenceHigh, leaf.ConfidenceLow),
 			},
 		}},
-		{"memory_bank.SkillCompatibilitySchema", `{"agents":["coder"],"min_version":"1.0.0"}`, sensitivity{}},
 		{"memory_bank.SkillQualityCriterionSchema", `{"name":"n","weight":75,"description":"d"}`, sensitivity{}},
 		{"memory_bank.SkillTriggersSchema", `{"keywords":["a"],"tags":["b"]}`, sensitivity{}},
 		{"plan_schema.PlanActionSchema", `{"tool":"read_file","params":{"path":"a"},"description":"d"}`, sensitivity{
@@ -112,9 +110,6 @@ func keptSubjectList() []keptSubject {
 			`{"kind":"deno_task","task":"test","path":"src","args":["--filter=x"]}`,
 			sensitivity{Fixed: map[string]string{"kind": "the kind selects the check shape"}},
 		},
-		{"request.RequestSchema", requestSample(), sensitivity{
-			Alternatives: map[string][]any{"status": texts(leaf.RequestStatusPending, leaf.RequestStatusInProgress)},
-		}},
 		{"request_analysis.AmbiguitySchema", `{"description":"d","impact":"low","interpretations":["a"],` +
 			`"clarificationQuestion":"q?"}`, sensitivity{}},
 		{"request_analysis.RequestAnalysisCoreSchema", `{` + validAnalysisCoreJSON + `}`, sensitivity{
@@ -152,28 +147,7 @@ func keptSubjectList() []keptSubject {
 		}},
 		{"request_quality_assessment.RequestQualityIssueSchema", `{"type":"vague","description":"d",` +
 			`"severity":"minor","suggestion":"s"}`, sensitivity{}},
-		{
-			"request_specification.RequestSpecificationSchema",
-			`{"summary":"s","goals":["g"],"successCriteria":["c"],"scope":{"includes":["i"],"excludes":["x"]},` +
-				`"constraints":["k"],"context":["c"],"originalBody":"b"}`,
-			sensitivity{},
-		},
 		{"skill_folder.SkillToolListSchema", `["read_file","search_text"]`, sensitivity{}},
-		{"skill_pin.SkillPinSchema", validPinJSON, sensitivity{
-			Alternatives: map[string][]any{
-				"root_kind":    texts(leaf.SkillRootBlueprint, leaf.SkillRootDogfood),
-				"match_source": texts(leaf.SkillMatchMatched, leaf.SkillMatchDefault),
-				"render_mode":  texts(leaf.SkillRenderOutcomeFull, leaf.SkillRenderOutcomeTrimmed),
-			},
-			Fixed: map[string]string{"portal": "an explicit null is the absent portal"},
-		}},
-		{"skill_pin.SkillPinVectorSchema", `[` + validPinJSON + `,` + secondPinJSON() + `]`, sensitivity{
-			Alternatives: map[string][]any{
-				"*.root_kind":    texts(leaf.SkillRootBlueprint, leaf.SkillRootDogfood),
-				"*.match_source": texts(leaf.SkillMatchMatched, leaf.SkillMatchDefault),
-				"*.render_mode":  texts(leaf.SkillRenderOutcomeFull, leaf.SkillRenderOutcomeTrimmed),
-			},
-		}},
 	}
 }
 
@@ -182,11 +156,6 @@ func keptSubjects() []keptSubject {
 	subjects = append(subjects, modelBindingSubjects()...)
 	subjects = append(subjects, sessionSubjects()...)
 	return withKeptOptionFixes(subjects)
-}
-
-// secondPinJSON returns the valid pin with another name, so the vector has two distinct entries.
-func secondPinJSON() string {
-	return strings.Replace(validPinJSON, "code-review", "reporting", 1)
 }
 
 func aiConfigSample() string {
@@ -225,11 +194,6 @@ func planStepSample() string {
 func portalPermissionsSample() string {
 	return `{"alias":"a","target_path":"/p","description":"d","default_branch":"dev","agents_allowed":["coder"],` +
 		`"operations":["read"],"security":{"mode":"hybrid"}}`
-}
-
-func requestSample() string {
-	return `{"trace_id":"123e4567-e89b-42d3-a456-426614174000","agent_role":"coder","status":"pending",` +
-		`"priority":5,"tags":["x"]}`
 }
 
 func requestQualitySample() string {
@@ -323,8 +287,6 @@ func fixRequestAnalysis(opt *sensitivity, schema string) {
 
 func fixMemory(opt *sensitivity, schema string) {
 	switch schema {
-	case "memory_bank.SkillCompatibilitySchema":
-		opt.Dropped = map[string]string{"min_version": "the decoder keeps the agent list only"}
 	case "memory_bank.ExecutionMemorySchema":
 		opt.Alternatives = map[string][]any{"status": texts(
 			leaf.ExecutionStatusPending, leaf.ExecutionStatusActive, leaf.ExecutionStatusRunning,

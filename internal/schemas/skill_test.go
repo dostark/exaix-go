@@ -1,20 +1,12 @@
 package schemas
 
 import (
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
-
-const validPinJSON = `{"name":"code-review","revision_id":"123e4567-e89b-42d3-a456-426614174000",` +
-	`"content_sha256":"` + validSHA256 + `","root_kind":"blueprint","source_path":"skills/code-review",` +
-	`"portal":null,"match_source":"matched","confidence":0.5,"matched_task_types":["feature"],` +
-	`"required":false,"render_mode":"full","content_included":true}`
-
-const validSHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func decodeNamed(t *testing.T, schema, raw string) (any, error) {
 	t.Helper()
@@ -100,62 +92,6 @@ func TestSkillToolListDecoder(t *testing.T) {
 	}
 	assertRejected(t, schema, `["not_a_tool"]`, "[0]")
 	assertRejected(t, schema, `"read_file"`, "expected")
-}
-
-func TestSkillPinDecoders(t *testing.T) {
-	t.Parallel()
-	const pin, vector = "skill_pin.SkillPinSchema", "skill_pin.SkillPinVectorSchema"
-
-	got, err := decodeAs[SkillPin](t, pin, validPinJSON)
-	if err != nil {
-		t.Fatalf("pin: %v", err)
-	}
-	if p := got; !p.Portal.IsNull() || p.Confidence != 0.5 || p.MatchSource != leaf.SkillMatchMatched {
-		t.Errorf("pin = %+v", p)
-	}
-	assertRejected(t, pin, strings.Replace(validPinJSON, `"portal":null`, `"portal":"-bad"`, 1), "portal")
-	assertRejected(t, pin, strings.Replace(validPinJSON, `"confidence":0.5`, `"confidence":1.5`, 1), "confidence")
-	assertRejected(
-		t,
-		pin,
-		strings.Replace(validPinJSON, `"matched_task_types":["feature"]`, `"matched_task_types":[""]`, 1),
-		"matched_task_types[0]",
-	)
-	assertRejected(t, pin, strings.Replace(validPinJSON, `"required":false,`, "", 1), "required")
-	assertRejected(
-		t,
-		pin,
-		strings.Replace(validPinJSON, `"source_path":"skills/code-review"`, `"source_path":""`, 1),
-		"source_path",
-	)
-	assertRejected(t, pin, strings.TrimSuffix(validPinJSON, "}")+`,"extra":1}`, "unrecognized")
-
-	second := strings.Replace(validPinJSON, "code-review", "reporting", 1)
-	pins, err := decodeAs[[]SkillPin](t, vector, "["+validPinJSON+","+second+"]")
-	wantFirst := SkillPin{
-		Name: "code-review", RevisionID: "123e4567-e89b-42d3-a456-426614174000",
-		ContentSHA256: validSHA256, RootKind: "blueprint", SourcePath: "skills/code-review",
-		Portal: Null[string](), MatchSource: "matched", Confidence: 0.5,
-		MatchedTaskTypes: []string{"feature"}, RenderMode: "full", ContentIncluded: true,
-	}
-	wantSecond := wantFirst
-	wantSecond.Name = "reporting"
-	if err != nil || !reflect.DeepEqual(pins, []SkillPin{wantFirst, wantSecond}) {
-		t.Fatalf("pin vector = %+v, error %v", pins, err)
-	}
-	assertRejected(t, vector, "["+validPinJSON+","+validPinJSON+"]", `[1].name`)
-}
-
-func TestSkillTriggersSourceDecoder(t *testing.T) {
-	t.Parallel()
-	const schema = "runtime_skill.SkillTriggersSourceSchema"
-	for _, ok := range []string{`"authored"`, `"description"`} {
-		got, err := decodeAs[SkillTriggersSource](t, schema, ok)
-		if err != nil || string(got) != strings.Trim(ok, `"`) {
-			t.Errorf("%s: got %q, error %v", ok, got, err)
-		}
-	}
-	assertRejected(t, schema, `"other"`, "skill triggers source")
 }
 
 func TestDeclaredToolNameDecoder(t *testing.T) {

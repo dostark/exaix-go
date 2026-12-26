@@ -3,7 +3,6 @@ package schemas
 import (
 	"bytes"
 	"encoding/json"
-	"sort"
 )
 
 type encodeField struct {
@@ -103,8 +102,4 @@ func (v Value) ToJSON() any {
 	default:
 		return nil
 	}
-}
-
-func sortStrings(values []string) {
-	sort.Strings(values)
 }

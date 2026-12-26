@@ -87,6 +87,12 @@ func decodeFactoryRequestValue(val Value, base Path) (FactoryRequest, error) {
 	return out, nil
 }
 
+// RequestScope states what a specification includes and excludes.
+type RequestScope struct {
+	Includes []string
+	Excludes []string
+}
+
 func decodeSpecificationScope(val Value, base Path) (RequestScope, error) {
 	kept, issues := decodeObjectKeys(val, []string{keyIncludes, keyExcludes}, UnknownKeysStrict, base)
 	if val.Kind != KindMap {

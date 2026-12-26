@@ -18,15 +18,14 @@ import (
 const (
 	// Names.
 	uuidLayout = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-	// DateTimePattern is the UTC date-time form with whole or fractional seconds.
-	dateTimePattern = `^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?Z$`
 
 	// Messages.
 	msgInvalidDateTime   = "invalid datetime"
 	msgMustBeNonNegative = "must be non-negative"
-
-	// Other.
 )
+
+// dateTimePattern is the UTC date-time form with whole or fractional seconds.
+var dateTimePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?Z$`)
 
 type intBounds struct {
 	minVal int
@@ -476,10 +475,16 @@ func isValidUUID(raw string) bool {
 	return true
 }
 
+// optionalBool reads an optional bool and applies fallback when the key is absent.
+func optionalBool(fields map[string]Value, key string, fallback bool, base Path, issues []Issue) (bool, []Issue) {
+	field, next := optionalBoolField(fields, key, base, issues)
+	return ApplyDefault(field, fallback), next
+}
+
 // isValidDateTime accepts an ISO 8601 date-time in UTC with whole or fractional seconds and a four-digit year.
 // It rejects numeric offsets, comma fractions, lower-case designators and dates that do not exist.
 func isValidDateTime(raw string) bool {
-	if !matchesPattern(dateTimePattern, raw) {
+	if !dateTimePattern.MatchString(raw) {
 		return false
 	}
 	_, err := time.Parse(time.DateOnly, raw[:len(time.DateOnly)])

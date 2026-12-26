@@ -119,11 +119,3 @@ const (
 	ToolSideEffectNetwork ToolSideEffectScope = "network"
 	ToolSideEffectSystem  ToolSideEffectScope = "system"
 )
-
-// ParseToolSideEffectScope validates a ToolSideEffectScope string.
-func ParseToolSideEffectScope(raw string) (ToolSideEffectScope, error) {
-	return parseEnum("tool side-effect scope", raw,
-		ToolSideEffectNone, ToolSideEffectPortal, ToolSideEffectGit,
-		ToolSideEffectNetwork, ToolSideEffectSystem,
-	)
-}

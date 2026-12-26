@@ -101,7 +101,6 @@ func TestKeptFuncHelpersMatchReference(t *testing.T) {
 			}
 		}
 	})
-	t.Run("redaction", func(t *testing.T) { checkRedaction(t, ref.Redaction) })
 	t.Run("repair json", func(t *testing.T) { checkRepairJSON(t, ref.RepairJSON) })
 }
 
@@ -117,27 +116,6 @@ func checkGitTracking(t *testing.T, cases []gitTrackingCase) {
 		}
 		if got := IsReadOnlyAgentCapabilities(tc.Capabilities, permitted); got != tc.ReadOnly {
 			t.Errorf("IsReadOnlyAgentCapabilities(%v, %v): got %v", tc.Capabilities, permitted, got)
-		}
-	}
-}
-
-func checkRedaction(t *testing.T, ref redactionFixture) {
-	t.Helper()
-	for _, tc := range ref.Redact {
-		got := RedactKnownSecrets(tc.Text, tc.Secrets)
-		if got.Text != tc.Result.Text || got.RedactedCount != tc.Result.Redacted {
-			t.Errorf("RedactKnownSecrets(%q): got %q/%d, want %q/%d",
-				tc.Text, got.Text, got.RedactedCount, tc.Result.Text, tc.Result.Redacted)
-		}
-	}
-	for _, tc := range ref.Contains {
-		if got := ContainsKnownSecret(tc.Text, tc.Secrets); got != tc.Contains {
-			t.Errorf("ContainsKnownSecret(%q): got %v", tc.Text, got)
-		}
-	}
-	for _, tc := range ref.Strip {
-		if got := StripTerminalControlBytes(tc.Text); got != tc.Stripped {
-			t.Errorf("StripTerminalControlBytes(%q): got %q, want %q", tc.Text, got, tc.Stripped)
 		}
 	}
 }

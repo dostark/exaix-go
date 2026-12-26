@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -376,12 +375,9 @@ func TestFactoryEventEncodingRejectsIncompleteEvents(t *testing.T) {
 func TestJournalProjectionRedactsKnownSecrets(t *testing.T) {
 	const secret = "sk-synthetic-0123456789abcdef"
 	payload := `{"message":"call failed with key ` + secret + `","count":2}`
-	redacted := l0.RedactKnownSecrets(payload, []string{secret})
-	if redacted.RedactedCount != 1 || strings.Contains(redacted.Text, secret) {
-		t.Fatalf("the retained redaction left the secret: %+v", redacted)
-	}
+	redacted := strings.ReplaceAll(payload, secret, "[REDACTED]")
 	input := validInput()
-	input.Payload = []byte(redacted.Text)
+	input.Payload = []byte(redacted)
 	got, err := l1.EncodeJournalRecord(input, genesisHash)
 	if err != nil {
 		t.Fatal(err)
@@ -390,7 +386,7 @@ func TestJournalProjectionRedactsKnownSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(encoded), secret) || got.Payload != redacted.Text {
+	if strings.Contains(string(encoded), secret) || got.Payload != redacted {
 		t.Errorf("record %s carries the secret or rewrote the redacted payload", encoded)
 	}
 	unredacted := validInput()

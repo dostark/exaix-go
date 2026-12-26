@@ -207,15 +207,6 @@ func DecodeGlobalMemory(raw []byte, limits Limits) (GlobalMemory, error) {
 	return decodeGlobalMemoryValue(value, nil)
 }
 
-// DecodeLearning decodes one stored learning document under limits.
-func DecodeLearning(raw []byte, limits Limits) (Learning, error) {
-	value, err := decodeStructuredBytes(raw, limits)
-	if err != nil {
-		return Learning{}, err
-	}
-	return decodeLearningValue(value, nil)
-}
-
 func decodeExecutionChangesValue(val Value, base Path) (ExecutionChanges, error) {
 	known := []string{keyFilesCreated, keyFilesModified, keyFilesDeleted}
 	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)

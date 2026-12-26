@@ -143,8 +143,8 @@ func decodePortalSecurityValue(val Value, base Path) (PortalSecurityConfig, erro
 	out.Mode, issues = optionalEnumDefault(
 		kept, keyMode2, leaf.SecurityModeSandboxed, leaf.ParseSecurityMode, base, issues,
 	)
-	out.AuditEnabled, issues = boolDefault(kept, keyAuditEnabled, true, base, issues)
-	out.LogAllActions, issues = boolDefault(kept, keyLogAllActions, true, base, issues)
+	out.AuditEnabled, issues = optionalBool(kept, keyAuditEnabled, true, base, issues)
+	out.LogAllActions, issues = optionalBool(kept, keyLogAllActions, true, base, issues)
 	if len(issues) > 0 {
 		return PortalSecurityConfig{}, &ValidationError{Issues: issues}
 	}
