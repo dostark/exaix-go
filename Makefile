@@ -13,9 +13,13 @@ CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-che
 CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
   git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
-.PHONY: check check-step check-cached ci build-all check-index fmt agentsdoc layercheck vet tidy lint lint-version vuln test build hooks scenarios audit-bloat
+.PHONY: check check-step check-cached ci ci-gates ci-test build-all check-index fmt agentsdoc layercheck vet tidy lint lint-version vuln test test-cli-match test-cli-rest build hooks scenarios audit-bloat
 
-CHECK_TARGETS := check-index fmt agentsdoc layercheck vet tidy lint test build
+STEP_STATIC_TARGETS := check-index fmt agentsdoc layercheck vet tidy lint
+CHECK_TARGETS := $(STEP_STATIC_TARGETS) test build
+# CLI_SPLIT divides the cmd/exaix tests between two processes. One process runs the names that match
+# and the other skips them, so each test runs exactly once. Balance the halves by run time.
+CLI_SPLIT := ^Test[B-O]
 
 # The stamp is written on its own recipe line: make runs a line that names $(MAKE) even under -n,
 # and a dry run must never record a pass.
@@ -28,7 +32,7 @@ check:
 	if [ -n "$(CHECK_STAMP)" ]; then key="$$($(CHECK_KEY))"; printf '%s\n' "$$key" > "$(CHECK_STAMP)"; fi
 
 # check-step runs the static gates and compiles all packages (use make check before committing).
-check-step: check-index fmt agentsdoc layercheck vet tidy lint
+check-step: $(STEP_STATIC_TARGETS)
 	@GOWORK=off $(GO) test ./internal/...
 	@GOWORK=off CGO_ENABLED=0 $(GO) build ./...
 
@@ -45,6 +49,12 @@ check-cached:
 # ci adds the vulnerability scan, the race detector and the release targets to the check list.
 ci: vuln
 	$(MAKE) check RACE=1 BUILD_TARGETS="$(TARGETS)"
+
+# ci-gates and ci-test are the two halves of the ci list. The workflow runs them as parallel jobs.
+ci-gates: vuln $(STEP_STATIC_TARGETS) build-all
+
+ci-test:
+	$(MAKE) test RACE=1
 
 build-all:
 	$(MAKE) build BUILD_TARGETS="$(TARGETS)"
@@ -88,10 +98,23 @@ vuln:
 scenarios:
 	@GOWORK=off $(GO) test ./cmd/exaix -run '^TestE2EScenarios$$' -count=1
 
+GO_TEST = GOWORK=off CGO_ENABLED=1 $(GO) test -timeout 20m $(if $(filter 1,$(RACE)),-race,)
+
+# test runs the cmd/exaix tests in two processes, because many of them set the process environment
+# and cannot run in parallel in one process. The other packages run first and compile the shared code.
 test:
-	@set -eu; \
-	race="$(if $(filter 1,$(RACE)),-race,)"; \
-	GOWORK=off CGO_ENABLED=1 $(GO) test -timeout 20m $$race ./...
+	@set -eu; rc=0; \
+	packages="$$(GOWORK=off $(GO) list ./...)"; \
+	$(GO_TEST) $$(printf '%s\n' "$$packages" | grep -v '/cmd/exaix$$') || rc=1; \
+	$(MAKE) --no-print-directory -j2 test-cli-match test-cli-rest || rc=1; \
+	exit "$$rc"
+
+# Each half prints its output at its end, so the two outputs do not mix.
+test-cli-match:
+	@rc=0; out="$$($(GO_TEST) -run '$(CLI_SPLIT)' ./cmd/exaix 2>&1)" || rc=1; printf '%s\n' "$$out"; exit "$$rc"
+
+test-cli-rest:
+	@rc=0; out="$$($(GO_TEST) -skip '$(CLI_SPLIT)' ./cmd/exaix 2>&1)" || rc=1; printf '%s\n' "$$out"; exit "$$rc"
 
 build:
 	@set -eu; \

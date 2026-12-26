@@ -889,12 +889,19 @@ are slow.
 `Makefile` runs the gate lists directly. `make check` runs each target in `CHECK_TARGETS` in
 order and records the tree key in `.git/exaix-check-pass`. The pre-commit hook calls
 `make check-cached`, which skips `make check` when the staged tree, Go version, and untracked
-files match the recorded pass stamp. CI runs `make ci` on every pull request.
+files match the recorded pass stamp.
+
+CI runs the `make ci` list on every push and pull request as two parallel jobs. `make ci-gates`
+runs the vulnerability scan, the static gates and every release build. `make ci-test` runs the
+tests with the race detector.
 
 ## Built-binary tests
 
 The `cmd/exaix` tests run the compiled command, and they take most of the `test` gate.
 
+- `make test` runs them in two processes at the same time. `CLI_SPLIT` in the `Makefile` is the
+  pattern: one process gets it as `-run` and the other as `-skip`, so each test runs exactly once.
+  A test that sets the process environment is serial in its own process only.
 - `TestMain` builds `exaix` once with `CGO_ENABLED=0` into a temporary directory and removes
   it after the run. `buildBinary` gives each test its own directory with `exaix` and `exactl`
   linked to that build. The program selects its role from its name.
@@ -917,11 +924,10 @@ The `cmd/exaix` tests run the compiled command, and they take most of the `test`
   command of `iproute2`. On a host that refuses unprivileged user namespaces it reports a skip,
   and a skip is not a pass. `go test` prints the skip only with `-v`. With
   `EXAIX_REQUIRE_CUTOVER=1` a skip of the test or of one of its cases is a failure. The
-  [workflow](../.github/workflows/go.yml) sets the variable for `make ci`. Before that, it sets
+  [workflow](../.github/workflows/go.yml) sets the variable for `make ci-test`. Before that, it sets
   `kernel.apparmor_restrict_unprivileged_userns=0` and `kernel.unprivileged_userns_clone=1` on the
   runner when the keys exist, and it stops when the runner still refuses the namespaces or has no
-  `ip` command. The result on the runner is pending until a workflow run with these settings
-  completes; a local pass does not prove it. The variable cannot detect a test that did not run,
+  `ip` command. The variable cannot detect a test that did not run,
   for example after a rename or with a `-run` filter. To require the test on your host, run:
   `EXAIX_REQUIRE_CUTOVER=1 go test ./cmd/exaix -run '^TestBuiltBinaryDaemonFallbackCutover$' -count=1 -v`.
 - A parallel test keeps its subtests in order and states it with
@@ -934,6 +940,8 @@ make check        # index, format, agent docs, layers, vet, tidy, lint, tests, a
 make check-step   # fast internal-only static gates, affected tests, and compile check
 make check RACE=1 # the same list with the race detector, before a merge
 make ci           # the CI list: the vulnerability scan, then check with RACE=1 and every release target
+make ci-gates     # the first CI job: the vulnerability scan, the static gates and every release target
+make ci-test      # the second CI job: the tests with the race detector
 make build-all    # build every release target: linux/amd64, linux/arm64, darwin/arm64 and windows/amd64
 make lint         # pinned golangci-lint plus formatter checks
 make lint-version # verified linter version
@@ -954,7 +962,7 @@ EXA_LIVE_OCI_IMAGE=alpine@sha256:<64 hex> go test -count=1 -run TestLiveCutoverB
 ```
 
 `make check` refuses to run with unstaged tracked changes, because a staged snapshot
-must not hide a worktree fix. The workflow invokes `make ci`. The local list leaves out the
+must not hide a worktree fix. The workflow invokes `make ci-gates` and `make ci-test`. The local list leaves out the
 vulnerability scan, the race detector and the other release targets, because they are slow;
 CI runs them on every pull request. The pre-commit hook runs
 `make check-cached`, which skips the list when `make check` already passed on the same

@@ -7,8 +7,9 @@ on:
 permissions:
   contents: read
 
+# The two jobs run the halves of the make ci list at the same time.
 jobs:
-  build:
+  gates:
     runs-on: ubuntu-latest
     env:
       GOTOOLCHAIN: local
@@ -31,6 +32,21 @@ jobs:
             range="${{ github.event.before }}..${{ github.event.after }}"
           fi
           go run ./tools/commitmsg -range "$range"
+      - name: Run the static gates and the release builds
+        run: make ci-gates
+
+  test:
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: false
       # TestBuiltBinaryDaemonFallbackCutover needs user, network and mount namespaces and the ip command.
       - name: Enable unprivileged user namespaces
         run: |
@@ -49,7 +65,9 @@ jobs:
             echo "::error::The runner has no ip command (iproute2)."
             exit 1
           fi
-      - name: Run the shared Go gates
+      # The built-binary tests mostly wait, so more of them can run than the runner has processors.
+      - name: Run the tests with the race detector
         env:
           EXAIX_REQUIRE_CUTOVER: "1"
-        run: make ci
+          GOFLAGS: -parallel=4
+        run: make ci-test
