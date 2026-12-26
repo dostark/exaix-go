@@ -1094,14 +1094,10 @@ run `witness` automatically. Because `CHECK_KEY` hashes the staged index tree, G
 untracked files, adding, editing, renaming or deleting a witness invalidates the stamp; a failed
 gate or a docs-only precommit run writes no stamp, so retries always rerun until green.
 
-**Release isolation and source scanners.** `make build`, `make build-all` and `make stub` run a
-preflight before creating temporary build outputs: they reject any `GOFLAGS` `-tags` or `--tags`
-token equal to `planwitness` or `exaix_fakeoci` with
-`release build refuses GOFLAGS tag <tag>` (preserving unrelated flags such as `-buildvcs=false`),
-run `tools/layercheck`, and verify that release file selection contains no witness files. `tools/magicvalues`, `tools/pkgdoc` and `tools/inventory`
-ignore `*_planwitness_test.go` and planwitness-constrained files without any tag flag, so
-witness code never supplies repeated-literal findings, duplicate package comments, kept
-declarations or ordinary test evidence while production and platform checks stay active.
+**Test-only build tag.** The `exaix_fakeoci` tag selects the `*_fakeoci.go` files in `cmd/exaix`. A
+program built with it trusts a fake `podman` in its own directory. No build target refuses the tag:
+`make build` and `make build-all` accept it in `GOFLAGS`. Never release a program built with this
+tag. Before a release build, make sure that `go env GOFLAGS` does not name it.
 
 `make scenarios` builds `exaix` and `exactl` with the test-only `exaix_fakeoci` tag, puts fake `podman` and
 `run-plan-agent` programs beside them and runs `tools/scenariorun` on `testdata/scenarios`. `make test`, and
