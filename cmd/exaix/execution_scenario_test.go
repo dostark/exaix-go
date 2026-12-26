@@ -1916,16 +1916,11 @@ func readReclaimSignal(signalFile *os.File, timeout time.Duration) (string, erro
 	return bufio.NewReader(signalFile).ReadString('\n')
 }
 
-func releaseReclaim(releasePath string) error {
-	releaser, err := os.OpenFile(releasePath, os.O_RDWR, 0)
-	if err != nil {
-		return err
-	}
-	if _, err := releaser.WriteString("go\n"); err != nil {
-		_ = releaser.Close()
-		return err
-	}
-	return releaser.Close()
+// releaseReclaim lets the blocked removal continue. The caller keeps releaseFile open until the test ends,
+// because a pipe drops its unread data when the last descriptor closes.
+func releaseReclaim(releaseFile *os.File) error {
+	_, err := releaseFile.WriteString("go\n")
+	return err
 }
 
 func restartWithPortalActivation(
@@ -1951,6 +1946,11 @@ func restartWithPortalActivation(
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = signalFile.Close() })
+	releaseFile, err := os.OpenFile(releasePath, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = releaseFile.Close() })
 	if err = os.WriteFile(filepath.Join(f.binDir, "block-reclaim"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1960,7 +1960,7 @@ func restartWithPortalActivation(
 		if started {
 			return
 		}
-		_ = releaseReclaim(releasePath)
+		_ = releaseReclaim(releaseFile)
 		restarted.stop()
 	}()
 	line, readErr := readReclaimSignal(signalFile, restartReclaimSignalTimeout)
@@ -1972,7 +1972,7 @@ func restartWithPortalActivation(
 	if err = os.Remove(filepath.Join(f.binDir, "block-reclaim")); err != nil {
 		t.Fatal(err)
 	}
-	if err = releaseReclaim(releasePath); err != nil {
+	if err = releaseReclaim(releaseFile); err != nil {
 		t.Fatal(err)
 	}
 	started = true

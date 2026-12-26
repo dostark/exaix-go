@@ -128,7 +128,7 @@ rm)
 			printf 'reclaim_timeout_missing\n' >&2
 			exit 125
 		}
-		timeout 15 cat "$dir/reclaim-release" >/dev/null 2>&1 || {
+		timeout 15 head -n 1 "$dir/reclaim-release" >/dev/null 2>&1 || {
 			printf 'reclaim_release_failed\n' >&2
 			exit 125
 		}
