@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -22,6 +23,11 @@ func BuildRouteRequest(
 	managedHop bool,
 ) (l0.CompatibleChatRequest, error) {
 	return buildRouteRequest(cfg, plan, routeID, route, req, managedHop)
+}
+
+// CutExecutionPrompt exposes the section cuts to external daemon tests.
+func CutExecutionPrompt(prompt *attempt.ExecutionPrompt, budget l0.PromptBudgetSections) []string {
+	return cutExecutionPrompt(prompt, budget)
 }
 
 // RetrySettingsView exposes the resolved retry settings to external daemon tests.

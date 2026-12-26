@@ -28,7 +28,7 @@ const (
 	// MaxExecutionPromptBytes bounds the rendered execute-step prompt.
 	MaxExecutionPromptBytes = leaf.MaxPlanningPromptBytes
 	// MaxStepTaskBytes bounds the encoded execute-step task asset.
-	MaxStepTaskBytes int64 = 256 << 10
+	MaxStepTaskBytes int64 = 2 << 20
 	// MaxStepResultBytes bounds the encoded execute-step result asset.
 	MaxStepResultBytes int64 = 256 << 10
 	// DefaultExecutionMaxToolCalls is the fixed core tool-call budget.
@@ -58,6 +58,7 @@ const (
 	minExecutionTokens     = 100
 	maxExecutionTokens     = 100000
 	maxExecutionTemp       = 2.0
+	maxExecutionHistory    = 4000000
 	maxWorkPathDepth       = 64
 	executionSchemaV1      = 1
 )
@@ -70,6 +71,9 @@ const (
 
 // ErrInvalidExecutionTask reports an execute-step task asset outside its strict schema.
 var ErrInvalidExecutionTask = errors.New("execution_task_invalid")
+
+// ErrExecutionTaskTooLarge reports a valid task whose encoding is over MaxStepTaskBytes.
+var ErrExecutionTaskTooLarge = fmt.Errorf("%w: encoded task is too large", ErrInvalidExecutionTask)
 
 // ErrInvalidStepResult reports a staged execute-step result outside its strict schema.
 var ErrInvalidStepResult = errors.New("step_result_invalid")
@@ -93,6 +97,10 @@ type ExecutionPrompt struct {
 	Plan         string   `json:"plan"`
 	Portal       string   `json:"portal"`
 	TraceID      string   `json:"trace_id"`
+	// PortalContext, Skills and ToolGuidance are required strings and can be empty.
+	PortalContext string `json:"portal_context"`
+	Skills        string `json:"skills"`
+	ToolGuidance  string `json:"tool_guidance"`
 }
 
 // ExecutionTask is the strict task/step.json asset of an execute-step attempt.
@@ -111,6 +119,7 @@ type ExecutionTask struct {
 	GrepMaxResults            int               `json:"grep_max_results"`
 	GrepExcludeDirs           []string          `json:"grep_exclude_dirs"` // required; can be empty
 	ToolResultHistoryMaxChars int               `json:"tool_result_history_max_chars"`
+	HistoryMaxRunes           int               `json:"history_max_runes"` // zero sets no bound for the section
 	Temperature               float64           `json:"temperature"`
 	MaxTokens                 int               `json:"max_tokens"`
 }
@@ -165,14 +174,18 @@ func DecodeStepResult(data []byte) (StepResult, error) {
 	return result, nil
 }
 
-// EncodeExecutionTask returns the canonical encoding of a valid execute-step task.
+// EncodeExecutionTask returns the canonical encoding of a valid execute-step task. It returns
+// ErrExecutionTaskTooLarge for a valid task over MaxStepTaskBytes.
 func EncodeExecutionTask(task ExecutionTask) ([]byte, error) {
 	if err := validateExecutionTask(task); err != nil {
 		return nil, err
 	}
 	data, err := jsonv2.Marshal(task)
-	if err != nil || int64(len(data)) > MaxStepTaskBytes {
+	if err != nil {
 		return nil, ErrInvalidExecutionTask
+	}
+	if int64(len(data)) > MaxStepTaskBytes {
+		return nil, ErrExecutionTaskTooLarge
 	}
 	return data, nil
 }
@@ -208,18 +221,22 @@ type executionTaskWire struct {
 	GrepMaxResults            *int                   `json:"grep_max_results"`
 	GrepExcludeDirs           *[]string              `json:"grep_exclude_dirs"`
 	ToolResultHistoryMaxChars *int                   `json:"tool_result_history_max_chars"`
+	HistoryMaxRunes           *int                   `json:"history_max_runes"`
 	Temperature               *float64               `json:"temperature"`
 	MaxTokens                 *int                   `json:"max_tokens"`
 }
 
 type executionPromptWire struct {
-	SystemPrompt *string   `json:"system_prompt"`
-	Role         *string   `json:"role"`
-	Capabilities *[]string `json:"capabilities"`
-	Request      *string   `json:"request"`
-	Plan         *string   `json:"plan"`
-	Portal       *string   `json:"portal"`
-	TraceID      *string   `json:"trace_id"`
+	SystemPrompt  *string   `json:"system_prompt"`
+	Role          *string   `json:"role"`
+	Capabilities  *[]string `json:"capabilities"`
+	Request       *string   `json:"request"`
+	Plan          *string   `json:"plan"`
+	Portal        *string   `json:"portal"`
+	TraceID       *string   `json:"trace_id"`
+	PortalContext *string   `json:"portal_context"`
+	Skills        *string   `json:"skills"`
+	ToolGuidance  *string   `json:"tool_guidance"`
 }
 
 type executionActionWire struct {
@@ -237,11 +254,15 @@ func executionTaskWireComplete(wire executionTaskWire) bool {
 		wire.Title != nil && wire.Prompt != nil && wire.Actions != nil && wire.AllowedTools != nil &&
 		wire.MaxIterations != nil && wire.MaxToolCalls != nil && wire.MaxFileBytes != nil &&
 		wire.ToolResultHistoryMaxChars != nil && wire.Temperature != nil && wire.MaxTokens != nil &&
-		grepLimitsWireComplete(wire)
+		toolBoundsWireComplete(wire)
 }
 
-func grepLimitsWireComplete(wire executionTaskWire) bool {
-	return wire.GrepMaxResults != nil && wire.GrepExcludeDirs != nil
+func toolBoundsWireComplete(wire executionTaskWire) bool {
+	return wire.GrepMaxResults != nil && wire.GrepExcludeDirs != nil && wire.HistoryMaxRunes != nil
+}
+
+func promptBlocksWireComplete(wire executionPromptWire) bool {
+	return wire.PortalContext != nil && wire.Skills != nil && wire.ToolGuidance != nil
 }
 
 func decodeExecutionTaskWire(data []byte) (decodedExecutionTask, bool) {
@@ -273,6 +294,7 @@ func decodeExecutionTaskWire(data []byte) (decodedExecutionTask, bool) {
 		GrepMaxResults:            *wire.GrepMaxResults,
 		GrepExcludeDirs:           append([]string{}, (*wire.GrepExcludeDirs)...),
 		ToolResultHistoryMaxChars: *wire.ToolResultHistoryMaxChars,
+		HistoryMaxRunes:           *wire.HistoryMaxRunes,
 		Temperature:               *wire.Temperature,
 		MaxTokens:                 *wire.MaxTokens,
 	}}, true
@@ -280,17 +302,21 @@ func decodeExecutionTaskWire(data []byte) (decodedExecutionTask, bool) {
 
 func decodeExecutionPromptWire(wire *executionPromptWire) (ExecutionPrompt, bool) {
 	if wire == nil || wire.SystemPrompt == nil || wire.Role == nil || wire.Capabilities == nil ||
-		wire.Request == nil || wire.Plan == nil || wire.Portal == nil || wire.TraceID == nil {
+		wire.Request == nil || wire.Plan == nil || wire.Portal == nil || wire.TraceID == nil ||
+		!promptBlocksWireComplete(*wire) {
 		return ExecutionPrompt{}, false
 	}
 	return ExecutionPrompt{
-		SystemPrompt: *wire.SystemPrompt,
-		Role:         *wire.Role,
-		Capabilities: append([]string{}, (*wire.Capabilities)...),
-		Request:      *wire.Request,
-		Plan:         *wire.Plan,
-		Portal:       *wire.Portal,
-		TraceID:      *wire.TraceID,
+		SystemPrompt:  *wire.SystemPrompt,
+		Role:          *wire.Role,
+		Capabilities:  append([]string{}, (*wire.Capabilities)...),
+		Request:       *wire.Request,
+		Plan:          *wire.Plan,
+		Portal:        *wire.Portal,
+		TraceID:       *wire.TraceID,
+		PortalContext: *wire.PortalContext,
+		Skills:        *wire.Skills,
+		ToolGuidance:  *wire.ToolGuidance,
 	}, true
 }
 
@@ -371,6 +397,7 @@ func validateExecutionTask(task ExecutionTask) error {
 func validateExecutionPrompt(prompt ExecutionPrompt) error {
 	texts := []string{
 		prompt.SystemPrompt, prompt.Role, prompt.Request, prompt.Plan, prompt.Portal, prompt.TraceID,
+		prompt.PortalContext, prompt.Skills, prompt.ToolGuidance,
 	}
 	for _, text := range texts {
 		if !utf8.ValidString(text) {
@@ -431,7 +458,7 @@ func validateExecutionTaskBounds(task ExecutionTask) error {
 	}
 	if task.MaxToolCalls != DefaultExecutionMaxToolCalls ||
 		task.MaxFileBytes < MinExecutionMaxFileBytes || task.MaxFileBytes > MaxExecutionMaxFileBytes ||
-		task.ToolResultHistoryMaxChars != leaf.ReactToolResultHistoryMax || !validGrepLimits(task) {
+		task.ToolResultHistoryMaxChars != leaf.ReactToolResultHistoryMax || !validTextLimits(task) {
 		return ErrInvalidExecutionTask
 	}
 	if math.IsNaN(task.Temperature) || math.IsInf(task.Temperature, 0) ||
@@ -444,8 +471,9 @@ func validateExecutionTaskBounds(task ExecutionTask) error {
 	return nil
 }
 
-func validGrepLimits(task ExecutionTask) bool {
+func validTextLimits(task ExecutionTask) bool {
 	return task.GrepMaxResults >= MinExecutionGrepResults && task.GrepMaxResults <= MaxExecutionGrepResults &&
+		task.HistoryMaxRunes >= 0 && task.HistoryMaxRunes <= maxExecutionHistory &&
 		task.GrepExcludeDirs != nil &&
 		!slices.ContainsFunc(task.GrepExcludeDirs, func(dir string) bool {
 			return dir == "" || !utf8.ValidString(dir)

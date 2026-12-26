@@ -75,6 +75,69 @@ func TestExecutionTaskStrictDecode(t *testing.T) {
 	assertExecutionTaskRawRefusals(t, raw)
 	assertExecutionTaskMutationRefusals(t)
 	assertExecutionTaskSpecialRefusals(t)
+	assertExecutionPromptMembers(t, encoded)
+	assertExecutionTaskSizeLimit(t)
+}
+
+func assertExecutionPromptMembers(t *testing.T, raw []byte) {
+	t.Helper()
+	members := map[string]string{
+		"portal_context": `""`, "skills": `""`, "tool_guidance": `""`, "history_max_runes": "0",
+	}
+	for name, zero := range members {
+		member := `"` + name + `":` + zero
+		if !bytes.Contains(raw, []byte(member)) {
+			t.Fatalf("encoded task lacks %s", member)
+		}
+		for kind, text := range map[string]string{
+			"missing": `"unknown_member":` + zero, "duplicate": member + "," + member,
+			"null": `"` + name + `":null`, "unknown": member + `,"unknown_member":` + zero,
+		} {
+			if _, err := DecodeExecutionTask(bytes.Replace(raw, []byte(member), []byte(text), 1)); err == nil {
+				t.Errorf("DecodeExecutionTask accepted a task with a %s member for %s", kind, name)
+			}
+		}
+		withoutMember := bytes.Replace(raw, []byte(member+","), nil, 1)
+		if bytes.Equal(withoutMember, raw) {
+			withoutMember = bytes.Replace(raw, []byte(","+member), nil, 1)
+		}
+		if _, err := DecodeExecutionTask(withoutMember); err == nil || bytes.Equal(withoutMember, raw) {
+			t.Errorf("DecodeExecutionTask accepted a task without %s", name)
+		}
+	}
+}
+
+func assertExecutionTaskSizeLimit(t *testing.T) {
+	t.Helper()
+	const limit = 2 << 20
+	task := validExecutionTask()
+	base, err := EncodeExecutionTask(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := func(size int) json.RawMessage {
+		return json.RawMessage(`{"path":"src/a.txt","content":"hello` + strings.Repeat("x", size) + `"}`)
+	}
+	task.Actions[0].Params = params(limit - len(base))
+	encoded, err := EncodeExecutionTask(task)
+	if err != nil || len(encoded) != limit {
+		t.Fatalf("task of 2 MiB = %d bytes, %v", len(encoded), err)
+	}
+	if _, err := DecodeExecutionTask(encoded); err != nil {
+		t.Errorf("DecodeExecutionTask of 2 MiB: %v", err)
+	}
+	if _, err := DecodeExecutionTask(append(encoded, ' ')); err == nil {
+		t.Error("DecodeExecutionTask accepted 2 MiB and one byte")
+	}
+	task.Actions[0].Params = params(limit - len(base) + 1)
+	if _, err := EncodeExecutionTask(task); !errors.Is(err, ErrExecutionTaskTooLarge) ||
+		!errors.Is(err, ErrInvalidExecutionTask) {
+		t.Errorf("task of 2 MiB and one byte = %v", err)
+	}
+	task.Title = ""
+	if _, err := EncodeExecutionTask(task); err == nil || errors.Is(err, ErrExecutionTaskTooLarge) {
+		t.Errorf("invalid task = %v, want no size refusal", err)
+	}
 }
 
 func assertExecutionTaskRawRefusals(t *testing.T, raw []byte) {
@@ -153,6 +216,11 @@ func executionTaskMutations() map[string]func(*ExecutionTask) {
 		"invalid grep exclude dir utf8": func(task *ExecutionTask) { task.GrepExcludeDirs = []string{"bad\xff"} },
 		"history max below fixed":       func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 3999 },
 		"history max above fixed":       func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 4001 },
+		"history runes negative":        func(task *ExecutionTask) { task.HistoryMaxRunes = -1 },
+		"history runes over":            func(task *ExecutionTask) { task.HistoryMaxRunes = 4000001 },
+		"invalid portal utf8":           func(task *ExecutionTask) { task.Prompt.PortalContext = "bad\xff" },
+		"invalid skills utf8":           func(task *ExecutionTask) { task.Prompt.Skills = "bad\xff" },
+		"invalid guidance utf8":         func(task *ExecutionTask) { task.Prompt.ToolGuidance = "bad\xff" },
 		"temperature negative":          func(task *ExecutionTask) { task.Temperature = -0.1 },
 		"temperature over":              func(task *ExecutionTask) { task.Temperature = 2.1 },
 		"max tokens below":              func(task *ExecutionTask) { task.MaxTokens = 99 },

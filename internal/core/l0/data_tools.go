@@ -26,4 +26,6 @@ type Tool struct {
 	Parameters        ToolSchema                `json:"parameters"`
 	NativeDescription *string                   `json:"nativeDescription,omitzero"`
 	SideEffectScope   *leaf.ToolSideEffectScope `json:"sideEffectScope,omitzero"`
+	// AciDoc is prompt guidance only. The provider form of the tool does not have it.
+	AciDoc *AciDoc `json:"-"`
 }

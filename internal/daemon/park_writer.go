@@ -21,6 +21,7 @@ const (
 	parkReasonEffectFailed           = "effect_failed"
 	parkReasonUnsupportedTreeEntry   = "unsupported_tree_entry"
 	parkReasonMoveIgnored            = "move_destination_ignored"
+	parkReasonTaskTooLarge           = "execution_task_too_large"
 )
 
 // ParkWriterConfig carries the shared durable park writer dependencies.

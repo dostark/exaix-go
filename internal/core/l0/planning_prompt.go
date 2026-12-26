@@ -103,11 +103,11 @@ func planningBudget(
 }
 
 func planningTokens(in PlanningPromptInput, text string) int64 {
-	return promptTokens(in.Tokenizer, in.ModelID, text)
+	return CountPromptTokens(in.Tokenizer, in.ModelID, text)
 }
 
-// promptTokens counts text with tokenizer, or with EstimateTokens when there is no tokenizer or it fails.
-func promptTokens(tokenizer Tokenizer, model, text string) int64 {
+// CountPromptTokens counts text with tokenizer, or with EstimateTokens when there is no tokenizer or it fails.
+func CountPromptTokens(tokenizer Tokenizer, model, text string) int64 {
 	if text == "" {
 		return 0
 	}

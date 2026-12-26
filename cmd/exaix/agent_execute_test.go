@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/broker"
@@ -49,13 +50,14 @@ func execTestTask() attempt.ExecutionTask {
 		Step:          1,
 		Title:         "Write file",
 		Prompt: attempt.ExecutionPrompt{
-			SystemPrompt: "system",
-			Role:         "coder",
-			Capabilities: []string{"write_file"},
-			Request:      "write a file",
-			Plan:         "write src/a.txt",
-			Portal:       "portal",
-			TraceID:      "trace-1",
+			SystemPrompt:  "system",
+			Role:          "coder",
+			Capabilities:  []string{"write_file"},
+			Request:       "write a file",
+			Plan:          "write src/a.txt",
+			Portal:        "portal",
+			TraceID:       "trace-1",
+			PortalContext: "portal block", Skills: "skill block", ToolGuidance: "guidance block",
 		},
 		Actions: []attempt.ExecutionAction{{
 			Tool:   "write_file",
@@ -68,6 +70,7 @@ func execTestTask() attempt.ExecutionTask {
 		GrepMaxResults:            50,
 		GrepExcludeDirs:           []string{".git", "node_modules"},
 		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax,
+		HistoryMaxRunes:           23040,
 		Temperature:               leaf.ReactDefaultTemperature,
 		MaxTokens:                 leaf.ReactDefaultMaxTokens,
 	}
@@ -75,14 +78,15 @@ func execTestTask() attempt.ExecutionTask {
 
 func execTestPromptInput(task attempt.ExecutionTask, history []l0.HistoryEntry) l0.PromptInput {
 	return l0.PromptInput{
-		SystemPrompt: task.Prompt.SystemPrompt,
-		Role:         task.Prompt.Role,
-		Capabilities: strings.Join(task.Prompt.Capabilities, ", "),
-		Request:      task.Prompt.Request,
-		Plan:         task.Prompt.Plan,
-		Portal:       task.Prompt.Portal,
-		TraceID:      task.Prompt.TraceID,
-		History:      history,
+		SystemPrompt:  task.Prompt.SystemPrompt,
+		Role:          task.Prompt.Role,
+		Capabilities:  strings.Join(task.Prompt.Capabilities, ", "),
+		Request:       task.Prompt.Request,
+		Plan:          task.Prompt.Plan,
+		Portal:        task.Prompt.Portal,
+		TraceID:       task.Prompt.TraceID,
+		PortalContext: task.Prompt.PortalContext, Skills: task.Prompt.Skills, ToolGuidance: task.Prompt.ToolGuidance,
+		History: history, HistoryMaxRunes: task.HistoryMaxRunes,
 		VisibleTools: l0.CoreExecutionToolNames(),
 	}
 }
@@ -574,6 +578,58 @@ func TestReactLoopHistoryCapCore(t *testing.T) {
 		"RESULT: " + resultLine
 	if !strings.Contains(prompt, wantHistory) {
 		t.Fatalf("prompt history missing exact lines:\n%s", prompt)
+	}
+}
+
+func TestReactLoopHistoryBudget(t *testing.T) {
+	read := func(thought string) string {
+		return "THOUGHT: " + thought + "\n```toml\n[[actions]]\ntool = \"read_file\"\n" +
+			"[actions.params]\npath = \"a.txt\"\n```"
+	}
+	const turn = "\n\nACTION: CALLING TOOL: read_file({\"path\":\"a.txt\"})\n\n" +
+		"RESULT: Tool read_file result: {\"content\":\"漢字\"}"
+	second := "THOUGHT: second" + turn
+	task := execTestTask()
+	task.HistoryMaxRunes = utf8.RuneCountInString(second)
+	handler := &execTestHandler{replies: []string{
+		read("first"), read("second"), "THOUGHT: done\nSTATUS: COMPLETE\nSUMMARY: read",
+	}}
+	fixture := newExecTestFixture(t, execTestTaskFiles(t, task), handler)
+	if err := os.WriteFile(filepath.Join(fixture.work, "a.txt"), []byte("漢字"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if run := fixture.run(); run.code != exitOK || run.result.Outcome != "completed" {
+		t.Fatalf("code = %d, result = %+v, stderr = %q", run.code, run.result, fixture.stderr.String())
+	}
+	turns := handler.turnsSnapshot()
+	if len(turns) != 3 {
+		t.Fatalf("turns = %d, want 3", len(turns))
+	}
+	for index, want := range map[int]string{1: "THOUGHT: first" + turn, 2: second} {
+		_, rest, _ := strings.Cut(turns[index].call.Prompt, "\nHISTORY:\n")
+		if history, _, _ := strings.Cut(rest, "\n\nINSTRUCTIONS:"); history != want {
+			t.Fatalf("history of turn %d = %q, want %q", index+1, history, want)
+		}
+	}
+
+	for name, edit := range map[string]func(*attempt.ExecutionTask){
+		"portal_context": func(task *attempt.ExecutionTask) { task.Prompt.PortalContext = "changed" },
+		"skills":         func(task *attempt.ExecutionTask) { task.Prompt.Skills = "changed" },
+		"tool_guidance":  func(task *attempt.ExecutionTask) { task.Prompt.ToolGuidance = "changed" },
+	} {
+		t.Run("changed "+name, func(t *testing.T) {
+			files := execTestTaskFiles(t, task)
+			changed := task
+			edit(&changed)
+			files[attempt.ExecutionTaskPath] = execTestTaskFiles(t, changed)[attempt.ExecutionTaskPath]
+			handler := &execTestHandler{}
+			fixture := newExecTestFixture(t, files, handler)
+			run := fixture.run()
+			if run.code != exitFailure || run.hasResult || len(handler.turnsSnapshot()) != 0 ||
+				!strings.Contains(fixture.stderr.String(), agentProbeAssetsInvalid) {
+				t.Fatalf("code = %d, hasResult = %v, stderr = %q", run.code, run.hasResult, fixture.stderr.String())
+			}
+		})
 	}
 }
 

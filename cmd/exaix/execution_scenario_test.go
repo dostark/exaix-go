@@ -118,6 +118,7 @@ type execScenarioFixture struct {
 	digest    leaf.Digest
 	requestID leaf.RequestID
 	format    l0.GitObjectFormat
+	server    *compatibleRoundServer
 	env       []string // the daemon environment, or nil for the environment of the test
 }
 
@@ -142,7 +143,7 @@ func newExecScenarioFixture(
 	f := &execScenarioFixture{
 		binary: binary, binDir: binDir, root: root, repo: repo, head: head,
 		config: configPath, body: body, journal: filepath.Join(root, planTestRuntime, "journal.db"),
-		startup: startup, requestID: execScenarioRequestID, format: l0.GitObjectFormatSHA1,
+		startup: startup, requestID: execScenarioRequestID, format: l0.GitObjectFormatSHA1, server: server,
 	}
 	f.seedRun(t, plan)
 	return f

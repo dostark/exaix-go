@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
@@ -232,7 +233,22 @@ type executorOptions struct {
 	step          int
 	maxFileBytes  int
 	grep          schemas.GrepSearchConfig
+	policy        l0.PromptBudgetPolicy
+	window        int64
+	agents        func(*schemas.AgentsConfig)
+	tokenizer     l0.Tokenizer
 }
+
+const (
+	executorHostPath      = "/home/operator/secret-portal"
+	executorPortalContext = "## Portal Context (SYSTEM CONTROLLED)\nPortal Alias: " + planAlias +
+		"\nPortal Root: .\nRepository Root: .\n\nRequired Actions:\n" +
+		"- Use list_directory and read_file to inspect the portal before responding.\n" +
+		"- Base analysis and changes only on files under the portal root.\n" +
+		"- Start in src/ when present; otherwise inspect top-level folders."
+	// This bound is four runes for each of the 5760 tokens that the default policy gives the history.
+	executorHistoryRunes = 23040
+)
 
 func executorPlan() schemas.Plan {
 	return schemas.Plan{
@@ -280,6 +296,8 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		progress: l1.StepProgress{PendingStep: 1, PendingRound: 1}, step: 1,
 		maxFileBytes: int(attempt.DefaultExecutionMaxFileBytes),
 		grep:         schemas.GrepSearchConfig{MaxResults: 50, ExcludeDirs: schemas.DefaultGrepExcludeDirs()},
+		policy:       l0.PromptBudgetPolicy{Cloud: true, Local: true},
+		window:       daemon.DefaultPlanningContextWindowTokens,
 	}
 	for _, edit := range edits {
 		edit(&opts)
@@ -295,6 +313,10 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		snap.Config.Agents = schemas.AgentsConfig{
 			DefaultModel: "mock", MaxIterations: opts.maxIterations, TimeoutSec: opts.timeoutSec,
 		}
+		if opts.agents != nil {
+			opts.agents(&snap.Config.Agents)
+		}
+		snap.Config.Portals = []schemas.PortalPermissions{{Alias: planAlias, TargetPath: executorHostPath}}
 		snap.Config.Tools.MaxFileBytes = opts.maxFileBytes
 		snap.Config.Tools.GrepSearch = opts.grep
 	})
@@ -333,6 +355,8 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		Config:            f.config.Current,
 		ProviderSelection: l0.ProviderSelection{Provider: opts.provider, Model: "mock", ID: "mock"},
 		Image:             opts.image,
+		ContextWindow:     opts.window, BudgetPolicy: opts.policy,
+		Tokenizer: opts.tokenizer,
 	}
 	exec, err := daemon.NewStepExecutor(cfg)
 	if err != nil {
@@ -347,23 +371,14 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 
 func expectedExecutorTask(t *testing.T, opts executorOptions) attempt.ExecutionTask {
 	t.Helper()
-	role := "coder"
-	caps := []string{"read_file", "write_file"}
-	promptInput := l0.PromptInput{
-		SystemPrompt: "You are careful.", Role: role, Capabilities: strings.Join(caps, ", "),
-		Request: opts.objective,
-		Plan:    leaf.PromptPlanStepTaskPrefix + "Edit file" + leaf.PromptPlanStepReasoningPrefix + "Write src/a.txt",
-		Portal:  planAlias, TraceID: planRunIDValue,
-		VisibleTools: l0.CoreExecutionToolNames(),
-	}
-	if _, err := l0.BuildExecutionPrompt(promptInput); err != nil {
-		t.Fatal(err)
-	}
 	return attempt.ExecutionTask{
 		SchemaVersion: 1, RunID: planRunIDValue, RequestID: planRequestID, Step: opts.step, Title: "Edit file",
 		Prompt: attempt.ExecutionPrompt{
-			SystemPrompt: "You are careful.", Role: role, Capabilities: caps,
-			Request: opts.objective, Plan: promptInput.Plan, Portal: planAlias, TraceID: planRunIDValue,
+			SystemPrompt: "You are careful.", Role: "coder", Capabilities: []string{"read_file", "write_file"},
+			Request: opts.objective,
+			Plan: leaf.PromptPlanStepTaskPrefix + "Edit file" +
+				leaf.PromptPlanStepReasoningPrefix + "Write src/a.txt",
+			Portal: planAlias, TraceID: planRunIDValue, PortalContext: executorPortalContext,
 		},
 		Actions: []attempt.ExecutionAction{{
 			Tool:   "write_file",
@@ -372,9 +387,40 @@ func expectedExecutorTask(t *testing.T, opts executorOptions) attempt.ExecutionT
 		AllowedTools: l0.CoreExecutionToolNames(), MaxIterations: int(opts.maxIterations),
 		MaxToolCalls: attempt.DefaultExecutionMaxToolCalls, MaxFileBytes: attempt.DefaultExecutionMaxFileBytes,
 		GrepMaxResults: 50, GrepExcludeDirs: schemas.DefaultGrepExcludeDirs(),
-		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax,
-		Temperature:               leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
+		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax, HistoryMaxRunes: executorHistoryRunes,
+		Temperature: leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
 	}
+}
+
+// executorPrompt renders the first prompt of a task as the worker does.
+func executorPrompt(t *testing.T, task attempt.ExecutionTask) string {
+	t.Helper()
+	prompt, err := l0.BuildExecutionPrompt(l0.PromptInput{
+		SystemPrompt: task.Prompt.SystemPrompt, Role: task.Prompt.Role,
+		Capabilities: strings.Join(task.Prompt.Capabilities, ", "), Request: task.Prompt.Request,
+		Plan: task.Prompt.Plan, Portal: task.Prompt.Portal, TraceID: task.Prompt.TraceID,
+		PortalContext: task.Prompt.PortalContext, Skills: task.Prompt.Skills,
+		ToolGuidance: task.Prompt.ToolGuidance, HistoryMaxRunes: task.HistoryMaxRunes,
+		VisibleTools: task.AllowedTools,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return prompt
+}
+
+// executedTask runs the step and returns the task and the prompt that the worker gets.
+func (f *executorFixture) executedTask(t *testing.T) (task attempt.ExecutionTask, prompt string) {
+	t.Helper()
+	if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	files := f.h.workspaces.lastAssets(t).Files
+	task, err := attempt.DecodeExecutionTask(files[attempt.ExecutionTaskPath])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task, string(files[attempt.ExecutionPromptPath])
 }
 
 func TestStepExecutorBuildsCoreExecutionTaskFromRunAndConfig(t *testing.T) {
@@ -415,9 +461,10 @@ func TestStepExecutorBuildsCoreExecutionTaskFromRunAndConfig(t *testing.T) {
 	}
 
 	fractional := newExecutorFixture(t, func(o *executorOptions) { o.maxIterations = 7.5 })
-	if _, err := fractional.exec.ExecuteStep(t.Context(), planRunIDValue, 1, fractional.grant); err == nil {
-		t.Fatal("fractional max_iterations succeeded")
+	if _, err := fractional.exec.ExecuteStep(t.Context(), planRunIDValue, 1, fractional.grant); err != nil {
+		t.Fatalf("ExecuteStep with a fractional max_iterations: %v", err)
 	}
+	mustEscalation(t, fractional.f, "execution_config_invalid")
 	if len(fractional.h.workspaces.prepared) != 0 {
 		t.Fatal("fractional max_iterations started an attempt")
 	}
@@ -626,15 +673,7 @@ func replaceGrant(t *testing.T, f *executorFixture, edit func(*schemas.ApprovalG
 func TestStepExecutorBaseExportAndManifest(t *testing.T) {
 	f := newExecutorFixture(t)
 	expectedTask := expectedExecutorTask(t, f.opts)
-	promptInput := l0.PromptInput{
-		SystemPrompt: "You are careful.", Role: "coder", Capabilities: "read_file, write_file",
-		Request: f.opts.objective, Plan: expectedTask.Prompt.Plan, Portal: planAlias,
-		TraceID: planRunIDValue, VisibleTools: l0.CoreExecutionToolNames(),
-	}
-	prompt, err := l0.BuildExecutionPrompt(promptInput)
-	if err != nil {
-		t.Fatal(err)
-	}
+	prompt := executorPrompt(t, expectedTask)
 	req := daemon.AttemptRunRequest{
 		RunID: planRunIDValue, Step: 1,
 		ExecuteStep: &daemon.ExecuteStepSpec{
@@ -743,70 +782,213 @@ func TestStepExecutorBaseExportAndManifest(t *testing.T) {
 
 func TestStepExecutorPromptEqualsBuildExecutionPrompt(t *testing.T) {
 	f := newExecutorFixture(t)
-	expectedTask := expectedExecutorTask(t, f.opts)
-	promptInput := l0.PromptInput{
-		SystemPrompt: "You are careful.", Role: "coder", Capabilities: "read_file, write_file",
-		Request: f.opts.objective, Plan: expectedTask.Prompt.Plan, Portal: planAlias,
-		TraceID: planRunIDValue, VisibleTools: l0.CoreExecutionToolNames(),
+	want := expectedExecutorTask(t, f.opts)
+	task, prompt := f.executedTask(t)
+	if prompt != executorPrompt(t, want) || prompt != executorPrompt(t, task) {
+		t.Fatalf("prompt asset = %q, want %q", prompt, executorPrompt(t, want))
 	}
-	prompt, err := l0.BuildExecutionPrompt(promptInput)
+}
+
+func costTarget(tokens int64) func(*executorOptions) {
+	return func(o *executorOptions) { o.policy.CostTargetTokens = &tokens }
+}
+
+// unitTokenizer counts one token for each text, so that a test selects the budget with the policy alone.
+// It records the models.
+type unitTokenizer struct{ models []string }
+
+func (u *unitTokenizer) CountTokens(_, model string) (int, error) {
+	u.models = append(u.models, model)
+	return 1, nil
+}
+
+func assertTruncatedRecord(t *testing.T, f *executorFixture, sections ...any) {
+	t.Helper()
+	records := f.f.records("execution.prompt.truncated")
+	if len(records) != 1 || records[0]["run_id"] != planRunIDValue || records[0]["step"] != float64(1) ||
+		!reflect.DeepEqual(records[0]["sections"], sections) {
+		t.Fatalf("records = %v, want one with run_id, step and sections %v", records, sections)
+	}
+}
+
+func TestExecutionTaskPromptBudget(t *testing.T) {
+	t.Run("default config", assertDefaultPromptBudget)
+	t.Run("sections use their own budgets", assertPromptSectionCuts)
+	t.Run("cost target", assertPromptCostTarget)
+	t.Run("tool guidance", assertPromptToolGuidance)
+}
+
+func assertDefaultPromptBudget(t *testing.T) {
+	t.Helper()
+	cfg, err := schemas.DecodeConfig([]byte("[system]\n"), schemas.DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := daemon.AttemptRunRequest{
-		RunID: planRunIDValue, Step: 1,
-		ExecuteStep: &daemon.ExecuteStepSpec{
-			RunID: planRunIDValue, Step: 1, Prompt: prompt, Task: expectedTask,
-		},
+	effective := l1.ResolveEffectiveBudgetPolicy(cfg)
+	f := newExecutorFixture(t, func(o *executorOptions) {
+		o.policy = l0.PromptBudgetPolicy{Cloud: effective.Cloud, Local: effective.Local}
+		o.agents = func(agents *schemas.AgentsConfig) {
+			agents.InjectAciDocs = cfg.Agents.InjectAciDocs
+			agents.AciDocPromptMaxChars = cfg.Agents.AciDocPromptMaxChars
+		}
+		o.objective = strings.Repeat("漢", leaf.MaxUserInputLength)
+	})
+	task, prompt := f.executedTask(t)
+	if want := expectedExecutorTask(t, f.opts); !reflect.DeepEqual(task.Prompt, want.Prompt) ||
+		task.HistoryMaxRunes != executorHistoryRunes {
+		t.Fatalf("prompt members = %+v, history %d, want no cut, no guidance and %d",
+			task.Prompt, task.HistoryMaxRunes, executorHistoryRunes)
 	}
-	report := executeStepReportFor(t, req)
-	f.h.channels.script = reportScript(&report)
-	f.h.workspaces.report = attempt.StagingReport{
-		OK: true,
-		Entries: []attempt.StagingEntry{{
-			RelPath: attempt.StepResultFilename, Kind: attempt.EntryKindRegular,
-			Size: 4, Links: 1, SHA256: execResultHex,
-		}},
+	if records := f.f.records("execution.prompt.truncated"); len(records) != 0 {
+		t.Fatalf("records = %v, want none", records)
 	}
-	f.h.workspaces.setup = func(ws *fakeWorkspace) {
-		ws.resultDigest = execResultHex
-		ws.stepResult = attempt.StepResult{
-			SchemaVersion: 1, Answer: "done", Iterations: 1, ToolCalls: 0,
-			Files: []string{}, Outcome: "completed",
+	raw := string(f.h.workspaces.lastAssets(t).Files[attempt.ExecutionTaskPath])
+	if strings.Contains(raw, "/home/") || strings.Contains(prompt, "/home/") {
+		t.Fatal("the host portal path reached the worker")
+	}
+}
+
+func assertPromptSectionCuts(t *testing.T) {
+	t.Helper()
+	text := strings.Repeat("漢", 20)
+	prompt := attempt.ExecutionPrompt{
+		SystemPrompt: text, Request: text, Plan: text, PortalContext: text, Role: text, Portal: text,
+	}
+	cut := daemon.CutExecutionPrompt(&prompt, l0.PromptBudgetSections{
+		System: 1, Memory: 2, Plan: 3, PortalKnowledge: 4, Skills: 1, LoopHistory: 1,
+	})
+	runes := func(count int) string { return strings.Repeat("漢", count) }
+	if want := (attempt.ExecutionPrompt{
+		SystemPrompt: runes(4), Request: runes(8), Plan: runes(12), PortalContext: runes(16),
+		Role: text, Portal: text,
+	}); !reflect.DeepEqual(prompt, want) ||
+		!slices.Equal(cut, []string{"system_prompt", "request", "plan", "portal_context"}) {
+		t.Fatalf("prompt = %+v, cut %v, want %+v", prompt, cut, want)
+	}
+}
+
+func assertPromptCostTarget(t *testing.T) {
+	t.Helper()
+	tokenizer := &unitTokenizer{}
+	f := newExecutorFixture(t, costTarget(22000), func(o *executorOptions) {
+		o.tokenizer = tokenizer
+		o.objective = strings.Repeat("漢", leaf.MaxUserInputLength)
+		o.blueprint = strings.ReplaceAll(executorBlueprintRaw, "You are careful.", strings.Repeat("s", 20000))
+	})
+	// The target leaves 19800 usable tokens. The request gets 10%, the history 5% and the system prompt
+	// 20% and a fifth of the 1980 tokens that no skill uses.
+	task, prompt := f.executedTask(t)
+	if task.Prompt.Request != strings.Repeat("漢", 1980*4) ||
+		task.Prompt.SystemPrompt != strings.Repeat("s", (3960+396)*4) || task.HistoryMaxRunes != 990*4 {
+		t.Fatalf("request = %d bytes, system prompt = %d bytes, history = %d",
+			len(task.Prompt.Request), len(task.Prompt.SystemPrompt), task.HistoryMaxRunes)
+	}
+	if prompt != executorPrompt(t, task) {
+		t.Fatal("the prompt asset differs from the prompt of the task")
+	}
+	assertTruncatedRecord(t, f, "system_prompt", "request")
+	if want := slices.Repeat([]string{"mock"}, 4); !slices.Equal(tokenizer.models, want) {
+		t.Fatalf("models = %v, want the model of the run %v", tokenizer.models, want)
+	}
+}
+
+func assertPromptToolGuidance(t *testing.T) {
+	t.Helper()
+	guidance := func(limit float64) func(*executorOptions) {
+		return func(o *executorOptions) {
+			o.agents = func(agents *schemas.AgentsConfig) {
+				agents.InjectAciDocs, agents.AciDocPromptMaxChars = true, limit
+			}
 		}
 	}
-	if _, execErr := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); execErr != nil {
-		t.Fatalf("ExecuteStep: %v", execErr)
+	all, _ := l0.RenderAciDocFragments(l0.CoreExecutionTools(), l0.CoreExecutionToolNames(), 12000)
+	f := newExecutorFixture(t, guidance(12000))
+	task, prompt := f.executedTask(t)
+	if task.Prompt.ToolGuidance != all || !strings.Contains(prompt, "\n\nACI TOOL GUIDANCE:\n"+all+"\n\n") {
+		t.Fatalf("guidance = %q", task.Prompt.ToolGuidance)
 	}
-	assets := f.h.workspaces.lastAssets(t)
-	taskBytes := assets.Files[attempt.ExecutionTaskPath]
-	task, err := attempt.DecodeExecutionTask(taskBytes)
-	if err != nil {
-		t.Fatal(err)
+	if records := f.f.records("execution.prompt.truncated"); len(records) != 0 {
+		t.Fatalf("records = %v, want none", records)
 	}
-	gotPrompt := string(assets.Files[attempt.ExecutionPromptPath])
-	if gotPrompt != prompt {
-		t.Fatalf("prompt asset = %q, want %q", gotPrompt, prompt)
+	// The first limit is the configured one. The second is the history budget of the cost target.
+	for _, limited := range []struct {
+		edits []func(*executorOptions)
+		limit int
+	}{
+		{[]func(*executorOptions){guidance(2000.5)}, 2000},
+		{[]func(*executorOptions){guidance(12000), costTarget(22000)}, 990 * 4},
+	} {
+		want, _ := l0.RenderAciDocFragments(l0.CoreExecutionTools(), l0.CoreExecutionToolNames(), limited.limit)
+		f := newExecutorFixture(t, limited.edits...)
+		if task, _ := f.executedTask(t); task.Prompt.ToolGuidance != want || want == "" {
+			t.Fatalf("guidance at %d runes = %q, want %q", limited.limit, task.Prompt.ToolGuidance, want)
+		}
+		assertTruncatedRecord(t, f, "tool_guidance")
 	}
-	rebuilt, err := l0.BuildExecutionPrompt(l0.PromptInput{
-		SystemPrompt: task.Prompt.SystemPrompt, Role: task.Prompt.Role,
-		Capabilities: strings.Join(task.Prompt.Capabilities, ", "), Request: task.Prompt.Request,
-		Plan: task.Prompt.Plan, Portal: task.Prompt.Portal, TraceID: task.Prompt.TraceID,
-		VisibleTools: task.AllowedTools,
-	})
-	if err != nil || rebuilt != gotPrompt {
-		t.Fatalf("rebuilt prompt = %q, %v; want %q", rebuilt, err, gotPrompt)
-	}
+}
 
-	oversized := newExecutorFixture(t, func(o *executorOptions) {
-		o.blueprint = strings.Repeat("x", leaf.MaxPlanningPromptBytes+1)
+// sizedPromptOptions gives a relaxed budget and a blueprint that makes the base prompt exactly size bytes.
+func sizedPromptOptions(t *testing.T, size int) func(*executorOptions) {
+	t.Helper()
+	return func(o *executorOptions) {
+		relaxed := false
+		o.policy.Enabled = &relaxed
+		base := len(executorPrompt(t, expectedExecutorTask(t, *o))) - len("You are careful.")
+		o.blueprint = strings.ReplaceAll(executorBlueprintRaw, "You are careful.", strings.Repeat("s", size-base))
+	}
+}
+
+func TestExecutionPromptRefusalReasons(t *testing.T) {
+	cases := map[string]struct {
+		edit   func(*executorOptions)
+		reason string
+	}{
+		// The history estimate of 100 tool calls is 20000 tokens.
+		"budget error":      {costTarget(19999), "prompt_budget_exceeded"},
+		"no context window": {func(o *executorOptions) { o.window = 1 }, "prompt_budget_exceeded"},
+		"base prompt of 262145 bytes": {
+			sizedPromptOptions(t, leaf.MaxPlanningPromptBytes+1), "prompt_budget_exceeded",
+		},
+		// A stored plan has at most 1 MiB. The escapes of the system prompt bring the task over 2 MiB.
+		"task over 2 MiB": {
+			func(o *executorOptions) {
+				relaxed := false
+				o.policy.Enabled = &relaxed
+				o.blueprint = strings.ReplaceAll(
+					executorBlueprintRaw, "You are careful.", "s"+strings.Repeat("\x01", 230000)+"s",
+				)
+				o.plan.Steps.Value[0].Actions.Value[0].Params["content"] = schemas.Value{
+					Kind: schemas.KindString, Text: strings.Repeat("x", 900000),
+				}
+			},
+			"execution_task_too_large",
+		},
+		"fractional max_iterations": {
+			func(o *executorOptions) { o.maxIterations = 2.5 }, "execution_config_invalid",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFailureFixture(t, tc.edit)
+				f.startAfterFault(t, func() {})
+				f.assertParkedOnce(t, tc.reason)
+				f.scheduler.Notify(planRunIDValue)
+				synctest.Wait()
+				f.assertParkedOnce(t, tc.reason)
+				f.assertRestartIdle(t)
+				if len(f.h.workspaces.prepared) != 0 || len(f.f.journal.rowsOf(daemon.EventExecutionStepStarted)) != 0 {
+					t.Fatal("a refused prompt prepared or started an attempt")
+				}
+			})
+		})
+	}
+	t.Run("base prompt of 262144 bytes", func(t *testing.T) {
+		f := newExecutorFixture(t, sizedPromptOptions(t, leaf.MaxPlanningPromptBytes))
+		if _, prompt := f.executedTask(t); len(prompt) != leaf.MaxPlanningPromptBytes {
+			t.Fatalf("prompt = %d bytes, want %d", len(prompt), leaf.MaxPlanningPromptBytes)
+		}
 	})
-	if _, err := oversized.exec.ExecuteStep(t.Context(), planRunIDValue, 1, oversized.grant); err == nil {
-		t.Fatal("oversized prompt was accepted")
-	}
-	if len(oversized.h.workspaces.prepared) != 0 {
-		t.Fatal("oversized prompt started an attempt")
-	}
 }
 
 func twoStepExecutorPlan() schemas.Plan {
@@ -838,14 +1020,7 @@ func assertBindingParkWithoutExport(t *testing.T, f *executorFixture) {
 func configureCompletedWorker(t *testing.T, f *executorFixture, outcome string) {
 	t.Helper()
 	expectedTask := expectedExecutorTask(t, f.opts)
-	prompt, err := l0.BuildExecutionPrompt(l0.PromptInput{
-		SystemPrompt: "You are careful.", Role: "coder", Capabilities: "read_file, write_file",
-		Request: f.opts.objective, Plan: expectedTask.Prompt.Plan, Portal: planAlias,
-		TraceID: planRunIDValue, VisibleTools: l0.CoreExecutionToolNames(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	prompt := executorPrompt(t, expectedTask)
 	report := executeStepReportFor(t, daemon.AttemptRunRequest{
 		RunID: planRunIDValue, Step: 1,
 		ExecuteStep: &daemon.ExecuteStepSpec{

@@ -49,6 +49,14 @@ const (
 		"OR\n\n" +
 		leaf.ReactStatusComplete + "\n" +
 		leaf.ReactSummaryPrefix + "[What was done]"
+	executionNativeClosing = "\n\nWhen you are finished, output \"" + leaf.ReactStatusComplete +
+		"\" followed by \"" + leaf.ReactSummaryPrefix + "[summary]\".\n" +
+		"Do not repeat a tool call whose result is already in the history.\n" +
+		"The plan step is finished once every file it names has been read. " +
+		"Then stop calling tools and output the status line."
+	executionHistoryHeading      = "HISTORY:\n"
+	executionToolGuidanceHeading = "\n\nACI TOOL GUIDANCE:\n"
+	executionBlockSeparator      = "\n\n"
 )
 
 var (
@@ -89,9 +97,21 @@ type PromptInput struct {
 	SystemPrompt, Role, Capabilities string
 	Request, Plan                    string
 	Portal, TraceID                  string
-	History                          []HistoryEntry
-	VisibleTools                     []string
+	// PortalContext, Skills and ToolGuidance are optional blocks. An empty one adds no bytes.
+	PortalContext, Skills, ToolGuidance string
+	History                             []HistoryEntry
+	VisibleTools                        []string
+	// NativeTools replaces the text tool-call format with the closing text for native tool calls.
+	NativeTools bool
+	// HistoryMaxRunes bounds the rendered history. Zero sets no bound of its own.
+	HistoryMaxRunes int
 }
+
+// Refusal reasons of ExecutionPromptError.
+const (
+	ExecutionPromptInvalidUTF8 = "execution prompt is not valid UTF-8"
+	ExecutionPromptTooLarge    = "execution prompt exceeds maximum bytes"
+)
 
 // ExecutionPromptError reports an execution prompt that has no valid form.
 type ExecutionPromptError struct {
@@ -262,38 +282,75 @@ func SanitizeUserInput(input string) string {
 }
 
 func promptInputValidUTF8(in PromptInput) bool {
-	if !utf8.ValidString(in.SystemPrompt) || !utf8.ValidString(in.Role) ||
-		!utf8.ValidString(in.Capabilities) || !utf8.ValidString(in.Request) ||
-		!utf8.ValidString(in.Plan) || !utf8.ValidString(in.Portal) ||
-		!utf8.ValidString(in.TraceID) {
-		return false
-	}
-	for _, entry := range in.History {
-		if !utf8.ValidString(entry.Role) || !utf8.ValidString(entry.Content) {
-			return false
-		}
-	}
-	for _, tool := range in.VisibleTools {
-		if !utf8.ValidString(tool) {
-			return false
-		}
-	}
-	return true
+	invalid := func(text string) bool { return !utf8.ValidString(text) }
+	return !slices.ContainsFunc([]string{
+		in.SystemPrompt, in.Role, in.Capabilities, in.Request, in.Plan, in.Portal, in.TraceID,
+		in.PortalContext, in.Skills, in.ToolGuidance,
+	}, invalid) && !slices.ContainsFunc(in.VisibleTools, invalid) &&
+		!slices.ContainsFunc(in.History, func(entry HistoryEntry) bool {
+			return invalid(entry.Role) || invalid(entry.Content)
+		})
 }
 
-// BuildExecutionPrompt builds the core text-mode execution prompt for one model turn.
+// BuildExecutionPrompt builds the execution prompt for one model turn. The history keeps its newest entries
+// inside HistoryMaxRunes and inside the bytes that the other sections leave free. A prompt that is too large
+// without history is an ExecutionPromptError.
 func BuildExecutionPrompt(in PromptInput) (string, error) {
 	if !promptInputValidUTF8(in) {
-		return "", &ExecutionPromptError{Reason: "execution prompt is not valid UTF-8"}
+		return "", &ExecutionPromptError{Reason: ExecutionPromptInvalidUTF8}
 	}
-	prompt := buildExecutionPromptHead(in) + buildExecutionInstructions(in)
-	if !utf8.ValidString(prompt) {
-		return "", &ExecutionPromptError{Reason: "execution prompt is not valid UTF-8"}
+	head, instructions := buildExecutionPromptHead(in), buildExecutionInstructions(in)
+	room := leaf.MaxPlanningPromptBytes - len(head) - len(instructions)
+	if room < 0 {
+		return "", &ExecutionPromptError{Reason: ExecutionPromptTooLarge}
 	}
-	if len(prompt) > leaf.MaxPlanningPromptBytes {
-		return "", &ExecutionPromptError{Reason: "execution prompt exceeds maximum bytes"}
+	history := executionHistoryText(in.History, in.HistoryMaxRunes, room-len(executionHistoryHeading))
+	if history != "" {
+		history = executionHistoryHeading + history
 	}
-	return prompt, nil
+	return head + history + instructions, nil
+}
+
+// executionHistoryText renders the newest history entries that fit in both bounds. When the last entry alone
+// is over maxRunes, the text keeps the end of that entry.
+func executionHistoryText(entries []HistoryEntry, maxRunes, maxBytes int) string {
+	lines := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		lines = append(lines, strings.ToUpper(entry.Role)+": "+entry.Content)
+	}
+	if maxRunes > 0 && len(lines) > 0 {
+		last := lines[len(lines)-1]
+		if lines = newestLines(lines, maxRunes, utf8.RuneCountInString); len(lines) == 0 {
+			lines = []string{lastRunes(last, maxRunes)}
+		}
+	}
+	byteLength := func(line string) int { return len(line) }
+	return strings.Join(newestLines(lines, maxBytes, byteLength), executionBlockSeparator)
+}
+
+// newestLines returns the longest tail of lines whose joined size is at most limit.
+func newestLines(lines []string, limit int, size func(string) int) []string {
+	start, total := len(lines), 0
+	for start > 0 {
+		total += size(lines[start-1])
+		if total > limit {
+			break
+		}
+		total += len(executionBlockSeparator)
+		start--
+	}
+	return lines[start:]
+}
+
+func lastRunes(text string, limit int) string {
+	skip := utf8.RuneCountInString(text) - limit
+	for offset := range text {
+		if skip <= 0 {
+			return text[offset:]
+		}
+		skip--
+	}
+	return ""
 }
 
 func buildExecutionPromptHead(in PromptInput) string {
@@ -310,34 +367,30 @@ func buildExecutionPromptHead(in PromptInput) string {
 	builder.WriteString(in.Portal)
 	builder.WriteString("\nTrace ID: ")
 	builder.WriteString(in.TraceID)
-	builder.WriteString("\nRequest: ")
+	builder.WriteString("\n")
+	for _, block := range []string{in.PortalContext, in.Skills} {
+		if block != "" {
+			builder.WriteString(block + executionBlockSeparator)
+		}
+	}
+	builder.WriteString("Request: ")
 	builder.WriteString(SanitizeUserInput(in.Request))
 	builder.WriteString("\nPlan Step: ")
 	builder.WriteString(SanitizeUserInput(in.Plan))
-	builder.WriteString("\n")
+	builder.WriteString("\n\n")
 	return builder.String()
 }
 
 func buildExecutionInstructions(in PromptInput) string {
-	var builder strings.Builder
-	builder.WriteString("\n")
-	if len(in.History) > 0 {
-		builder.WriteString("HISTORY:\n")
-		for index, entry := range in.History {
-			if index > 0 {
-				builder.WriteString("\n\n")
-			}
-			builder.WriteString(strings.ToUpper(entry.Role))
-			builder.WriteString(": ")
-			builder.WriteString(entry.Content)
-		}
+	text := executionBlockSeparator + executionReactInstructions + strings.Join(in.VisibleTools, ", ")
+	if in.ToolGuidance != "" {
+		text += executionToolGuidanceHeading + in.ToolGuidance
 	}
-	builder.WriteString("\n\n")
-	builder.WriteString(executionReactInstructions)
-	builder.WriteString(strings.Join(in.VisibleTools, ", "))
-	builder.WriteString(executionToolSelectionGuidelines)
-	builder.WriteString(executionReactFormatSpec)
-	return builder.String()
+	text += executionToolSelectionGuidelines
+	if in.NativeTools {
+		return text + executionNativeClosing
+	}
+	return text + executionReactFormatSpec
 }
 
 // FormatToolResultHistoryLine formats one tool result history entry and caps it to maxChars runes.
@@ -357,6 +410,15 @@ func FormatToolResultHistoryLine(tool, result string, maxChars int) string {
 		return line + "..."
 	}
 	return line
+}
+
+// TruncateRunes returns the first maxRunes runes of value. A bound that is not positive cuts nothing.
+func TruncateRunes(value string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return value
+	}
+	text, _ := cutRunes(value, maxRunes)
+	return text
 }
 
 // cutRunes returns the first limit runes of text without a copy, and reports whether it cut the text.

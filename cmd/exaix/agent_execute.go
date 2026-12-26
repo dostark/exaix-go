@@ -215,15 +215,19 @@ func writeExecutionResult(staging string, data []byte) error {
 
 func executionPromptInput(task attempt.ExecutionTask, history []l0.HistoryEntry) l0.PromptInput {
 	return l0.PromptInput{
-		SystemPrompt: task.Prompt.SystemPrompt,
-		Role:         task.Prompt.Role,
-		Capabilities: strings.Join(task.Prompt.Capabilities, ", "),
-		Request:      task.Prompt.Request,
-		Plan:         task.Prompt.Plan,
-		Portal:       task.Prompt.Portal,
-		TraceID:      task.Prompt.TraceID,
-		History:      history,
-		VisibleTools: l0.CoreExecutionToolNames(),
+		SystemPrompt:    task.Prompt.SystemPrompt,
+		Role:            task.Prompt.Role,
+		Capabilities:    strings.Join(task.Prompt.Capabilities, ", "),
+		Request:         task.Prompt.Request,
+		Plan:            task.Prompt.Plan,
+		Portal:          task.Prompt.Portal,
+		TraceID:         task.Prompt.TraceID,
+		PortalContext:   task.Prompt.PortalContext,
+		Skills:          task.Prompt.Skills,
+		ToolGuidance:    task.Prompt.ToolGuidance,
+		History:         history,
+		HistoryMaxRunes: task.HistoryMaxRunes,
+		VisibleTools:    l0.CoreExecutionToolNames(),
 	}
 }
 

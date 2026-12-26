@@ -27,6 +27,8 @@ const (
 	EventExecutionStepFailed = "execution.step.failed"
 	// RecordExecutionStepProgressFailed is the warn log record of a failed progress read after a park.
 	RecordExecutionStepProgressFailed = "execution.step.progress_failed"
+	// RecordExecutionPromptTruncated is the log record of the prompt sections that their budget cut.
+	RecordExecutionPromptTruncated = "execution.prompt.truncated"
 )
 
 const (
@@ -36,6 +38,11 @@ const (
 	selectionNone              = ""
 	zeroRevisionLength         = 40
 	stepResultOutcomeCompleted = "completed"
+
+	// One tool call adds this estimate to the history.
+	executionToolCallTokens = 200
+	executionPortalRoot     = "."
+	fieldSections           = "sections"
 )
 
 // ErrExecutionConfig reports a persisted execution configuration that has no valid core task.
@@ -145,6 +152,9 @@ type StepExecutorConfig struct {
 	Config            func() PlanningConfigSnapshot
 	ProviderSelection l0.ProviderSelection
 	Image             string
+	ContextWindow     int64
+	BudgetPolicy      l0.PromptBudgetPolicy
+	Tokenizer         l0.Tokenizer
 }
 
 type stepExecutor struct {
@@ -171,7 +181,7 @@ func hasExecutionDependencies(cfg StepExecutorConfig) bool {
 	return cfg.valid(false) && cfg.Progress != nil && cfg.Approvals != nil &&
 		cfg.Submissions != nil && cfg.Portals != nil && cfg.Lease != nil &&
 		cfg.Git != nil && cfg.Broker != nil && cfg.IgnoreCheck != nil && cfg.Attempts != nil &&
-		cfg.Blueprints != nil && cfg.Config != nil
+		cfg.Blueprints != nil && cfg.Config != nil && cfg.ContextWindow > 0
 }
 
 type executionBinding struct {
@@ -237,11 +247,11 @@ func (s *stepExecutor) ExecuteStep(
 		}
 		return StepOutcome{}, s.park(ctx, runID, parkReason, grant)
 	}
-	task, prompt, err := buildCoreExecutionTask(
+	task, prompt, err := s.buildCoreExecutionTask(
 		runCtx.binding, runCtx.snapshot, runCtx.portalRef.Alias, runID, step,
 	)
 	if err != nil {
-		return StepOutcome{}, err
+		return StepOutcome{}, s.park(ctx, runID, executionTaskRefusal(err), grant)
 	}
 	prepared, err := s.prepareAttempt(ctx, runID, step, prompt, task, runCtx.timeoutMS)
 	if err != nil {
@@ -633,7 +643,22 @@ func resolveFirstRound(
 	return format, parsed, nil
 }
 
-func buildCoreExecutionTask(
+// executionTaskRefusal maps a task that cannot be built to its park reason.
+func executionTaskRefusal(err error) string {
+	prompt, isPrompt := errors.AsType[*l0.ExecutionPromptError](err)
+	_, overWindow := errors.AsType[*l0.ContextBudgetExceededError](err)
+	switch {
+	case overWindow, errors.Is(err, l0.ErrInvalidPromptBudgetInput),
+		isPrompt && prompt.Reason == l0.ExecutionPromptTooLarge:
+		return reasonPromptBudgetExceeded
+	case errors.Is(err, attempt.ErrExecutionTaskTooLarge):
+		return parkReasonTaskTooLarge
+	default:
+		return ErrExecutionConfig.Error()
+	}
+}
+
+func (s *stepExecutor) buildCoreExecutionTask(
 	binding executionBinding, snapshot PlanningConfigSnapshot, alias string, runID leaf.RunID, step int,
 ) (attempt.ExecutionTask, string, error) {
 	maxIterations, err := executionMaxIterations(snapshot.Config.Agents.MaxIterations)
@@ -644,15 +669,17 @@ func buildCoreExecutionTask(
 	if err != nil {
 		return attempt.ExecutionTask{}, "", err
 	}
-	capabilities := append([]string{}, binding.blueprint.Capabilities...)
-	role := executionRole(binding)
-	planText := leaf.PromptPlanStepTaskPrefix + binding.step.Title +
-		leaf.PromptPlanStepReasoningPrefix + binding.step.Description
+	sections, historyRunes, err := s.budgetedPrompt(binding, snapshot.Config.Agents, alias, runID, step)
+	if err != nil {
+		return attempt.ExecutionTask{}, "", err
+	}
 	allowedTools := l0.CoreExecutionToolNames()
 	prompt, err := l0.BuildExecutionPrompt(l0.PromptInput{
-		SystemPrompt: binding.blueprint.SystemPrompt, Role: role,
-		Capabilities: strings.Join(capabilities, ", "), Request: binding.objective,
-		Plan: planText, Portal: alias, TraceID: string(runID), VisibleTools: allowedTools,
+		SystemPrompt: sections.SystemPrompt, Role: sections.Role,
+		Capabilities: strings.Join(sections.Capabilities, ", "), Request: sections.Request,
+		Plan: sections.Plan, Portal: sections.Portal, TraceID: sections.TraceID,
+		PortalContext: sections.PortalContext, Skills: sections.Skills, ToolGuidance: sections.ToolGuidance,
+		VisibleTools: allowedTools,
 	})
 	if err != nil {
 		return attempt.ExecutionTask{}, "", err
@@ -663,22 +690,90 @@ func buildCoreExecutionTask(
 		func(dir string) bool { return dir == "" })
 	task := attempt.ExecutionTask{
 		SchemaVersion: 1, RunID: runID, RequestID: binding.run.RequestID, Step: step,
-		Title: binding.step.Title,
-		Prompt: attempt.ExecutionPrompt{
-			SystemPrompt: binding.blueprint.SystemPrompt, Role: role,
-			Capabilities: capabilities, Request: binding.objective, Plan: planText,
-			Portal: alias, TraceID: string(runID),
-		},
+		Title: binding.step.Title, Prompt: sections,
 		Actions: actions, AllowedTools: allowedTools, MaxIterations: maxIterations,
 		MaxToolCalls: attempt.DefaultExecutionMaxToolCalls, MaxFileBytes: int64(snapshot.Config.Tools.MaxFileBytes),
 		GrepMaxResults: grep.GrepMaxResults, GrepExcludeDirs: excludeDirs,
-		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax,
-		Temperature:               leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
+		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax, HistoryMaxRunes: historyRunes,
+		Temperature: leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
 	}
 	if _, err := attempt.EncodeExecutionTask(task); err != nil {
-		return attempt.ExecutionTask{}, "", ErrExecutionConfig
+		return attempt.ExecutionTask{}, "", err
 	}
 	return task, prompt, nil
+}
+
+// budgetedPrompt returns the prompt sections inside their budgets and the rune bound of the loop history.
+func (s *stepExecutor) budgetedPrompt(
+	binding executionBinding, agents schemas.AgentsConfig, alias string, runID leaf.RunID, step int,
+) (attempt.ExecutionPrompt, int, error) {
+	prompt := attempt.ExecutionPrompt{
+		SystemPrompt: binding.blueprint.SystemPrompt, Role: executionRole(binding),
+		Capabilities: append([]string{}, binding.blueprint.Capabilities...),
+		Request:      l0.SanitizeUserInput(binding.objective),
+		Plan: l0.SanitizeUserInput(leaf.PromptPlanStepTaskPrefix + binding.step.Title +
+			leaf.PromptPlanStepReasoningPrefix + binding.step.Description),
+		Portal: alias, TraceID: string(runID),
+		// The worker sees the portal as its work directory. The host path stays in the daemon.
+		PortalContext: l0.BuildPortalContextBlock(l0.PortalContextArgs{
+			PortalAlias: alias, PortalRoot: executionPortalRoot,
+		}),
+	}
+	model := binding.run.Agent.Model
+	tokens := func(text string) int64 { return l0.CountPromptTokens(s.cfg.Tokenizer, model, text) }
+	budget, err := l0.AllocatePromptBudget(l0.PromptBudgetInput{
+		Model: model, ContextWindowTokens: s.cfg.ContextWindow, Policy: s.cfg.BudgetPolicy,
+		Hints: l0.PromptUsageHints{
+			System: tokens(prompt.SystemPrompt), Plan: tokens(prompt.Plan),
+			PortalKnowledge: tokens(prompt.PortalContext), Memory: tokens(prompt.Request),
+			LoopHistory: attempt.DefaultExecutionMaxToolCalls * executionToolCallTokens,
+		},
+	})
+	if err != nil {
+		return attempt.ExecutionPrompt{}, 0, err
+	}
+	cut := cutExecutionPrompt(&prompt, budget.Sections)
+	historyRunes := budgetRunes(budget.Sections.LoopHistory)
+	if agents.InjectAciDocs {
+		limit := int(agents.AciDocPromptMaxChars)
+		if historyRunes > 0 {
+			limit = min(limit, historyRunes)
+		}
+		guidance, skipped := l0.RenderAciDocFragments(l0.CoreExecutionTools(), l0.CoreExecutionToolNames(), limit)
+		prompt.ToolGuidance = guidance
+		if skipped {
+			cut = append(cut, "tool_guidance")
+		}
+	}
+	if len(cut) > 0 {
+		s.cfg.Logger.Warn(RecordExecutionPromptTruncated,
+			fieldRunID, string(runID), fieldStep, step, fieldSections, cut)
+	}
+	return prompt, historyRunes, nil
+}
+
+func budgetRunes(tokens int64) int { return int(tokens * leaf.TokenEstimationCharsPerToken) }
+
+// cutExecutionPrompt cuts each section to its own budget and returns the task member names of the cut ones.
+func cutExecutionPrompt(prompt *attempt.ExecutionPrompt, budget l0.PromptBudgetSections) []string {
+	var names []string
+	for _, section := range []struct {
+		name   string
+		text   *string
+		tokens int64
+	}{
+		{"system_prompt", &prompt.SystemPrompt, budget.System},
+		{"request", &prompt.Request, budget.Memory},
+		{"plan", &prompt.Plan, budget.Plan},
+		{"portal_context", &prompt.PortalContext, budget.PortalKnowledge},
+	} {
+		text := l0.TruncateRunes(*section.text, budgetRunes(section.tokens))
+		if len(text) < len(*section.text) {
+			names = append(names, section.name)
+			*section.text = text
+		}
+	}
+	return names
 }
 
 func executionRole(binding executionBinding) string {

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -903,7 +904,19 @@ func runWorkerMemoryChild(t *testing.T, dir string) {
 	root, err := os.OpenRoot(dir)
 	requireNoError(t, err)
 	defer func() { _ = root.Close() }()
-	executor := newCoreToolExecutor(root)
+	// The worker holds the task for the whole attempt, so the largest task is live during the calls.
+	task := execTestTask()
+	params, err := json.Marshal(map[string]string{
+		"path": "a.txt", "content": strings.Repeat("a", int(attempt.MaxStepTaskBytes)-(8<<10)),
+	})
+	requireNoError(t, err)
+	task.Actions = []attempt.ExecutionAction{{Tool: "write_file", Params: params}}
+	raw, err := attempt.EncodeExecutionTask(task)
+	requireNoError(t, err)
+	task, err = attempt.DecodeExecutionTask(raw)
+	requireNoError(t, err)
+	executor := newCoreToolExecutorWithActions(root, task.Actions)
+	executor.enforceHITL = false
 	executor.maxFileBytes = workerMemoryMaxFile
 	for _, call := range []l0.ProviderToolCall{
 		toolCallJSON(t, "read_file", `{"path":"control.bin"}`),
@@ -916,7 +929,7 @@ func runWorkerMemoryChild(t *testing.T, dir string) {
 		requireToolSuccess(t, executeCoreTool(t.Context(), executor, call))
 	}
 	search := toolCallJSON(t, "search_files", `{"pattern":"**","path":"long"}`)
-	loop := &reactLoop{ctx: t.Context(), executor: executor, task: execTestTask()}
+	loop := &reactLoop{ctx: t.Context(), executor: executor, task: task}
 	if ok, failure := loop.executeActions([]l0.ReactAction{{Tool: search.Name, Params: search.Input}}); !ok {
 		t.Fatalf("search_files failed: %+v", failure)
 	}
@@ -925,4 +938,5 @@ func runWorkerMemoryChild(t *testing.T, dir string) {
 	_, peak, _ := strings.Cut(string(status), "VmHWM:")
 	line, _, _ := strings.Cut(peak, "\n")
 	fmt.Println("VmHWM:" + line)
+	runtime.KeepAlive(task)
 }

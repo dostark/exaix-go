@@ -105,7 +105,7 @@ func FitPlanValidationFeedback(
 ) (string, error) {
 	fits := func(prompt string) bool {
 		return len(prompt) <= limits.MaxBytes &&
-			(limits.MaxTokens <= 0 || promptTokens(limits.Tokenizer, limits.ModelID, prompt) <= limits.MaxTokens)
+			(limits.MaxTokens <= 0 || CountPromptTokens(limits.Tokenizer, limits.ModelID, prompt) <= limits.MaxTokens)
 	}
 	build := func(content string) string {
 		return BuildPlanValidationFeedbackPrompt(originalTask, validationError, content)

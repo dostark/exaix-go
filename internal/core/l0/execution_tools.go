@@ -117,7 +117,7 @@ func coreExecutionToolDef(
 
 // CoreExecutionTools returns the execution tools with pinned schemas and scopes, in offer order.
 func CoreExecutionTools() []Tool {
-	return []Tool{
+	tools := []Tool{
 		readFileExecutionTool(),
 		writeFileExecutionTool(),
 		listDirectoryExecutionTool(),
@@ -129,6 +129,11 @@ func CoreExecutionTools() []Tool {
 		deleteFileExecutionTool(),
 		patchFileExecutionTool(),
 	}
+	docs := executionAciDocs()
+	for index := range tools {
+		tools[index].AciDoc = docs[tools[index].Name]
+	}
+	return tools
 }
 
 func readFileExecutionTool() Tool {

@@ -233,11 +233,14 @@ func openDaemonPlanningWith(
 		return failed(err)
 	}
 	reclaimer, _ := attempts.Runtime.(daemon.AttemptReclaimer)
+	continuationCfg := planningConfig(startup, selection, routePlan, configSource, os.LookupEnv)
 	execution, err := openExecution(executionResources{
 		Journal: journal, Runs: runs, Blueprints: agents, Config: configSource,
 		Git: portal, Broker: portal.broker, ActivePortals: portal.broker, IgnoreCheck: ignoreCheck, Lease: e.lease,
 		Attempts: coordinator, Runtime: reclaimer,
 		ProviderSelection: selection, Image: image, Clock: time.Now, NewID: newUUIDv4, Logger: logger,
+		ContextWindow: continuationCfg.ContextWindow, BudgetPolicy: continuationCfg.BudgetPolicy,
+		Tokenizer: continuationCfg.Tokenizer,
 	})
 	if err != nil {
 		return failed(err)
@@ -250,7 +253,6 @@ func openDaemonPlanningWith(
 		return failed(err)
 	}
 	e.planControl = planControl
-	continuationCfg := planningConfig(startup, selection, routePlan, configSource, os.LookupEnv)
 	continuationCfg.Journal, continuationCfg.Provider = journal, provider
 	continuationCfg.Runs = runs
 	continuationCfg.Blueprints = agents

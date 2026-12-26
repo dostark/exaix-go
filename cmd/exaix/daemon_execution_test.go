@@ -9,6 +9,9 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -227,6 +230,7 @@ func (h *executionWiringHarness) resources() executionResources {
 		ActivePortals: h.portals,
 		Lease:         wiringLease{}, Attempts: h.coord, Runtime: h.reclaim,
 		ProviderSelection: l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock", ID: "mock"},
+		ContextWindow:     daemon.DefaultPlanningContextWindowTokens,
 		Image:             wiringWorkerImage, Clock: time.Now, NewID: newUUIDv4,
 		Logger: slog.New(slog.DiscardHandler),
 	}
@@ -328,6 +332,7 @@ func TestBuiltDaemonWiresExecutionScheduler(t *testing.T) {
 			"missing git":    func(r *executionResources) { r.Git = nil },
 			"missing broker": func(r *executionResources) { r.Broker = nil },
 			"missing portal": func(r *executionResources) { r.ActivePortals = nil },
+			"missing window": func(r *executionResources) { r.ContextWindow = 0 },
 		} {
 			t.Run(name, func(t *testing.T) {
 				res := h.resources()
@@ -589,5 +594,41 @@ func testDaemonRunAbortsOnReconcileFailure(t *testing.T) {
 	})
 	if runErr == nil || reason != daemon.StopReasonJournalFailed {
 		t.Fatalf("daemon.Run on reconcile failure = %q %v, want journal_failed error", reason, runErr)
+	}
+}
+
+// TestExecutionUsesPlanningBudgetInputs runs the built daemon with a cost target. Without the configured policy,
+// the daemon cuts nothing. Without the planning tokenizer, the estimate of the system prompt is over the target
+// and the run parks.
+func TestExecutionUsesPlanningBudgetInputs(t *testing.T) {
+	f := newExecScenarioFixture(t, execScenarioSingleWritePlan(), []string{
+		scenarioChatReply(scenarioWriteTurn("src/a.txt", "covered")), scenarioChatReply(scenarioCompleteTurn()),
+	}, "")
+	blueprint := strings.ReplaceAll(execScenarioBlueprint, "Be concise.", strings.Repeat("=", 30000))
+	path := filepath.Join(f.root, "Blueprints", "Agents", "coder.md")
+	if err := os.WriteFile(path, []byte(blueprint), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.body += "[budget]\ncost_target_tokens_per_request = 26000\n"
+	d := f.start(t)
+	f.activatePortal(t)
+	f.approve(t)
+	f.waitCommittedAndParked(t)
+	d.stop()
+
+	records := scenarioLogRecords(d.logs.String(), daemon.RecordExecutionPromptTruncated)
+	if len(records) != 1 || records[0]["run_id"] != string(execScenarioRunID) || records[0]["step"] != float64(1) ||
+		!reflect.DeepEqual(records[0]["sections"], []any{"system_prompt"}) {
+		t.Fatalf("records = %v, want one cut of the system prompt", records)
+	}
+	// 90% of the target is usable. The system prompt gets 20% of it and a fifth of the 10% for skills.
+	const kept = (4680 + 468) * 4
+	bodies := f.server.recorded()
+	if len(bodies) != 2 || !strings.Contains(bodies[0], strings.Repeat("=", kept)) ||
+		strings.Contains(bodies[0], strings.Repeat("=", kept+1)) {
+		t.Fatalf("provider calls = %d, want 2 with a system prompt of %d characters", len(bodies), kept)
+	}
+	if !strings.Contains(bodies[0], `Portal Root: .\n`) || strings.Contains(bodies[0], f.repo) {
+		t.Fatalf("the portal block does not hide the host path: %s", bodies[0])
 	}
 }
