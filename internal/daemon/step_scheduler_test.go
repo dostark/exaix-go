@@ -1016,53 +1016,57 @@ func TestStepSchedulerRepairRoundQueuesCommittedStep(t *testing.T) {
 	tree1 := l0.GitOID(strings.Repeat("2", 40))
 
 	t.Run("repair mark queues committed step and clears after started", func(t *testing.T) {
-		f := newSchedulerFixture(t, nil)
-		f.progress.mu.Lock()
-		f.progress.progress[planRunIDValue] = l1.StepProgress{
-			Committed: 1, Round: 1, Head: string(commit1), Tree: string(tree1),
-			PendingStep: 2, PendingRound: 1,
-		}
-		f.progress.mu.Unlock()
-		calls := make(chan schedulerCall, 4)
-		f.executor.onCall = func(_ context.Context, call schedulerCall) (daemon.StepOutcome, error) {
-			calls <- call
+		synctest.Test(t, func(t *testing.T) {
+			f := newSchedulerFixture(t, nil)
 			f.progress.mu.Lock()
 			f.progress.progress[planRunIDValue] = l1.StepProgress{
 				Committed: 1, Round: 1, Head: string(commit1), Tree: string(tree1),
-				AttemptID: schedulerAttemptA, AttemptStep: 1, AttemptRound: 2,
+				PendingStep: 2, PendingRound: 1,
+			}
+			f.progress.mu.Unlock()
+			calls := make(chan schedulerCall, 4)
+			f.executor.onCall = func(_ context.Context, call schedulerCall) (daemon.StepOutcome, error) {
+				calls <- call
+				f.progress.mu.Lock()
+				f.progress.progress[planRunIDValue] = l1.StepProgress{
+					Committed: 1, Round: 1, Head: string(commit1), Tree: string(tree1),
+					AttemptID: schedulerAttemptA, AttemptStep: 1, AttemptRound: 2,
+					PendingStep: 1, PendingRound: 2,
+				}
+				f.progress.mu.Unlock()
+				return daemon.StepOutcome{Round: 2}, nil
+			}
+			f.scheduler.RequestRepair(planRunIDValue)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			f.scheduler.Start(ctx)
+			if err := f.scheduler.Reconcile(ctx); err != nil {
+				t.Fatalf("Reconcile: %v", err)
+			}
+			first := waitSchedulerCall(ctx, t, calls)
+			if first.step != 1 {
+				t.Fatalf("first repair step = %d, want 1 (not next step 2)", first.step)
+			}
+			// The first step must finish before the retry, because the daemon reconciles only before step work.
+			synctest.Wait()
+			// The started row cleared the mark; a retry uses durable started progress at round 2.
+			f.progress.mu.Lock()
+			f.progress.progress[planRunIDValue] = l1.StepProgress{
+				Committed: 1, Round: 1, Head: string(commit1), Tree: string(tree1),
+				TerminalAttemptID: schedulerAttemptA, TerminalAttemptAction: daemon.EventAttemptFinished,
 				PendingStep: 1, PendingRound: 2,
 			}
 			f.progress.mu.Unlock()
-			return daemon.StepOutcome{Round: 2}, nil
-		}
-		f.scheduler.RequestRepair(planRunIDValue)
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-		defer cancel()
-		f.scheduler.Start(ctx)
-		if err := f.scheduler.Reconcile(ctx); err != nil {
-			t.Fatalf("Reconcile: %v", err)
-		}
-		first := waitSchedulerCall(ctx, t, calls)
-		if first.step != 1 {
-			t.Fatalf("first repair step = %d, want 1 (not next step 2)", first.step)
-		}
-		// The started row cleared the mark; a retry uses durable started progress at round 2.
-		f.progress.mu.Lock()
-		f.progress.progress[planRunIDValue] = l1.StepProgress{
-			Committed: 1, Round: 1, Head: string(commit1), Tree: string(tree1),
-			TerminalAttemptID: schedulerAttemptA, TerminalAttemptAction: daemon.EventAttemptFinished,
-			PendingStep: 1, PendingRound: 2,
-		}
-		f.progress.mu.Unlock()
-		if err := f.scheduler.Reconcile(ctx); err != nil {
-			t.Fatalf("retry Reconcile: %v", err)
-		}
-		second := waitSchedulerCall(ctx, t, calls)
-		if second.step != 1 {
-			t.Fatalf("retry step = %d, want 1", second.step)
-		}
-		cancel()
-		_ = f.scheduler.Wait(t.Context())
+			if err := f.scheduler.Reconcile(ctx); err != nil {
+				t.Fatalf("retry Reconcile: %v", err)
+			}
+			second := waitSchedulerCall(ctx, t, calls)
+			if second.step != 1 {
+				t.Fatalf("retry step = %d, want 1", second.step)
+			}
+			cancel()
+			_ = f.scheduler.Wait(t.Context())
+		})
 	})
 
 	t.Run("mark with no commit is refused", func(t *testing.T) {
