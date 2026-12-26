@@ -106,7 +106,8 @@ func runDaemon(args []string, _, stderr io.Writer) int {
 }
 
 type daemonStartupSeam struct {
-	portalJournal func(*journalstore.Store, daemonJournalLayer) broker.Journal
+	portalJournal  func(*journalstore.Store, daemonJournalLayer) broker.Journal
+	gitTrustedDirs []string
 }
 
 func defaultDaemonStartupSeam() daemonStartupSeam {
@@ -155,15 +156,20 @@ func runDaemonOwned(
 	defer func() { _ = store.Close() }()
 
 	layer := openDaemonJournalLayer(root, ownerUID, store, logger)
-	portal, closePortal, err := openDaemonPortal(
-		startup, instanceID, seam.portalJournal(store, layer), logger, time.Now,
-	)
+	portalJournal := seam.portalJournal(store, layer)
+	var portal *daemonPortalAdapter
+	if seam.gitTrustedDirs != nil {
+		portal, err = openDaemonPortalWithGitTrustedDirs(
+			startup, instanceID, portalJournal, logger, time.Now, seam.gitTrustedDirs)
+	} else {
+		portal, err = openDaemonPortal(startup, instanceID, portalJournal, logger, time.Now)
+	}
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
-	defer func() { _ = closePortal() }()
+	defer func() { _ = portal.Close() }()
 
-	if err = replayPortalGrantAlerts(store, portal); err != nil {
+	if err = replayPortalGrantAlerts(store, portal.broker); err != nil {
 		return failDaemonStart(stderr, logger, instanceID, daemonJournalReason(err))
 	}
 
@@ -182,8 +188,8 @@ func runDaemonOwned(
 	defer func() { _ = requests.Close() }()
 	defer func() { _ = watcher.Close() }()
 
-	planning, err := openDaemonPlanning(root, startup, provider.selection, configSource.Current, layer.journal,
-		provider.broker, portal, ownerUID, logger)
+	planning, err := openDaemonPlanning(root, startup, provider.selection, provider.routePlan,
+		configSource.Current, layer.journal, provider.broker, portal, ownerUID, logger)
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
@@ -209,10 +215,11 @@ func runDaemonOwned(
 		StopDrain:          layer.stopDrain,
 		JournalSigning:     layer.signing,
 		Control:            endpoint,
-		Portal:             portal,
+		Portal:             portal.broker,
 		RequestSubmit:      handleSubmit,
 		RequestClarify:     planning.clarifier,
 		PlanControl:        handlePlan,
+		ExecutionScheduler: planning.execution.scheduler,
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),
 		ProviderSelection:  provider.selection,
@@ -422,7 +429,7 @@ func loadDaemonStartupConfigPaths(
 	selection := l1.StartupConfigSelection{
 		ExplicitPath: explicit,
 		StartupDir:   dir,
-		Environment:  platform.SnapshotBootEnvironment(l1.EnvConfigPath),
+		Environment:  platform.SnapshotBootEnvironment(l1.EnvConfigPath).Lookup,
 	}
 	path, source := selection.Select()
 	startup, err = loadDaemonStartupConfigAtPath(ctx, path, source, traceID, logger)

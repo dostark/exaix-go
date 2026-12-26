@@ -45,6 +45,13 @@ type CompatibleChatUsage struct {
 	ReasoningTokens     *int64
 }
 
+// HasNoTokens reports usage that names no prompt and no completion tokens.
+// Compatible responses reach this state only with explicit all-zero counts: parseCompatibleUsage
+// rejects absent or null usage. The OpenRouter decoder also yields it for absent or null usage.
+func (u CompatibleChatUsage) HasNoTokens() bool {
+	return u.PromptTokens == 0 && u.CompletionTokens == 0
+}
+
 // CompatibleChatResult contains a single final assistant message and its usage.
 type CompatibleChatResult struct {
 	Model        string

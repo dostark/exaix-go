@@ -1,0 +1,1280 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+// Execution step journal actions.
+const (
+	// EventExecutionBaseExported records one verified base export into the work tree.
+	EventExecutionBaseExported = "execution.base.exported"
+	// EventExecutionStepStarted records one launched execute-step attempt.
+	EventExecutionStepStarted = "execution.step.started"
+	// EventExecutionStepFailed records one bounded execute-step failure.
+	EventExecutionStepFailed = "execution.step.failed"
+	// RecordExecutionStepProgressFailed is the warn log record of a failed progress read after a park.
+	RecordExecutionStepProgressFailed = "execution.step.progress_failed"
+)
+
+const (
+	minExecutionIterations     = 1
+	maxExecutionIterations     = 100
+	executionMillisPerSec      = 1000
+	selectionNone              = ""
+	zeroRevisionLength         = 40
+	stepResultOutcomeCompleted = "completed"
+)
+
+// ErrExecutionConfig reports a persisted execution configuration that has no valid core task.
+var ErrExecutionConfig = errors.New("execution_config_invalid")
+
+// PortalGitResolver returns the trusted Git port of one active portal binding.
+type PortalGitResolver interface {
+	Git(ref broker.PortalRef) (broker.PortalGit, error)
+}
+
+// BrokerPort is the broker base-export and commit contract of the executor.
+type BrokerPort interface {
+	ExportBase(
+		ctx context.Context, ref broker.PortalRef, base l0.GitOID, sink broker.BaseTreeSink,
+	) (l0.BaseExport, error)
+	ReadRef(ctx context.Context, ref broker.PortalRef, name string) (l0.GitOID, bool, error)
+	TreeOIDOfCommit(ctx context.Context, ref broker.PortalRef, commit l0.GitOID) (l0.GitOID, error)
+	CommitStep(ctx context.Context, req broker.CommitRequest) (broker.CommitResult, error)
+}
+
+// StepOutcome carries the retained workspace of one finished core step attempt.
+type StepOutcome struct {
+	Base          l0.BaseExport
+	Candidate     l0.TreeManifest
+	ScopeDecision l0.ScopeDecision
+	Changes       []l0.TreeChange
+	Quarantined   bool
+	RefusalReason string
+	AdvisoryFiles []string
+	Iterations    int
+	ToolCalls     int
+	Outcome       string
+	AttemptID     string
+	Round         int
+	Held          bool
+	Result        attempt.StepResult
+	RefusedCalls  []attempt.RefusedCall
+	Workspace     AttemptWorkspace
+	Proof         attempt.RemovalProof
+}
+
+// EffectIntentState is the durable effect-intent decision of one accepted step.
+type EffectIntentState struct {
+	Action         l0.EffectAction
+	Intent         schemas.EffectIntent
+	Digest         leaf.Digest
+	Receipt        *l1.EffectIntentReceipt
+	Status         leaf.EffectStatus
+	ObservedResult string
+	Progress       l1.StepProgress
+	Parked         bool
+	Reason         string
+	Security       *schemas.SecurityEvent
+	Portal         broker.PortalRef // the reference that the intent records
+}
+
+// CommitStepOutcome carries the effect outcome and progress after one broker commit.
+type CommitStepOutcome struct {
+	Action         l0.EffectAction
+	Commit         l0.GitOID
+	Tree           l0.GitOID
+	Round          int
+	Result         broker.CommitResult
+	EffectStatus   leaf.EffectStatus
+	ObservedResult string
+	Parked         bool
+	Reason         string
+	ScopeDecision  l0.ScopeDecision
+	Changes        []l0.TreeChange
+	Progress       l1.StepProgress
+}
+
+// ReconcileOutcome carries the effect status and progress after one reconciliation pass.
+type ReconcileOutcome struct {
+	Status   leaf.EffectStatus
+	Progress l1.StepProgress
+	Parked   bool
+	Reason   string
+}
+
+// StepExecutor runs one approved core plan step and its durable effect authority.
+type StepExecutor interface {
+	ExecuteStep(ctx context.Context, run leaf.RunID, step int, grant schemas.ApprovalGrant) (StepOutcome, error)
+	CommitAcceptedStep(
+		ctx context.Context, run leaf.RunID, step int, grant schemas.ApprovalGrant, outcome StepOutcome,
+	) (CommitStepOutcome, error)
+	IssueEffectIntent(
+		ctx context.Context, run leaf.RunID, step int, grant schemas.ApprovalGrant, outcome StepOutcome,
+	) (EffectIntentState, error)
+	ReconcilePendingEffect(ctx context.Context, run leaf.RunID) (ReconcileOutcome, error)
+}
+
+// StepExecutorConfig carries the executor dependencies.
+type StepExecutorConfig struct {
+	ExecutionRuntime
+	Parks             *ParkWriter
+	Progress          l1.StepProgressReader
+	Approvals         l1.ApprovalReader
+	Submissions       l1.PortalSubmissionReader
+	Portals           l1.RunPortalReader
+	Lease             l1.EffectLease
+	Git               PortalGitResolver
+	Broker            BrokerPort
+	IgnoreCheck       l0.IgnoreCheck
+	Attempts          *AttemptCoordinator
+	Blueprints        l1.BlueprintSource
+	Config            func() PlanningConfigSnapshot
+	ProviderSelection l0.ProviderSelection
+	Image             string
+}
+
+type stepExecutor struct {
+	cfg StepExecutorConfig
+}
+
+// NewStepExecutor validates the startup image, provider selection and dependencies.
+func NewStepExecutor(cfg StepExecutorConfig) (*stepExecutor, error) {
+	if cfg.Parks == nil || attempt.ValidateImageDigest(cfg.Image) != nil ||
+		!SupportsStepExecution(cfg.ProviderSelection.Provider) ||
+		!hasExecutionDependencies(cfg) {
+		return nil, ErrInvalidStartup
+	}
+	cfg.ExecutionRuntime = cfg.withDefaultLogger()
+	return &stepExecutor{cfg: cfg}, nil
+}
+
+// SupportsStepExecution reports whether an approved step can run on the provider.
+func SupportsStepExecution(provider leaf.ProviderType) bool {
+	return provider == leaf.ProviderMock || provider == leaf.ProviderOpenAIChat
+}
+
+func hasExecutionDependencies(cfg StepExecutorConfig) bool {
+	return cfg.valid(false) && cfg.Progress != nil && cfg.Approvals != nil &&
+		cfg.Submissions != nil && cfg.Portals != nil && cfg.Lease != nil &&
+		cfg.Git != nil && cfg.Broker != nil && cfg.IgnoreCheck != nil && cfg.Attempts != nil &&
+		cfg.Blueprints != nil && cfg.Config != nil
+}
+
+type executionBinding struct {
+	run       schemas.Run
+	plan      schemas.Plan
+	step      schemas.PlanStep
+	grant     schemas.ApprovalGrant
+	blueprint l1.LoadedBlueprint
+	objective string
+	alias     string
+}
+
+type executionBindingError struct{ reason string }
+
+func (e *executionBindingError) Error() string { return e.reason }
+
+type executionBaseExportedPayload struct {
+	RunID        leaf.RunID `json:"run_id"`
+	Step         int        `json:"step"`
+	Round        int        `json:"round"`
+	Commit       string     `json:"commit"`
+	ObjectFormat string     `json:"object_format"`
+	Entries      int        `json:"entries"`
+	Bytes        int64      `json:"bytes"`
+}
+
+type executionStepStartedPayload struct {
+	RunID      leaf.RunID `json:"run_id"`
+	Step       int        `json:"step"`
+	Round      int        `json:"round"`
+	AttemptID  string     `json:"attempt_id"`
+	BaseCommit string     `json:"base_commit"`
+}
+
+type executionStepFailedPayload struct {
+	RunID  leaf.RunID `json:"run_id"`
+	Step   int        `json:"step"`
+	Round  int        `json:"round"`
+	Reason string     `json:"reason"`
+}
+
+// ExecuteStep prepares, exports, runs and inspects one core plan step attempt.
+func (s *stepExecutor) ExecuteStep(
+	ctx context.Context, runID leaf.RunID, step int, grant schemas.ApprovalGrant,
+) (StepOutcome, error) {
+	if s == nil {
+		return StepOutcome{}, ErrInvalidStartup
+	}
+	snapshot := s.cfg.Config()
+	runCtx, parkReason, err := s.prepareRunContext(
+		ctx, runID, step, grant, snapshot,
+	)
+	if err != nil {
+		return StepOutcome{}, err
+	}
+	if parkReason != "" {
+		if parkReason == AttemptReasonAttemptTimeout {
+			if journalErr := s.appendStepFailed(
+				ctx, runID, step, runCtx.round, parkReason,
+			); journalErr != nil {
+				return StepOutcome{}, journalErr
+			}
+		}
+		return StepOutcome{}, s.park(ctx, runID, parkReason, grant)
+	}
+	task, prompt, err := buildCoreExecutionTask(
+		runCtx.binding, runCtx.snapshot, runCtx.portalRef.Alias, runID, step,
+	)
+	if err != nil {
+		return StepOutcome{}, err
+	}
+	prepared, err := s.prepareAttempt(ctx, runID, step, prompt, task, runCtx.timeoutMS)
+	if err != nil {
+		return StepOutcome{}, err
+	}
+	defer func() { _ = prepared.Release() }()
+	return s.exportAndExecute(ctx, runID, step, grant, runCtx, prepared)
+}
+
+type executionContext struct {
+	binding    executionBinding
+	snapshot   PlanningConfigSnapshot
+	round      int
+	timeoutMS  int64
+	portalRef  broker.PortalRef
+	format     l0.GitObjectFormat
+	baseCommit l0.GitOID
+}
+
+func (s *stepExecutor) prepareRunContext(
+	ctx context.Context, runID leaf.RunID, step int, grant schemas.ApprovalGrant,
+	snapshot PlanningConfigSnapshot,
+) (executionContext, string, error) {
+	binding, err := s.loadBinding(ctx, runID, step, grant, snapshot)
+	if err != nil {
+		if refusal, ok := errors.AsType[*executionBindingError](err); ok {
+			return executionContext{}, bindingReason(refusal.reason), nil
+		}
+		return executionContext{}, "", err
+	}
+	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
+	if err != nil {
+		return executionContext{}, "", err
+	}
+	round, err := l1.NextRound(progress, step)
+	if err != nil {
+		return executionContext{}, "", err
+	}
+	if progress.AttemptID != "" && (progress.AttemptRound != round || progress.AttemptStep != step) {
+		return executionContext{}, "", l1.ErrStepNotPending
+	}
+	timeoutMS, timeoutOK := executionTimeoutMS(snapshot.Config.Agents.TimeoutSec)
+	if !timeoutOK {
+		return executionContext{round: round}, AttemptReasonAttemptTimeout, nil
+	}
+	portalRef, bound, err := s.runPortalRef(ctx, runID, grant)
+	if err != nil {
+		return executionContext{}, "", err
+	}
+	if !bound {
+		return executionContext{}, PlanReasonApprovalBindingMissing, nil
+	}
+	format, baseCommit, err := s.resolveBase(ctx, binding, round, progress, portalRef)
+	if err != nil {
+		if refusal, ok := errors.AsType[*executionBindingError](err); ok {
+			return executionContext{}, bindingReason(refusal.reason), nil
+		}
+		return executionContext{}, "", err
+	}
+	return executionContext{
+		binding: binding, snapshot: snapshot, round: round, timeoutMS: timeoutMS,
+		portalRef: portalRef, format: format, baseCommit: baseCommit,
+	}, "", nil
+}
+
+// prepareAttempt waits while another attempt, such as a planning attempt, holds the single slot.
+func (s *stepExecutor) prepareAttempt(
+	ctx context.Context, runID leaf.RunID, step int, prompt string,
+	task attempt.ExecutionTask, timeoutMS int64,
+) (*PreparedAttempt, error) {
+	req := AttemptRunRequest{
+		Image: s.cfg.Image, Task: AttemptTaskExecuteStep, TraceID: string(runID),
+		RunID: runID, Step: step, TimeoutMS: timeoutMS,
+		Classification: leaf.DataClassificationInternal,
+		ExecuteStep: &ExecuteStepSpec{
+			RunID: runID, Step: step, Prompt: prompt, Task: task,
+		},
+	}
+	for {
+		prepared, err := s.cfg.Attempts.PrepareExecution(ctx, req)
+		if !errors.Is(err, ErrAttemptBusy) {
+			return prepared, err
+		}
+		if !s.cfg.Attempts.WaitForSlot(ctx) {
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (s *stepExecutor) exportAndExecute(
+	ctx context.Context, runID leaf.RunID, step int, grant schemas.ApprovalGrant,
+	runCtx executionContext, prepared *PreparedAttempt,
+) (StepOutcome, error) {
+	execWS, ok := prepared.Workspace().(ExecutionWorkspace)
+	if !ok {
+		return StepOutcome{}, s.failPrepared(
+			ctx, runID, step, runCtx.round, grant, prepared, parkReasonExportFailed,
+		)
+	}
+	base, err := s.cfg.Broker.ExportBase(
+		ctx, runCtx.portalRef, runCtx.baseCommit, execWS.BaseTreeSink(),
+	)
+	if err != nil {
+		if ctx.Err() != nil {
+			_ = prepared.releaseWorkspace()
+			return StepOutcome{}, ctx.Err()
+		}
+		return StepOutcome{}, s.failPrepared(
+			ctx, runID, step, runCtx.round, grant, prepared, parkReasonExportFailed,
+		)
+	}
+	if err := s.appendRow(ctx, runID, EventExecutionBaseExported, executionBaseExportedPayload{
+		RunID: runID, Step: step, Round: runCtx.round, Commit: string(base.Commit),
+		ObjectFormat: string(base.ObjectFormat), Entries: base.Entries, Bytes: base.Bytes,
+	}); err != nil {
+		_ = prepared.releaseWorkspace()
+		return StepOutcome{}, err
+	}
+	if err := s.appendRow(ctx, runID, EventExecutionStepStarted, executionStepStartedPayload{
+		RunID: runID, Step: step, Round: runCtx.round, AttemptID: prepared.AttemptID(),
+		BaseCommit: string(runCtx.baseCommit),
+	}); err != nil {
+		_ = prepared.releaseWorkspace()
+		return StepOutcome{}, err
+	}
+	response := s.cfg.Attempts.RunPrepared(ctx, prepared)
+	return s.finishExecution(ctx, stepAttemptState{
+		runID: runID, step: step, round: runCtx.round, grant: grant, stepPlan: runCtx.binding.step,
+		prepared: prepared, base: base, format: runCtx.format, response: response,
+	})
+}
+
+func (s *stepExecutor) loadBinding(
+	ctx context.Context, runID leaf.RunID, step int, grant schemas.ApprovalGrant,
+	snapshot PlanningConfigSnapshot,
+) (executionBinding, error) {
+	if _, err := leaf.ParseRunID(string(runID)); err != nil || step < 1 {
+		return executionBinding{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	approval, err := s.loadApproval(ctx, runID)
+	if err != nil {
+		return executionBinding{}, err
+	}
+	directory, err := s.cfg.Runs(runID)
+	if err != nil {
+		return executionBinding{}, err
+	}
+	run, alias, err := loadRunAndAlias(ctx, directory, runID)
+	if err != nil {
+		return executionBinding{}, err
+	}
+	stepPlan, plan, err := loadPlanStep(ctx, directory, step, grant)
+	if err != nil {
+		return executionBinding{}, err
+	}
+	stored, err := s.loadGrant(ctx, directory, grant)
+	if err != nil {
+		return executionBinding{}, err
+	}
+	if stored != grant || !grantHasCoreScope(stored, run, runID) ||
+		!approvalMatchesBinding(approval, run, stored, runID) {
+		return executionBinding{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	objective, err := s.loadObjective(ctx, directory, run)
+	if err != nil {
+		return executionBinding{}, err
+	}
+	blueprint, err := l1.LoadBlueprint(
+		ctx, s.cfg.Blueprints, run.Agent.Blueprint, snapshot.Config.Agents.DefaultModel,
+	)
+	if err != nil {
+		return executionBinding{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	return executionBinding{
+		run: run, plan: plan, step: stepPlan, grant: stored, blueprint: blueprint,
+		objective: objective, alias: alias,
+	}, nil
+}
+
+func (s *stepExecutor) loadApproval(
+	ctx context.Context, runID leaf.RunID,
+) (l1.PlanApprovalState, error) {
+	approval, found, err := s.cfg.Approvals.PlanApprovalByRun(ctx, runID)
+	if err != nil {
+		return l1.PlanApprovalState{}, err
+	}
+	if !found || approval.RunID != runID || approval.Outcome != planApprovalOutcome {
+		return l1.PlanApprovalState{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	return approval, nil
+}
+
+func approvalMatchesBinding(
+	approval l1.PlanApprovalState, run schemas.Run, stored schemas.ApprovalGrant, runID leaf.RunID,
+) bool {
+	return approval.RequestID == run.RequestID && approval.RepositoryID == run.Repository.ID &&
+		grantMatchesApproval(stored, approval, run, runID)
+}
+
+func loadRunAndAlias(
+	ctx context.Context, directory *l1.RunDirectory, runID leaf.RunID,
+) (schemas.Run, string, error) {
+	slot, err := l1.NewRunSlot(l1.RunSlotRun, runDefinitionSlotItem)
+	if err != nil {
+		return schemas.Run{}, "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	runBytes, err := directory.ReadRunContent(ctx, slot)
+	if err != nil {
+		return schemas.Run{}, "", bindingReadError(err)
+	}
+	run, err := schemas.DecodeRun(runBytes, schemas.DefaultLimits())
+	if err != nil || run.RunID != runID {
+		return schemas.Run{}, "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	alias, ok := l0.RepositoryAlias(run.Repository.ID)
+	if !ok {
+		return schemas.Run{}, "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	return run, alias, nil
+}
+
+func loadPlanStep(
+	ctx context.Context, directory *l1.RunDirectory, step int, grant schemas.ApprovalGrant,
+) (schemas.PlanStep, schemas.Plan, error) {
+	planSlot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
+	if err != nil {
+		return schemas.PlanStep{}, schemas.Plan{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	planBytes, err := directory.ReadRunContent(ctx, planSlot)
+	if err != nil {
+		return schemas.PlanStep{}, schemas.Plan{}, bindingReadError(err)
+	}
+	if PlanReplyDigest(planBytes) != grant.PlanDigest {
+		return schemas.PlanStep{}, schemas.Plan{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	plan, err := schemas.DecodePlan(planBytes, schemas.DefaultLimits())
+	if err != nil || l0.ValidateCoreExecutionPlan(plan) != nil {
+		return schemas.PlanStep{}, schemas.Plan{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	if !plan.Steps.IsSet() || step > len(plan.Steps.Value) || plan.Steps.Value[step-1].Step != step {
+		return schemas.PlanStep{}, schemas.Plan{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	return plan.Steps.Value[step-1], plan, nil
+}
+
+func bindingReadError(err error) error {
+	if bindingSlotError(err) {
+		return &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	return err
+}
+
+func bindingReason(reason string) string {
+	if reason == "" {
+		return PlanReasonApprovalBindingMissing
+	}
+	return reason
+}
+
+func bindingSlotError(err error) bool {
+	runErr, ok := errors.AsType[*l1.RunDirectoryError](err)
+	if !ok {
+		return false
+	}
+	return runErr.Category == l1.RunErrorMissing || runErr.Category == l1.RunErrorCorrupt ||
+		runErr.Category == l1.RunErrorInvalidSlot
+}
+
+func (s *stepExecutor) loadGrant(
+	ctx context.Context, directory *l1.RunDirectory, grant schemas.ApprovalGrant,
+) (schemas.ApprovalGrant, error) {
+	slot, err := l1.NewRunSlot(l1.RunSlotGrant, string(grant.GrantID))
+	if err != nil {
+		return schemas.ApprovalGrant{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	raw, err := directory.ReadRunContent(ctx, slot)
+	if err != nil {
+		return schemas.ApprovalGrant{}, bindingReadError(err)
+	}
+	stored, err := schemas.DecodeApprovalGrant(raw, schemas.DefaultLimits())
+	if err != nil || stored.PlanDigest == "" || stored.ValidationDigest == "" ||
+		stored.RepositoryID == "" || stored.PortalGeneration == 0 || stored.BaseRevision == "" ||
+		stored.PolicyRevision == "" {
+		return schemas.ApprovalGrant{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	return stored, nil
+}
+
+func grantHasCoreScope(grant schemas.ApprovalGrant, run schemas.Run, runID leaf.RunID) bool {
+	return grant.GrantID != "" && grant.PlanDigest != "" && grant.ContentDigest == grant.PlanDigest &&
+		grant.RepositoryID == run.Repository.ID && grant.ResourceID == run.Repository.ID &&
+		grant.TenantID == approvalTenant(run) && grant.PortalGeneration > 0 &&
+		grant.BaseRevision != "" && grant.PolicyRevision != "" &&
+		grant.OperationID == leaf.OperationID(planGrantOperationPrefix+string(runID))
+}
+
+func (s *stepExecutor) loadObjective(
+	ctx context.Context, directory *l1.RunDirectory, run schemas.Run,
+) (string, error) {
+	slot, err := l1.NewRunSlot(l1.RunSlotRequest, "ingress")
+	if err != nil {
+		return "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	raw, err := directory.ReadRunContent(ctx, slot)
+	if err != nil {
+		return "", bindingReadError(err)
+	}
+	request, err := schemas.DecodeFactoryRequest(raw, schemas.DefaultLimits())
+	if err != nil || request.RequestID != run.RequestID {
+		return "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	return request.Objective, nil
+}
+
+func executionTimeoutMS(seconds float64) (int64, bool) {
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 {
+		return 0, false
+	}
+	milliseconds := int64(math.Round(seconds * executionMillisPerSec))
+	if milliseconds < attempt.MinAttemptTimeout.Milliseconds() ||
+		milliseconds > attempt.MaxAttemptTimeout.Milliseconds() {
+		return 0, false
+	}
+	return milliseconds, true
+}
+
+func (s *stepExecutor) resolveBase(
+	ctx context.Context, binding executionBinding, round int,
+	progress l1.StepProgress, portalRef broker.PortalRef,
+) (l0.GitObjectFormat, l0.GitOID, error) {
+	if s.cfg.Git == nil {
+		return "", "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	git, err := s.cfg.Git.Git(portalRef)
+	if err != nil {
+		return "", "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	firstRound := binding.step.Step == 1 && round == 1
+	baseRef := binding.run.Repository.BaseRef
+	recorded := firstRound && progress.ExportedBase != ""
+	if recorded {
+		baseRef = progress.ExportedBase // the branch can move after the first export
+	}
+	format, resolved, err := git.ResolveBase(ctx, portalRef, baseRef)
+	if err != nil {
+		return "", "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	if _, parseErr := l0.ParseGitOID(format, string(resolved)); parseErr != nil ||
+		(recorded && string(resolved) != progress.ExportedBase) {
+		return "", "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	format, baseCommit, err := resolveFirstRound(format, resolved, binding.grant.BaseRevision)
+	if err != nil {
+		return "", "", err
+	}
+	if firstRound {
+		return format, baseCommit, nil
+	}
+	previous, err := l0.ParseGitOID(format, progress.Head)
+	if err != nil {
+		return "", "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	return format, previous, nil
+}
+
+func resolveFirstRound(
+	format l0.GitObjectFormat, resolved l0.GitOID, revision string,
+) (l0.GitObjectFormat, l0.GitOID, error) {
+	placeholder := strings.Repeat("0", zeroRevisionLength)
+	if revision == placeholder || revision == string(l0.ZeroGitOID(format)) {
+		return format, resolved, nil
+	}
+	parsed, err := l0.ParseGitOID(format, revision)
+	if err != nil || parsed != resolved {
+		return "", "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	return format, parsed, nil
+}
+
+func buildCoreExecutionTask(
+	binding executionBinding, snapshot PlanningConfigSnapshot, alias string, runID leaf.RunID, step int,
+) (attempt.ExecutionTask, string, error) {
+	maxIterations, err := executionMaxIterations(snapshot.Config.Agents.MaxIterations)
+	if err != nil {
+		return attempt.ExecutionTask{}, "", err
+	}
+	actions, err := executionActionsForStep(binding.step)
+	if err != nil {
+		return attempt.ExecutionTask{}, "", err
+	}
+	capabilities := append([]string{}, binding.blueprint.Capabilities...)
+	role := executionRole(binding)
+	planText := leaf.PromptPlanStepTaskPrefix + binding.step.Title +
+		leaf.PromptPlanStepReasoningPrefix + binding.step.Description
+	allowedTools := l0.CoreExecutionToolNames()
+	prompt, err := l0.BuildExecutionPrompt(l0.PromptInput{
+		SystemPrompt: binding.blueprint.SystemPrompt, Role: role,
+		Capabilities: strings.Join(capabilities, ", "), Request: binding.objective,
+		Plan: planText, Portal: alias, TraceID: string(runID), VisibleTools: allowedTools,
+	})
+	if err != nil {
+		return attempt.ExecutionTask{}, "", err
+	}
+	task := attempt.ExecutionTask{
+		SchemaVersion: 1, RunID: runID, RequestID: binding.run.RequestID, Step: step,
+		Title: binding.step.Title,
+		Prompt: attempt.ExecutionPrompt{
+			SystemPrompt: binding.blueprint.SystemPrompt, Role: role,
+			Capabilities: capabilities, Request: binding.objective, Plan: planText,
+			Portal: alias, TraceID: string(runID),
+		},
+		Actions: actions, AllowedTools: allowedTools, MaxIterations: maxIterations,
+		MaxToolCalls: attempt.DefaultExecutionMaxToolCalls, MaxFileBytes: attempt.DefaultExecutionMaxFileBytes,
+		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax,
+		Temperature:               leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
+	}
+	if _, err := attempt.EncodeExecutionTask(task); err != nil {
+		return attempt.ExecutionTask{}, "", ErrExecutionConfig
+	}
+	return task, prompt, nil
+}
+
+func executionRole(binding executionBinding) string {
+	if binding.blueprint.AgentRole != "" {
+		return binding.blueprint.AgentRole
+	}
+	return binding.run.Agent.Blueprint
+}
+
+func executionActionsForStep(step schemas.PlanStep) ([]attempt.ExecutionAction, error) {
+	actions := make([]attempt.ExecutionAction, 0)
+	if !step.Actions.IsSet() {
+		return actions, nil
+	}
+	for _, action := range step.Actions.Value {
+		converted, err := convertExecutionAction(action)
+		if err != nil {
+			return nil, err
+		}
+		actions = append(actions, converted)
+	}
+	return actions, nil
+}
+
+func convertExecutionAction(action schemas.PlanAction) (attempt.ExecutionAction, error) {
+	if err := l0.ValidateCoreExecutionAction(action); err != nil {
+		return attempt.ExecutionAction{}, ErrExecutionConfig
+	}
+	params, err := l0.PlanParamsJSON(action.Params)
+	if err != nil {
+		return attempt.ExecutionAction{}, ErrExecutionConfig
+	}
+	converted := attempt.ExecutionAction{Tool: action.Tool, Params: params}
+	if action.Description.IsSet() {
+		description := action.Description.Value
+		converted.Description = &description
+	}
+	return converted, nil
+}
+
+func executionMaxIterations(value float64) (int, error) {
+	if math.IsNaN(value) || math.IsInf(value, 0) || value != math.Trunc(value) ||
+		value < minExecutionIterations || value > maxExecutionIterations {
+		return 0, ErrExecutionConfig
+	}
+	return int(value), nil
+}
+
+type stepAttemptState struct {
+	runID    leaf.RunID
+	step     int
+	round    int
+	grant    schemas.ApprovalGrant
+	stepPlan schemas.PlanStep
+	prepared *PreparedAttempt
+	base     l0.BaseExport
+	format   l0.GitObjectFormat
+	response AttemptRunResponse
+}
+
+func (s *stepExecutor) finishExecution(ctx context.Context, state stepAttemptState) (StepOutcome, error) {
+	switch state.response.Category {
+	case AttemptCategoryQuarantined:
+		return s.finishQuarantined(ctx, state)
+	case AttemptCategoryCompleted:
+		return s.finishCompletedAttempt(ctx, state)
+	case AttemptCategoryCancelled:
+		if ctx.Err() != nil {
+			_ = state.prepared.releaseWorkspace()
+			return StepOutcome{}, ctx.Err()
+		}
+		return s.finishFailedAttempt(ctx, state)
+	default:
+		return s.finishFailedAttempt(ctx, state)
+	}
+}
+
+func (s *stepExecutor) finishQuarantined(ctx context.Context, state stepAttemptState) (StepOutcome, error) {
+	reason := state.response.Reason
+	if reason == "" {
+		reason = AttemptReasonAttemptFailed
+	}
+	if err := s.park(ctx, state.runID, reason, state.grant); err != nil {
+		return StepOutcome{}, err
+	}
+	return StepOutcome{
+		Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round, Held: true,
+		RefusalReason: reason, Workspace: state.prepared.Workspace(), Proof: state.prepared.Proof(),
+	}, nil
+}
+
+func (s *stepExecutor) finishFailedAttempt(ctx context.Context, state stepAttemptState) (StepOutcome, error) {
+	reason := state.response.Reason
+	if reason == "" {
+		reason = AttemptReasonAttemptFailed
+	}
+	if err := s.failPrepared(
+		ctx, state.runID, state.step, state.round, state.grant, state.prepared, reason,
+	); err != nil {
+		return StepOutcome{}, err
+	}
+	return StepOutcome{Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round}, nil
+}
+
+func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAttemptState) (StepOutcome, error) {
+	report, hasReport := state.prepared.Report()
+	if !hasReport || report.StepResultSHA256 == "" {
+		return s.failAccepted(ctx, state, AttemptReasonStepResultMismatch)
+	}
+	execWS, ok := state.prepared.Workspace().(ExecutionWorkspace)
+	if !ok {
+		return s.failAccepted(ctx, state, AttemptReasonStepResultMismatch)
+	}
+	result, err := execWS.OpenStepResult(
+		ctx, state.prepared.Proof(), string(report.StepResultSHA256),
+	)
+	if err != nil || result.Outcome != stepResultOutcomeCompleted {
+		return s.failAccepted(ctx, state, AttemptReasonStepResultMismatch)
+	}
+	candidate, reason := walkCandidate(ctx, execWS, state)
+	if reason != "" {
+		return s.failAccepted(ctx, state, reason)
+	}
+	changes, err := l0.DiffTrees(state.base.Manifest, candidate)
+	if err != nil {
+		return s.failAccepted(ctx, state, parkReasonExportFailed)
+	}
+	kept, dropped, err := l0.FilterIgnoredNew(ctx, state.base.Manifest, candidate, changes, s.cfg.IgnoreCheck)
+	if err != nil {
+		return s.failAccepted(ctx, state, parkReasonExportFailed)
+	}
+	scope, err := l0.StepScopeOf(state.stepPlan)
+	if err != nil {
+		return s.failAccepted(ctx, state, parkReasonExportFailed)
+	}
+	decision := l0.CheckStepScope(scope, kept)
+	decision.IgnoredDropped = dropped
+	outcome := StepOutcome{
+		Base: state.base, Candidate: candidate, ScopeDecision: decision, Changes: kept,
+		AdvisoryFiles: append([]string(nil), result.Files...),
+		Iterations:    result.Iterations, ToolCalls: result.ToolCalls, Outcome: result.Outcome,
+		AttemptID: state.prepared.AttemptID(), Round: state.round, Result: result,
+		RefusedCalls: append([]attempt.RefusedCall(nil), report.RefusedCalls...),
+		Workspace:    state.prepared.Workspace(), Proof: state.prepared.Proof(),
+	}
+	if len(decision.Outside) > 0 {
+		held, released, err := s.quarantineHeld(
+			ctx, state.runID, state.step, state.round, state.grant, outcome,
+		)
+		if err != nil && !released {
+			_ = state.prepared.releaseWorkspace()
+		}
+		return held, err
+	}
+	// An ignored link can keep a committed link inside the tree, so the tree without it needs its own check.
+	if _, err := l0.TreeObjectOID(l0.WithoutIgnored(candidate, dropped)); err != nil {
+		return s.failAccepted(ctx, state, parkReasonUnsupportedTreeEntry)
+	}
+	if err := s.recordScopeFlags(ctx, state.runID, state.step, decision); err != nil {
+		_ = state.prepared.releaseWorkspace()
+		return StepOutcome{}, err
+	}
+	return outcome, nil
+}
+
+// walkCandidate returns the full work tree of a finished attempt, or the reason to refuse it.
+func walkCandidate(
+	ctx context.Context, workspace ExecutionWorkspace, state stepAttemptState,
+) (candidate l0.TreeManifest, reason string) {
+	candidate, err := workspace.WalkWorkTree(ctx, state.format)
+	if err != nil {
+		return l0.TreeManifest{}, treeWalkReason(err)
+	}
+	// The marker rule needs the ignored paths too, so it runs before they are dropped.
+	if l0.CheckCandidateMarkers(state.base.Manifest, candidate) != nil {
+		return l0.TreeManifest{}, parkReasonUnsupportedTreeEntry
+	}
+	return candidate, ""
+}
+
+func (s *stepExecutor) failPrepared(
+	ctx context.Context, runID leaf.RunID, step, round int, grant schemas.ApprovalGrant,
+	prepared *PreparedAttempt, reason string,
+) error {
+	appendErr := s.appendStepFailed(ctx, runID, step, round, reason)
+	releaseErr := prepared.releaseWorkspace()
+	if appendErr != nil {
+		return appendErr
+	}
+	if parkErr := s.park(ctx, runID, reason, grant); parkErr != nil {
+		return parkErr
+	}
+	return releaseErr
+}
+
+func (s *stepExecutor) appendStepFailed(
+	ctx context.Context, runID leaf.RunID, step, round int, reason string,
+) error {
+	return s.appendRow(ctx, runID, EventExecutionStepFailed, executionStepFailedPayload{
+		RunID: runID, Step: step, Round: round, Reason: reason,
+	})
+}
+
+func (s *stepExecutor) failAccepted(
+	ctx context.Context, state stepAttemptState, reason string,
+) (StepOutcome, error) {
+	if err := s.failPrepared(
+		ctx, state.runID, state.step, state.round, state.grant, state.prepared, reason,
+	); err != nil {
+		return StepOutcome{}, err
+	}
+	return StepOutcome{
+		Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round,
+	}, nil
+}
+
+func treeWalkReason(err error) string {
+	switch err.Error() {
+	case "special_file_refused", "hardlink_refused", parkReasonUnsupportedTreeEntry,
+		"tree_entry_limit", "tree_bytes_exceeded", "work_tree_changed":
+		return err.Error()
+	default:
+		return parkReasonExportFailed
+	}
+}
+
+func (s *stepExecutor) park(
+	ctx context.Context, runID leaf.RunID, reason string, grant schemas.ApprovalGrant,
+) error {
+	return s.cfg.Parks.ParkStepRun(ctx, runID, reason, grant, nil)
+}
+
+func (s *stepExecutor) appendRow(ctx context.Context, runID leaf.RunID, action string, payload any) error {
+	return appendExecutionRow(ctx, s.cfg.Journal, s.cfg.Clock, s.cfg.NewID, runID, action, payload)
+}
+
+func appendExecutionRow(
+	ctx context.Context, journal RunJournal, clock func() time.Time, newID func() (string, error),
+	runID leaf.RunID, action string, payload any,
+) error {
+	id, err := newID()
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = journal.AppendInputs(ctx, []l1.JournalInput{{
+		ID: id, TraceID: string(runID), Actor: handoffActor, ActionType: action,
+		Payload: raw, Timestamp: clock(),
+	}})
+	return err
+}
+
+// CommitAcceptedStep rechecks scope, issues the durable intent, commits the exact tree and records the outcome.
+//
+//nolint:gocognit,gocyclo // Commit path checks binding, scope, intent and broker outcome.
+func (s *stepExecutor) CommitAcceptedStep(
+	ctx context.Context, runID leaf.RunID, step int, grant schemas.ApprovalGrant, outcome StepOutcome,
+) (CommitStepOutcome, error) {
+	if s == nil {
+		return CommitStepOutcome{}, ErrInvalidStartup
+	}
+	released := false
+	defer func() {
+		if !released {
+			released = true
+			_ = releaseCommitWorkspace(outcome.Workspace)
+		}
+	}()
+	directory, err := s.cfg.Runs(runID)
+	if err != nil {
+		return CommitStepOutcome{}, err
+	}
+	run, _, err := loadRunAndAlias(ctx, directory, runID)
+	if err != nil {
+		if _, ok := errors.AsType[*executionBindingError](err); ok {
+			return s.parkCommitBinding(ctx, runID, grant, outcome)
+		}
+		return CommitStepOutcome{}, err
+	}
+	planStep, plan, err := loadPlanStep(ctx, directory, step, grant)
+	if err != nil {
+		if _, ok := errors.AsType[*executionBindingError](err); ok {
+			return s.parkCommitBinding(ctx, runID, grant, outcome)
+		}
+		return CommitStepOutcome{}, err
+	}
+	decision, kept, err := s.recheckCommitScope(ctx, outcome, planStep)
+	if err != nil {
+		return CommitStepOutcome{}, err
+	}
+	outcome.ScopeDecision = decision
+	outcome.Changes = kept
+	if len(decision.Outside) > 0 {
+		quarantined, heldReleased, quarantineErr := s.quarantineHeld(
+			ctx, runID, step, outcome.Round, grant, outcome,
+		)
+		if heldReleased {
+			released = true
+		}
+		if quarantineErr != nil {
+			return CommitStepOutcome{}, quarantineErr
+		}
+		progress, progressErr := s.cfg.Progress.RunStepProgress(ctx, runID)
+		if progressErr != nil {
+			s.cfg.Logger.Warn(RecordExecutionStepProgressFailed,
+				fieldRunID, string(runID), fieldStep, step,
+				fieldReason, progressFailureReason(progressErr))
+		}
+		return CommitStepOutcome{
+			Round: quarantined.Round, Parked: true, Reason: parkReasonOutOfScopeChange,
+			ScopeDecision: decision, Changes: kept, Progress: progress,
+		}, nil
+	}
+	// The intent and the commit use one manifest without ignored output. A held change above keeps the full tree.
+	outcome.Candidate = l0.WithoutIgnored(outcome.Candidate, decision.IgnoredDropped)
+	state, err := s.IssueEffectIntent(ctx, runID, step, grant, outcome)
+	if err != nil {
+		return CommitStepOutcome{}, err
+	}
+	if state.Parked {
+		if state.Action == l0.EffectActionParkReconciliation {
+			if parkErr := s.cfg.Parks.ParkStepRun(
+				ctx, runID, parkReasonEffectReconciliation, grant, state.Security,
+			); parkErr != nil {
+				return CommitStepOutcome{}, parkErr
+			}
+		}
+		return CommitStepOutcome{
+			Action: state.Action, Round: outcome.Round, EffectStatus: state.Status,
+			Parked: true, Reason: state.Reason, ScopeDecision: decision, Changes: kept,
+			Progress: state.Progress,
+		}, nil
+	}
+	switch state.Action {
+	case l0.EffectActionReturnRecorded:
+		return CommitStepOutcome{
+			Action: state.Action, Round: outcome.Round,
+			EffectStatus: state.Status, ObservedResult: state.ObservedResult,
+			ScopeDecision: decision, Changes: kept, Progress: state.Progress,
+		}, nil
+	case l0.EffectActionExecute:
+		if state.Receipt == nil {
+			return CommitStepOutcome{}, errEffectPreconditionsMismatch
+		}
+		return s.executeAcceptedCommit(
+			ctx, runID, step, grant, outcome, state, run, plan, planStep, decision, kept,
+		)
+	default:
+		return CommitStepOutcome{}, l0.ErrIllegalEffectTransition
+	}
+}
+
+func (s *stepExecutor) parkCommitBinding(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, outcome StepOutcome,
+) (CommitStepOutcome, error) {
+	if err := s.park(ctx, runID, PlanReasonApprovalBindingMissing, grant); err != nil {
+		return CommitStepOutcome{}, err
+	}
+	return CommitStepOutcome{
+		Round: outcome.Round, Parked: true, Reason: PlanReasonApprovalBindingMissing,
+	}, nil
+}
+
+func (s *stepExecutor) recheckCommitScope(
+	ctx context.Context, outcome StepOutcome, planStep schemas.PlanStep,
+) (l0.ScopeDecision, []l0.TreeChange, error) {
+	changes, err := l0.DiffTrees(outcome.Base.Manifest, outcome.Candidate)
+	if err != nil {
+		return l0.ScopeDecision{}, nil, err
+	}
+	kept, dropped, err := l0.FilterIgnoredNew(ctx, outcome.Base.Manifest, outcome.Candidate, changes, s.cfg.IgnoreCheck)
+	if err != nil {
+		return l0.ScopeDecision{}, nil, err
+	}
+	scope, err := l0.StepScopeOf(planStep)
+	if err != nil {
+		return l0.ScopeDecision{}, nil, err
+	}
+	decision := l0.CheckStepScope(scope, kept)
+	decision.IgnoredDropped = dropped
+	return decision, kept, nil
+}
+
+//nolint:revive // Commit helper carries validated request state.
+func (s *stepExecutor) executeAcceptedCommit(
+	ctx context.Context, runID leaf.RunID, step int, grant schemas.ApprovalGrant,
+	outcome StepOutcome, state EffectIntentState, run schemas.Run, plan schemas.Plan,
+	planStep schemas.PlanStep, decision l0.ScopeDecision, kept []l0.TreeChange,
+) (CommitStepOutcome, error) {
+	expectedOld, parseErr := expectedOldFromIntent(state.Intent, outcome.Base.ObjectFormat)
+	if parseErr != nil {
+		return CommitStepOutcome{}, parseErr
+	}
+	subject := "Exaix plan"
+	if plan.Title.IsSet() && plan.Title.Value != "" {
+		subject = plan.Title.Value
+	}
+	req := broker.CommitRequest{
+		RunID: runID, RequestID: run.RequestID, Step: step, Subject: subject,
+		StepTitle: planStep.Title, Portal: state.Portal,
+		Base: outcome.Base, Candidate: outcome.Candidate, Changes: kept,
+		Content:           WorkspaceTreeContent{Workspace: outcome.Workspace, Proof: outcome.Proof},
+		PinnedCommitDate:  state.Intent.PinnedCommitDate.Value,
+		TargetRef:         effectTargetRefPrefix + string(runID),
+		ExpectedOldCommit: expectedOld, PlanDigest: grant.PlanDigest,
+		PolicyRevision: grant.PolicyRevision,
+		DecisionRef:    leaf.DecisionID(effectDecisionPrefix + string(grant.GrantID)),
+		Intent:         state.Intent, IntentDigest: state.Digest, IntentReceipt: *state.Receipt,
+	}
+	var result broker.CommitResult
+	var commitErr error
+	holdErr := s.cfg.Lease.Hold(ctx, func() error {
+		result, commitErr = s.cfg.Broker.CommitStep(ctx, req)
+		return commitErr
+	})
+	if holdErr != nil && commitErr == nil {
+		commitErr = holdErr
+	}
+	if commitErr != nil {
+		return s.finishCommitFailure(
+			ctx, runID, grant, outcome, state, decision, kept, commitErr,
+		)
+	}
+	if err := s.recordCommitSuccess(
+		ctx, runID, step, outcome.Round, state, result, grant,
+	); err != nil {
+		return CommitStepOutcome{}, err
+	}
+	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
+	if err != nil {
+		return CommitStepOutcome{}, err
+	}
+	return CommitStepOutcome{
+		Action: l0.EffectActionExecute, Commit: result.Commit, Tree: result.TreeOID,
+		Round: outcome.Round, Result: result, EffectStatus: leaf.EffectStatusSucceeded,
+		ObservedResult: string(result.Commit), ScopeDecision: decision, Changes: kept,
+		Progress: progress,
+	}, nil
+}
+
+func expectedOldFromIntent(
+	intent schemas.EffectIntent, format l0.GitObjectFormat,
+) (l0.GitOID, error) {
+	values, ok := preconditionValues(intent)
+	if !ok {
+		return "", errEffectPreconditionsMismatch
+	}
+	parsed, err := l0.ParseGitOID(format, values[effectExpectedOldRefName])
+	if err != nil {
+		return "", errEffectPreconditionsMismatch
+	}
+	return parsed, nil
+}
+
+func (s *stepExecutor) recordCommitSuccess(
+	ctx context.Context, runID leaf.RunID, step, round int,
+	state EffectIntentState, result broker.CommitResult, grant schemas.ApprovalGrant,
+) error {
+	_, err := s.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		prior, readErr := tx.RunEvents(runID)
+		if readErr != nil {
+			return readErr
+		}
+		event, _, outcomeErr := l0.RecordEffectOutcome(
+			state.Intent, state.Digest, prior,
+			l0.EffectReport{
+				Status: leaf.EffectStatusSucceeded, ObservedResult: string(result.Commit),
+			},
+			leaf.DecisionID(effectDecisionPrefix+string(grant.GrantID)), grant.PolicyRevision,
+		)
+		if outcomeErr != nil {
+			return outcomeErr
+		}
+		if err := s.appendFactoryEventTx(tx, runID, event); err != nil {
+			return err
+		}
+		return s.appendRowTx(tx, runID, EventGitCommitCreated, gitCommitCreatedPayload{
+			RunID: runID, Step: step, Round: round,
+			Commit: string(result.Commit), Tree: string(result.TreeOID),
+		})
+	})
+	return err
+}
+
+//nolint:revive // Failure helper carries validated request state.
+func (s *stepExecutor) finishCommitFailure(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	outcome StepOutcome, state EffectIntentState, decision l0.ScopeDecision,
+	kept []l0.TreeChange, commitErr error,
+) (CommitStepOutcome, error) {
+	reason := commitFailureReason(commitErr)
+	if isUnknownCommitOutcome(commitErr) {
+		return s.finishCommitUnknown(ctx, runID, grant, outcome, state, decision, kept, reason)
+	}
+	prior, err := s.readRunEvents(ctx, runID)
+	if err != nil {
+		return CommitStepOutcome{}, err
+	}
+	failedEvent, _, outcomeErr := l0.RecordEffectOutcome(
+		state.Intent, state.Digest, prior,
+		l0.EffectReport{Status: leaf.EffectStatusFailed, ObservedResult: reason},
+		leaf.DecisionID(effectDecisionPrefix+string(grant.GrantID)), grant.PolicyRevision,
+	)
+	if outcomeErr != nil {
+		return CommitStepOutcome{}, outcomeErr
+	}
+	if parkErr := s.cfg.Parks.ParkStepRun(
+		ctx, runID, parkReasonEffectFailed, grant, nil, failedEvent,
+	); parkErr != nil {
+		return CommitStepOutcome{}, parkErr
+	}
+	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
+	if err != nil {
+		return CommitStepOutcome{}, err
+	}
+	return CommitStepOutcome{
+		Action: l0.EffectActionExecute, Round: outcome.Round, EffectStatus: leaf.EffectStatusFailed,
+		ObservedResult: reason, Parked: true, Reason: parkReasonEffectFailed,
+		ScopeDecision: decision, Changes: kept, Progress: progress,
+	}, nil
+}
+
+//nolint:revive // Unknown-outcome helper carries validated commit state.
+func (s *stepExecutor) finishCommitUnknown(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	outcome StepOutcome, state EffectIntentState, decision l0.ScopeDecision,
+	kept []l0.TreeChange, reason string,
+) (CommitStepOutcome, error) {
+	_, err := s.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		prior, readErr := tx.RunEvents(runID)
+		if readErr != nil {
+			return readErr
+		}
+		event, security, outcomeErr := l0.RecordEffectOutcome(
+			state.Intent, state.Digest, prior,
+			l0.EffectReport{Status: leaf.EffectStatusOutcomeUnknown},
+			leaf.DecisionID(effectDecisionPrefix+string(grant.GrantID)), grant.PolicyRevision,
+		)
+		if outcomeErr != nil {
+			return outcomeErr
+		}
+		if err := s.appendFactoryEventTx(tx, runID, event); err != nil {
+			return err
+		}
+		if security == nil {
+			return errors.New("effect outcome security event is absent")
+		}
+		return s.appendSecurityTx(tx, runID, *security)
+	})
+	if err != nil {
+		return CommitStepOutcome{}, err
+	}
+	if parkErr := s.cfg.Parks.ParkStepRun(
+		ctx, runID, parkReasonEffectReconciliation, grant, nil,
+	); parkErr != nil {
+		return CommitStepOutcome{}, parkErr
+	}
+	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
+	if err != nil {
+		return CommitStepOutcome{}, err
+	}
+	return CommitStepOutcome{
+		Action: l0.EffectActionExecute, Round: outcome.Round,
+		EffectStatus: leaf.EffectStatusOutcomeUnknown, ObservedResult: reason,
+		Parked: true, Reason: parkReasonEffectReconciliation,
+		ScopeDecision: decision, Changes: kept, Progress: progress,
+	}, nil
+}
+
+func commitFailureReason(err error) string {
+	switch {
+	case errors.Is(err, broker.ErrEffectPreconditionsMismatch):
+		return "effect_preconditions_mismatch"
+	case errors.Is(err, broker.ErrReceiptVerifierMissing):
+		return "receipt_verifier_missing"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, broker.ErrCommitOutcomeUnknown):
+		return "commit_outcome_unknown"
+	default:
+		return "commit_failed"
+	}
+}
+
+func isUnknownCommitOutcome(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, broker.ErrCommitOutcomeUnknown)
+}
+
+func releaseCommitWorkspace(ws AttemptWorkspace) error {
+	if ws == nil {
+		return nil
+	}
+	_, err := ws.Release(false)
+	return err
+}
+
+func progressFailureReason(err error) string {
+	if runErr, ok := errors.AsType[*l1.RunDirectoryError](err); ok && runErr.Category != "" {
+		return runErr.Category
+	}
+	switch {
+	case errors.Is(err, l0.ErrEffectSlotInvalid):
+		return "effect_slot_invalid"
+	case errors.Is(err, context.Canceled):
+		return PlanViewReasonCanceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return PlanViewReasonDeadline
+	default:
+		return "progress_unavailable"
+	}
+}

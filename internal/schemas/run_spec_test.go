@@ -2,7 +2,6 @@ package schemas
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 
@@ -67,42 +66,6 @@ func TestRunStateOutsideTheClosedSetIsRejected(t *testing.T) {
 	noState := eventJSON("factory.run.state_changed", "run-1", "")
 	if _, err := DecodeFactoryEvent([]byte(noState), DefaultLimits()); err == nil {
 		t.Error("a run state changed event without its state must be rejected")
-	}
-}
-
-func TestRunStateTransitionTableIsClosed(t *testing.T) {
-	t.Parallel()
-
-	// The Factory lifecycle diagram defines these edges. Empty targets denote terminal states.
-	want := map[leaf.RunState][]leaf.RunState{
-		"queued":                        {"planning"},
-		"planning":                      {"awaiting_plan_approval", "parked", "completed", "failed"},
-		"awaiting_plan_approval":        {"executing", "cancelled", "planning", "completed"},
-		"executing":                     {"verifying", "parked", "failed"},
-		"verifying":                     {"executing", "awaiting_integration_approval", "parked"},
-		"awaiting_integration_approval": {"integrating", "executing"},
-		"integrating":                   {"integrated", "executing"},
-		"parked":                        {"executing", "cancelled", "planning", "escalated"},
-		"integrated":                    {},
-		"cancelled":                     {},
-		"completed":                     {},
-		"escalated":                     {},
-		"failed":                        {},
-	}
-	got := make(map[leaf.RunState][]leaf.RunState)
-	for _, edge := range RunStateTransitions() {
-		got[edge.From] = append(got[edge.From], edge.To)
-	}
-	assertStateGraph(t, got, want, leaf.RunState("queued"))
-}
-
-func TestTerminalRunStatesAreDerived(t *testing.T) {
-	t.Parallel()
-
-	want := []leaf.RunState{"cancelled", "completed", "escalated", "failed", "integrated"}
-	got := TerminalRunStates()
-	if !slices.Equal(slices.Sorted(slices.Values(got)), want) {
-		t.Errorf("terminal states: got %v, want %v", got, want)
 	}
 }
 

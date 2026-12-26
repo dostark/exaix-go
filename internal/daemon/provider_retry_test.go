@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -115,7 +116,7 @@ func testProviderRetries429ThenSucceeds(t *testing.T) {
 	cfg.Wait = waits.wait
 	cfg.Jitter = func() float64 { return 0.5 }
 	cfg.Config.AIRetry = schemas.AIRetryConfig{
-		MaxAttempts: 2, BackoffBaseMs: 500, TimeoutPerRequestMs: 5000, RetryAfterMaxMs: 3000,
+		MaxAttempts: 3, BackoffBaseMs: 500, TimeoutPerRequestMs: 5000, RetryAfterMaxMs: 3000,
 		Providers: map[string]schemas.AIRetryProviderOverride{
 			string(leaf.ProviderOpenAIChat): {MaxAttempts: 3, BackoffBaseMs: 1000},
 		},
@@ -216,7 +217,8 @@ func testProviderSustainedRejectionCapsAttempts(t *testing.T) {
 	}
 	want := []string{
 		daemon.EventEgressAllowed, l0.CompatibleCallStarted,
-		daemon.EventEgressAllowed, daemon.EventEgressAllowed, l0.CompatibleCallFailed,
+		daemon.EventEgressAllowed, daemon.EventEgressAllowed,
+		l0.CompatibleCallFailed, daemon.EventProviderCircuitCooldown,
 	}
 	if !slices.Equal(journal.actions(), want) {
 		t.Fatalf("sustained 429 actions = %v, want %v", journal.actions(), want)
@@ -532,6 +534,459 @@ func TestProviderRetryRecordNamesCause(t *testing.T) {
 			if !strings.Contains(text, `"msg":"provider.retry"`) || !strings.Contains(text, tc.wantCause) ||
 				strings.Contains(text, tc.notCause) {
 				t.Fatalf("provider.retry record does not name cause %s: %s", tc.wantCause, text)
+			}
+		})
+	}
+}
+
+func openRouterErrorBody(status int, message, metadata string) []byte {
+	if metadata == "" {
+		return []byte(`{"error":{"code":` + strconv.Itoa(status) + `,"message":"` + message + `"}}`)
+	}
+	return []byte(`{"error":{"code":` + strconv.Itoa(status) + `,"message":"` + message + `","metadata":` +
+		metadata + `}}`)
+}
+
+func TestOpenRouterTimeoutAndRetryDefaults(t *testing.T) {
+	t.Parallel()
+	settings := daemon.ResolveProviderRetrySettingsFor(schemas.Config{}, leaf.ProviderOpenRouter)
+	if settings.MaxAttempts != schemas.DefaultAIRetryMaxAttempts ||
+		settings.InitialDelayMs != schemas.DefaultAIRetryBackoffBaseMs ||
+		settings.RetryAfterCap != schemas.DefaultAIRetryAfterMaxMs*time.Millisecond {
+		t.Fatalf("OpenRouter defaults = %+v", settings)
+	}
+	if got := daemon.ResolveProviderRequestTimeoutFor(
+		schemas.Config{}, l0.RouteTarget{}, leaf.ProviderOpenRouter,
+	); got != l0.OpenRouterDefaultTimeoutMs*time.Millisecond {
+		t.Fatalf("OpenRouter default timeout = %s", got)
+	}
+	overrideCfg, err := schemas.DecodeConfig(
+		[]byte("[system]\nroot = \".\"\n[ai_retry]\nmax_attempts = 4\nbackoff_base_ms = 500\n"+
+			"[ai_retry.providers.openrouter]\n"+
+			"max_attempts = 5\nbackoff_base_ms = 250\n[ai_timeout.providers]\nopenrouter = 15000\n"),
+		schemas.DefaultLimits(),
+	)
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	overridden := daemon.ResolveProviderRetrySettingsFor(overrideCfg, leaf.ProviderOpenRouter)
+	if overridden.MaxAttempts != 5 || overridden.InitialDelayMs != 250 {
+		t.Fatalf("overridden retry settings = %+v", overridden)
+	}
+	if got := daemon.ResolveProviderRequestTimeoutFor(
+		overrideCfg, l0.RouteTarget{}, leaf.ProviderOpenRouter,
+	); got != 15000*time.Millisecond {
+		t.Fatalf("overridden timeout = %s, want 15s", got)
+	}
+}
+
+//nolint:gocognit,gocyclo // The override matrix checks every timeout, retry and status mapping together.
+func TestOpenRouterRetryAndTimeoutOverrides(t *testing.T) {
+	t.Parallel()
+	cfg, err := schemas.DecodeConfig([]byte(
+		"[system]\nroot = \".\"\n[ai]\nprovider = \"openrouter\"\ntimeout_ms = 50000\n"+
+			"[ai_retry]\nmax_attempts = 4\nbackoff_base_ms = 500\nretry_after_max_ms = 60000\n"+
+			"[ai_timeout.providers]\nopenrouter = 15000\nopenai-chat = 12000\n"+
+			"[ai_retry.providers.openrouter]\nmax_attempts = 3\nbackoff_base_ms = 1000\n"+
+			"[ai_retry.providers.openai-chat]\nmax_attempts = 2\nbackoff_base_ms = 400\n"),
+		schemas.DefaultLimits(),
+	)
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	target := l0.RouteTarget{TimeoutMs: schemas.Set(120000.0)}
+	if got := daemon.ResolveProviderRequestTimeoutFor(
+		cfg, target, leaf.ProviderOpenRouter,
+	); got != 120000*time.Millisecond {
+		t.Fatalf("model timeout = %s, want 120s", got)
+	}
+	target.TimeoutMs = schemas.Absent[float64]()
+	if got := daemon.ResolveProviderRequestTimeoutFor(
+		cfg, target, leaf.ProviderOpenRouter,
+	); got != 50000*time.Millisecond {
+		t.Fatalf("AI timeout = %s, want 50s", got)
+	}
+	cfg.AI.TimeoutMs = schemas.Absent[float64]()
+	if got := daemon.ResolveProviderRequestTimeoutFor(
+		cfg, target, leaf.ProviderOpenRouter,
+	); got != 15000*time.Millisecond {
+		t.Fatalf("provider timeout = %s, want 15s", got)
+	}
+	delete(cfg.AITimeout.Providers, string(leaf.ProviderOpenRouter))
+	if got := daemon.ResolveProviderRequestTimeoutFor(
+		cfg, target, leaf.ProviderOpenRouter,
+	); got != l0.OpenRouterDefaultTimeoutMs*time.Millisecond {
+		t.Fatalf("fallback timeout = %s, want 60s", got)
+	}
+	if got := daemon.ResolveProviderRequestTimeoutFor(
+		cfg, target, leaf.ProviderOpenAIChat,
+	); got != 12000*time.Millisecond {
+		t.Fatalf("compatible provider timeout = %s, want 12s", got)
+	}
+	compatible := daemon.ResolveProviderRetrySettingsFor(cfg, leaf.ProviderOpenAIChat)
+	if compatible.MaxAttempts != 2 || compatible.InitialDelayMs != 400 {
+		t.Fatalf("compatible overrides = %+v", compatible)
+	}
+	defaultOpenAI := daemon.ResolveProviderRetrySettingsFor(schemas.Config{}, leaf.ProviderOpenAIChat)
+	if defaultOpenAI.MaxAttempts != schemas.DefaultAIRetryMaxAttempts ||
+		defaultOpenAI.InitialDelayMs != schemas.DefaultAIRetryBackoffBaseMs {
+		t.Fatalf("compatible defaults = %+v", defaultOpenAI)
+	}
+	if got := daemon.ResolveProviderRequestTimeoutFor(
+		schemas.Config{}, l0.RouteTarget{}, leaf.ProviderOpenAIChat,
+	); got != schemas.DefaultAITimeoutMs*time.Millisecond {
+		t.Fatalf("compatible default timeout = %s, want 30s", got)
+	}
+
+	refusal := openRouterErrorBody(503, "No endpoints found that can handle the requested parameters.", "")
+	guardrail := openRouterErrorBody(403, "flagged", `{"reasons":["violence"]}`)
+	billing403 := openRouterErrorBody(403, "budget", `{"limit_source":"key_limit"}`)
+	routing404 := openRouterErrorBody(404, "No endpoints found.", "")
+	statusRows := []struct {
+		name      string
+		status    int
+		body      []byte
+		route     l0.RouteKind
+		retryable bool
+		class     l0.OpenRouterFailureClass
+		reason    leaf.ProviderReason
+		wantCause string
+	}{
+		{
+			"openrouter 400", 400, openRouterErrorBody(400, "bad", ""), l0.RouteKindOpenRouter,
+			false, l0.OpenRouterFailureNotCounted, leaf.ProviderErrorReason, "",
+		},
+		{
+			"openrouter 401", 401, openRouterErrorBody(401, "unauthorized", ""), l0.RouteKindOpenRouter,
+			false, l0.OpenRouterFailureOpenNow, leaf.ProviderAuthFailed, "",
+		},
+		{
+			"openrouter 402", 402, openRouterErrorBody(402, "credits", ""), l0.RouteKindOpenRouter,
+			false, l0.OpenRouterFailureOpenNow, leaf.ProviderBillingFailed, "",
+		},
+		{
+			"openrouter moderation 403", 403, guardrail, l0.RouteKindOpenRouter,
+			false, l0.OpenRouterFailureNotCounted, leaf.ProviderModerationBlocked, "",
+		},
+		{
+			"openrouter billing 403", 403, billing403, l0.RouteKindOpenRouter,
+			false, l0.OpenRouterFailureOpenNow, leaf.ProviderBillingFailed, "",
+		},
+		{
+			"openrouter auth 403", 403, openRouterErrorBody(403, "forbidden", ""), l0.RouteKindOpenRouter,
+			false, l0.OpenRouterFailureOpenNow, leaf.ProviderAuthFailed, "",
+		},
+		{
+			"openrouter 404 routing", 404, routing404, l0.RouteKindOpenRouter,
+			false, l0.OpenRouterFailureNotCounted, leaf.ProviderErrorReason, "",
+		},
+		{
+			"openrouter 408", 408, openRouterErrorBody(408, "timeout", ""), l0.RouteKindOpenRouter,
+			false, l0.OpenRouterFailureCountedFailure, leaf.ProviderErrorReason, "",
+		},
+		{
+			"openrouter 413", 413, openRouterErrorBody(413, "large", ""), l0.RouteKindOpenRouter,
+			false, l0.OpenRouterFailureNotCounted, leaf.ProviderErrorReason, "",
+		},
+		{
+			"openrouter 429", 429, openRouterErrorBody(429, "slow", ""), l0.RouteKindOpenRouter,
+			true, l0.OpenRouterFailureCooldown, leaf.ProviderErrorReason, "status_429",
+		},
+		{
+			"openrouter 500", 500, openRouterErrorBody(500, "down", ""), l0.RouteKindOpenRouter,
+			false, l0.OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown, "",
+		},
+		{
+			"openrouter 502", 502, openRouterErrorBody(502, "bad gateway", ""), l0.RouteKindOpenRouter,
+			false, l0.OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown, "",
+		},
+		{
+			"openrouter 503 routing", 503, refusal, l0.RouteKindOpenRouter,
+			true, l0.OpenRouterFailureNotCounted, leaf.ProviderErrorReason, "status_503",
+		},
+		{
+			"openrouter 503 generic", 503, openRouterErrorBody(503, "unavailable", ""), l0.RouteKindOpenRouter,
+			false, l0.OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown, "",
+		},
+		{
+			"openrouter 504", 504, openRouterErrorBody(504, "timeout", ""), l0.RouteKindOpenRouter,
+			false, l0.OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown, "",
+		},
+		{
+			"compatible 429", 429, nil, l0.RouteKindCompatibleChat,
+			true, l0.OpenRouterFailureCooldown, leaf.ProviderErrorReason, "status_429",
+		},
+		{
+			"compatible 401", 401, nil, l0.RouteKindCompatibleChat,
+			false, l0.OpenRouterFailureOpenNow, leaf.ProviderAuthFailed, "",
+		},
+		{
+			"compatible 402", 402, nil, l0.RouteKindCompatibleChat,
+			false, l0.OpenRouterFailureOpenNow, leaf.ProviderBillingFailed, "",
+		},
+		{
+			"compatible 403", 403, nil, l0.RouteKindCompatibleChat,
+			false, l0.OpenRouterFailureOpenNow, leaf.ProviderAuthFailed, "",
+		},
+		{
+			"compatible 408", 408, nil, l0.RouteKindCompatibleChat,
+			false, l0.OpenRouterFailureCountedFailure, leaf.ProviderErrorReason, "",
+		},
+		{
+			"compatible 500", 500, nil, l0.RouteKindCompatibleChat,
+			false, l0.OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown, "",
+		},
+		{
+			"compatible 400", 400, nil, l0.RouteKindCompatibleChat,
+			false, l0.OpenRouterFailureNotCounted, leaf.ProviderErrorReason, "",
+		},
+		{
+			"compatible 404", 404, nil, l0.RouteKindCompatibleChat,
+			false, l0.OpenRouterFailureNotCounted, leaf.ProviderErrorReason, "",
+		},
+		{
+			"compatible 413", 413, nil, l0.RouteKindCompatibleChat,
+			false, l0.OpenRouterFailureNotCounted, leaf.ProviderErrorReason, "",
+		},
+		{
+			"compatible 302", 302, nil, l0.RouteKindCompatibleChat,
+			false, l0.OpenRouterFailureNotCounted, leaf.ProviderRedirectRefused, "",
+		},
+	}
+	for _, tc := range statusRows {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			decision := daemon.RetryDecisionForRoute(tc.route, tc.status, 0, tc.body, nil)
+			if decision.Retryable != tc.retryable || decision.Class != tc.class ||
+				decision.Reason != tc.reason || decision.FailureRetryable != tc.retryable ||
+				decision.Cause != tc.wantCause {
+				t.Fatalf("decision = %+v, want retryable=%t class=%s reason=%s cause=%q",
+					decision, tc.retryable, tc.class, tc.reason, tc.wantCause)
+			}
+		})
+	}
+	rateLimited := daemon.RetryDecisionForRoute(
+		l0.RouteKindOpenRouter, 429, 2*time.Second, openRouterErrorBody(429, "slow", ""), nil,
+	)
+	if !rateLimited.Retryable || rateLimited.RetryAfter != 2*time.Second ||
+		rateLimited.FailureRetryAfter != 2*time.Second {
+		t.Fatalf("429 retry after = %+v", rateLimited)
+	}
+	default429 := daemon.RetryDecisionForRoute(
+		l0.RouteKindOpenRouter, 429, 0, openRouterErrorBody(429, "slow", ""), nil,
+	)
+	if default429.FailureRetryAfter != l0.CircuitDefaultPlain429Cooldown {
+		t.Fatalf("absent Retry-After = %s, want %s", default429.FailureRetryAfter,
+			l0.CircuitDefaultPlain429Cooldown)
+	}
+	transportRows := []struct {
+		name         string
+		sendErr      error
+		retry        bool
+		class        l0.OpenRouterFailureClass
+		reason       leaf.ProviderReason
+		cause        string
+		failureAfter time.Duration
+	}{
+		{"pre-send dial", &daemon.ProviderSendError{
+			Reason: leaf.ProviderErrorReason, Stage: daemon.ProviderSendStageDial,
+		}, true, l0.OpenRouterFailureCountedFailure, leaf.ProviderErrorReason, "pre_send_dial", 0},
+		{"pre-send policy", &daemon.ProviderSendError{
+			Reason: leaf.ProviderCredentialMissing, Stage: daemon.ProviderSendStagePolicy,
+		}, false, l0.OpenRouterFailureNotCounted, leaf.ProviderCredentialMissing, "", 0},
+		{"post-write invalid", &daemon.ProviderSendError{
+			Reason: leaf.ProviderResponseInvalid, Stage: daemon.ProviderSendStagePostWrite,
+			WriteMayHaveBegun: true,
+		}, false, l0.OpenRouterFailureNotCounted, leaf.ProviderResponseInvalid, "", 0},
+		{"post-write unknown", &daemon.ProviderSendError{
+			Reason: leaf.ProviderOutcomeUnknown, Stage: daemon.ProviderSendStagePostWrite,
+			WriteMayHaveBegun: true,
+		}, false, l0.OpenRouterFailureCountedFailure, leaf.ProviderOutcomeUnknown, "", 0},
+	}
+	for _, tc := range transportRows {
+		for _, route := range []l0.RouteKind{l0.RouteKindOpenRouter, l0.RouteKindCompatibleChat} {
+			t.Run(tc.name+"/"+string(route), func(t *testing.T) {
+				t.Parallel()
+				decision := daemon.RetryDecisionForRoute(route, 0, 0, nil, tc.sendErr)
+				if decision.Retryable != tc.retry || decision.Class != tc.class ||
+					decision.Reason != tc.reason || decision.Cause != tc.cause ||
+					decision.FailureRetryable != tc.retry || decision.FailureRetryAfter != tc.failureAfter {
+					t.Fatalf("transport decision = %+v", decision)
+				}
+			})
+		}
+	}
+	success := daemon.RetryDecisionForRoute(l0.RouteKindOpenRouter, 200, 0, nil, nil)
+	if success.Retryable || success.Class != "" || success.Reason != "" {
+		t.Fatalf("success decision = %+v", success)
+	}
+	compatibleSuccess := daemon.RetryDecisionForRoute(l0.RouteKindCompatibleChat, 200, 0, nil, nil)
+	if compatibleSuccess.Retryable || compatibleSuccess.Class != "" || compatibleSuccess.Reason != "" {
+		t.Fatalf("compatible success decision = %+v", compatibleSuccess)
+	}
+}
+
+func TestRetryDecisionCancelledBeforeSend(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		sendErr error
+	}{
+		{"dial provider cancelled", &daemon.ProviderSendError{
+			Reason: leaf.ProviderCancelled, Stage: daemon.ProviderSendStageDial,
+		}},
+		{"bare cancellation", context.Canceled},
+	}
+	for _, tc := range cases {
+		for _, route := range []l0.RouteKind{l0.RouteKindOpenRouter, l0.RouteKindCompatibleChat} {
+			t.Run(tc.name+"/"+string(route), func(t *testing.T) {
+				t.Parallel()
+				decision := daemon.RetryDecisionForRoute(route, 0, 0, nil, tc.sendErr)
+				if decision.Retryable || decision.FailureRetryable ||
+					decision.Class != l0.OpenRouterFailureNotCounted ||
+					decision.Reason != leaf.ProviderCancelled || decision.Cause != "" {
+					t.Fatalf("cancelled decision = %+v", decision)
+				}
+			})
+		}
+	}
+}
+
+//nolint:gocognit // The cancellation matrix checks both routes, send paths and error forms together.
+func TestProviderCancelledBeforeSendRecordsCancelled(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		sendErr error
+	}{
+		{"dial provider cancelled", &daemon.ProviderSendError{
+			Reason: leaf.ProviderCancelled, Stage: daemon.ProviderSendStageDial,
+		}},
+		{"bare cancellation", context.Canceled},
+	}
+	for _, tc := range cases {
+		for _, round := range []bool{false, true} {
+			name := tc.name + "/completion"
+			if round {
+				name = tc.name + "/round"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				journal := &providerTestJournal{}
+				sender := &fakeProviderSender{}
+				if round {
+					sender.onSendRound = func(
+						context.Context, broker.EgressPermit,
+					) (daemon.ProviderRoundHTTPResult, error) {
+						cancel()
+						return daemon.ProviderRoundHTTPResult{}, tc.sendErr
+					}
+				} else {
+					sender.onSend = func(
+						context.Context, broker.EgressPermit,
+					) (daemon.ProviderHTTPResult, error) {
+						cancel()
+						return daemon.ProviderHTTPResult{}, tc.sendErr
+					}
+				}
+				cfg := openRouterTestBrokerConfig(
+					t, openRouterTestConfig(t, "", "allow_net = [\"openrouter.ai\"]\n"),
+					journal, sender, &logBuffer{},
+				)
+				provider, err := daemon.NewProviderBroker(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if round {
+					_, err = provider.CompleteRound(ctx, openRouterInternalRound(false))
+				} else {
+					_, err = provider.Complete(ctx, sampleAdmittedCall())
+				}
+				assertProviderReason(t, err, leaf.ProviderCancelled)
+				if sender.count() != 1 || len(journal.ledgerRows(t, daemon.EventEgressAllowed)) != 1 {
+					t.Fatalf("sends = %d, permits = %d, want 1 and 1", sender.count(),
+						len(journal.ledgerRows(t, daemon.EventEgressAllowed)))
+				}
+				failed := journal.recordFor(t, l0.CompatibleCallFailed)
+				if !strings.Contains(failed.Payload, `"error":"cancelled"`) {
+					t.Fatalf("failed payload = %s, want cancelled", failed.Payload)
+				}
+			})
+		}
+	}
+}
+
+//nolint:gocognit // The retry-delay matrix checks decisions and broker waits together.
+func TestOpenRouterPlain429RetryDelay(t *testing.T) {
+	t.Parallel()
+	body := openRouterErrorBody(429, "slow down", "")
+	cases := []struct {
+		name              string
+		retryAfter        time.Duration
+		wantDecisionAfter time.Duration
+		wantFailureAfter  time.Duration
+		wantDelay         time.Duration
+	}{
+		{
+			name: "absent retry-after uses default backoff", retryAfter: 0,
+			wantDecisionAfter: 0, wantFailureAfter: l0.CircuitDefaultPlain429Cooldown,
+			wantDelay: schemas.DefaultAIRetryBackoffBaseMs * time.Millisecond,
+		},
+		{
+			name: "invalid retry-after uses default backoff", retryAfter: -time.Second,
+			wantDecisionAfter: 0, wantFailureAfter: l0.CircuitDefaultPlain429Cooldown,
+			wantDelay: schemas.DefaultAIRetryBackoffBaseMs * time.Millisecond,
+		},
+		{
+			name: "valid retry-after sets retry delay", retryAfter: 5 * time.Second,
+			wantDecisionAfter: 5 * time.Second, wantFailureAfter: 5 * time.Second,
+			wantDelay: 5 * time.Second,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			decision := daemon.RetryDecisionForRoute(l0.RouteKindOpenRouter, 429, tc.retryAfter, body, nil)
+			if !decision.Retryable || decision.Cause != "status_429" ||
+				decision.RetryAfter != tc.wantDecisionAfter ||
+				decision.FailureRetryAfter != tc.wantFailureAfter {
+				t.Fatalf("decision = %+v", decision)
+			}
+			journal := &providerTestJournal{}
+			waits := &recordedWait{}
+			sent := 0
+			sender := &fakeProviderSender{onSend: func(
+				_ context.Context, _ broker.EgressPermit,
+			) (daemon.ProviderHTTPResult, error) {
+				sent++
+				if sent == 1 {
+					return daemon.ProviderHTTPResult{
+						StatusCode: 429, RetryAfter: tc.retryAfter, RawErrorBody: body,
+						Stage: daemon.ProviderSendStagePostWrite,
+					}, nil
+				}
+				return successHTTPResult(), nil
+			}}
+			cfg := openRouterTestBrokerConfig(
+				t, openRouterTestConfig(t, "", "allow_net = [\"openrouter.ai\"]\n"),
+				journal, sender, &logBuffer{},
+			)
+			cfg.Wait = waits.wait
+			cfg.Jitter = func() float64 { return 0 }
+			provider, err := daemon.NewProviderBroker(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = provider.Complete(context.Background(), sampleAdmittedCall()); err != nil {
+				t.Fatalf("Complete: %v", err)
+			}
+			if sender.count() != 2 || !slices.Equal(allowedOrdinals(t, journal), []int{1, 2}) {
+				t.Fatalf("sends = %d, ordinals = %v", sender.count(), allowedOrdinals(t, journal))
+			}
+			if got := waits.list(); !slices.Equal(got, []time.Duration{tc.wantDelay}) {
+				t.Fatalf("retry delays = %v, want [%s]", got, tc.wantDelay)
 			}
 		})
 	}

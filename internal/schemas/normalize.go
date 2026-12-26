@@ -43,18 +43,6 @@ type Value struct {
 	Fields map[string]Value
 }
 
-// SelectPath walks nested map fields and returns KindAbsent when any key is missing.
-func SelectPath(current Value, path []string) Value {
-	for _, key := range path {
-		next, ok := current.Fields[key]
-		if !ok {
-			return Value{Kind: KindAbsent}
-		}
-		current = next
-	}
-	return current
-}
-
 func normalizeBoundedValue(raw any, depth int, limits Limits) (Value, error) {
 	if err := checkDepthLimit(depth, limits.MaxNestingDepth); err != nil {
 		return Value{}, err

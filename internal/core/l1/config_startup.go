@@ -40,14 +40,16 @@ const (
 	ConfigSourceExplicitFile    ConfigSourceCategory = "explicit"
 	ConfigSourceEnvironmentFile ConfigSourceCategory = "environment"
 	ConfigSourceDefaultFile     ConfigSourceCategory = "default"
+	// EnvConfigPath names the startup configuration path override.
+	EnvConfigPath = "EXA_CONFIG_PATH"
 )
 
 // StartupConfigSelection names the inputs that select the startup file.
 type StartupConfigSelection struct {
 	// ExplicitPath is the operator-supplied path. It wins over every other source.
 	ExplicitPath string
-	// Environment is the allowlisted startup environment.
-	Environment BootEnvironment
+	// Environment looks up a key in the allowlisted startup environment.
+	Environment func(string) (string, bool)
 	// StartupDir is the directory that resolves a relative path and holds the default file.
 	StartupDir string
 }
@@ -58,7 +60,7 @@ func (s StartupConfigSelection) Select() (string, ConfigSourceCategory) {
 		return resolveStartupPath(s.StartupDir, s.ExplicitPath), ConfigSourceExplicitFile
 	}
 	if s.Environment != nil {
-		if value, found := s.Environment.Lookup(EnvConfigPath); found && value != "" {
+		if value, found := s.Environment(EnvConfigPath); found && value != "" {
 			return resolveStartupPath(s.StartupDir, value), ConfigSourceEnvironmentFile
 		}
 	}

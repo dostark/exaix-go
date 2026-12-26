@@ -295,31 +295,37 @@ func TestDestinationCeilingMatchesAuthorizeEgress(t *testing.T) {
 	}
 	routes := []l0.CompatibleRoute{
 		{
+			Kind:    l0.RouteKindCompatibleChat,
 			Profile: schemas.CompatibleProfileOpenAI, ProviderID: "openai-chat-gpt-6-luna",
 			Model: "gpt-6-luna", Endpoint: "https://api.openai.com/v1/chat/completions",
 			Origin: "https://api.openai.com", KeyEnv: "OPENAI_API_KEY", MaxResponseBytes: 4096,
 		},
 		{
+			Kind:    l0.RouteKindCompatibleChat,
 			Profile: schemas.CompatibleProfileDeepSeek, ProviderID: "openai-chat-deepseek-flash",
 			Model: "deepseek-flash", Endpoint: "https://api.deepseek.com/v1/chat/completions",
 			Origin: "https://api.deepseek.com", KeyEnv: "DEEPSEEK_API_KEY", MaxResponseBytes: 4096,
 		},
 		{
+			Kind:    l0.RouteKindCompatibleChat,
 			Profile: schemas.CompatibleProfileOpenAI, ProviderID: "openai-chat-gpt-6-luna",
 			Model: "gpt-6-luna", Endpoint: "https://api.example.com/v1/chat/completions",
 			Origin: "https://api.example.com", KeyEnv: "OPENAI_API_KEY", MaxResponseBytes: 4096,
 		},
 		{
+			Kind:    l0.RouteKindCompatibleChat,
 			Profile: schemas.CompatibleProfileOpenAI, ProviderID: "openai-chat-gpt-6-luna",
 			Model: "gpt-6-luna", Endpoint: "https://api.secure.example/v1/chat/completions",
 			Origin: "https://api.secure.example", KeyEnv: "OPENAI_API_KEY", MaxResponseBytes: 4096,
 		},
 		{
+			Kind:    l0.RouteKindCompatibleChat,
 			Profile: schemas.CompatibleProfileOpenAI, ProviderID: "openai-chat-gpt-6-luna",
 			Model: "gpt-6-luna", Endpoint: "https://api.embed.example/v1/chat/completions",
 			Origin: "https://api.embed.example", KeyEnv: "OPENAI_API_KEY", MaxResponseBytes: 4096,
 		},
 		{
+			Kind:    l0.RouteKindCompatibleChat,
 			Profile: schemas.CompatibleProfileOpenAI, ProviderID: "openai-chat-gpt-6-luna",
 			Model: "gpt-6-luna", Endpoint: "https://unregistered.example/v1/chat/completions",
 			Origin: "https://unregistered.example", KeyEnv: "OPENAI_API_KEY", MaxResponseBytes: 4096,
@@ -355,5 +361,72 @@ func TestDestinationCeilingMatchesAuthorizeEgress(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestValidateEgressRouteOpenRouterPinsOrigin(t *testing.T) {
+	t.Parallel()
+	cfg, err := schemas.DecodeConfig([]byte("[system]\nroot=\".\"\n[ai]\nprovider=\"openrouter\"\n"+
+		"[ai_openrouter]\napi_key_env=\"MY_OPENROUTER_KEY\"\n"), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	route, err := l0.ResolveOpenRouterRoute(cfg, l0.ProviderSelection{Provider: leaf.ProviderOpenRouter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	egressCfg := schemas.SecurityEgressConfig{
+		MaxPayloadBytes: schemas.DefaultEgressMaxPayloadBytes,
+		Destinations: []schemas.EgressDestination{{
+			ID: "openrouter", Origin: l0.OpenRouterOrigin,
+			Purposes:          []leaf.EgressPurpose{leaf.EgressPurposeGeneration},
+			MaxClassification: leaf.DataClassificationInternal,
+		}},
+	}
+	req := EgressRequest{
+		AttemptID: "attempt-openrouter", TraceID: "trace-openrouter", ConfigGeneration: "gen-openrouter",
+		Route: route, Purpose: leaf.EgressPurposeGeneration, Classification: leaf.DataClassificationInternal,
+		Ordinal: 1, Body: []byte(`{"model":"openai/gpt-4o-mini","messages":[]}`),
+	}
+	permit, decision := AuthorizeEgress(egressCfg, []string{"openrouter.ai"}, req)
+	if !decision.Allowed || decision.Reason != "" || decision.DestinationID != "openrouter" || !permit.Valid() {
+		t.Fatalf("AuthorizeEgress = %+v, permit valid=%t", decision, permit.Valid())
+	}
+	if evaluated := EvaluateEgress(egressCfg, []string{"openrouter.ai"}, req); evaluated != decision {
+		t.Fatalf("EvaluateEgress = %+v, want same decision %+v", evaluated, decision)
+	}
+	cases := map[string]func(*l0.CompatibleRoute){
+		"altered origin": func(r *l0.CompatibleRoute) {
+			r.Origin = "https://api.openai.com"
+			r.Endpoint = r.Origin + l0.OpenRouterChatPath
+		},
+		"altered path":        func(r *l0.CompatibleRoute) { r.Endpoint = l0.OpenRouterOrigin + "/api/v1/other" },
+		"altered profile":     func(r *l0.CompatibleRoute) { r.Profile = schemas.CompatibleProfileOpenAI },
+		"altered provider id": func(r *l0.CompatibleRoute) { r.ProviderID = "openrouter-other" },
+		"invalid key env":     func(r *l0.CompatibleRoute) { r.KeyEnv = "lowercase_key" },
+		"empty key env":       func(r *l0.CompatibleRoute) { r.KeyEnv = "" },
+		"empty model":         func(r *l0.CompatibleRoute) { r.Model = "" },
+		"zero response cap":   func(r *l0.CompatibleRoute) { r.MaxResponseBytes = 0 },
+		"empty site name":     func(r *l0.CompatibleRoute) { r.OpenRouterSiteName = "" },
+		"control site name":   func(r *l0.CompatibleRoute) { r.OpenRouterSiteName = "Exaix\r\nX" },
+		"control site url":    func(r *l0.CompatibleRoute) { r.OpenRouterSiteURL = "https://exaix.dev\r\nX: y" },
+		"unknown route kind":  func(r *l0.CompatibleRoute) { r.Kind = "" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bad := route
+			mutate(&bad)
+			badReq := req
+			badReq.Route = bad
+			badPermit, gotDecision := AuthorizeEgress(egressCfg, []string{"openrouter.ai"}, badReq)
+			if gotDecision.Allowed || badPermit.Valid() || gotDecision.Reason != leaf.ProviderProfileMismatch {
+				t.Fatalf("AuthorizeEgress = %+v, permit valid=%t; want profile_mismatch",
+					gotDecision, badPermit.Valid())
+			}
+			if evaluated := EvaluateEgress(egressCfg, []string{"openrouter.ai"}, badReq); evaluated != gotDecision {
+				t.Fatalf("EvaluateEgress = %+v, want %+v", evaluated, gotDecision)
+			}
+		})
 	}
 }

@@ -156,7 +156,9 @@ type Startup struct {
 	RequestSubmit  func(context.Context, ControlRequest) ControlResponse
 	RequestClarify func(context.Context, ControlRequest) ControlResponse
 	// PlanControl serves plan.show and plan.approve for the owner peer.
-	PlanControl        func(context.Context, ControlRequest) ControlResponse
+	PlanControl func(context.Context, ControlRequest) ControlResponse
+	// ExecutionScheduler runs approved steps serially after readiness.
+	ExecutionScheduler *StepScheduler
 	Provider           ProviderBroker
 	ProviderConfigured bool
 	// PlanningConfig supplies and reloads the planning config snapshot.
@@ -245,9 +247,33 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 		)
 	}
 	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateReady))
+	if stopReason, err := startExecution(ctx, startup.ExecutionScheduler); stopReason != "" {
+		return svc.finishLifecycle(
+			ctx, stopReason, err, cancelWatch, watchErrCh, cancelControl, controlErrCh,
+		)
+	}
 
 	reason, runErr := waitLifecycle(ctx, svc.operatorStop, controlErrCh, watchErrCh)
 	return svc.finishLifecycle(ctx, reason, runErr, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+}
+
+// startExecution starts the scheduler and recovers durable runs. It returns a stop reason when the
+// daemon must stop. A signal during the recovery is an ordered stop, not a journal failure.
+func startExecution(ctx context.Context, scheduler *StepScheduler) (StopReason, error) {
+	if scheduler == nil {
+		return "", nil
+	}
+	scheduler.Start(ctx)
+	err := scheduler.Reconcile(ctx)
+	switch {
+	case err == nil:
+		return "", nil
+	case ctx.Err() != nil:
+		//nolint:nilerr // Signal cancellation during the recovery is an ordered stop, not a failure.
+		return StopReasonSignal, nil
+	default:
+		return StopReasonJournalFailed, err
+	}
 }
 
 func startupCapabilities(startup Startup) ProfileCapabilities {
@@ -321,7 +347,8 @@ func (s *service) finishLifecycle(
 	if ctrlErr != nil && runErr == nil {
 		runErr = ctrlErr
 	}
-	if timedOut || ctrlTimedOut || s.joinController(teardownCtx) != nil {
+	schedulerErr := s.waitScheduler(teardownCtx, "finish_lifecycle")
+	if timedOut || ctrlTimedOut || s.joinController(teardownCtx) != nil || schedulerErr != nil {
 		return reason, ErrDrainTimeout
 	}
 	// The teardown cancels the watcher context, so that cancellation is not a run failure.
@@ -383,6 +410,7 @@ func (s *service) stopOnSignal(
 	defer cancelTeardown()
 	defer s.drainStopJournal(teardownCtx)
 	s.stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	_ = s.waitScheduler(teardownCtx, "stop_on_signal")
 	teardownJournal(ctx, s.startup, s.logger, StopReasonSignal)
 }
 
@@ -414,6 +442,7 @@ func (s *service) abortStart(
 	defer cancelTeardown()
 	defer s.drainStopJournal(teardownCtx)
 	s.stopBackground(teardownCtx, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	_ = s.waitScheduler(teardownCtx, "abort_start")
 	teardownJournal(ctx, s.startup, s.logger, reason)
 }
 
@@ -425,6 +454,20 @@ func (s *service) stopBackground(
 	_, _ = drainWatcher(ctx, cancelWatch, watchErrCh)
 	_, _ = drainWatcher(ctx, cancelControl, controlErrCh)
 	_ = s.joinController(ctx)
+}
+
+// waitScheduler cancels and waits for the execution scheduler before the stopped row and journal close.
+func (s *service) waitScheduler(ctx context.Context, operation string) error {
+	scheduler := s.startup.ExecutionScheduler
+	if scheduler == nil {
+		return nil
+	}
+	if err := scheduler.Wait(ctx); err != nil {
+		s.logger.Error(RecordExecutionSchedulerDrainTimeout,
+			fieldOperation, operation, fieldTimeoutMS, s.drainLimit().Milliseconds())
+		return err
+	}
+	return nil
 }
 
 // joinController waits for the request controller after the watcher context is canceled.

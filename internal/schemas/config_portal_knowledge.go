@@ -51,7 +51,7 @@ const (
 // defaultPortalIgnorePatterns lists the directory and file names that portal analysis skips by default.
 func defaultPortalIgnorePatterns() []string {
 	return []string{
-		"node_modules", ".git", "dist", "build", ".next", ".nuxt", portalIgnoreCoverage, "cov_profile", ".cache",
+		"node_modules", gitDirName, "dist", "build", ".next", ".nuxt", portalIgnoreCoverage, "cov_profile", ".cache",
 		"__pycache__", "target", portalIgnoreVendor, ".venv", "venv", ".DS_Store",
 	}
 }

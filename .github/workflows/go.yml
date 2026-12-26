@@ -7,8 +7,9 @@ on:
 permissions:
   contents: read
 
+# The two jobs run the halves of the make ci list at the same time.
 jobs:
-  build:
+  gates:
     runs-on: ubuntu-latest
     env:
       GOTOOLCHAIN: local
@@ -31,5 +32,42 @@ jobs:
             range="${{ github.event.before }}..${{ github.event.after }}"
           fi
           go run ./tools/commitmsg -range "$range"
-      - name: Run the shared Go gates
-        run: make ci
+      - name: Run the static gates and the release builds
+        run: make ci-gates
+
+  test:
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: false
+      # TestBuiltBinaryDaemonFallbackCutover needs user, network and mount namespaces and the ip command.
+      - name: Enable unprivileged user namespaces
+        run: |
+          set -eu
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1
+          fi
+          if ! unshare --user --map-root-user --mount --net true; then
+            echo "::error::The runner refuses unprivileged user, mount or network namespaces."
+            exit 1
+          fi
+          if ! command -v ip; then
+            echo "::error::The runner has no ip command (iproute2)."
+            exit 1
+          fi
+      # The built-binary tests mostly wait, so more of them can run than the runner has processors.
+      - name: Run the tests with the race detector
+        env:
+          EXAIX_REQUIRE_CUTOVER: "1"
+          GOFLAGS: -parallel=4
+        run: make ci-test

@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 
-	// The SQLite driver provides typed results for the journal error policy.
 	"modernc.org/sqlite"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -112,14 +111,16 @@ var (
 	_ l1.JournalAppender    = (*Store)(nil)
 	_ l1.JournalWriter      = (*Store)(nil)
 	_ l1.PlanApprovalReader = (*Store)(nil)
+	_ l1.RunPortalReader    = (*Store)(nil)
 	_ l1.JournalTx          = (*writeTx)(nil)
 )
 
 // Store owns the SQLite handle of one journal file.
 type Store struct {
-	db      *sql.DB
-	create  bool
-	records recorder
+	db       *sql.DB
+	create   bool
+	records  recorder
+	runSlots RunSlotReader
 }
 
 // Open checks the file and opens the journal with the connection contract.

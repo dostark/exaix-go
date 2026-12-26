@@ -54,13 +54,19 @@ type sandboxedTarget struct {
 	kind     mountKind
 }
 
-func sandboxedTargets() []sandboxedTarget {
-	return []sandboxedTarget{
+func sandboxedTargets(task string) []sandboxedTarget {
+	targets := []sandboxedTarget{
 		{target: attempt.ContainerAssetsDir, readOnly: true, kind: mountKindDir},
 		{target: attempt.ContainerStagingDir, kind: mountKindDir},
 		{target: attempt.ContainerWorkerSocket, kind: mountKindSocket},
 		{target: attempt.ContainerExecutable, readOnly: true, kind: mountKindRegular},
 	}
+	if task == attempt.AttemptTaskExecuteStep {
+		targets = append(targets, sandboxedTarget{
+			target: attempt.ContainerWorkDir, kind: mountKindDir,
+		})
+	}
+	return targets
 }
 
 func mountRefused(reason string) error {
@@ -68,8 +74,8 @@ func mountRefused(reason string) error {
 }
 
 // orderedMounts checks the exact Sandboxed target set and flags and returns the mounts in target order.
-func orderedMounts(mounts []attempt.MountSpec) ([]attempt.MountSpec, error) {
-	targets := sandboxedTargets()
+func orderedMounts(task string, mounts []attempt.MountSpec) ([]attempt.MountSpec, error) {
+	targets := sandboxedTargets(task)
 	if len(mounts) != len(targets) {
 		return nil, mountRefused(mountReasonTargetSet)
 	}
@@ -151,8 +157,10 @@ func WorkerSeccompFlag(spec attempt.WorkerRunSpec) (string, error) {
 
 // ValidateMounts checks every worker mount source against the attempt root and the resolved daemon executable.
 // No source may pass through a link, sit in .exa, or be daemon.sock.
-func ValidateMounts(attemptRoot string, mounts []attempt.MountSpec, executable, seccompProfile string) error {
-	ordered, err := orderedMounts(mounts)
+func ValidateMounts(
+	attemptRoot string, mounts []attempt.MountSpec, executable, seccompProfile, task string,
+) error {
+	ordered, err := orderedMounts(task, mounts)
 	if err != nil {
 		return err
 	}
@@ -162,7 +170,7 @@ func ValidateMounts(attemptRoot string, mounts []attempt.MountSpec, executable, 
 	if err := ValidateSeccompProfile(attemptRoot, seccompProfile); err != nil {
 		return err
 	}
-	for i, target := range sandboxedTargets() {
+	for i, target := range sandboxedTargets(task) {
 		source := ordered[i].Source
 		switch {
 		case !resolvedPath(source):
@@ -190,7 +198,7 @@ func BuildWorkerRunArgs(spec attempt.WorkerRunSpec, swapLimit bool) ([]string, e
 	if err := attempt.ValidateAttemptSpec(spec.AttemptSpec); err != nil {
 		return nil, err
 	}
-	ordered, err := orderedMounts(spec.Mounts)
+	ordered, err := orderedMounts(spec.Task, spec.Mounts)
 	if err != nil {
 		return nil, err
 	}
@@ -269,5 +277,5 @@ func validateWorkerFiles(spec attempt.WorkerRunSpec) error {
 	if executable, err = filepath.EvalSymlinks(executable); err != nil {
 		return mountRefused(mountReasonExecutable)
 	}
-	return ValidateMounts(filepath.Dir(spec.EnvFile), spec.Mounts, executable, spec.SeccompProfile)
+	return ValidateMounts(filepath.Dir(spec.EnvFile), spec.Mounts, executable, spec.SeccompProfile, spec.Task)
 }

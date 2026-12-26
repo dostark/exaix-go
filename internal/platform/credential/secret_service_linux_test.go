@@ -692,3 +692,51 @@ func assertUnavailableAttributeSourcesRefused(t *testing.T, workspace string) {
 		t.Fatalf("nil source = %v, want ErrUnavailable", err)
 	}
 }
+
+func TestKeychainLookupConfiguredOpenRouterKeyEnv(t *testing.T) {
+	if !ValidKeychainCredentialName(EnvOpenRouterAPIKey) {
+		t.Fatal("EnvOpenRouterAPIKey must be eligible for keychain lookup")
+	}
+	bus := newFakeSecretBus()
+	sock := bus.start(t)
+	boot := bootWithBusAddress(t, "unix:path="+sock)
+	const configured = "MY_OPENROUTER_KEY"
+	src := NewKeychainSource(boot, testBootUID, configured, "bad name")
+
+	res, err := src.Lookup(t.Context(), configured)
+	if err != nil || res.Source != SourceKeychain {
+		t.Fatalf("configured keychain lookup = %+v, %v", res, err)
+	}
+	var gotSecret string
+	withErr := res.Secret.WithBytes(func(raw []byte) error {
+		gotSecret = string(raw)
+		return nil
+	})
+	if withErr != nil || gotSecret != "sk-keychain-verified-7788" {
+		t.Fatalf("configured keychain secret = %q, %v", gotSecret, withErr)
+	}
+	if calls := bus.recordedCalls(); !slices.Contains(calls, "SearchItems:exaix/"+configured) {
+		t.Fatalf("configured keychain name was not searched: %v", calls)
+	}
+	before := len(bus.recordedCalls())
+	for _, name := range []string{"OTHER_OPENROUTER_KEY", "bad name"} {
+		if _, err = src.Lookup(t.Context(), name); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("Lookup(%q) = %v, want ErrUnavailable", name, err)
+		}
+	}
+	if after := len(bus.recordedCalls()); after != before {
+		t.Fatalf("refused keychain name reached the bus: before=%d after=%d", before, after)
+	}
+
+	missing := NewKeychainSource(boot, testBootUID, "MISSING_OPENROUTER_KEY")
+	bus.mu.Lock()
+	bus.searchResults = nil
+	bus.mu.Unlock()
+	if _, err = missing.Lookup(t.Context(), "MISSING_OPENROUTER_KEY"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing configured keychain item = %v, want ErrNotFound", err)
+	}
+	rendered := fmt.Sprintf("%v %#v %s", res.Secret, res.Secret, res.Secret)
+	if strings.Contains(rendered, "sk-keychain-verified-7788") {
+		t.Fatalf("keychain secret rendered in formatting: %q", rendered)
+	}
+}

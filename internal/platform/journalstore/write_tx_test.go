@@ -452,3 +452,343 @@ func testRunEventsCanceled(t *testing.T) {
 		t.Fatalf("canceled RunEvents error = %v, want context.Canceled", err)
 	}
 }
+
+const (
+	execTestCommitA  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	execTestCommitB  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	execTestCommitC  = "cccccccccccccccccccccccccccccccccccccccc"
+	execTestTreeA    = "1111111111111111111111111111111111111111"
+	execTestTreeB    = "2222222222222222222222222222222222222222"
+	execTestTreeC    = "3333333333333333333333333333333333333333"
+	execTestRunID    = "11111111-2222-4333-8444-555555555555"
+	execTestAttemptA = "aaaaaaaa-0000-4000-8000-000000000001"
+	execTestAttemptB = "bbbbbbbb-0000-4000-8000-000000000002"
+)
+
+func appendRunStateEvents(t *testing.T, store *Store, runID string, states ...leaf.RunState) {
+	t.Helper()
+	entries := make([]l1.FactoryJournalEntry, 0, len(states))
+	for index, state := range states {
+		entries = append(entries, l1.FactoryJournalEntry{
+			Envelope: factoryEnvelope(fmt.Sprintf("state-%s-%d", runID, index+1)),
+			Event:    factoryRunStateEvent(runID, state),
+		})
+	}
+	if len(entries) > 0 {
+		appendEntries(t, store, leaf.RunID(runID), entries)
+	}
+}
+
+func appendRawPayloadRow(t *testing.T, store *Store, id, action string, body any) {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertRawJournalRow(t, store, id, execTestRunID, action, string(raw))
+}
+
+func TestExecutingRunsFoldsState(t *testing.T) {
+	store := createdJournal(t)
+	sequences := map[string][]leaf.RunState{
+		"run-queued":    nil,
+		"run-planning":  {leaf.RunStatePlanning},
+		"run-awaiting":  {leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval},
+		"run-executing": {leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting},
+		"run-parked":    {leaf.RunStatePlanning, leaf.RunStateParked},
+		"run-failed": {
+			leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval,
+			leaf.RunStateExecuting, leaf.RunStateFailed,
+		},
+	}
+	for runID, states := range sequences {
+		appendRunStateEvents(t, store, runID, states...)
+	}
+	got, err := store.ExecutingRuns(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "run-executing" {
+		t.Fatalf("ExecutingRuns = %v, want [run-executing]", got)
+	}
+	corrupt := createdJournal(t)
+	insertRawJournalRow(t, corrupt, "bad-state", "run-bad", string(schemas.FactoryEventRunStateChanged), "{")
+	if _, err = corrupt.ExecutingRuns(t.Context()); KindOf(err) != StoreNotJournal {
+		t.Fatalf("corrupt state error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
+	}
+	badMove := createdJournal(t)
+	appendRunStateEvents(t, badMove, "run-illegal", leaf.RunStatePlanning, leaf.RunStatePlanning)
+	if _, err = badMove.ExecutingRuns(t.Context()); err == nil {
+		t.Fatal("illegal move was accepted")
+	}
+}
+
+func TestApprovedUnexecutedRunsSelectsAwaitingRuns(t *testing.T) {
+	store := createdJournal(t)
+	awaiting := planApprovalStateForTest("run-awaiting", "replay-a", "request-a", "grant-a")
+	awaiting.TraceID = "run-awaiting"
+	executed := planApprovalStateForTest("run-executed", "replay-b", "request-b", "grant-b")
+	executed.TraceID = "run-executed"
+	appendRunStateEvents(t, store, "run-awaiting", leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval)
+	appendRunStateEvents(t, store, "run-executed",
+		leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting)
+	appendRunStateEvents(t, store, "run-no-approval", leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval)
+	appendPlanApprovalRow(t, store, "approval-a", awaiting)
+	appendPlanApprovalRow(t, store, "approval-b", executed)
+	got, err := store.ApprovedUnexecutedRuns(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "run-awaiting" {
+		t.Fatalf("ApprovedUnexecutedRuns = %v, want [run-awaiting]", got)
+	}
+	corrupt := createdJournal(t)
+	insertRawJournalRow(t, corrupt, "bad-approval", "run-bad", testPlanApprovedAction, "{")
+	if _, err = corrupt.ApprovedUnexecutedRuns(t.Context()); KindOf(err) != StoreNotJournal {
+		t.Fatalf("corrupt approval error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
+	}
+}
+
+//nolint:gocognit,gocyclo // The test checks commit progress and malformed rows.
+func TestRunStepProgressReadsCommits(t *testing.T) {
+	store := createdJournal(t)
+	progress, err := store.RunStepProgress(t.Context(), execTestRunID)
+	if err != nil || progress.Committed != 0 || progress.PendingStep != 1 || progress.PendingRound != 1 {
+		t.Fatalf("empty progress = %+v, err=%v", progress, err)
+	}
+	appendRawPayloadRow(t, store, "commit-1", "git.commit.created", map[string]any{
+		"run_id": execTestRunID, "step": 1, "round": 1, "commit": execTestCommitA, "tree": execTestTreeA,
+	})
+	progress, err = store.RunStepProgress(t.Context(), execTestRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.Committed != 1 || progress.Round != 1 ||
+		progress.Head != execTestCommitA || progress.Tree != execTestTreeA {
+		t.Fatalf("step 1 progress = %+v", progress)
+	}
+	if next, nextErr := l1.NextRound(progress, 2); nextErr != nil || next != 1 {
+		t.Fatalf("NextRound(2) = %d, %v; want 1", next, nextErr)
+	}
+	if repair, repairErr := l1.NextRound(progress, 1); repairErr != nil || repair != 2 {
+		t.Fatalf("NextRound(1) = %d, %v; want 2", repair, repairErr)
+	}
+	if _, nextErr := l1.NextRound(progress, 3); nextErr == nil {
+		t.Fatal("NextRound(3) succeeded for committed step 1")
+	}
+	appendRawPayloadRow(t, store, "commit-2", "git.commit.created", map[string]any{
+		"run_id": execTestRunID, "step": 2, "round": 1, "commit": execTestCommitB, "tree": execTestTreeB,
+	})
+	appendRawPayloadRow(t, store, "commit-3", "git.commit.created", map[string]any{
+		"run_id": execTestRunID, "step": 2, "round": 2, "commit": execTestCommitC, "tree": execTestTreeC,
+	})
+	progress, err = store.RunStepProgress(t.Context(), execTestRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.Committed != 2 || progress.Round != 2 ||
+		progress.Head != execTestCommitC || progress.Tree != execTestTreeC {
+		t.Fatalf("step 2 repair progress = %+v", progress)
+	}
+	if next, nextErr := l1.NextRound(progress, 3); nextErr != nil || next != 1 {
+		t.Fatalf("NextRound(3) = %d, %v; want 1", next, nextErr)
+	}
+	if repair, repairErr := l1.NextRound(progress, 2); repairErr != nil || repair != 3 {
+		t.Fatalf("NextRound(2) = %d, %v; want 3", repair, repairErr)
+	}
+	if _, nextErr := l1.NextRound(progress, 1); nextErr == nil {
+		t.Fatal("NextRound(1) succeeded after step 2 committed")
+	}
+	baseJSON := `{"run_id":"` + execTestRunID + `","step":1,"round":1,"commit":"` +
+		execTestCommitA + `","tree":"` + execTestTreeA + `"}`
+	for name, payload := range map[string]string{
+		"malformed":  "{",
+		"unknown":    strings.TrimSuffix(baseJSON, "}") + `,"extra":1}`,
+		"wrong run":  strings.Replace(baseJSON, execTestRunID, "other", 1),
+		"bad step":   strings.Replace(baseJSON, `"step":1`, `"step":0`, 1),
+		"bad commit": strings.Replace(baseJSON, execTestCommitA, "xyz", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := createdJournal(t)
+			insertRawJournalRow(t, bad, "bad-commit", execTestRunID, "git.commit.created", payload)
+			if _, err := bad.RunStepProgress(t.Context(), execTestRunID); KindOf(err) != StoreNotJournal {
+				t.Fatalf("malformed commit error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
+			}
+		})
+	}
+}
+
+func appendExecutionStarted(t *testing.T, store *Store, id, attemptID string, step int) {
+	t.Helper()
+	appendRawPayloadRow(t, store, id, "execution.step.started", map[string]any{
+		"run_id": execTestRunID, "step": step, "round": 1, "attempt_id": attemptID,
+		"base_commit": execTestCommitA,
+	})
+}
+
+func appendAttemptTerminal(t *testing.T, store *Store, id, action, attemptID, reason string) {
+	t.Helper()
+	if action == "attempt.quarantined" {
+		appendRawPayloadRow(t, store, id, action, map[string]any{
+			"attempt_id": attemptID, "reason": reason, "violations": []string{}, "ipc_denied": 0,
+		})
+		return
+	}
+	appendRawPayloadRow(t, store, id, action, map[string]any{
+		"attempt_id": attemptID, "category": "failed", "exit_code": 1, "staged_files": 0,
+		"staged_bytes": 0, "ipc_denied": 0, "seccomp_profile_sha256": "",
+	})
+}
+
+//nolint:gocognit,gocyclo // The test checks pending, terminal and malformed attempt rows.
+func TestRunStepProgressReportsPendingAttempt(t *testing.T) {
+	store := createdJournal(t)
+	appendExecutionStarted(t, store, "started-1", execTestAttemptA, 1)
+	progress, err := store.RunStepProgress(t.Context(), execTestRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.AttemptID != execTestAttemptA || progress.AttemptStep != 1 || progress.AttemptRound != 1 ||
+		progress.PendingStep != 1 || progress.PendingRound != 1 || progress.TerminalAttemptID != "" {
+		t.Fatalf("pending progress = %+v", progress)
+	}
+	appendAttemptTerminal(t, store, "finished-1", "attempt.finished", execTestAttemptA, "")
+	progress, err = store.RunStepProgress(t.Context(), execTestRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.AttemptID != "" || progress.AttemptStep != 0 || progress.AttemptRound != 0 ||
+		progress.TerminalAttemptID != execTestAttemptA || progress.TerminalAttemptAction != "attempt.finished" ||
+		progress.TerminalAttemptReason != "" || progress.PendingStep != 1 || progress.PendingRound != 1 {
+		t.Fatalf("finished progress = %+v", progress)
+	}
+	appendExecutionStarted(t, store, "started-2", execTestAttemptB, 2)
+	progress, err = store.RunStepProgress(t.Context(), execTestRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.AttemptID != execTestAttemptB || progress.AttemptStep != 2 || progress.AttemptRound != 1 ||
+		progress.PendingStep != 2 || progress.PendingRound != 1 || progress.TerminalAttemptID != "" {
+		t.Fatalf("second pending progress = %+v", progress)
+	}
+	appendAttemptTerminal(t, store, "quarantined-2", "attempt.quarantined", execTestAttemptB, "step_result_mismatch")
+	progress, err = store.RunStepProgress(t.Context(), execTestRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.AttemptID != "" || progress.TerminalAttemptID != execTestAttemptB ||
+		progress.TerminalAttemptAction != "attempt.quarantined" ||
+		progress.TerminalAttemptReason != "step_result_mismatch" {
+		t.Fatalf("quarantined progress = %+v", progress)
+	}
+
+	older := createdJournal(t)
+	appendExecutionStarted(t, older, "started-older", execTestAttemptA, 1)
+	appendExecutionStarted(t, older, "started-newer", execTestAttemptB, 2)
+	appendAttemptTerminal(t, older, "finished-newer", "attempt.finished", execTestAttemptB, "")
+	progress, err = older.RunStepProgress(t.Context(), execTestRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.AttemptID != "" || progress.TerminalAttemptID != execTestAttemptB ||
+		progress.TerminalAttemptAction != "attempt.finished" {
+		t.Fatalf("older unmatched started row leaked: %+v", progress)
+	}
+	for name, row := range map[string]struct {
+		action, payload string
+	}{
+		"malformed started": {"execution.step.started", "{"},
+		"bad started id": {
+			"execution.step.started", `{"run_id":"` + execTestRunID +
+				`","step":1,"round":1,"attempt_id":"bad","base_commit":"` + execTestCommitA + `"}`,
+		},
+		"malformed terminal": {"attempt.finished", "{"},
+		"bad terminal action": {
+			"attempt.quarantined", `{"attempt_id":"` + execTestAttemptA +
+				`","reason":"","violations":[],"ipc_denied":0}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := createdJournal(t)
+			insertRawJournalRow(t, bad, "bad-row", execTestRunID, row.action, row.payload)
+			if _, err := bad.RunStepProgress(t.Context(), execTestRunID); KindOf(err) != StoreNotJournal {
+				t.Fatalf("malformed row error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
+			}
+		})
+	}
+}
+
+//nolint:gocyclo // The test checks terminal, held and malformed quarantine rows.
+func TestRunStepProgressReportsTerminalAndHeldAttempt(t *testing.T) {
+	store := createdJournal(t)
+	appendExecutionStarted(t, store, "started-held-1", execTestAttemptA, 1)
+	appendAttemptTerminal(t, store, "finished-held-1", "attempt.finished", execTestAttemptA, "")
+	appendRawPayloadRow(t, store, "quarantined-scope-1", "execution.step.quarantined", map[string]any{
+		"run_id": execTestRunID, "step": 1, "round": 1, "attempt_id": execTestAttemptA,
+		"reason": "out_of_scope_change", "paths": []string{"outside/extra.txt"},
+	})
+	progress, err := store.RunStepProgress(t.Context(), execTestRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.AttemptID != "" || progress.TerminalAttemptID != execTestAttemptA ||
+		progress.TerminalAttemptAction != "attempt.finished" || progress.TerminalAttemptReason != "" ||
+		progress.HeldAttemptID != execTestAttemptA || progress.HeldAttemptReason != "out_of_scope_change" ||
+		progress.HeldAttemptStep != 1 || progress.HeldAttemptRound != 1 {
+		t.Fatalf("held progress = %+v", progress)
+	}
+
+	emptyPaths := createdJournal(t)
+	appendExecutionStarted(t, emptyPaths, "started-held-empty", execTestAttemptA, 1)
+	appendAttemptTerminal(t, emptyPaths, "finished-held-empty", "attempt.finished", execTestAttemptA, "")
+	appendRawPayloadRow(t, emptyPaths, "quarantined-scope-empty", "execution.step.quarantined", map[string]any{
+		"run_id": execTestRunID, "step": 1, "round": 1, "attempt_id": execTestAttemptA,
+		"reason": "out_of_scope_change", "paths": []string{},
+	})
+	if emptyProg, emptyErr := emptyPaths.RunStepProgress(t.Context(), execTestRunID); emptyErr != nil ||
+		emptyProg.HeldAttemptID != execTestAttemptA {
+		t.Fatalf("empty-paths held progress = %+v, %v", emptyProg, emptyErr)
+	}
+
+	quarantined := createdJournal(t)
+	appendExecutionStarted(t, quarantined, "started-q-1", execTestAttemptB, 1)
+	appendAttemptTerminal(
+		t, quarantined, "quarantined-q-1", "attempt.quarantined", execTestAttemptB, "step_result_mismatch",
+	)
+	progress, err = quarantined.RunStepProgress(t.Context(), execTestRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if progress.AttemptID != "" || progress.TerminalAttemptID != execTestAttemptB ||
+		progress.TerminalAttemptAction != "attempt.quarantined" ||
+		progress.TerminalAttemptReason != "step_result_mismatch" ||
+		progress.HeldAttemptID != "" || progress.HeldAttemptStep != 0 || progress.HeldAttemptRound != 0 {
+		t.Fatalf("attempt quarantined progress = %+v", progress)
+	}
+
+	for name, payload := range map[string]string{
+		"malformed json": "{",
+		"wrong run": `{"run_id":"other","step":1,"round":1,"attempt_id":"` + execTestAttemptA +
+			`","reason":"out_of_scope_change","paths":["a.txt"]}`,
+		"bad step": `{"run_id":"` + execTestRunID + `","step":0,"round":1,"attempt_id":"` + execTestAttemptA +
+			`","reason":"out_of_scope_change","paths":["a.txt"]}`,
+		"bad round": `{"run_id":"` + execTestRunID + `","step":1,"round":0,"attempt_id":"` + execTestAttemptA +
+			`","reason":"out_of_scope_change","paths":["a.txt"]}`,
+		"bad attempt id": `{"run_id":"` + execTestRunID + `","step":1,"round":1,"attempt_id":"bad",` +
+			`"reason":"out_of_scope_change","paths":["a.txt"]}`,
+		"empty reason": `{"run_id":"` + execTestRunID + `","step":1,"round":1,"attempt_id":"` + execTestAttemptA +
+			`","reason":"","paths":["a.txt"]}`,
+		"hostile path": `{"run_id":"` + execTestRunID + `","step":1,"round":1,"attempt_id":"` + execTestAttemptA +
+			`","reason":"out_of_scope_change","paths":["/etc/passwd"]}`,
+		"unknown field": `{"run_id":"` + execTestRunID + `","step":1,"round":1,"attempt_id":"` + execTestAttemptA +
+			`","reason":"out_of_scope_change","paths":["a.txt"],"extra":1}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := createdJournal(t)
+			insertRawJournalRow(t, bad, "bad-held", execTestRunID, "execution.step.quarantined", payload)
+			if _, err := bad.RunStepProgress(t.Context(), execTestRunID); KindOf(err) != StoreNotJournal {
+				t.Fatalf("malformed quarantine row error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
+			}
+		})
+	}
+}

@@ -9,9 +9,31 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
+func testMCPOnlyToolNames() []string {
+	return []string{string(leaf.MCPToolGitStatus), string(leaf.MCPToolGitLog), string(leaf.MCPToolGitWorktree)}
+}
+
+func testSharedToolOperations() []string {
+	return []string{
+		string(leaf.MCPToolReadFile), string(leaf.MCPToolWriteFile), string(leaf.MCPToolRunCommand),
+		string(leaf.MCPToolListDirectory), string(leaf.MCPToolSearchFiles), string(leaf.MCPToolCreateDirectory),
+		string(leaf.MCPToolPatchFile), string(leaf.MCPToolDeleteFile), string(leaf.MCPToolMoveFile),
+		string(leaf.MCPToolGitCreateBranch), string(leaf.MCPToolGitCommit),
+		string(leaf.MCPToolPortalSymbols), string(leaf.MCPToolQuerySymbolReferences),
+	}
+}
+
+func testToolNameVerbs() []string {
+	return []string{
+		string(leaf.ActionKindRead), string(leaf.ActionKindWrite), "list", "search", "create", "run", "fetch",
+		"move", "copy", string(leaf.PermissionActionDelete), "patch", "find", "query", "get", "remember",
+		string(leaf.PortalOperationGit), "exaix",
+	}
+}
+
 func TestCanonicalToolNamesFollowVerbPolicy(t *testing.T) {
 	snakeCase := regexp.MustCompile(`^[a-z]+(_[a-z]+)+$`)
-	verbs := leaf.ToolNameVerbs()
+	verbs := testToolNameVerbs()
 
 	checkName := func(source, name string) {
 		t.Helper()
@@ -21,17 +43,17 @@ func TestCanonicalToolNamesFollowVerbPolicy(t *testing.T) {
 		}
 		prefix, _, _ := strings.Cut(name, "_")
 		if !slices.Contains(verbs, prefix) {
-			t.Errorf("%s tool name %q has verb %q outside leaf.ToolNameVerbs()", source, name, prefix)
+			t.Errorf("%s tool name %q has verb %q outside testToolNameVerbs()", source, name, prefix)
 		}
 	}
 
 	for _, name := range leaf.NativeToolNames() {
 		checkName("NativeToolNames", name)
 	}
-	for _, op := range leaf.SharedToolOperations() {
-		checkName("SharedToolOperations", op["canonical"])
+	for _, name := range testSharedToolOperations() {
+		checkName("SharedToolOperations", name)
 	}
-	for _, name := range leaf.McpOnlyToolNames() {
+	for _, name := range testMCPOnlyToolNames() {
 		checkName("McpOnlyToolNames", name)
 	}
 }
@@ -84,8 +106,7 @@ func TestNativeToolVariantsAreRejected(t *testing.T) {
 }
 
 func TestSharedToolOperationsExistInBothCatalogs(t *testing.T) {
-	for _, op := range leaf.SharedToolOperations() {
-		canonical := op["canonical"]
+	for _, canonical := range testSharedToolOperations() {
 		if _, err := leaf.ParseToolName(canonical); err != nil {
 			t.Errorf("SharedToolOperations entry %q failed leaf.ParseToolName: %v", canonical, err)
 		}

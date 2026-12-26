@@ -52,7 +52,7 @@ func newPlanFixture(t *testing.T) planFixture {
 	root := shortTempDir(t)
 	body := fmt.Sprintf("[system]\nroot = \".\"\n[[portals]]\nalias = \"app\"\ntarget_path = %q\n", t.TempDir())
 	f := planFixture{
-		binary: buildBinary(t), root: root, body: body, config: writeDaemonConfig(t, root, body),
+		binary: buildFakeOCIBinary(t), root: root, body: body, config: writeDaemonConfig(t, root, body),
 		journal: filepath.Join(root, planTestRuntime, "journal.db"),
 	}
 	runtimeDir, err := daemonhost.OpenRuntimeDir(root, planTestRuntime)

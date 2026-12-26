@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -81,7 +82,7 @@ func measuredRoute(t *testing.T, events *measureEvents, logs *logBuffer) daemon.
 		daemon.ProviderHTTPResult, error,
 	) {
 		events.add("send:" + string(permit.Body()))
-		return succeed.Send(ctx, permit)
+		return succeed.Send(ctx, permit, time.Minute)
 	}}
 	cfg := validProviderConfig(&providerTestJournal{}, sender, logs)
 	cfg.Tokenizer = events
@@ -160,5 +161,48 @@ func TestMockCallMeasuredByEstimate(t *testing.T) {
 	if len(events.list()) != 0 || len(records) != 1 || records[0].Encoding != string(l0.TokenEncodingHeuristic) ||
 		records[0].InputTokens != int64(l0.EstimateTokens(call.Prompt)) || records[0].Provider != selection.ID {
 		t.Fatalf("tokenizer calls = %q, records = %+v", events.list(), records)
+	}
+}
+
+func TestOpenRouterTokenizerMap(t *testing.T) {
+	t.Parallel()
+	table := l0.DefaultOpenRouterCapabilities()
+	gpt, ok := table.Lookup("openai/gpt-4o-mini")
+	if !ok || gpt.Tokenizer != "GPT" || gpt.EstimatorModel("openai/gpt-4o-mini") != "gpt-4o" {
+		t.Fatalf("recorded GPT capability = %+v", gpt)
+	}
+	cases := []struct {
+		name       string
+		capability l0.OpenRouterCapability
+		configured string
+		want       string
+	}{
+		{"claude family", l0.OpenRouterCapability{Tokenizer: "Claude"}, "anthropic/claude-sonnet-4", "claude-sonnet-4"},
+		{"gemini family", l0.OpenRouterCapability{Tokenizer: "Gemini"}, "google/gemini-2.5-pro", "gemini-2.5-flash"},
+		{"other family", l0.OpenRouterCapability{Tokenizer: "Other"}, "vendor/model", "vendor/model"},
+		{"unknown family", l0.OpenRouterCapability{Tokenizer: "Router"}, "vendor/router", "vendor/router"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.capability.EstimatorModel(tc.configured); got != tc.want {
+				t.Fatalf("EstimatorModel = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if got := daemon.MeasureModelForRoute(l0.CompatibleRoute{
+		Kind: l0.RouteKindOpenRouter, Model: "openai/gpt-4o-mini",
+	}); got != "gpt-4o" {
+		t.Fatalf("measured OpenRouter model = %q, want gpt-4o", got)
+	}
+	if got := daemon.MeasureModelForRoute(l0.CompatibleRoute{
+		Kind: l0.RouteKindOpenRouter, Model: "vendor/unknown",
+	}); got != "vendor/unknown" {
+		t.Fatalf("unknown OpenRouter model = %q", got)
+	}
+	if got := daemon.MeasureModelForRoute(l0.CompatibleRoute{
+		Kind: l0.RouteKindCompatibleChat, Model: "deepseek-flash",
+	}); got != "deepseek-flash" {
+		t.Fatalf("compatible model = %q", got)
 	}
 }

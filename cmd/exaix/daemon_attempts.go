@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform"
@@ -42,6 +44,9 @@ const (
 // errAttemptSkillInvalid refuses a Blueprint or skill file that cannot be staged.
 var errAttemptSkillInvalid = errors.New(attempt.ReasonSkillInvalid)
 
+// errWorkOwnershipUnsafe refuses a work tree with daemon-owned entries before reclaim.
+var errWorkOwnershipUnsafe = errors.New("work_ownership_unsafe")
+
 // openDaemonAttempts builds the attempt seams over the trusted OCI backends.
 // Admission accepts only rootless Podman, so a Docker or rootful host refuses each attempt with unsupported_profile.
 // It returns nil when no trusted backend exists, so attempt.run refuses with worker_isolation_unavailable.
@@ -55,7 +60,7 @@ func openDaemonAttempts(root string, startup l1.StartupConfig, logger *slog.Logg
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, attemptReasonNotStatic)
 		return nil
 	}
-	return openDaemonAttemptSeams(root, startup, logger)
+	return openDaemonAttemptSeams(root, executable, startup, logger)
 }
 
 // staticExecutable reports whether the file is an ELF file without a program interpreter.
@@ -70,7 +75,7 @@ func staticExecutable(name string) bool {
 
 // openDaemonAttemptSeams builds the attempt seams over the trusted OCI backends of this host.
 func openDaemonAttemptSeams(
-	root string, startup l1.StartupConfig, logger *slog.Logger,
+	root, executable string, startup l1.StartupConfig, logger *slog.Logger,
 ) *daemon.AttemptSeams {
 	boot := ociBootEnvironment()
 	hostEnv, err := oci.BuildHostCLIEnv(boot)
@@ -101,7 +106,7 @@ func openDaemonAttemptSeams(
 	return &daemon.AttemptSeams{
 		Runtime:    &daemonWorkerRuntime{adapter: adapter, logger: logger},
 		Assets:     daemonAttemptAssets{blueprintsDir: workspacePath(root, startup.Config.Paths.Blueprints)},
-		Workspaces: daemonAttemptWorkspaces{logger: logger},
+		Workspaces: daemonAttemptWorkspaces{logger: logger, executable: executable},
 		Channels:   daemonAttemptChannels{logger: logger},
 		NewToken:   newAttemptToken,
 	}
@@ -168,6 +173,31 @@ func (r *daemonWorkerRuntime) InspectStagingOwnership(
 
 func (r *daemonWorkerRuntime) ReclaimStaging(ctx context.Context, stagingDir string) error {
 	return r.adapter.ReclaimStaging(ctx, stagingDir)
+}
+
+func (r *daemonWorkerRuntime) HandOverWork(ctx context.Context, workDir string) error {
+	return r.adapter.HandOverWork(ctx, workDir)
+}
+
+func (r *daemonWorkerRuntime) InspectWorkOwnership(
+	ctx context.Context, workDir string,
+) (attempt.StagingOwnershipReport, error) {
+	return r.adapter.InspectWorkOwnership(ctx, workDir)
+}
+
+func (r *daemonWorkerRuntime) ReclaimWork(ctx context.Context, workDir string) error {
+	report, err := r.adapter.InspectWorkOwnership(ctx, workDir)
+	if err != nil {
+		return err
+	}
+	if !platform.WorkOwnershipReclaimable(report) {
+		return errWorkOwnershipUnsafe
+	}
+	return r.adapter.ReclaimWork(ctx, workDir)
+}
+
+func (r *daemonWorkerRuntime) ReclaimAttempt(ctx context.Context, attemptID string) error {
+	return r.adapter.ReclaimAttempt(ctx, attemptID)
 }
 
 // daemonAttemptAssets loads one Blueprint by role and the selected skills from the Blueprints directory.
@@ -345,20 +375,59 @@ func stageSkill(
 
 // daemonAttemptWorkspaces prepares per-attempt directories with the attempt trace bound on their logger.
 type daemonAttemptWorkspaces struct {
-	logger *slog.Logger
+	logger     *slog.Logger
+	executable string
 }
 
 func (w daemonAttemptWorkspaces) Prepare(
 	_ context.Context, identity daemon.AttemptIdentity, assets daemon.AttemptAssets,
 ) (daemon.AttemptWorkspace, error) {
-	ws, err := platform.PrepareAttemptWorkspace(
-		identity.AttemptID, identity.Token, assets.Files, attempt.DefaultAssetPolicy(),
-	)
+	var ws *platform.AttemptWorkspace
+	var err error
+	if identity.Task == daemon.AttemptTaskExecuteStep {
+		ws, err = platform.PrepareExecuteWorkspace(
+			identity.AttemptID, identity.Token, assets.Files, w.executable, identity.CompletionTimeout,
+		)
+	} else {
+		ws, err = platform.PrepareAttemptWorkspace(
+			identity.AttemptID, identity.Token, assets.Files, attempt.DefaultAssetPolicy(),
+		)
+	}
 	if err != nil {
 		return nil, err
 	}
 	ws.SetLogger(w.logger.With(attemptFieldTraceID, identity.TraceID))
-	return ws, nil
+	return &cmdExecutionWorkspace{AttemptWorkspace: ws}, nil
+}
+
+// cmdExecutionWorkspace adds the broker base tree sink over the execute-step work tree.
+type cmdExecutionWorkspace struct {
+	*platform.AttemptWorkspace
+}
+
+// BaseTreeSink returns a broker sink that writes exported entries below the work root.
+func (w *cmdExecutionWorkspace) BaseTreeSink() broker.BaseTreeSink {
+	return workspaceTreeSink{workspace: w.AttemptWorkspace}
+}
+
+// workspaceTreeSink writes one exported tree entry through the platform work tree writer.
+type workspaceTreeSink struct {
+	workspace *platform.AttemptWorkspace
+}
+
+// WriteEntry writes one tree entry below the work root without following links.
+func (s workspaceTreeSink) WriteEntry(
+	ctx context.Context, entry l0.TreeEntry, content func(func([]byte) error) error,
+) error {
+	if s.workspace == nil {
+		return platform.ErrUnsupportedTreeEntry
+	}
+	root := s.workspace.Work()
+	if root == nil {
+		return platform.ErrUnsupportedTreeEntry
+	}
+	defer func() { _ = root.Close() }()
+	return platform.WriteWorkTreeEntry(ctx, root, entry, content)
 }
 
 // daemonAttemptChannels opens the worker socket of one attempt with the attempt trace bound on its logger.

@@ -60,14 +60,15 @@ const (
 
 // PlanAttemptSpec is one controller-internal planning attempt.
 type PlanAttemptSpec struct {
-	RunID          leaf.RunID
-	TraceID        string
-	Role           string
-	Lang           string
-	Image          string
-	Prompt         string
-	Classification leaf.DataClassification
-	PlanningTools  *PlanningToolsSpec
+	RunID            leaf.RunID
+	TraceID          string
+	Role             string
+	Lang             string
+	Image            string
+	Prompt           string
+	Classification   leaf.DataClassification
+	PlanningTools    *PlanningToolsSpec
+	RouteRestriction leaf.RouteRestriction
 }
 
 // PlanAttemptResult is the reply of one planning attempt.
@@ -137,6 +138,7 @@ type PlanContinuationConfig struct {
 	PortalContext     func(ctx context.Context, binding PortalBinding) ([]string, error)
 	ConfigSource      func() PlanningConfigSnapshot
 	BlueprintGrant    l1.BlueprintAccessGrant
+	RoutePlan         l0.ProviderRoutePlan
 	ProviderSelection l0.ProviderSelection
 	RemoteCeiling     func(route l0.CompatibleRoute) (leaf.DataClassification, bool)
 	Provider          ProviderBroker
@@ -349,6 +351,14 @@ func (c *PlanContinuation) continuePortal(
 	return result, nil
 }
 
+// planningRouteRestriction marks a portal-bound planning attempt as content-restricted.
+func planningRouteRestriction(planning planContextOutcome) leaf.RouteRestriction {
+	if planning.binding != nil || planning.listing != "" {
+		return leaf.RouteRestrictionPortalContent
+	}
+	return leaf.RouteRestrictionNone
+}
+
 // planOutcome carries one parsed plan and its reply envelope.
 type planOutcome struct {
 	envelope l0.ParsedReplyEnvelope
@@ -365,11 +375,12 @@ func (c *PlanContinuation) planWithRetries(
 	classification := planning.classification
 	prompt := base.text
 	retries := 0
+	restriction := planningRouteRestriction(planning)
 	for attempt := 1; ; attempt++ {
 		result, err := c.cfg.Attempts(ctx, PlanAttemptSpec{
 			RunID: admitted.RunID, TraceID: admitted.TraceID, Role: run.Agent.Blueprint,
 			Image: c.cfg.Image, Prompt: prompt, Classification: classification,
-			PlanningTools: freshPlanningToolsSpec(toolsSpec),
+			PlanningTools: freshPlanningToolsSpec(toolsSpec), RouteRestriction: restriction,
 		})
 		if err != nil {
 			return c.handleAttemptError(ctx, admitted, err)

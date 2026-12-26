@@ -1,0 +1,2320 @@
+package daemon_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+const (
+	executorImage    = "registry.example/worker@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	executorBaseSHA1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	executorBase256  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	executorBaseTree = "cccccccccccccccccccccccccccccccccccccccc"
+)
+
+type executorPortalGit struct {
+	format     l0.GitObjectFormat
+	resolved   l0.GitOID
+	resolveErr error
+	refs       []broker.PortalRef
+	baseRefs   []string
+	commits    map[string]l0.GitOID
+}
+
+func (g *executorPortalGit) ObjectFormat(context.Context, broker.PortalRef) (l0.GitObjectFormat, error) {
+	return g.format, nil
+}
+func (g *executorPortalGit) CheckConfig(context.Context, broker.PortalRef) error { return nil }
+func (g *executorPortalGit) ResolveBase(
+	_ context.Context, ref broker.PortalRef, baseRef string,
+) (l0.GitObjectFormat, l0.GitOID, error) {
+	g.refs = append(g.refs, ref)
+	g.baseRefs = append(g.baseRefs, baseRef)
+	if g.resolveErr != nil {
+		return "", "", g.resolveErr
+	}
+	if commit, ok := g.commits[baseRef]; ok {
+		return g.format, commit, nil
+	}
+	return g.format, g.resolved, nil
+}
+
+func (g *executorPortalGit) ListTree(context.Context, broker.PortalRef, l0.GitOID) ([]l0.GitTreeEntry, error) {
+	return nil, nil
+}
+
+func (g *executorPortalGit) ReadBlobs(
+	context.Context, broker.PortalRef, []l0.GitOID, broker.BlobVisitor,
+) error {
+	return nil
+}
+
+func (g *executorPortalGit) ReadRef(context.Context, broker.PortalRef, string) (l0.GitOID, bool, error) {
+	return "", false, nil
+}
+
+func (g *executorPortalGit) TreeOIDOfCommit(context.Context, broker.PortalRef, l0.GitOID) (l0.GitOID, error) {
+	return "", nil
+}
+
+func (g *executorPortalGit) HashBlob(
+	context.Context, broker.PortalRef, int64, io.Reader,
+) (l0.GitOID, error) {
+	return "", errors.New("unused HashBlob")
+}
+
+func (g *executorPortalGit) WriteTree(
+	context.Context, broker.PortalRef, []l0.GitTreeEntry,
+) (l0.GitOID, error) {
+	return "", errors.New("unused WriteTree")
+}
+
+func (g *executorPortalGit) CommitTree(
+	context.Context, broker.PortalRef, broker.GitCommitInput,
+) (l0.GitOID, error) {
+	return "", errors.New("unused CommitTree")
+}
+
+func (g *executorPortalGit) UpdateRef(
+	context.Context, broker.PortalRef, string, l0.GitOID, l0.GitOID,
+) error {
+	return errors.New("unused UpdateRef")
+}
+
+type executorGitResolver struct {
+	git  broker.PortalGit
+	err  error
+	refs []broker.PortalRef
+}
+
+func (r *executorGitResolver) Git(ref broker.PortalRef) (broker.PortalGit, error) {
+	r.refs = append(r.refs, ref)
+	if r.err != nil {
+		return nil, r.err
+	}
+	return r.git, nil
+}
+
+type executorBroker struct {
+	exportFn   func(context.Context, broker.PortalRef, l0.GitOID, broker.BaseTreeSink) (l0.BaseExport, error)
+	refs       []broker.PortalRef
+	bases      []l0.GitOID
+	readRefFn  func(context.Context, broker.PortalRef, string) (l0.GitOID, bool, error)
+	treeOIDFn  func(context.Context, broker.PortalRef, l0.GitOID) (l0.GitOID, error)
+	commitFn   func(context.Context, broker.CommitRequest) (broker.CommitResult, error)
+	commitReqs []broker.CommitRequest
+}
+
+func (b *executorBroker) ExportBase(
+	ctx context.Context, ref broker.PortalRef, base l0.GitOID, sink broker.BaseTreeSink,
+) (l0.BaseExport, error) {
+	b.refs = append(b.refs, ref)
+	b.bases = append(b.bases, base)
+	if b.exportFn != nil {
+		return b.exportFn(ctx, ref, base, sink)
+	}
+	return l0.BaseExport{Commit: base, TreeOID: executorBaseTree, ObjectFormat: l0.GitObjectFormatSHA1}, nil
+}
+
+func (b *executorBroker) ReadRef(
+	ctx context.Context, ref broker.PortalRef, name string,
+) (l0.GitOID, bool, error) {
+	if b.readRefFn != nil {
+		return b.readRefFn(ctx, ref, name)
+	}
+	return "", false, nil
+}
+
+func (b *executorBroker) TreeOIDOfCommit(
+	ctx context.Context, ref broker.PortalRef, commit l0.GitOID,
+) (l0.GitOID, error) {
+	if b.treeOIDFn != nil {
+		return b.treeOIDFn(ctx, ref, commit)
+	}
+	return "", nil
+}
+
+func (b *executorBroker) CommitStep(
+	ctx context.Context, req broker.CommitRequest,
+) (broker.CommitResult, error) {
+	b.commitReqs = append(b.commitReqs, req)
+	if b.commitFn != nil {
+		return b.commitFn(ctx, req)
+	}
+	return broker.CommitResult{}, errors.New("unused CommitStep")
+}
+
+type executorLease struct {
+	inside bool
+}
+
+func (l *executorLease) Hold(_ context.Context, fn func() error) error {
+	l.inside = true
+	defer func() { l.inside = false }()
+	return fn()
+}
+
+type executorProgress struct {
+	mu       sync.Mutex
+	progress l1.StepProgress
+	err      error
+}
+
+func (p *executorProgress) RunStepProgress(context.Context, leaf.RunID) (l1.StepProgress, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.progress, p.err
+}
+
+func (p *executorProgress) set(progress l1.StepProgress) {
+	p.mu.Lock()
+	p.progress = progress
+	p.mu.Unlock()
+}
+
+func (p *executorProgress) snapshot() l1.StepProgress {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.progress
+}
+
+type executorBlueprints struct {
+	role string
+	raw  []byte
+	err  error
+}
+
+func (b *executorBlueprints) ScopeKey() string { return "executor" }
+func (b *executorBlueprints) ReadBlueprint(_ context.Context, role string) ([]byte, error) {
+	if b.err != nil {
+		return nil, b.err
+	}
+	if role != b.role {
+		return nil, io.EOF
+	}
+	return append([]byte(nil), b.raw...), nil
+}
+
+func (b *executorBlueprints) ListBlueprints(context.Context) ([]string, error) {
+	return []string{b.role}, nil
+}
+
+type executorOptions struct {
+	objective     string
+	plan          schemas.Plan
+	maxIterations float64
+	timeoutSec    float64
+	blueprint     string
+	format        l0.GitObjectFormat
+	resolved      l0.GitOID
+	baseSHA       string
+	image         string
+	provider      leaf.ProviderType
+	progress      l1.StepProgress
+	step          int
+}
+
+func executorPlan() schemas.Plan {
+	return schemas.Plan{
+		Title: schemas.Set("Core plan"), Description: "Change one file.",
+		Steps: schemas.Set([]schemas.PlanStep{{
+			Step: 1, Title: "Edit file", Description: "Write src/a.txt",
+			Actions: schemas.Set([]schemas.PlanAction{{
+				Tool: "write_file",
+				Params: map[string]schemas.Value{
+					"path":    {Kind: schemas.KindString, Text: "src/a.txt"},
+					"content": {Kind: schemas.KindString, Text: "hello"},
+				},
+			}}),
+		}}),
+	}
+}
+
+const executorBlueprintRaw = "---\nagent_role: \"coder\"\nname: \"Coder\"\n" +
+	"capabilities: [read_file, write_file]\n---\n\nYou are careful.\n"
+
+type executorFixture struct {
+	portals *executorPortals
+	f       *planFixture
+	h       *harness
+	git     *executorPortalGit
+	res     *executorGitResolver
+	broker  *executorBroker
+	prog    *executorProgress
+	blue    *executorBlueprints
+	parks   *daemon.ParkWriter
+	grant   schemas.ApprovalGrant
+	opts    executorOptions
+	cfg     daemon.StepExecutorConfig
+	exec    daemon.StepExecutor
+	timeout time.Duration
+}
+
+func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executorFixture {
+	t.Helper()
+	opts := executorOptions{
+		objective: "do the objective", plan: executorPlan(),
+		maxIterations: 7, timeoutSec: 23.4, blueprint: executorBlueprintRaw,
+		format: l0.GitObjectFormatSHA1, resolved: executorBaseSHA1,
+		image: executorImage, provider: leaf.ProviderMock,
+		progress: l1.StepProgress{PendingStep: 1, PendingRound: 1}, step: 1,
+	}
+	for _, edit := range edits {
+		edit(&opts)
+	}
+	f := newPlanFixture(t, func(s *planFixtureSpec) {
+		s.plan = opts.plan
+		if opts.baseSHA != "" {
+			s.repository.BaseSHA = opts.baseSHA
+		}
+	})
+	f.config.set(func(snap *daemon.PlanningConfigSnapshot) {
+		snap.Generation = "gen-1"
+		snap.Config.Agents = schemas.AgentsConfig{
+			DefaultModel: "mock", MaxIterations: opts.maxIterations, TimeoutSec: opts.timeoutSec,
+		}
+	})
+	factoryRequest := schemas.FactoryRequest{
+		RequestID: planRequestID, Deliverable: leaf.DeliverablePlan, Objective: opts.objective,
+		Scope: schemas.RequestScope{},
+		Ingress: schemas.IngressProvenance{
+			Source: leaf.IngressLocal, SourceRef: "request.md", ExternalEventID: "request.md",
+			SenderClaim: "local-operator",
+		},
+		Requester: schemas.RunRequesterClaim{Subject: "local-operator", Tenant: schemas.Set(leaf.TenantID("local"))},
+	}
+	requestBytes, err := schemas.EncodeFactoryRequest(factoryRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.publish(l1.RunSlotRequest, "ingress", requestBytes)
+	f.approved()
+	f.journal.events = append(f.journal.events, f.stateEvent(leaf.RunStateExecuting, f.planDigest))
+	grant := f.grant(f.grantSlots()[0])
+
+	h := newHarness(t)
+	h.channels.script = nil
+	git := &executorPortalGit{format: opts.format, resolved: opts.resolved}
+	resolver := &executorGitResolver{git: git}
+	exportBroker := &executorBroker{}
+	progress := &executorProgress{progress: opts.progress}
+	blue := &executorBlueprints{role: "coder", raw: []byte(opts.blueprint)}
+	parks := newTestParkWriter(t, f)
+	portals := newExecutorPortals()
+	cfg := daemon.StepExecutorConfig{
+		ExecutionRuntime: testExecutionRuntime(f, nil),
+		Parks:            parks, Progress: progress, Approvals: f.journal,
+		Submissions: f.journal, Portals: portals, Lease: &executorLease{},
+		Git: resolver, Broker: exportBroker, IgnoreCheck: testIgnoreCheck, Attempts: h.coord, Blueprints: blue,
+		Config:            f.config.Current,
+		ProviderSelection: l0.ProviderSelection{Provider: opts.provider, Model: "mock", ID: "mock"},
+		Image:             opts.image,
+	}
+	exec, err := daemon.NewStepExecutor(cfg)
+	if err != nil {
+		t.Fatalf("NewStepExecutor: %v", err)
+	}
+	return &executorFixture{
+		f: f, h: h, git: git, res: resolver, broker: exportBroker, prog: progress,
+		blue: blue, parks: parks, portals: portals, grant: grant, opts: opts,
+		cfg: cfg, exec: exec, timeout: time.Duration(opts.timeoutSec * float64(time.Second)),
+	}
+}
+
+func expectedExecutorTask(t *testing.T, opts executorOptions) attempt.ExecutionTask {
+	t.Helper()
+	role := "coder"
+	caps := []string{"read_file", "write_file"}
+	promptInput := l0.PromptInput{
+		SystemPrompt: "You are careful.", Role: role, Capabilities: strings.Join(caps, ", "),
+		Request: opts.objective,
+		Plan:    leaf.PromptPlanStepTaskPrefix + "Edit file" + leaf.PromptPlanStepReasoningPrefix + "Write src/a.txt",
+		Portal:  planAlias, TraceID: planRunIDValue,
+		VisibleTools: l0.CoreExecutionToolNames(),
+	}
+	if _, err := l0.BuildExecutionPrompt(promptInput); err != nil {
+		t.Fatal(err)
+	}
+	return attempt.ExecutionTask{
+		SchemaVersion: 1, RunID: planRunIDValue, RequestID: planRequestID, Step: opts.step, Title: "Edit file",
+		Prompt: attempt.ExecutionPrompt{
+			SystemPrompt: "You are careful.", Role: role, Capabilities: caps,
+			Request: opts.objective, Plan: promptInput.Plan, Portal: planAlias, TraceID: planRunIDValue,
+		},
+		Actions: []attempt.ExecutionAction{{
+			Tool:   "write_file",
+			Params: json.RawMessage(`{"content":"hello","path":"src/a.txt"}`),
+		}},
+		AllowedTools: l0.CoreExecutionToolNames(), MaxIterations: int(opts.maxIterations),
+		MaxToolCalls: attempt.DefaultExecutionMaxToolCalls, MaxFileBytes: attempt.DefaultExecutionMaxFileBytes,
+		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax,
+		Temperature:               leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
+	}
+}
+
+func TestStepExecutorBuildsCoreExecutionTaskFromRunAndConfig(t *testing.T) {
+	f := newExecutorFixture(t)
+	if _, execErr := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); execErr != nil {
+		t.Fatalf("ExecuteStep: %v", execErr)
+	}
+	assets := f.h.workspaces.lastAssets(t)
+	if len(assets.Files) != 2 {
+		t.Fatalf("asset files = %v", assets.Files)
+	}
+	rawTask := assets.Files[attempt.ExecutionTaskPath]
+	task, err := attempt.DecodeExecutionTask(rawTask)
+	if err != nil {
+		t.Fatalf("DecodeExecutionTask: %v", err)
+	}
+	want := expectedExecutorTask(t, f.opts)
+	var gotParams, wantParams map[string]any
+	if err := json.Unmarshal(task.Actions[0].Params, &gotParams); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(want.Actions[0].Params, &wantParams); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(gotParams, wantParams) {
+		t.Fatalf("action params = %v, want %v", gotParams, wantParams)
+	}
+	task.Actions[0].Params = want.Actions[0].Params
+	if !reflect.DeepEqual(task, want) {
+		t.Fatalf("task = %+v, want %+v", task, want)
+	}
+	ws := f.h.workspaces.last(t)
+	if ws.identity.CompletionTimeout != f.timeout {
+		t.Fatalf("completion timeout = %v, want %v", ws.identity.CompletionTimeout, f.timeout)
+	}
+	if len(ws.Mounts()) != 5 {
+		t.Fatalf("execute-step mounts = %d, want 5", len(ws.Mounts()))
+	}
+
+	fractional := newExecutorFixture(t, func(o *executorOptions) { o.maxIterations = 7.5 })
+	if _, err := fractional.exec.ExecuteStep(t.Context(), planRunIDValue, 1, fractional.grant); err == nil {
+		t.Fatal("fractional max_iterations succeeded")
+	}
+	if len(fractional.h.workspaces.prepared) != 0 {
+		t.Fatal("fractional max_iterations started an attempt")
+	}
+}
+
+//nolint:gocognit,gocyclo // The test checks constructor, attempt and timeout sources.
+func TestStepExecutorSourcesImageTimeoutAndProvider(t *testing.T) {
+	f := newExecutorFixture(t)
+	refuse := func(name string, edit func(*daemon.StepExecutorConfig)) {
+		t.Helper()
+		cfg := f.cfg
+		edit(&cfg)
+		if _, err := daemon.NewStepExecutor(cfg); !errors.Is(err, daemon.ErrInvalidStartup) {
+			t.Errorf("%s constructor error = %v, want ErrInvalidStartup", name, err)
+		}
+	}
+	refuse("empty image", func(c *daemon.StepExecutorConfig) { c.Image = "" })
+	refuse("unpinned image", func(c *daemon.StepExecutorConfig) { c.Image = "worker:test" })
+	refuse("unsupported provider", func(c *daemon.StepExecutorConfig) {
+		c.ProviderSelection = l0.ProviderSelection{Provider: leaf.ProviderAnthropic}
+	})
+	refuse("OpenRouter provider", func(c *daemon.StepExecutorConfig) {
+		c.ProviderSelection = l0.ProviderSelection{Provider: leaf.ProviderOpenRouter}
+	})
+	refuse("nil parks", func(c *daemon.StepExecutorConfig) { c.Parks = nil })
+
+	for _, provider := range []leaf.ProviderType{leaf.ProviderMock, leaf.ProviderOpenAIChat} {
+		cfg := f.cfg
+		cfg.ProviderSelection = l0.ProviderSelection{Provider: provider, Model: "mock", ID: "mock"}
+		if _, err := daemon.NewStepExecutor(cfg); err != nil {
+			t.Errorf("provider %q refused: %v", provider, err)
+		}
+	}
+
+	custom := newExecutorFixture(t, func(o *executorOptions) { o.image = executorImage })
+	var runSpec attempt.WorkerRunSpec
+	custom.h.runtime.run = func(_ context.Context, spec attempt.WorkerRunSpec) (attempt.AttemptOutcome, error) {
+		runSpec = spec
+		return attempt.AttemptOutcome{Category: attempt.OutcomeOK, CleanedUp: true}, nil
+	}
+	if _, err := custom.exec.ExecuteStep(t.Context(), planRunIDValue, 1, custom.grant); err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if runSpec.ImageDigest != executorImage {
+		t.Fatalf("attempt image = %q, want %q", runSpec.ImageDigest, executorImage)
+	}
+
+	short := newExecutorFixture(t, func(o *executorOptions) { o.timeoutSec = 4.4 })
+	if _, err := short.exec.ExecuteStep(t.Context(), planRunIDValue, 1, short.grant); err != nil {
+		t.Fatalf("short timeout ExecuteStep: %v", err)
+	}
+	if len(short.h.workspaces.prepared) != 0 {
+		t.Fatal("short timeout launched an attempt")
+	}
+	if len(short.h.journal.actions()) != 0 {
+		t.Fatalf("attempt rows = %v, want none", short.h.journal.actions())
+	}
+	rows := short.f.journal.rowsOf(daemon.EventExecutionStepFailed)
+	if len(rows) != 1 {
+		t.Fatalf("step failed rows = %d, want 1", len(rows))
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rows[0].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["run_id"] != planRunIDValue || payload["step"] != float64(1) ||
+		payload["round"] != float64(1) || payload["reason"] != daemon.AttemptReasonAttemptTimeout {
+		t.Fatalf("step failed payload = %v", payload)
+	}
+	if state := lastParkRunState(short.f); state != leaf.RunStateParked {
+		t.Fatalf("run state = %q, want parked", state)
+	}
+	if len(short.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 {
+		t.Fatal("attempt_timeout park wrote a security row")
+	}
+}
+
+func lastParkRunState(f *planFixture) leaf.RunState {
+	events := f.journal.eventsOf(schemas.FactoryEventRunStateChanged)
+	if len(events) == 0 {
+		return ""
+	}
+	return events[len(events)-1].RunState.Value
+}
+
+//nolint:gocognit,gocyclo // The test checks both formats and every binding refusal.
+func TestStepExecutorResolvesBaseRevision(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		format   l0.GitObjectFormat
+		resolved l0.GitOID
+		revision string
+	}{
+		{"sha1 placeholder", l0.GitObjectFormatSHA1, executorBaseSHA1, strings.Repeat("0", 40)},
+		{"sha256 placeholder", l0.GitObjectFormatSHA256, executorBase256, strings.Repeat("0", 40)},
+		{"sha256 zero oid", l0.GitObjectFormatSHA256, executorBase256, strings.Repeat("0", 64)},
+		{"sha1 bound nonzero", l0.GitObjectFormatSHA1, executorBaseSHA1, executorBaseSHA1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newExecutorFixture(t, func(o *executorOptions) {
+				o.format, o.resolved, o.baseSHA = tc.format, tc.resolved, tc.revision
+			})
+			if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err != nil {
+				t.Fatalf("ExecuteStep: %v", err)
+			}
+			if len(f.broker.bases) != 1 || f.broker.bases[0] != tc.resolved {
+				t.Fatalf("export bases = %v, want [%s]", f.broker.bases, tc.resolved)
+			}
+			if len(f.git.baseRefs) != 1 || f.git.baseRefs[0] != "main" {
+				t.Fatalf("resolve base refs = %v, want [main]", f.git.baseRefs)
+			}
+			wantRef := broker.PortalRef{
+				Alias: planAlias, Generation: planGeneration, RepositoryID: "portal/" + planAlias,
+			}
+			if len(f.broker.refs) != 1 || f.broker.refs[0] != wantRef {
+				t.Fatalf("export ref = %+v, want %+v", f.broker.refs, wantRef)
+			}
+			if len(f.f.journal.rowsOf(daemon.EventExecutionBaseExported)) != 1 {
+				t.Fatal("missing execution.base.exported row")
+			}
+		})
+	}
+
+	failures := map[string]struct {
+		opts  func(*executorOptions)
+		fault func(*executorFixture)
+	}{
+		"mismatch": {
+			opts: func(o *executorOptions) { o.baseSHA = strings.Repeat("d", 40) },
+		},
+		"malformed": {
+			fault: func(f *executorFixture) {
+				replaceGrant(t, f, func(g *schemas.ApprovalGrant) { g.BaseRevision = "not-a-commit" })
+			},
+		},
+		"resolve failure": {
+			fault: func(f *executorFixture) {
+				f.git.resolveErr = errors.New("resolve failed")
+			},
+		},
+	}
+	for name, tc := range failures {
+		t.Run(name, func(t *testing.T) {
+			var f *executorFixture
+			if tc.opts != nil {
+				f = newExecutorFixture(t, tc.opts)
+			} else {
+				f = newExecutorFixture(t)
+			}
+			if tc.fault != nil {
+				tc.fault(f)
+			}
+			if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err != nil {
+				t.Fatalf("ExecuteStep: %v", err)
+			}
+			if len(f.broker.refs) != 0 || len(f.h.workspaces.prepared) != 0 {
+				t.Fatal("binding failure prepared or exported")
+			}
+			if got := lastParkRunState(f.f); got != leaf.RunStateParked {
+				t.Fatalf("run state = %q, want parked", got)
+			}
+			escSlot, err := l1.NewRunSlot(l1.RunSlotEscalation,
+				escalationSlotID(daemon.PlanReasonApprovalBindingMissing))
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := f.f.directory().ReadRunContent(t.Context(), escSlot)
+			if err != nil {
+				t.Fatalf("escalation slot: %v", err)
+			}
+			esc, err := schemas.DecodeEscalation(raw, schemas.DefaultLimits())
+			if err != nil || esc.Kind != leaf.EscalationKindApprovalRequired {
+				t.Fatalf("escalation = %+v, %v", esc, err)
+			}
+			securityRows := f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)
+			if len(securityRows) != 1 {
+				t.Fatalf("security rows = %d, want 1", len(securityRows))
+			}
+			event, err := schemas.DecodeSecurityEvent(securityRows[0].Payload, schemas.DefaultLimits())
+			if err != nil || event.Outcome != schemas.SecurityOutcomeApprovalRequired ||
+				event.Cause != "run parked for an approval" || event.EffectRef.IsSet() {
+				t.Fatalf("security event = %+v, %v", event, err)
+			}
+			if len(f.f.journal.rowsOf("git.commit.created")) != 0 ||
+				len(f.f.journal.rowsOf("factory.effect.intended")) != 0 {
+				t.Fatal("binding failure wrote effect or commit rows")
+			}
+		})
+	}
+}
+
+func replaceGrant(t *testing.T, f *executorFixture, edit func(*schemas.ApprovalGrant)) {
+	t.Helper()
+	item := f.f.grantSlots()[0]
+	grant := f.grant
+	edit(&grant)
+	raw, err := schemas.EncodeApprovalGrant(grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.f.replaceSlot(l1.RunSlotGrant, item, raw)
+	f.grant = grant
+}
+
+//nolint:gocognit,gocyclo // The integration test checks export, manifest, retention and rows.
+func TestStepExecutorBaseExportAndManifest(t *testing.T) {
+	f := newExecutorFixture(t)
+	expectedTask := expectedExecutorTask(t, f.opts)
+	promptInput := l0.PromptInput{
+		SystemPrompt: "You are careful.", Role: "coder", Capabilities: "read_file, write_file",
+		Request: f.opts.objective, Plan: expectedTask.Prompt.Plan, Portal: planAlias,
+		TraceID: planRunIDValue, VisibleTools: l0.CoreExecutionToolNames(),
+	}
+	prompt, err := l0.BuildExecutionPrompt(promptInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := daemon.AttemptRunRequest{
+		RunID: planRunIDValue, Step: 1,
+		ExecuteStep: &daemon.ExecuteStepSpec{
+			RunID: planRunIDValue, Step: 1, Prompt: prompt, Task: expectedTask,
+		},
+	}
+	report := executeStepReportFor(t, req)
+	report.RefusedCalls = []attempt.RefusedCall{{Tool: "write_file", Path: "x.txt"}}
+	f.h.channels.script = reportScript(&report)
+	f.h.workspaces.report = attempt.StagingReport{
+		OK: true,
+		Entries: []attempt.StagingEntry{{
+			RelPath: attempt.StepResultFilename, Kind: attempt.EntryKindRegular,
+			Size: 4, Links: 1, SHA256: execResultHex,
+		}},
+	}
+	baseEntry := l0.TreeEntry{
+		Path: "src/a.txt", Kind: l0.TreeEntryKindFile, Mode: 0o100644, Size: 0,
+		GitOID: l0.GitOID(strings.Repeat("a", 40)),
+		SHA256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+	}
+	candidateEntry := l0.TreeEntry{
+		Path: "src/a.txt", Kind: l0.TreeEntryKindFile, Mode: 0o100644, Size: 5,
+		GitOID: l0.GitOID(strings.Repeat("b", 40)),
+		SHA256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+	}
+	sink := &fakeBaseTreeSink{}
+	f.h.workspaces.setup = func(ws *fakeWorkspace) {
+		ws.sink = sink
+		ws.resultDigest = execResultHex
+		ws.stepResult = attempt.StepResult{
+			SchemaVersion: 1, Answer: "done", Iterations: 2, ToolCalls: 3,
+			Files: []string{"src/a.txt"}, Outcome: "completed",
+		}
+		ws.walkManifest = l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1, Entries: []l0.TreeEntry{candidateEntry}}
+	}
+	f.broker.exportFn = func(
+		ctx context.Context, _ broker.PortalRef, base l0.GitOID, s broker.BaseTreeSink,
+	) (l0.BaseExport, error) {
+		if writeErr := s.WriteEntry(ctx, baseEntry, nil); writeErr != nil {
+			return l0.BaseExport{}, writeErr
+		}
+		return l0.BaseExport{
+			Commit: base, TreeOID: executorBaseTree, ObjectFormat: l0.GitObjectFormatSHA1,
+			Manifest: l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1, Entries: []l0.TreeEntry{baseEntry}},
+			Bytes:    0, Entries: 1,
+		}, nil
+	}
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if outcome.Base.Commit != executorBaseSHA1 || outcome.Base.Entries != 1 ||
+		outcome.Candidate.ObjectFormat != l0.GitObjectFormatSHA1 ||
+		len(outcome.Candidate.Entries) != 1 || len(outcome.Changes) != 1 ||
+		outcome.Changes[0].Path != "src/a.txt" || outcome.Changes[0].Op != l0.TreeChangeModify {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if outcome.AttemptID == "" || outcome.Round != 1 || outcome.Workspace == nil || !outcome.Proof.Valid() {
+		t.Fatalf("outcome identity = %+v", outcome)
+	}
+	if outcome.Result.Outcome != "completed" || outcome.Iterations != 2 || outcome.ToolCalls != 3 ||
+		!reflect.DeepEqual(outcome.RefusedCalls, report.RefusedCalls) {
+		t.Fatalf("outcome result = %+v", outcome)
+	}
+	if len(sink.entries) != 1 || sink.entries[0] != "src/a.txt" {
+		t.Fatalf("sink entries = %v", sink.entries)
+	}
+	ws := f.h.workspaces.last(t)
+	if len(ws.released) != 0 || ws.tokenRemoved != 1 {
+		t.Fatalf("retained workspace released=%v tokenRemoved=%d", ws.released, ws.tokenRemoved)
+	}
+	baseRows := f.f.journal.rowsOf(daemon.EventExecutionBaseExported)
+	startedRows := f.f.journal.rowsOf(daemon.EventExecutionStepStarted)
+	if len(baseRows) != 1 || len(startedRows) != 1 {
+		t.Fatalf("base=%d started=%d rows", len(baseRows), len(startedRows))
+	}
+	var basePayload map[string]any
+	if err = json.Unmarshal(baseRows[0].Payload, &basePayload); err != nil {
+		t.Fatal(err)
+	}
+	wantBase := map[string]any{
+		"run_id": planRunIDValue, "step": float64(1), "round": float64(1),
+		"commit": executorBaseSHA1, "object_format": "sha1", "entries": float64(1), "bytes": float64(0),
+	}
+	if !reflect.DeepEqual(basePayload, wantBase) {
+		t.Fatalf("base exported payload = %v, want %v", basePayload, wantBase)
+	}
+	var startedPayload map[string]any
+	if err = json.Unmarshal(startedRows[0].Payload, &startedPayload); err != nil {
+		t.Fatal(err)
+	}
+	wantStarted := map[string]any{
+		"run_id": planRunIDValue, "step": float64(1), "round": float64(1),
+		"attempt_id": outcome.AttemptID, "base_commit": executorBaseSHA1,
+	}
+	if !reflect.DeepEqual(startedPayload, wantStarted) {
+		t.Fatalf("step started payload = %v, want %v", startedPayload, wantStarted)
+	}
+	if len(f.f.journal.rowsOf("execution.step.finished")) != 0 ||
+		len(f.f.journal.rowsOf("git.commit.created")) != 0 ||
+		len(f.f.journal.rowsOf("factory.effect.intended")) != 0 {
+		t.Fatal("Step 6 wrote finish, commit or effect rows")
+	}
+}
+
+func TestStepExecutorPromptEqualsBuildExecutionPrompt(t *testing.T) {
+	f := newExecutorFixture(t)
+	expectedTask := expectedExecutorTask(t, f.opts)
+	promptInput := l0.PromptInput{
+		SystemPrompt: "You are careful.", Role: "coder", Capabilities: "read_file, write_file",
+		Request: f.opts.objective, Plan: expectedTask.Prompt.Plan, Portal: planAlias,
+		TraceID: planRunIDValue, VisibleTools: l0.CoreExecutionToolNames(),
+	}
+	prompt, err := l0.BuildExecutionPrompt(promptInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := daemon.AttemptRunRequest{
+		RunID: planRunIDValue, Step: 1,
+		ExecuteStep: &daemon.ExecuteStepSpec{
+			RunID: planRunIDValue, Step: 1, Prompt: prompt, Task: expectedTask,
+		},
+	}
+	report := executeStepReportFor(t, req)
+	f.h.channels.script = reportScript(&report)
+	f.h.workspaces.report = attempt.StagingReport{
+		OK: true,
+		Entries: []attempt.StagingEntry{{
+			RelPath: attempt.StepResultFilename, Kind: attempt.EntryKindRegular,
+			Size: 4, Links: 1, SHA256: execResultHex,
+		}},
+	}
+	f.h.workspaces.setup = func(ws *fakeWorkspace) {
+		ws.resultDigest = execResultHex
+		ws.stepResult = attempt.StepResult{
+			SchemaVersion: 1, Answer: "done", Iterations: 1, ToolCalls: 0,
+			Files: []string{}, Outcome: "completed",
+		}
+	}
+	if _, execErr := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); execErr != nil {
+		t.Fatalf("ExecuteStep: %v", execErr)
+	}
+	assets := f.h.workspaces.lastAssets(t)
+	taskBytes := assets.Files[attempt.ExecutionTaskPath]
+	task, err := attempt.DecodeExecutionTask(taskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotPrompt := string(assets.Files[attempt.ExecutionPromptPath])
+	if gotPrompt != prompt {
+		t.Fatalf("prompt asset = %q, want %q", gotPrompt, prompt)
+	}
+	rebuilt, err := l0.BuildExecutionPrompt(l0.PromptInput{
+		SystemPrompt: task.Prompt.SystemPrompt, Role: task.Prompt.Role,
+		Capabilities: strings.Join(task.Prompt.Capabilities, ", "), Request: task.Prompt.Request,
+		Plan: task.Prompt.Plan, Portal: task.Prompt.Portal, TraceID: task.Prompt.TraceID,
+		VisibleTools: task.AllowedTools,
+	})
+	if err != nil || rebuilt != gotPrompt {
+		t.Fatalf("rebuilt prompt = %q, %v; want %q", rebuilt, err, gotPrompt)
+	}
+
+	oversized := newExecutorFixture(t, func(o *executorOptions) {
+		o.blueprint = strings.Repeat("x", leaf.MaxPlanningPromptBytes+1)
+	})
+	if _, err := oversized.exec.ExecuteStep(t.Context(), planRunIDValue, 1, oversized.grant); err == nil {
+		t.Fatal("oversized prompt was accepted")
+	}
+	if len(oversized.h.workspaces.prepared) != 0 {
+		t.Fatal("oversized prompt started an attempt")
+	}
+}
+
+func twoStepExecutorPlan() schemas.Plan {
+	plan := executorPlan()
+	plan.Steps = schemas.Set([]schemas.PlanStep{
+		plan.Steps.Value[0],
+		{Step: 2, Title: "Second step", Description: "Edit src/b.txt"},
+	})
+	return plan
+}
+
+func assertBindingParkWithoutExport(t *testing.T, f *executorFixture) {
+	t.Helper()
+	if len(f.broker.refs) != 0 || len(f.h.workspaces.prepared) != 0 {
+		t.Fatalf("binding refusal exported=%d prepared=%d, want 0",
+			len(f.broker.refs), len(f.h.workspaces.prepared))
+	}
+	if got := lastParkRunState(f.f); got != leaf.RunStateParked {
+		t.Fatalf("run state = %q, want parked", got)
+	}
+	esc, err := schemas.DecodeEscalation(
+		mustEscalation(t, f.f, daemon.PlanReasonApprovalBindingMissing), schemas.DefaultLimits(),
+	)
+	if err != nil || esc.Kind != leaf.EscalationKindApprovalRequired {
+		t.Fatalf("escalation = %+v, %v", esc, err)
+	}
+}
+
+func configureCompletedWorker(t *testing.T, f *executorFixture, outcome string) {
+	t.Helper()
+	expectedTask := expectedExecutorTask(t, f.opts)
+	prompt, err := l0.BuildExecutionPrompt(l0.PromptInput{
+		SystemPrompt: "You are careful.", Role: "coder", Capabilities: "read_file, write_file",
+		Request: f.opts.objective, Plan: expectedTask.Prompt.Plan, Portal: planAlias,
+		TraceID: planRunIDValue, VisibleTools: l0.CoreExecutionToolNames(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := executeStepReportFor(t, daemon.AttemptRunRequest{
+		RunID: planRunIDValue, Step: 1,
+		ExecuteStep: &daemon.ExecuteStepSpec{
+			RunID: planRunIDValue, Step: 1, Prompt: prompt, Task: expectedTask,
+		},
+	})
+	f.h.channels.script = reportScript(&report)
+	f.h.workspaces.report = attempt.StagingReport{
+		OK: true,
+		Entries: []attempt.StagingEntry{{
+			RelPath: attempt.StepResultFilename, Kind: attempt.EntryKindRegular,
+			Size: 4, Links: 1, SHA256: execResultHex,
+		}},
+	}
+	f.h.workspaces.setup = func(ws *fakeWorkspace) {
+		ws.resultDigest = execResultHex
+		ws.stepResult = attempt.StepResult{
+			SchemaVersion: 1, Answer: "done", Iterations: 1, ToolCalls: 0,
+			Files: []string{}, Outcome: outcome,
+		}
+	}
+	f.broker.exportFn = func(
+		_ context.Context, _ broker.PortalRef, base l0.GitOID, _ broker.BaseTreeSink,
+	) (l0.BaseExport, error) {
+		return l0.BaseExport{
+			Commit: base, TreeOID: executorBaseTree, ObjectFormat: l0.GitObjectFormatSHA1,
+			Manifest: l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
+		}, nil
+	}
+}
+
+func TestFixStepExecutorVerifiesJournalApprovalAndBaseDrift(t *testing.T) {
+	t.Run("missing plan.approved row parks without export", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		f.f.journal.removeRows(daemon.EventPlanApproved)
+		if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err != nil {
+			t.Fatalf("ExecuteStep: %v", err)
+		}
+		assertBindingParkWithoutExport(t, f)
+	})
+
+	t.Run("tampered disk plan and grant rejected against journal approval", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		forgedPlan := executorPlan()
+		forgedPlan.Description = "Forged plan."
+		forgedBytes := f.f.encodePlan(forgedPlan)
+		forgedDigest := daemon.PlanReplyDigest(forgedBytes)
+		f.f.replaceSlot(l1.RunSlotPlan, daemon.PlanSlotItem, forgedBytes)
+		replaceGrant(t, f, func(g *schemas.ApprovalGrant) {
+			g.PlanDigest = forgedDigest
+			g.ContentDigest = forgedDigest
+		})
+		if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err != nil {
+			t.Fatalf("ExecuteStep: %v", err)
+		}
+		assertBindingParkWithoutExport(t, f)
+	})
+
+	t.Run("approval reader error propagates", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		f.f.journal.failReads = map[string]error{"approval_by_run": errors.New("journal down")}
+		if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err == nil {
+			t.Fatal("ExecuteStep succeeded on approval reader error")
+		}
+		if len(f.broker.refs) != 0 || len(f.h.workspaces.prepared) != 0 {
+			t.Fatal("approval reader error exported or prepared")
+		}
+		if got := lastParkRunState(f.f); got != leaf.RunStateExecuting {
+			t.Fatalf("run state = %q, want executing", got)
+		}
+	})
+
+	driftCases := map[string]struct {
+		plan     schemas.Plan
+		step     int
+		progress l1.StepProgress
+	}{
+		"round 2 base drift": {
+			plan: executorPlan(),
+			step: 1,
+			progress: l1.StepProgress{
+				Committed: 1, Round: 1, PendingStep: 1, PendingRound: 2, Head: executorBaseSHA1,
+			},
+		},
+		"step 2 base drift": {
+			plan: twoStepExecutorPlan(),
+			step: 2,
+			progress: l1.StepProgress{
+				Committed: 1, Round: 1, PendingStep: 2, PendingRound: 1, Head: executorBaseSHA1,
+			},
+		},
+	}
+	for name, tc := range driftCases {
+		t.Run(name, func(t *testing.T) {
+			f := newExecutorFixture(t, func(o *executorOptions) {
+				o.plan = tc.plan
+				o.step = tc.step
+				o.progress = tc.progress
+				o.baseSHA = executorBaseSHA1
+				o.resolved = l0.GitOID(strings.Repeat("e", 40))
+			})
+			if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, tc.step, f.grant); err != nil {
+				t.Fatalf("ExecuteStep: %v", err)
+			}
+			assertBindingParkWithoutExport(t, f)
+		})
+	}
+}
+
+func TestFixStepExecutorRejectsNonCompletedStepResultOutcome(t *testing.T) {
+	for _, badOutcome := range []string{"failed", "max_iterations_reached"} {
+		t.Run(badOutcome, func(t *testing.T) {
+			f := newExecutorFixture(t)
+			configureCompletedWorker(t, f, badOutcome)
+			res, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+			if err != nil {
+				t.Fatalf("ExecuteStep: %v", err)
+			}
+			assertRejectedStepOutcome(t, f, res)
+		})
+	}
+}
+
+func assertRejectedStepOutcome(t *testing.T, f *executorFixture, res daemon.StepOutcome) {
+	t.Helper()
+	if res.Workspace != nil || len(res.Changes) != 0 {
+		t.Fatalf("non-completed outcome accepted: %+v", res)
+	}
+	ws := f.h.workspaces.last(t)
+	if !reflect.DeepEqual(ws.released, []bool{false}) {
+		t.Fatalf("workspace releases = %v, want [false]", ws.released)
+	}
+	rows := f.f.journal.rowsOf(daemon.EventExecutionStepFailed)
+	if len(rows) != 1 || !strings.Contains(string(rows[0].Payload), daemon.AttemptReasonStepResultMismatch) {
+		t.Fatalf("step failed rows = %+v, want step_result_mismatch", rows)
+	}
+	if got := lastParkRunState(f.f); got != leaf.RunStateParked {
+		t.Fatalf("run state = %q, want parked", got)
+	}
+}
+
+func assertCanceledStepLeavesExecuting(t *testing.T, f *executorFixture, err error) {
+	t.Helper()
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("ExecuteStep err = %v, want context.Canceled", err)
+	}
+	if got := lastParkRunState(f.f); got != leaf.RunStateExecuting {
+		t.Fatalf("run state = %q, want executing", got)
+	}
+	if len(f.f.journal.rowsOf(daemon.EventExecutionStepFailed)) != 0 {
+		t.Fatal("canceled step appended execution.step.failed")
+	}
+	ws := f.h.workspaces.last(t)
+	if !reflect.DeepEqual(ws.released, []bool{false}) {
+		t.Fatalf("workspace releases = %v, want [false]", ws.released)
+	}
+}
+
+func assertFailedStepReleasesWorkspace(t *testing.T, f *executorFixture, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("ExecuteStep succeeded on appendStepFailed error")
+	}
+	ws := f.h.workspaces.last(t)
+	if !reflect.DeepEqual(ws.released, []bool{false}) {
+		t.Fatalf("workspace releases = %v, want [false]", ws.released)
+	}
+}
+
+func TestFixStepExecutorDaemonStopCancellationAndCleanup(t *testing.T) {
+	t.Run("canceled export leaves run executing and releases workspace", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		f.broker.exportFn = func(
+			context.Context, broker.PortalRef, l0.GitOID, broker.BaseTreeSink,
+		) (l0.BaseExport, error) {
+			cancel()
+			return l0.BaseExport{}, context.Canceled
+		}
+		_, err := f.exec.ExecuteStep(ctx, planRunIDValue, 1, f.grant)
+		assertCanceledStepLeavesExecuting(t, f, err)
+	})
+
+	t.Run("canceled worker leaves run executing and releases workspace", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		f.h.runtime.run = func(context.Context, attempt.WorkerRunSpec) (attempt.AttemptOutcome, error) {
+			cancel()
+			return attempt.AttemptOutcome{Category: attempt.OutcomeCanceled, CleanedUp: true}, context.Canceled
+		}
+		_, err := f.exec.ExecuteStep(ctx, planRunIDValue, 1, f.grant)
+		assertCanceledStepLeavesExecuting(t, f, err)
+	})
+
+	t.Run("appendStepFailed error on export failure still releases workspace", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		f.broker.exportFn = func(
+			context.Context, broker.PortalRef, l0.GitOID, broker.BaseTreeSink,
+		) (l0.BaseExport, error) {
+			return l0.BaseExport{}, errors.New("export failed")
+		}
+		f.f.journal.failAppend = daemon.EventExecutionStepFailed
+		_, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+		assertFailedStepReleasesWorkspace(t, f, err)
+	})
+
+	t.Run("appendStepFailed error on failed attempt still releases workspace", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		f.h.runtime.run = func(context.Context, attempt.WorkerRunSpec) (attempt.AttemptOutcome, error) {
+			return attempt.AttemptOutcome{Category: attempt.OutcomeOK, ExitCode: 1, CleanedUp: true}, nil
+		}
+		f.f.journal.failAppend = daemon.EventExecutionStepFailed
+		_, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+		assertFailedStepReleasesWorkspace(t, f, err)
+	})
+}
+
+func setupQuarantinedExecutor(t *testing.T) *executorFixture {
+	t.Helper()
+	f := newExecutorFixture(t)
+	configureCompletedWorker(t, f, "completed")
+	// Empty staging report causes step_result_mismatch quarantine.
+	f.h.workspaces.report = attempt.StagingReport{OK: true}
+	return f
+}
+
+func assertQuarantinedOutcome(t *testing.T, f *executorFixture, res daemon.StepOutcome) {
+	t.Helper()
+	if !res.Held || res.Workspace == nil || res.RefusalReason != daemon.AttemptReasonStepResultMismatch {
+		t.Fatalf("quarantined outcome = %+v", res)
+	}
+	ws := f.h.workspaces.last(t)
+	if !reflect.DeepEqual(ws.released, []bool{true}) {
+		t.Fatalf("workspace releases = %v, want [true]", ws.released)
+	}
+	if got := lastParkRunState(f.f); got != leaf.RunStateParked {
+		t.Fatalf("run state = %q, want parked", got)
+	}
+	esc, decErr := schemas.DecodeEscalation(
+		mustEscalation(t, f.f, daemon.AttemptReasonStepResultMismatch), schemas.DefaultLimits(),
+	)
+	if decErr != nil || esc.Kind != leaf.EscalationKindBlocked {
+		t.Fatalf("escalation = %+v, %v", esc, decErr)
+	}
+}
+
+func TestStepExecutorFinishQuarantined(t *testing.T) {
+	t.Run("retains workspace and parks with quarantine reason", func(t *testing.T) {
+		f := setupQuarantinedExecutor(t)
+		res, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+		if err != nil {
+			t.Fatalf("ExecuteStep: %v", err)
+		}
+		assertQuarantinedOutcome(t, f, res)
+	})
+
+	t.Run("park failure returns error and leaves run executing", func(t *testing.T) {
+		f := setupQuarantinedExecutor(t)
+		f.f.journal.failCommit = errors.New("park tx failed")
+		if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err == nil {
+			t.Fatal("ExecuteStep succeeded on quarantine park failure")
+		}
+		if got := lastParkRunState(f.f); got != leaf.RunStateExecuting {
+			t.Fatalf("run state = %q, want executing", got)
+		}
+		ws := f.h.workspaces.last(t)
+		if !reflect.DeepEqual(ws.released, []bool{true}) {
+			t.Fatalf("workspace releases = %v, want [true]", ws.released)
+		}
+	})
+}
+
+func TestOutOfScopeChangeQuarantines(t *testing.T) {
+	f := newExecutorFixture(t)
+	base := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "old"),
+	)
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "new"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "outside/extra.txt", 0o100644, "evil"),
+	)
+	configureScopeAttempt(t, f, base, candidate, []string{"src/a.txt"}, nil)
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if !outcome.Quarantined || !outcome.Held || outcome.RefusalReason != "out_of_scope_change" {
+		t.Fatalf("outcome = %+v, want quarantined out_of_scope_change", outcome)
+	}
+	if len(outcome.ScopeDecision.Outside) != 1 || outcome.ScopeDecision.Outside[0].Path != "outside/extra.txt" {
+		t.Fatalf("outside = %+v", outcome.ScopeDecision.Outside)
+	}
+	if got := lastParkRunState(f.f); got != leaf.RunStateParked {
+		t.Fatalf("run state = %q, want parked", got)
+	}
+	rows := f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)
+	if len(rows) != 1 {
+		t.Fatalf("quarantine rows = %d, want 1", len(rows))
+	}
+	if len(f.f.journal.rowsOf("git.commit.created")) != 0 {
+		t.Fatal("out-of-scope step wrote git.commit.created")
+	}
+	if len(f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 {
+		t.Fatal("out_of_scope_change park wrote a security row")
+	}
+}
+
+func TestFixStepExecutorReleasesWorkspaceOnQuarantineMarkerFailure(t *testing.T) {
+	f := newExecutorFixture(t)
+	base := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "old"),
+	)
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "new"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "outside/extra.txt", 0o100644, "evil"),
+	)
+	configureScopeAttempt(t, f, base, candidate, []string{"src/a.txt"}, nil)
+	f.f.journal.failAppend = daemon.EventExecutionStepQuarantined
+	if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err == nil {
+		t.Fatal("ExecuteStep succeeded despite quarantine marker failure")
+	}
+	ws := f.h.workspaces.last(t)
+	if !reflect.DeepEqual(ws.released, []bool{false}) {
+		t.Fatalf("workspace releases = %v, want [false] once", ws.released)
+	}
+	if len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)) != 0 ||
+		len(f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 ||
+		lastParkRunState(f.f) != leaf.RunStateExecuting {
+		t.Fatal("marker failure left a quarantine marker, security row or park")
+	}
+}
+
+func TestAdvisoryListDoesNotHideChanges(t *testing.T) {
+	f := newExecutorFixture(t)
+	base := scopeManifest(t)
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "hidden/secret.txt", 0o100644, "hidden"),
+	)
+	configureScopeAttempt(t, f, base, candidate, []string{"src/a.txt"}, nil)
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if !outcome.Quarantined || outcome.RefusalReason != "out_of_scope_change" {
+		t.Fatalf("outcome = %+v, want quarantined", outcome)
+	}
+	if !slices.Equal(outcome.AdvisoryFiles, []string{"src/a.txt"}) {
+		t.Fatalf("advisory files = %v, want [src/a.txt]", outcome.AdvisoryFiles)
+	}
+	if len(outcome.ScopeDecision.Outside) != 1 || outcome.ScopeDecision.Outside[0].Path != "hidden/secret.txt" {
+		t.Fatalf("outside = %+v, want hidden/secret.txt", outcome.ScopeDecision.Outside)
+	}
+}
+
+func TestSensitivePathChangeFlagsStep(t *testing.T) {
+	t.Run("exact sensitive action flags step", func(t *testing.T) {
+		assertExactSensitiveActionFlagsStep(t)
+	})
+	t.Run("directory-widened sensitive path quarantines", func(t *testing.T) {
+		assertWidenedSensitivePathQuarantines(t)
+	})
+}
+
+func assertExactSensitiveActionFlagsStep(t *testing.T) {
+	t.Helper()
+	f := newExecutorFixture(t, func(o *executorOptions) {
+		o.plan = planWithActions(writePlanAction(".github/workflows/ci.yml"))
+	})
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".github/workflows/ci.yml", 0o100644, "name: ci"),
+	)
+	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{".github/workflows/ci.yml"}, nil)
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if outcome.Quarantined || len(outcome.ScopeDecision.Sensitive) != 1 {
+		t.Fatalf("outcome = %+v, want accepted with sensitive flag", outcome)
+	}
+	rows := f.f.journal.rowsOf(daemon.EventSensitivePathChange)
+	if len(rows) != 1 {
+		t.Fatalf("sensitive rows = %d, want 1", len(rows))
+	}
+	payload := decodeRowPayload(t, rows[0])
+	if !reflect.DeepEqual(payload["classes"], []any{"sensitive_path"}) ||
+		!reflect.DeepEqual(payload["paths"], []any{".github/workflows/ci.yml"}) {
+		t.Fatalf("sensitive payload = %+v", payload)
+	}
+}
+
+func assertWidenedSensitivePathQuarantines(t *testing.T) {
+	t.Helper()
+	f := newExecutorFixture(t, func(o *executorOptions) {
+		o.plan = planWithActions(writePlanAction(".github/workflows/ci.yml"))
+	})
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".github/workflows/ci.yml", 0o100644, "ok"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".github/workflows/other.yml", 0o100644, "evil"),
+	)
+	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{".github/workflows/ci.yml"}, nil)
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if !outcome.Quarantined || outcome.RefusalReason != "out_of_scope_change" {
+		t.Fatalf("outcome = %+v, want quarantined", outcome)
+	}
+	if len(f.f.journal.rowsOf(daemon.EventSensitivePathChange)) != 0 {
+		t.Fatal("quarantined step wrote sensitive_path_change")
+	}
+}
+
+func TestIgnoredBuildOutputDropped(t *testing.T) {
+	const ignoreRules = "__pycache__/\n.pytest_cache/\ntracked.log\n"
+	f := newExecutorFixture(t)
+	base := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".gitignore", 0o100644, ignoreRules),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "old"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "tracked.log", 0o100644, "v1"),
+	)
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".gitignore", 0o100644, ignoreRules),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "__pycache__/mod.pyc", 0o100644, "bin"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".pytest_cache/state", 0o100644, "bin"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "new"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "tracked.log", 0o100644, "v1"),
+	)
+	configureScopeAttempt(t, f, base, candidate, []string{"src/a.txt"}, nil)
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if outcome.Quarantined || len(outcome.Changes) != 1 || outcome.Changes[0].Path != "src/a.txt" {
+		t.Fatalf("outcome = %+v, want only src/a.txt kept", outcome)
+	}
+	wantDropped := []string{".pytest_cache/state", "__pycache__/mod.pyc"}
+	if !slices.Equal(outcome.ScopeDecision.IgnoredDropped, wantDropped) {
+		t.Fatalf("ignored dropped = %v, want %v", outcome.ScopeDecision.IgnoredDropped, wantDropped)
+	}
+
+	// Modifying a tracked ignored file outside scope must remain in scope and quarantine.
+	f2 := newExecutorFixture(t)
+	candidateTracked := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".gitignore", 0o100644, "tracked.log\n"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "new"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "tracked.log", 0o100644, "v2"),
+	)
+	baseTracked := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".gitignore", 0o100644, "tracked.log\n"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "old"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "tracked.log", 0o100644, "v1"),
+	)
+	configureScopeAttempt(t, f2, baseTracked, candidateTracked, []string{"src/a.txt"}, nil)
+	outTracked, err := f2.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f2.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep tracked ignored: %v", err)
+	}
+	if !outTracked.Quarantined || len(outTracked.ScopeDecision.Outside) != 1 ||
+		outTracked.ScopeDecision.Outside[0].Path != "tracked.log" {
+		t.Fatalf("tracked ignored file was dropped instead of quarantined: %+v", outTracked)
+	}
+}
+
+func TestStepExecutorRefusesNewBareMarker(t *testing.T) {
+	const format = l0.GitObjectFormatSHA1
+	head := scopeTreeFileEntry(t, format, "HEAD", 0o100644, "x")
+	ignoreHead := scopeTreeFileEntry(t, format, ".gitignore", 0o100644, "HEAD\n")
+	commondir := scopeTreeFileEntry(t, format, "commondir", 0o100644, "x\n")
+	ignoreCommondir := scopeTreeFileEntry(t, format, ".gitignore", 0o100644, "commondir\n")
+	emptyRefs := l0.TreeEntry{Path: "refs", Kind: l0.TreeEntryKindDir, Mode: 0o040000}
+	for name, trees := range map[string]struct{ base, candidate l0.TreeManifest }{
+		"new HEAD":                       {scopeManifest(t), scopeManifest(t, head)},
+		"new HEAD that the base ignores": {scopeManifest(t, ignoreHead), scopeManifest(t, ignoreHead, head)},
+		"new empty refs directory":       {scopeManifest(t), scopeManifest(t, emptyRefs)},
+		"new commondir":                  {scopeManifest(t), scopeManifest(t, commondir)},
+		"new commondir beside HEAD":      {scopeManifest(t, head), scopeManifest(t, head, commondir)},
+		"new commondir that the base ignores": {
+			scopeManifest(t, ignoreCommondir), scopeManifest(t, ignoreCommondir, commondir),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newExecutorFixture(t)
+			configureScopeAttempt(t, f, trees.base, trees.candidate, nil, nil)
+			assertMarkerRefused(t, f)
+		})
+	}
+	t.Run("markers of the base are accepted", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		config := scopeTreeFileEntry(t, format, "config/app.yml", 0o100644, "x")
+		configureScopeAttempt(t, f, scopeManifest(t, config, head),
+			scopeManifest(t, config, head, scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "new")), nil, nil)
+		outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+		if err != nil || outcome.Quarantined || len(outcome.Changes) != 1 {
+			t.Fatalf("ExecuteStep = %+v, %v, want one accepted change", outcome, err)
+		}
+	})
+}
+
+func assertMarkerRefused(t *testing.T, f *executorFixture) {
+	t.Helper()
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	rows := f.f.journal.rowsOf(daemon.EventExecutionStepFailed)
+	if len(rows) != 1 || decodeRowPayload(t, rows[0])["reason"] != "unsupported_tree_entry" {
+		t.Fatalf("step failed rows = %+v, want unsupported_tree_entry", rows)
+	}
+	if state := lastParkRunState(f.f); state != leaf.RunStateParked || outcome.Workspace != nil {
+		t.Fatalf("state = %q, outcome = %+v, want a parked run and no workspace", state, outcome)
+	}
+	if len(f.f.journal.rowsOf("factory.effect.intended")) != 0 {
+		t.Fatal("a refused marker issued an effect intent")
+	}
+}
+
+func TestIgnoreCheckFailureParksStep(t *testing.T) {
+	f := newExecutorFixture(t)
+	f.cfg.IgnoreCheck = func(context.Context, []l0.TreeEntry, []l0.IgnoreQuery) (map[string]struct{}, error) {
+		return nil, errors.New("git failed")
+	}
+	exec, err := daemon.NewStepExecutor(f.cfg)
+	if err != nil {
+		t.Fatalf("NewStepExecutor: %v", err)
+	}
+	f.exec = exec
+	rules := scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".gitignore", 0o100644, "build/\n")
+	assertScopeFilterFailureParks(t, f, scopeManifest(t, rules),
+		scopeManifest(t, rules, scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "new")))
+}
+
+func TestScopeStepFailureDoesNotIssueIntent(t *testing.T) {
+	cases := map[string]struct {
+		base      l0.TreeManifest
+		candidate l0.TreeManifest
+	}{
+		"invalid utf8 gitignore": {
+			base: scopeManifest(t,
+				scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".gitignore", 0o100644, string([]byte{0xff, '\n'})),
+			),
+			candidate: scopeManifest(t,
+				scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".gitignore", 0o100644, string([]byte{0xff, '\n'})),
+				scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "new"),
+			),
+		},
+		"invalid after manifest": {
+			base: scopeManifest(t),
+			candidate: l0.TreeManifest{
+				ObjectFormat: l0.GitObjectFormatSHA1,
+				Entries:      []l0.TreeEntry{{Path: "../escape", Kind: l0.TreeEntryKindFile, Mode: 0o100644}},
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			assertScopeFilterFailureParks(t, newExecutorFixture(t), tc.base, tc.candidate)
+		})
+	}
+}
+
+func assertScopeFilterFailureParks(t *testing.T, f *executorFixture, base, candidate l0.TreeManifest) {
+	t.Helper()
+	configureScopeAttempt(t, f, base, candidate, []string{}, nil)
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if outcome.Workspace != nil || outcome.Held {
+		t.Fatalf("filter error kept workspace: %+v", outcome)
+	}
+	if got := lastParkRunState(f.f); got != leaf.RunStateParked {
+		t.Fatalf("run state = %q, want parked", got)
+	}
+	failedRows := f.f.journal.rowsOf(daemon.EventExecutionStepFailed)
+	if len(failedRows) != 1 || decodeRowPayload(t, failedRows[0])["reason"] != "export_failed" {
+		t.Fatalf("step failed rows = %+v, want export_failed", failedRows)
+	}
+	if len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)) != 0 ||
+		len(f.f.journal.rowsOf("git.commit.created")) != 0 {
+		t.Fatal("filter failure wrote quarantine or commit row")
+	}
+}
+
+func TestScopeJournalAndLogRows(t *testing.T) {
+	assertSensitiveFlagPayloadCaps(t)
+	assertQuarantinePayloadAndLogCaps(t)
+}
+
+func assertSensitiveFlagPayloadCaps(t *testing.T) {
+	t.Helper()
+	actions := make([]schemas.PlanAction, 0, 24)
+	entries := make([]l0.TreeEntry, 0, 24)
+	actions = append(actions,
+		writePlanAction("Makefile"),
+		writePlanAction("go.sum"),
+		writePlanAction("src/link"),
+		writePlanAction("src/run.sh"),
+	)
+	entries = append(entries,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "Makefile", 0o100644, "all:\n"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "go.sum", 0o100644, "sum"),
+		scopeTreeSymlinkEntry(t, l0.GitObjectFormatSHA1, "src/link", "run.sh"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/run.sh", 0o100755, "#!/bin/sh\n"),
+	)
+	for index := range 20 {
+		path := fmt.Sprintf(".github/workflows/w%02d.yml", index)
+		actions = append(actions, writePlanAction(path))
+		entries = append(entries, scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, path, 0o100644, "ci"))
+	}
+	fFlags := newExecutorFixture(t, func(o *executorOptions) { o.plan = planWithActions(actions...) })
+	configureScopeAttempt(t, fFlags, scopeManifest(t), scopeManifest(t, entries...), []string{}, nil)
+	if _, err := fFlags.exec.ExecuteStep(t.Context(), planRunIDValue, 1, fFlags.grant); err != nil {
+		t.Fatalf("ExecuteStep flags: %v", err)
+	}
+	sensRows := fFlags.f.journal.rowsOf(daemon.EventSensitivePathChange)
+	if len(sensRows) != 1 {
+		t.Fatalf("sensitive rows = %d, want 1", len(sensRows))
+	}
+	sensPayload := decodeRowPayload(t, sensRows[0])
+	wantClasses := []any{"executable_bit", "lockfile", "new_symlink", "sensitive_path"}
+	if !reflect.DeepEqual(sensPayload["classes"], wantClasses) {
+		t.Fatalf("classes = %v, want %v", sensPayload["classes"], wantClasses)
+	}
+	if paths, ok := sensPayload["paths"].([]any); !ok || len(paths) != 20 {
+		t.Fatalf("sensitive paths len = %d, want 20", len(paths))
+	}
+}
+
+func assertQuarantinePayloadAndLogCaps(t *testing.T) {
+	t.Helper()
+	fQuar := newExecutorFixture(t)
+	outside := manyOutsideEntries(t, l0.GitObjectFormatSHA1, 25)
+	configureScopeAttempt(t, fQuar, scopeManifest(t), scopeManifest(t, outside...), []string{}, nil)
+	if _, err := fQuar.exec.ExecuteStep(t.Context(), planRunIDValue, 1, fQuar.grant); err != nil {
+		t.Fatalf("ExecuteStep quarantine: %v", err)
+	}
+	qRows := fQuar.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)
+	if len(qRows) != 1 {
+		t.Fatalf("quarantine rows = %d, want 1", len(qRows))
+	}
+	qPayload := decodeRowPayload(t, qRows[0])
+	if paths, ok := qPayload["paths"].([]any); !ok || len(paths) != 20 {
+		t.Fatalf("quarantine paths len = %d, want 20", len(paths))
+	}
+	ws := fQuar.h.workspaces.last(t)
+	assertNoKeptDirInJournal(t, fQuar.f, ws.keptDir)
+	assertNoKeptDirInLogs(t, fQuar.f, ws.keptDir)
+	records := fQuar.f.records(daemon.RecordExecutionScopeRefused)
+	if len(records) != 1 || records[0]["run_id"] != planRunIDValue ||
+		records[0]["step"] != float64(1) || records[0]["reason"] != "out_of_scope_change" ||
+		records[0]["path_count"] != float64(25) {
+		t.Fatalf("scope refused logs = %+v", records)
+	}
+}
+
+func TestQuarantinedAttemptKeepsHeldChanges(t *testing.T) {
+	f := newExecutorFixture(t)
+	extraEntry := scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "outside/extra.txt", 0o100644, "kept body")
+	srcEntry := scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.txt", 0o100644, "ok body")
+	candidate := scopeManifest(t, srcEntry, extraEntry)
+
+	var markerBeforeRelease bool
+	var openBeforeRelease string
+	var wsRef *fakeWorkspace
+	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{"src/a.txt"}, func(ws *fakeWorkspace) {
+		wsRef = ws
+		ws.treeFiles["outside/extra.txt"] = "kept body"
+		ws.releaseHook = func(keep bool) {
+			if !keep {
+				return
+			}
+			markerBeforeRelease = len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)) == 1
+			proof, proofErr := attempt.NewRemovalProof(
+				attempt.AttemptOutcome{CleanedUp: true}, ws.identity.AttemptID,
+			)
+			if proofErr != nil {
+				t.Errorf("NewRemovalProof: %v", proofErr)
+				return
+			}
+			openBeforeRelease = readOpenTreeFileText(t, ws, proof, extraEntry)
+		}
+	})
+
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if !markerBeforeRelease || openBeforeRelease != "kept body" ||
+		!reflect.DeepEqual(wsRef.released, []bool{true}) || wsRef.tokenRemoved == 0 {
+		t.Fatalf("pre-release checks failed: marker=%v open=%q released=%v tokenRemoved=%d",
+			markerBeforeRelease, openBeforeRelease, wsRef.released, wsRef.tokenRemoved)
+	}
+	assertHeldDescriptorMatches(t, f.f, outcome.AttemptID, wsRef.keptDir, candidate,
+		[]string{"outside/extra.txt", "src/a.txt"})
+}
+
+func assertHeldDescriptorMatches(
+	t *testing.T, f *planFixture, attemptID, wantKeptDir string,
+	candidate l0.TreeManifest, wantPaths []string,
+) {
+	t.Helper()
+	desc := readHeldChangeDescriptor(t, f, attemptID)
+	treeOID, err := l0.TreeObjectOID(candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDigest, err := l0.GitTreeDigest(candidate.ObjectFormat, treeOID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.SchemaVersion != 1 || desc.RunID != planRunIDValue || desc.AttemptID != attemptID ||
+		desc.KeptDir != wantKeptDir || desc.ManifestDigest != wantDigest ||
+		!slices.Equal(desc.ChangedPaths, wantPaths) {
+		t.Fatalf("descriptor = %+v", desc)
+	}
+	assertNoKeptDirInJournal(t, f, wantKeptDir)
+	assertNoKeptDirInLogs(t, f, wantKeptDir)
+}
+
+type heldPublishFailureCase struct {
+	wantReason string
+	setupFix   func(*testing.T, *executorFixture)
+	mutateWS   func(*testing.T, *executorFixture, *l0.TreeManifest, *fakeWorkspace)
+}
+
+func useNonUUIDAttemptID(t *testing.T, f *executorFixture) {
+	t.Helper()
+	var next int
+	coord, err := daemon.NewAttemptCoordinator(daemon.AttemptCoordinatorConfig{
+		Journal: f.h.journal,
+		Logger:  slog.New(slog.NewJSONHandler(f.h.logs, nil)),
+		Clock:   func() time.Time { return time.Unix(1, 0) },
+		NewID: func() (string, error) {
+			next++
+			return fmt.Sprintf("not-a-uuid-%d", next), nil
+		},
+		Attempts: &daemon.AttemptSeams{
+			Runtime: f.h.runtime, Assets: fakeAssets{}, Workspaces: f.h.workspaces,
+			Channels: f.h.channels, NewToken: func() (string, error) { return attemptToken, nil },
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.coord = coord
+	f.cfg.Attempts = coord
+	exec, err := daemon.NewStepExecutor(f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec = exec
+}
+
+func overMaxBytesOutsideEntries(t *testing.T, format l0.GitObjectFormat) []l0.TreeEntry {
+	t.Helper()
+	const entryCount = 1400
+	dirPad := strings.Repeat("a", 200)
+	prefix := "outside/" + dirPad + "/" + dirPad + "/" + dirPad + "/" + dirPad + "/"
+	entries := make([]l0.TreeEntry, entryCount)
+	for index := range entryCount {
+		path := fmt.Sprintf("%sf%05d.txt", prefix, index)
+		entries[index] = scopeTreeFileEntry(t, format, path, 0o100644, "x")
+	}
+	return entries
+}
+
+func TestHeldChangeDescriptorPublishFailureParksAndKeepsWorkspace(t *testing.T) {
+	cases := map[string]heldPublishFailureCase{
+		"release error": {
+			wantReason: "workspace_release_failed",
+			mutateWS: func(t *testing.T, _ *executorFixture, _ *l0.TreeManifest, ws *fakeWorkspace) {
+				t.Helper()
+				ws.releaseKeepErr = errors.New("release failed")
+			},
+		},
+		"non-uuid attempt_id": {
+			wantReason: "invalid_attempt_id",
+			setupFix:   useNonUUIDAttemptID,
+		},
+		"non-absolute kept_dir": {
+			wantReason: "invalid_kept_dir",
+			mutateWS: func(t *testing.T, _ *executorFixture, _ *l0.TreeManifest, ws *fakeWorkspace) {
+				t.Helper()
+				ws.keptDir = "relative/dir"
+			},
+		},
+		"unclean kept_dir": {
+			wantReason: "invalid_kept_dir",
+			mutateWS: func(t *testing.T, _ *executorFixture, _ *l0.TreeManifest, ws *fakeWorkspace) {
+				t.Helper()
+				ws.keptDir = "/tmp/dir/../other"
+			},
+		},
+		"slot publish error": {
+			wantReason: "descriptor_publish_failed",
+			mutateWS: func(t *testing.T, f *executorFixture, _ *l0.TreeManifest, _ *fakeWorkspace) {
+				t.Helper()
+				f.f.store.failWrite = func(name string) error {
+					if strings.Contains(name, "/slots/held-change/") {
+						return errors.New("disk full")
+					}
+					return nil
+				}
+			},
+		},
+		"over max changed_paths": {
+			wantReason: "changed_paths_limit",
+			mutateWS: func(t *testing.T, _ *executorFixture, cand *l0.TreeManifest, _ *fakeWorkspace) {
+				t.Helper()
+				*cand = scopeManifest(t,
+					manyOutsideEntries(t, l0.GitObjectFormatSHA1, schemas.MaxHeldChangePaths+1)...,
+				)
+			},
+		},
+		"over max descriptor bytes": {
+			wantReason: "descriptor_encode_failed",
+			mutateWS: func(t *testing.T, _ *executorFixture, cand *l0.TreeManifest, _ *fakeWorkspace) {
+				t.Helper()
+				*cand = scopeManifest(t, overMaxBytesOutsideEntries(t, l0.GitObjectFormatSHA1)...)
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			assertHeldPublishFailureParksAndKeeps(t, tc)
+		})
+	}
+}
+
+func assertHeldPublishFailureParksAndKeeps(t *testing.T, tc heldPublishFailureCase) {
+	t.Helper()
+	f := newExecutorFixture(t)
+	if tc.setupFix != nil {
+		tc.setupFix(t, f)
+	}
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "outside/extra.txt", 0o100644, "x"),
+	)
+	var wsRef *fakeWorkspace
+	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{}, func(ws *fakeWorkspace) {
+		wsRef = ws
+		if tc.mutateWS != nil {
+			tc.mutateWS(t, f, &ws.walkManifest, ws)
+		}
+	})
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if !outcome.Quarantined || !outcome.Held || lastParkRunState(f.f) != leaf.RunStateParked {
+		t.Fatalf("outcome=%+v state=%q, want held parked", outcome, lastParkRunState(f.f))
+	}
+	if !reflect.DeepEqual(wsRef.released, []bool{true}) ||
+		len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)) != 1 {
+		t.Fatalf("releases=%v markers=%d", wsRef.released,
+			len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)))
+	}
+	slots, listErr := f.f.directory().ListRunContent(t.Context(), l1.RunSlotHeldChange)
+	if listErr != nil || len(slots) != 0 {
+		t.Fatalf("held-change slots = %+v, %v; want none", slots, listErr)
+	}
+	assertHeldPublishFailureLog(t, f.f, outcome.AttemptID, tc.wantReason, wsRef.keptDir)
+}
+
+func assertHeldPublishFailureLog(t *testing.T, f *planFixture, attemptID, wantReason, keptDir string) {
+	t.Helper()
+	failedLogs := f.records(daemon.RecordExecutionHeldChangeFailed)
+	if len(failedLogs) != 1 || failedLogs[0]["run_id"] != planRunIDValue ||
+		failedLogs[0]["step"] != float64(1) || failedLogs[0]["attempt_id"] != attemptID ||
+		failedLogs[0]["reason"] != wantReason {
+		t.Fatalf("held_change_failed logs = %+v, want reason %q", failedLogs, wantReason)
+	}
+	assertNoKeptDirInLogs(t, f, keptDir)
+}
+
+func TestHeldWorkspaceSurvivesRestart(t *testing.T) {
+	t.Run("scope-held descriptor survives restart and is never queued or reclaimed", func(t *testing.T) {
+		assertScopeHeldSurvivesRestart(t)
+	})
+	t.Run("terminal attempt.quarantined parks once on restart and is never reclaimed", func(t *testing.T) {
+		assertTerminalQuarantinedSurvivesRestart(t)
+	})
+}
+
+func assertScopeHeldSurvivesRestart(t *testing.T) {
+	t.Helper()
+	f := newExecutorFixture(t)
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "outside/extra.txt", 0o100644, "kept"),
+	)
+	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{}, nil)
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	restarted := newRestartSchedulerFixture(t, f.f, l1.StepProgress{
+		TerminalAttemptID: outcome.AttemptID, TerminalAttemptAction: daemon.EventAttemptFinished,
+		HeldAttemptID: outcome.AttemptID, HeldAttemptReason: "out_of_scope_change",
+		HeldAttemptStep: 1, HeldAttemptRound: 1, PendingStep: 1, PendingRound: 1,
+	})
+	if err := restarted.scheduler.Reconcile(t.Context()); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if calls, _ := restarted.executor.snapshot(); len(calls) != 0 || restarted.runtime.lastReclaimedAttempt != "" {
+		t.Fatalf("restarted ran=%v reclaimed=%q", calls, restarted.runtime.lastReclaimedAttempt)
+	}
+	if desc := readHeldChangeDescriptor(t, f.f, outcome.AttemptID); desc.AttemptID != outcome.AttemptID {
+		t.Fatalf("descriptor lost after restart: %+v", desc)
+	}
+}
+
+func assertTerminalQuarantinedSurvivesRestart(t *testing.T) {
+	t.Helper()
+	f := corePlanFixture(t)
+	f.approved()
+	f.journal.events = append(f.journal.events, f.stateEvent(leaf.RunStateExecuting, f.planDigest))
+	restarted := newRestartSchedulerFixture(t, f, l1.StepProgress{
+		TerminalAttemptID: schedulerAttemptA, TerminalAttemptAction: daemon.EventAttemptQuarantined,
+		TerminalAttemptReason: daemon.AttemptReasonStepResultMismatch,
+		PendingStep:           1, PendingRound: 1,
+	})
+	if err := restarted.scheduler.Reconcile(t.Context()); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if got := lastParkRunState(f); got != leaf.RunStateParked {
+		t.Fatalf("run state = %q, want parked", got)
+	}
+	if calls, _ := restarted.executor.snapshot(); len(calls) != 0 || restarted.runtime.lastReclaimedAttempt != "" {
+		t.Fatalf("restarted ran=%v reclaimed=%q", calls, restarted.runtime.lastReclaimedAttempt)
+	}
+}
+
+func TestHeldAttemptParkFailureRecoversDurably(t *testing.T) {
+	f := newExecutorFixture(t)
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "outside/extra.txt", 0o100644, "kept"),
+	)
+	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{}, nil)
+	f.f.journal.failCommit = errors.New("park commit interrupted")
+	if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err == nil {
+		t.Fatal("ExecuteStep succeeded despite park failure")
+	}
+	f.f.journal.failCommit = nil
+	if got := lastParkRunState(f.f); got != leaf.RunStateExecuting {
+		t.Fatalf("run state before recovery = %q, want executing", got)
+	}
+	attemptID := f.h.workspaces.last(t).identity.AttemptID
+	if desc := readHeldChangeDescriptor(t, f.f, attemptID); desc.AttemptID != attemptID {
+		t.Fatalf("descriptor = %+v", desc)
+	}
+	restarted := newRestartSchedulerFixture(t, f.f, l1.StepProgress{
+		TerminalAttemptID: attemptID, TerminalAttemptAction: daemon.EventAttemptFinished,
+		HeldAttemptID: attemptID, HeldAttemptReason: "out_of_scope_change",
+		HeldAttemptStep: 1, HeldAttemptRound: 1, PendingStep: 1, PendingRound: 1,
+	})
+	assertRecoveredHeldParkIdempotent(t, restarted, f.f)
+}
+
+func assertRecoveredHeldParkIdempotent(t *testing.T, restarted *schedulerFixture, f *planFixture) {
+	t.Helper()
+	if err := restarted.scheduler.Reconcile(t.Context()); err != nil {
+		t.Fatalf("first Reconcile: %v", err)
+	}
+	if got := lastParkRunState(f); got != leaf.RunStateParked {
+		t.Fatalf("run state after recovery = %q, want parked", got)
+	}
+	if len(f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 {
+		t.Fatal("out_of_scope_change park wrote a security row")
+	}
+	escAfterFirst := f.store.names(slotName(l1.RunSlotEscalation, ""))
+	if len(escAfterFirst) != 1 {
+		t.Fatalf("escalation slots after first Reconcile = %v, want 1", escAfterFirst)
+	}
+	parksAfterFirst := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged))
+	syncSchedulerStateFromJournal(restarted)
+	if err := restarted.scheduler.Reconcile(t.Context()); err != nil {
+		t.Fatalf("second Reconcile: %v", err)
+	}
+	if len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged)) != parksAfterFirst {
+		t.Fatal("repeated Reconcile appended a second park transition")
+	}
+	escAfterSecond := f.store.names(slotName(l1.RunSlotEscalation, ""))
+	if len(escAfterSecond) != 1 {
+		t.Fatalf("escalation slots after second Reconcile = %v, want 1", escAfterSecond)
+	}
+	if calls, _ := restarted.executor.snapshot(); len(calls) != 0 || restarted.runtime.lastReclaimedAttempt != "" {
+		t.Fatalf("recovered ran=%v reclaimed=%q", calls, restarted.runtime.lastReclaimedAttempt)
+	}
+}
+
+func TestHeldAttemptQuarantineCrashBeforeDescriptorRecovers(t *testing.T) {
+	t.Run("crash after marker before Release(true)", func(t *testing.T) {
+		assertCrashAfterMarkerBeforeReleaseRecovers(t)
+	})
+	t.Run("crash after Release(true) before publishHeldChange", func(t *testing.T) {
+		assertCrashAfterReleaseBeforePublishRecovers(t)
+	})
+}
+
+func assertCrashAfterMarkerBeforeReleaseRecovers(t *testing.T) {
+	t.Helper()
+	f := corePlanFixture(t)
+	f.approved()
+	f.journal.events = append(f.journal.events, f.stateEvent(leaf.RunStateExecuting, f.planDigest))
+	if slots, err := f.directory().ListRunContent(t.Context(), l1.RunSlotHeldChange); err != nil || len(slots) != 0 {
+		t.Fatalf("held-change slots before Reconcile = %+v, %v; want none", slots, err)
+	}
+	restarted := newRestartSchedulerFixture(t, f, l1.StepProgress{
+		TerminalAttemptID: schedulerAttemptA, TerminalAttemptAction: daemon.EventAttemptFinished,
+		HeldAttemptID: schedulerAttemptA, HeldAttemptReason: "out_of_scope_change",
+		HeldAttemptStep: 1, HeldAttemptRound: 1, PendingStep: 1, PendingRound: 1,
+	})
+	assertRecoveredHeldParkIdempotent(t, restarted, f)
+	logs := f.records(daemon.RecordExecutionHeldChangeFailed)
+	if len(logs) != 1 || logs[0]["run_id"] != planRunIDValue || logs[0]["step"] != float64(1) ||
+		logs[0]["attempt_id"] != schedulerAttemptA || logs[0]["reason"] != "held_change_missing" {
+		t.Fatalf("omission logs = %+v", logs)
+	}
+}
+
+func assertCrashAfterReleaseBeforePublishRecovers(t *testing.T) {
+	t.Helper()
+	f := newExecutorFixture(t)
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "outside/extra.txt", 0o100644, "kept"),
+	)
+	var wsRef *fakeWorkspace
+	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{}, func(ws *fakeWorkspace) {
+		wsRef = ws
+	})
+	f.f.store.failWrite = func(name string) error {
+		if strings.Contains(name, "/slots/held-change/") {
+			return errors.New("publish interrupted")
+		}
+		return nil
+	}
+	f.f.journal.failCommit = errors.New("park commit interrupted")
+	if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err == nil {
+		t.Fatal("ExecuteStep succeeded despite park failure")
+	}
+	f.f.store.failWrite = nil
+	f.f.journal.failCommit = nil
+
+	if len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)) != 1 {
+		t.Fatalf("quarantined markers = %d, want 1",
+			len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)))
+	}
+	if wsRef.tokenRemoved != 1 || !reflect.DeepEqual(wsRef.released, []bool{true}) {
+		t.Fatalf("tokenRemoved=%d released=%v, want 1 and [true]", wsRef.tokenRemoved, wsRef.released)
+	}
+	if slots, err := f.f.directory().ListRunContent(t.Context(), l1.RunSlotHeldChange); err != nil || len(slots) != 0 {
+		t.Fatalf("held-change slots before Reconcile = %+v, %v; want none", slots, err)
+	}
+	attemptID := wsRef.identity.AttemptID
+	restarted := newRestartSchedulerFixture(t, f.f, l1.StepProgress{
+		TerminalAttemptID: attemptID, TerminalAttemptAction: daemon.EventAttemptFinished,
+		HeldAttemptID: attemptID, HeldAttemptReason: "out_of_scope_change",
+		HeldAttemptStep: 1, HeldAttemptRound: 1, PendingStep: 1, PendingRound: 1,
+	})
+	assertRecoveredHeldParkIdempotent(t, restarted, f.f)
+	logs := f.f.records(daemon.RecordExecutionHeldChangeFailed)
+	foundMissing := false
+	for _, entry := range logs {
+		if entry["run_id"] == planRunIDValue && entry["step"] == float64(1) &&
+			entry["attempt_id"] == attemptID && entry["reason"] == "held_change_missing" {
+			foundMissing = true
+		}
+	}
+	if !foundMissing {
+		t.Fatalf("missing held_change_missing recovery log in %+v", logs)
+	}
+}
+
+type quarantineRowPayload struct {
+	RunID     leaf.RunID `json:"run_id"`
+	Step      int        `json:"step"`
+	Round     int        `json:"round"`
+	AttemptID string     `json:"attempt_id"`
+	Reason    string     `json:"reason"`
+	Paths     []string   `json:"paths"`
+}
+
+func decodeCanonicalQuarantineRow(t *testing.T, f *planFixture) quarantineRowPayload {
+	t.Helper()
+	qRows := f.journal.rowsOf(daemon.EventExecutionStepQuarantined)
+	if len(qRows) != 1 {
+		t.Fatalf("quarantine rows = %d, want 1", len(qRows))
+	}
+	var payload quarantineRowPayload
+	if err := json.Unmarshal(qRows[0].Payload, &payload); err != nil {
+		t.Fatalf("unmarshal quarantine payload: %v", err)
+	}
+	if payload.Paths == nil {
+		t.Fatalf("quarantine payload paths is nil: %s", qRows[0].Payload)
+	}
+	for _, p := range payload.Paths {
+		if _, ok := l0.CanonicalWorkPath(p); !ok {
+			t.Fatalf("quarantine payload wrote non-canonical path (len=%d): %q", len(p), p)
+		}
+	}
+	return payload
+}
+
+func TestFixQuarantineLongOutsidePathSurvivesReconcile(t *testing.T) {
+	f := newExecutorFixture(t)
+	seg := strings.Repeat("a", 200)
+	longPath := "outside/" + seg + "/" + seg + "/" + seg + "/" + seg + "/" + strings.Repeat("b", 213)
+	if len(longPath) != leaf.MaxPortalPathBytes+1 {
+		t.Fatalf("longPath len = %d, want %d", len(longPath), leaf.MaxPortalPathBytes+1)
+	}
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, longPath, 0o100644, "outside"),
+	)
+	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{}, nil)
+
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if !outcome.Quarantined || !outcome.Held || lastParkRunState(f.f) != leaf.RunStateParked {
+		t.Fatalf("outcome=%+v state=%q, want held parked", outcome, lastParkRunState(f.f))
+	}
+	qPayload := decodeCanonicalQuarantineRow(t, f.f)
+	if len(qPayload.Paths) != 0 {
+		t.Fatalf("quarantine payload paths = %v, want empty canonical slice", qPayload.Paths)
+	}
+	if scopeLogs := f.f.records(daemon.RecordExecutionScopeRefused); len(scopeLogs) != 1 ||
+		scopeLogs[0]["path_count"] != float64(1) {
+		t.Fatalf("scope_refused logs = %+v, want path_count=1", scopeLogs)
+	}
+	if failedLogs := f.f.records(daemon.RecordExecutionHeldChangeFailed); len(failedLogs) != 1 ||
+		failedLogs[0]["reason"] != "invalid_changed_path" {
+		t.Fatalf("held_change_failed logs = %+v, want reason=invalid_changed_path", failedLogs)
+	}
+	restarted := newRestartSchedulerFixture(t, f.f, l1.StepProgress{
+		TerminalAttemptID: outcome.AttemptID, TerminalAttemptAction: daemon.EventAttemptFinished,
+		HeldAttemptID: qPayload.AttemptID, HeldAttemptReason: qPayload.Reason,
+		HeldAttemptStep: qPayload.Step, HeldAttemptRound: qPayload.Round,
+		PendingStep: 1, PendingRound: 1,
+	})
+	if err := restarted.scheduler.Reconcile(t.Context()); err != nil {
+		t.Fatalf("Reconcile after restart: %v", err)
+	}
+	if calls, _ := restarted.executor.snapshot(); len(calls) != 0 || restarted.runtime.lastReclaimedAttempt != "" {
+		t.Fatalf("restarted ran=%v reclaimed=%q", calls, restarted.runtime.lastReclaimedAttempt)
+	}
+}
+
+func TestScopeRefusalParksAndStops(t *testing.T) {
+	f := newExecutorFixture(t)
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "outside/extra.txt", 0o100644, "evil"),
+	)
+	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{}, nil)
+
+	calls := 0
+	done := make(chan struct{}, 1)
+	execWrapper := &schedulerExecutor{
+		onCall: func(ctx context.Context, call schedulerCall) (daemon.StepOutcome, error) {
+			calls++
+			out, execErr := f.exec.ExecuteStep(ctx, call.runID, call.step, call.grant)
+			select {
+			case done <- struct{}{}:
+			default:
+			}
+			return out, execErr
+		},
+	}
+	initialEvents := append([]schemas.FactoryEvent(nil), f.f.journal.events...)
+	state := &schedulerState{
+		runs:   []leaf.RunID{planRunIDValue},
+		events: map[leaf.RunID][]schemas.FactoryEvent{planRunIDValue: initialEvents},
+	}
+	handoff, err := daemon.NewExecutionHandoff(daemon.ExecutionHandoffConfig{
+		ExecutionRuntime: testExecutionRuntime(f.f, nil),
+		Approvals:        f.f.journal, Scanner: &handoffScanner{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
+		ExecutionRuntime: testExecutionRuntime(f.f, nil),
+		Parks:            f.parks, State: state, Progress: f.prog,
+		Handoff: handoff, Executor: execWrapper, Runtime: f.h.runtime,
+		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	scheduler.Start(ctx)
+	if err := scheduler.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for quarantined step")
+	}
+	if got := lastParkRunState(f.f); got != leaf.RunStateParked {
+		t.Fatalf("run state = %q, want parked", got)
+	}
+	state.mu.Lock()
+	state.events[planRunIDValue] = append([]schemas.FactoryEvent(nil), f.f.journal.events...)
+	state.mu.Unlock()
+	scheduler.Notify(planRunIDValue)
+	if err := scheduler.Wait(t.Context()); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("ExecuteStep calls = %d, want 1", calls)
+	}
+}
+
+//nolint:gocognit,gocyclo // The test checks scope recheck, quarantine and filter failures together.
+func TestCommitAcceptedStepRechecksScopeBeforeEffect(t *testing.T) {
+	t.Run("tampered outside candidate quarantines without effect", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		format := l0.GitObjectFormatSHA1
+		candidate := effectTestManifest(format,
+			scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "hello"),
+			scopeTreeFileEntry(t, format, "outside/extra.txt", 0o100644, "evil"),
+		)
+		ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+		markerBeforeRelease := false
+		ws.releaseHook = func(keep bool) {
+			if keep && len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)) == 1 {
+				markerBeforeRelease = true
+			}
+		}
+		outcome := outcomeForEffectTest(t, f, emptyBase(format), candidate, ws, 1, f.opts.resolved)
+		result, err := f.exec.CommitAcceptedStep(
+			t.Context(), planRunIDValue, 1, f.grant, outcome,
+		)
+		if err != nil {
+			t.Fatalf("CommitAcceptedStep: %v", err)
+		}
+		if !result.Parked || result.Reason != "out_of_scope_change" {
+			t.Fatalf("outcome = %+v", result)
+		}
+		if !markerBeforeRelease || !slices.Equal(ws.released, []bool{true}) {
+			t.Fatalf("markerBeforeRelease=%t released=%v, want marker before Release(true) once",
+				markerBeforeRelease, ws.released)
+		}
+		if len(f.f.journal.eventsOf(schemas.FactoryEventEffectIntended)) != 0 ||
+			len(f.broker.commitReqs) != 0 {
+			t.Fatal("scope recheck quarantine issued an effect or broker call")
+		}
+		qRows := f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)
+		if len(qRows) != 1 {
+			t.Fatalf("quarantine rows = %d, want 1", len(qRows))
+		}
+		desc := readHeldChangeDescriptor(t, f.f, ws.identity.AttemptID)
+		wantDigest, _ := l0.GitTreeDigest(format, mustTreeOID(t, candidate))
+		if desc.ManifestDigest != wantDigest ||
+			!slices.Equal(desc.ChangedPaths, []string{"outside/extra.txt", "src/a.txt"}) ||
+			desc.KeptDir != ws.keptDir {
+			t.Fatalf("descriptor = %+v", desc)
+		}
+		if len(f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 {
+			t.Fatal("out_of_scope_change quarantine wrote a security row")
+		}
+	})
+
+	t.Run("invalid filter input fails closed", func(t *testing.T) {
+		for name, build := range map[string]func(*executorFixture) (l0.TreeManifest, l0.TreeManifest){
+			"invalid utf8 gitignore": func(_ *executorFixture) (l0.TreeManifest, l0.TreeManifest) {
+				format := l0.GitObjectFormatSHA1
+				base := effectTestManifest(format,
+					scopeTreeFileEntry(t, format, ".gitignore", 0o100644, string([]byte{0xff, 0xfe})))
+				return base, candidateForAction(t, format, "hello")
+			},
+			"invalid after manifest": func(_ *executorFixture) (l0.TreeManifest, l0.TreeManifest) {
+				format := l0.GitObjectFormatSHA1
+				first := scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "hello")
+				second := scopeTreeFileEntry(t, format, "a.txt", 0o100644, "other")
+				base := emptyBase(format)
+				after := l0.TreeManifest{
+					ObjectFormat: format,
+					Entries:      []l0.TreeEntry{first, second},
+				}
+				return base, after
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				f := newExecutorFixture(t)
+				base, after := build(f)
+				ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+				outcome := outcomeForEffectTest(t, f, base, after, ws, 1, f.opts.resolved)
+				if _, err := f.exec.CommitAcceptedStep(
+					t.Context(), planRunIDValue, 1, f.grant, outcome,
+				); err == nil {
+					t.Fatal("invalid filter input accepted")
+				}
+				if len(f.f.journal.eventsOf(schemas.FactoryEventEffectIntended)) != 0 ||
+					len(f.broker.commitReqs) != 0 {
+					t.Fatal("invalid filter input issued an effect or broker call")
+				}
+				if !reflect.DeepEqual(ws.released, []bool{false}) {
+					t.Fatalf("workspace releases = %v, want [false]", ws.released)
+				}
+			})
+		}
+	})
+}
+
+func TestFixCommitAcceptedStepOmitsIgnoredOutput(t *testing.T) {
+	f := newExecutorFixture(t)
+	format := f.opts.format
+	rules := scopeTreeFileEntry(t, format, ".gitignore", 0o100644, "build/\n")
+	edited := scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "hello")
+	candidate := effectTestManifest(format, rules, edited,
+		scopeTreeFileEntry(t, format, "build/out.o", 0o100644, "bin"))
+	want := effectTestManifest(format, rules, edited)
+	wantTree := mustTreeOID(t, want)
+	f.broker.commitFn = completedCommitBroker(t, testHexOID(format, 'e'), wantTree)
+	outcome := outcomeForEffectTest(t, f, effectTestManifest(format, rules), candidate, nil, 1, f.opts.resolved)
+
+	result, err := f.exec.CommitAcceptedStep(t.Context(), planRunIDValue, 1, f.grant, outcome)
+	if err != nil {
+		t.Fatalf("CommitAcceptedStep: %v", err)
+	}
+	if !slices.Equal(result.ScopeDecision.IgnoredDropped, []string{"build/out.o"}) {
+		t.Errorf("ignored dropped = %v, want build/out.o", result.ScopeDecision.IgnoredDropped)
+	}
+	if len(f.broker.commitReqs) != 1 || !reflect.DeepEqual(f.broker.commitReqs[0].Candidate, want) {
+		t.Fatalf("commit requests = %+v, want one candidate without build/out.o", f.broker.commitReqs)
+	}
+	effectID := string(mustEffectIDForTest(t, planRunIDValue, 1, 1))
+	intent := readEffectIntentSlot(t, f.f, effectID)
+	if got := preconditionMapOf(t, intent)["candidate_tree_oid"]; got != string(wantTree) {
+		t.Errorf("intent candidate tree = %s, want %s", got, wantTree)
+	}
+}
+
+//nolint:gocognit // The test checks every non-held and held release path together.
+func TestCommitAcceptedStepReleasesWorkspaceExactlyOnce(t *testing.T) {
+	t.Run("park binding failure releases workspace", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		format := l0.GitObjectFormatSHA1
+		ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+		outcome := outcomeForEffectTest(t, f, emptyBase(format),
+			candidateForAction(t, format, "hello"), ws, 1, f.opts.resolved)
+		f.f.dropSlot(l1.RunSlotPlan, daemon.PlanSlotItem)
+		f.f.journal.failCommit = errors.New("park tx failed")
+		if _, err := f.exec.CommitAcceptedStep(
+			t.Context(), planRunIDValue, 1, f.grant, outcome,
+		); err == nil {
+			t.Fatal("CommitAcceptedStep succeeded despite park failure")
+		}
+		if !reflect.DeepEqual(ws.released, []bool{false}) {
+			t.Fatalf("workspace releases = %v, want [false]", ws.released)
+		}
+	})
+
+	t.Run("quarantine marker failure releases workspace", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		format := l0.GitObjectFormatSHA1
+		candidate := effectTestManifest(format,
+			scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "hello"),
+			scopeTreeFileEntry(t, format, "outside/extra.txt", 0o100644, "evil"),
+		)
+		ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+		outcome := outcomeForEffectTest(t, f, emptyBase(format), candidate, ws, 1, f.opts.resolved)
+		f.f.journal.failAppend = daemon.EventExecutionStepQuarantined
+		if _, err := f.exec.CommitAcceptedStep(
+			t.Context(), planRunIDValue, 1, f.grant, outcome,
+		); err == nil {
+			t.Fatal("CommitAcceptedStep succeeded despite marker failure")
+		}
+		if !reflect.DeepEqual(ws.released, []bool{false}) {
+			t.Fatalf("workspace releases = %v, want [false]", ws.released)
+		}
+		if len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)) != 0 ||
+			len(f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 ||
+			lastParkRunState(f.f) != leaf.RunStateExecuting {
+			t.Fatal("marker failure left a held marker, security row or park")
+		}
+		slots, err := f.f.directory().ListRunContent(t.Context(), l1.RunSlotHeldChange)
+		if err != nil || len(slots) != 0 {
+			t.Fatalf("held-change slots = %+v, %v; want none", slots, err)
+		}
+	})
+
+	t.Run("held park failure keeps workspace once", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		format := l0.GitObjectFormatSHA1
+		candidate := effectTestManifest(format,
+			scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "hello"),
+			scopeTreeFileEntry(t, format, "outside/extra.txt", 0o100644, "evil"),
+		)
+		ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+		outcome := outcomeForEffectTest(t, f, emptyBase(format), candidate, ws, 1, f.opts.resolved)
+		f.f.journal.failCommit = errors.New("park tx failed")
+		if _, err := f.exec.CommitAcceptedStep(
+			t.Context(), planRunIDValue, 1, f.grant, outcome,
+		); err == nil {
+			t.Fatal("CommitAcceptedStep succeeded despite held park failure")
+		}
+		if !reflect.DeepEqual(ws.released, []bool{true}) {
+			t.Fatalf("workspace releases = %v, want [true] once", ws.released)
+		}
+		if len(f.f.journal.rowsOf(daemon.EventExecutionStepQuarantined)) != 1 {
+			t.Fatal("held park failure lost the durable quarantine marker")
+		}
+	})
+}
+
+func TestCommitAcceptedStepReleasesWorkspaceOnMissingRunDirectory(t *testing.T) {
+	f := newExecutorFixture(t)
+	format := l0.GitObjectFormatSHA1
+	ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+	outcome := outcomeForEffectTest(t, f, emptyBase(format),
+		candidateForAction(t, format, "hello"), ws, 1, f.opts.resolved)
+	f.f.runsErr = errors.New("run directory failed")
+	if _, err := f.exec.CommitAcceptedStep(
+		t.Context(), planRunIDValue, 1, f.grant, outcome,
+	); err == nil {
+		t.Fatal("CommitAcceptedStep succeeded despite runs error")
+	}
+	if !reflect.DeepEqual(ws.released, []bool{false}) {
+		t.Fatalf("workspace releases = %v, want [false]", ws.released)
+	}
+}
+
+func TestFixCommitAcceptedStepLogsProgressFailureAfterQuarantine(t *testing.T) {
+	f := newExecutorFixture(t)
+	format := l0.GitObjectFormatSHA1
+	candidate := effectTestManifest(format,
+		scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "hello"),
+		scopeTreeFileEntry(t, format, "outside/extra.txt", 0o100644, "evil"),
+	)
+	ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+	outcome := outcomeForEffectTest(t, f, emptyBase(format), candidate, ws, 1, f.opts.resolved)
+	f.prog.err = errors.New("progress down")
+	result, err := f.exec.CommitAcceptedStep(t.Context(), planRunIDValue, 1, f.grant, outcome)
+	if err != nil {
+		t.Fatalf("CommitAcceptedStep: %v", err)
+	}
+	if !result.Parked || result.Reason != "out_of_scope_change" {
+		t.Fatalf("outcome = %+v, want parked out_of_scope_change", result)
+	}
+	if !reflect.DeepEqual(ws.released, []bool{true}) {
+		t.Fatalf("workspace releases = %v, want [true] once", ws.released)
+	}
+	logs := f.f.records(daemon.RecordExecutionStepProgressFailed)
+	if len(logs) != 1 {
+		t.Fatalf("progress failure logs = %+v, want 1", logs)
+	}
+	if logs[0]["run_id"] != planRunIDValue || logs[0]["step"] != float64(1) ||
+		logs[0]["reason"] != "progress_unavailable" {
+		t.Fatalf("progress failure log = %+v", logs[0])
+	}
+}
+
+func TestPlanCoverageDoesNotReplaceFinalScopeCheck(t *testing.T) {
+	f := newExecutorFixture(t)
+	format := l0.GitObjectFormatSHA1
+	candidate := effectTestManifest(format,
+		scopeTreeFileEntry(t, format, "src/a.txt", 0o100644, "covered"),
+		scopeTreeFileEntry(t, format, "outside.txt", 0o100644, "unnamed"),
+	)
+	ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+	outcome := outcomeForEffectTest(t, f, emptyBase(format), candidate, ws, 1, f.opts.resolved)
+	outcome.AdvisoryFiles = []string{"src/a.txt"}
+	outcome.Result.Files = []string{"src/a.txt"}
+	result, err := f.exec.CommitAcceptedStep(t.Context(), planRunIDValue, 1, f.grant, outcome)
+	if err != nil {
+		t.Fatalf("CommitAcceptedStep: %v", err)
+	}
+	if !result.Parked || result.Reason != "out_of_scope_change" {
+		t.Fatalf("outcome = %+v", result)
+	}
+	if len(f.broker.commitReqs) != 0 ||
+		len(f.f.journal.eventsOf(schemas.FactoryEventEffectIntended)) != 0 {
+		t.Fatal("covered plan actions replaced the final scope check")
+	}
+}

@@ -4,14 +4,23 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/broker"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/gitport"
+	"github.com/dostark/exaix-go/internal/platform/journalstore"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 type slowToolRoots struct{ broker.PortalRoots }
@@ -182,5 +191,352 @@ func assertToolPathDenied(t *testing.T, f *toolBrokerFixture, path, id string) {
 	if err != nil || len(results) != 1 || results[0].Success || results[0].Error == nil ||
 		*results[0].Error != broker.PathDeniedMessage {
 		t.Fatalf("read tool %s = %v, %v, want path denied", path, results, err)
+	}
+}
+
+func TestPortalGitResolvesActiveGeneration(t *testing.T) {
+	t.Parallel()
+	repo := newTestGitRepo(t)
+	f := newToolBrokerFixture(t, repo, nil)
+	f.portalRoots.gitRunner = newTestGitRunner(t, testGitTrustedDirs(t))
+	ref := broker.PortalRef{Alias: "docs", Generation: f.generation, RepositoryID: "portal/docs"}
+	git, err := f.portalRoots.Git(ref)
+	if err != nil {
+		t.Fatalf("Git(active ref): %v", err)
+	}
+	assertActivePortalGit(t, git, ref)
+	assertPortalGitRefusals(t, f, repo, ref)
+	assertPortalGitInactiveCall(t, git, broker.PortalRef{
+		Alias: "docs", Generation: f.generation, RepositoryID: "portal/other",
+	})
+	if reply := f.broker.Deactivate(t.Context(), 42, "docs"); reply.Reason != "" {
+		t.Fatalf("Deactivate = %+v", reply)
+	}
+	assertPortalGitInactive(t, f, git, ref, "old port after deactivate")
+	reactivated := f.broker.Activate(t.Context(), 42, "docs")
+	if reactivated.Reason != "" || reactivated.Generation <= f.generation {
+		t.Fatalf("Reactivate = %+v, want a newer generation", reactivated)
+	}
+	assertPortalGitInactive(t, f, git, ref, "old port after new generation")
+	newRef := broker.PortalRef{
+		Alias: "docs", Generation: reactivated.Generation, RepositoryID: "portal/docs",
+	}
+	assertPortalGitInactiveCall(t, git, newRef)
+	fresh, freshErr := f.portalRoots.Git(newRef)
+	if freshErr != nil {
+		t.Fatalf("Git(new generation): %v", freshErr)
+	}
+	assertActivePortalGit(t, fresh, newRef)
+}
+
+func assertActivePortalGit(t *testing.T, git broker.PortalGit, ref broker.PortalRef) {
+	t.Helper()
+	format, err := git.ObjectFormat(t.Context(), ref)
+	if err != nil || format != "sha1" {
+		t.Fatalf("ObjectFormat = %q, %v, want sha1", format, err)
+	}
+	commit, found, err := git.ReadRef(t.Context(), ref, "HEAD")
+	if err != nil || !found || commit == "" {
+		t.Fatalf("ReadRef(HEAD) = %q, %t, %v", commit, found, err)
+	}
+}
+
+func assertPortalGitRefusals(
+	t *testing.T, f *toolBrokerFixture, repo string, ref broker.PortalRef,
+) {
+	t.Helper()
+	refusals := map[string]broker.PortalRef{
+		"stale generation": {Alias: "docs", Generation: ref.Generation + 1, RepositoryID: "portal/docs"},
+		"wrong repository": {Alias: "docs", Generation: ref.Generation, RepositoryID: "portal/other"},
+		"mismatched alias": {Alias: "other", Generation: ref.Generation, RepositoryID: "portal/docs"},
+	}
+	for name, bad := range refusals {
+		_, gitErr := f.portalRoots.Git(bad)
+		if !errors.Is(gitErr, broker.ErrPortalGitNotActive) || gitErr.Error() != "portal_git_not_active" {
+			t.Fatalf("Git(%s) = %v, want %v", name, gitErr, broker.ErrPortalGitNotActive)
+		}
+		if strings.Contains(gitErr.Error(), repo) {
+			t.Fatalf("Git refusal leaked the target path: %v", gitErr)
+		}
+	}
+}
+
+func assertPortalGitInactive(
+	t *testing.T, f *toolBrokerFixture, git broker.PortalGit, ref broker.PortalRef, label string,
+) {
+	t.Helper()
+	if _, gitErr := f.portalRoots.Git(ref); !errors.Is(gitErr, broker.ErrPortalGitNotActive) {
+		t.Fatalf("%s: Git = %v, want %v", label, gitErr, broker.ErrPortalGitNotActive)
+	}
+	if _, methodErr := git.ObjectFormat(t.Context(), ref); !errors.Is(methodErr, broker.ErrPortalGitNotActive) {
+		t.Fatalf("%s: ObjectFormat = %v, want %v", label, methodErr, broker.ErrPortalGitNotActive)
+	}
+}
+
+func assertPortalGitInactiveCall(t *testing.T, git broker.PortalGit, ref broker.PortalRef) {
+	t.Helper()
+	if _, methodErr := git.ObjectFormat(t.Context(), ref); !errors.Is(methodErr, broker.ErrPortalGitNotActive) {
+		t.Fatalf("ObjectFormat(%+v) = %v, want %v", ref, methodErr, broker.ErrPortalGitNotActive)
+	}
+}
+
+func TestPortalGitRefusesSymlinkedGitDir(t *testing.T) {
+	t.Parallel()
+	realGitDir := filepath.Join(t.TempDir(), ".git")
+	if err := os.MkdirAll(realGitDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	symlinkTarget := t.TempDir()
+	if err := os.Symlink(realGitDir, filepath.Join(symlinkTarget, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	fileTarget := t.TempDir()
+	if err := os.WriteFile(
+		filepath.Join(fileTarget, ".git"), []byte("gitdir: /tmp/outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{
+		"symlinked .git":     symlinkTarget,
+		"non-directory .git": fileTarget,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newToolBrokerFixture(t, target, nil)
+			f.portalRoots.gitRunner = newTestGitRunner(t, testGitTrustedDirs(t))
+			ref := broker.PortalRef{
+				Alias: "docs", Generation: f.generation, RepositoryID: "portal/docs",
+			}
+			git, err := f.portalRoots.Git(ref)
+			if !errors.Is(err, broker.ErrPortalGitNotActive) || git != nil {
+				t.Fatalf("Git(%s) = %v, %v, want %v", name, git, err, broker.ErrPortalGitNotActive)
+			}
+			if strings.Contains(err.Error(), target) {
+				t.Fatalf("Git refusal leaked the target path: %v", err)
+			}
+		})
+	}
+}
+
+func TestPortalGitDeactivateFencesInFlight(t *testing.T) {
+	t.Parallel()
+	repo := newTestGitRepo(t)
+	commit := l0.GitOID(testGitOutput(t, repo, "rev-parse", "HEAD"))
+	f := newToolBrokerFixture(t, repo, nil)
+	trustedDir := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "ls-tree-started")
+	writeTestGitBlockingWrapper(t, trustedDir, marker)
+	f.portalRoots.gitRunner = newTestGitRunner(t, []string{trustedDir})
+	endEntered := make(chan struct{})
+	releaseEnd := make(chan struct{})
+	var once sync.Once
+	f.portalRoots.endOpHook = func() {
+		once.Do(func() { close(endEntered) })
+		<-releaseEnd
+	}
+	ref := broker.PortalRef{Alias: "docs", Generation: f.generation, RepositoryID: "portal/docs"}
+	git, err := f.portalRoots.Git(ref)
+	if err != nil {
+		t.Fatalf("Git(active ref): %v", err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		_, listErr := git.ListTree(t.Context(), ref, commit)
+		result <- listErr
+	}()
+	waitForTestMarker(t, marker)
+	deactivateDone := make(chan broker.Reply, 1)
+	go func() {
+		deactivateDone <- f.broker.Deactivate(t.Context(), 42, "docs")
+	}()
+	select {
+	case <-endEntered:
+	case <-time.After(5 * time.Second):
+		close(releaseEnd)
+		t.Fatal("in-flight Git operation did not reach endGitOp after Deactivate")
+	}
+	select {
+	case reply := <-deactivateDone:
+		close(releaseEnd)
+		t.Fatalf("Deactivate returned before the in-flight Git operation finished: %+v", reply)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(releaseEnd)
+	reply := <-deactivateDone
+	if reply.Reason != "" {
+		t.Fatalf("Deactivate = %+v", reply)
+	}
+	listErr := <-result
+	if !errors.Is(listErr, broker.ErrPortalGitNotActive) {
+		t.Fatalf("in-flight ListTree = %v, want %v", listErr, broker.ErrPortalGitNotActive)
+	}
+}
+
+func TestFixPortalGitDeactivateUpdateRefPreservesCancel(t *testing.T) {
+	t.Parallel()
+	repo := newTestGitRepo(t)
+	commit := l0.GitOID(testGitOutput(t, repo, "rev-parse", "HEAD"))
+	f := newToolBrokerFixture(t, repo, nil)
+	trustedDir := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "update-ref-started")
+	writeTestGitBlockingUpdateRefWrapper(t, trustedDir, marker)
+	f.portalRoots.gitRunner = newTestGitRunner(t, []string{trustedDir})
+	ref := broker.PortalRef{Alias: "docs", Generation: f.generation, RepositoryID: "portal/docs"}
+	git, err := f.portalRoots.Git(ref)
+	if err != nil {
+		t.Fatalf("Git(active ref): %v", err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		result <- git.UpdateRef(
+			t.Context(), ref, "refs/heads/factory-test", commit, l0.ZeroGitOID("sha1"),
+		)
+	}()
+	waitForTestMarker(t, marker)
+	deactivateDone := make(chan broker.Reply, 1)
+	go func() {
+		deactivateDone <- f.broker.Deactivate(t.Context(), 42, "docs")
+	}()
+	reply := <-deactivateDone
+	if reply.Reason != "" {
+		t.Fatalf("Deactivate = %+v", reply)
+	}
+	updateErr := <-result
+	if !errors.Is(updateErr, broker.ErrPortalGitNotActive) ||
+		!errors.Is(updateErr, context.Canceled) {
+		t.Fatalf("in-flight UpdateRef = %v, want ErrPortalGitNotActive and context.Canceled", updateErr)
+	}
+}
+
+func TestOpenDaemonPortalRefusesOldGitWithoutPortals(t *testing.T) {
+	t.Parallel()
+	trustedDir := t.TempDir()
+	writeTestGitWrapper(t, trustedDir, testGitOldVersion)
+	_, err := openDaemonPortalWithGitTrustedDirs(
+		l1.StartupConfig{}, "instance", &toolBrokerJournal{}, nil,
+		func() time.Time { return time.Unix(100, 0).UTC() }, []string{trustedDir})
+	if !errors.Is(err, gitport.ErrGitVersionUnsupported) ||
+		err.Error() != "git_version_unsupported" {
+		t.Fatalf("openDaemonPortalWithGitTrustedDirs(old git, no portals) = %v, want %v",
+			err, gitport.ErrGitVersionUnsupported)
+	}
+}
+
+func TestDaemonStartRefusesOldGit(t *testing.T) {
+	t.Parallel()
+	binary := buildFakeOCIBinary(t)
+	writeTestGitWrapper(t, filepath.Dir(binary), testGitOldVersion)
+	for name, withPortal := range map[string]bool{
+		"with portal":     true,
+		"without portals": false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assertDaemonStartRefusesOldGit(t, binary, withPortal)
+		})
+	}
+}
+
+func assertDaemonStartRefusesOldGit(t *testing.T, binary string, withPortal bool) {
+	t.Helper()
+	root := shortTempDir(t)
+	body := "[system]\nroot = \".\"\n"
+	if withPortal {
+		target := filepath.Join(root, "target")
+		if err := os.MkdirAll(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		body += fmt.Sprintf("[[portals]]\nalias = \"docs\"\ntarget_path = %q\n", target)
+	}
+	config := writeDaemonConfig(t, root, body)
+	got := runExaix(t, binary, "daemon", "--config", config)
+	if got.code != exitFailure || got.stdout != "" ||
+		!strings.Contains(got.stderr, "daemon error: git_version_unsupported") {
+		t.Fatalf("daemon start with old git = %+v, want exit 1 and git_version_unsupported", got)
+	}
+	journalPath := filepath.Join(root, ".exa", "journal.db")
+	if rows, exists := journalHasAction(t, journalPath, daemon.EventDaemonReady); exists && rows != 0 {
+		t.Fatalf("daemon.ready rows = %d, want none", rows)
+	}
+}
+
+type countingIntentVerifierJournal struct {
+	*journalstore.Store
+	mu       sync.Mutex
+	verified int
+}
+
+func (j *countingIntentVerifierJournal) VerifyEffectIntent(
+	ctx context.Context, receipt l1.EffectIntentReceipt,
+) error {
+	j.mu.Lock()
+	j.verified++
+	j.mu.Unlock()
+	return j.Store.VerifyEffectIntent(ctx, receipt)
+}
+
+func (j *countingIntentVerifierJournal) verifiedCalls() int {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.verified
+}
+
+type journalWithoutVerifier struct{ broker.Journal }
+
+func TestOpenDaemonPortalUsesStoreIntentVerifier(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	store, err := journalstore.Open(filepath.Join(root, "journal.db"), journalstore.Options{Create: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if schemaErr := store.EnsureSchema(t.Context()); schemaErr != nil {
+		t.Fatal(schemaErr)
+	}
+	startup := l1.StartupConfig{Config: schemas.Config{
+		Portals: []schemas.PortalPermissions{{Alias: "docs", TargetPath: root}},
+	}}
+	if _, openErr := openDaemonPortalWithGitTrustedDirs(
+		startup, "instance", &journalWithoutVerifier{Journal: store}, nil,
+		func() time.Time { return time.Unix(100, 0).UTC() }, testGitTrustedDirs(t),
+	); !errors.Is(openErr, broker.ErrInvalidConfig) {
+		t.Fatalf("open portal without intent verifier = %v, want %v", openErr, broker.ErrInvalidConfig)
+	}
+	journal := &countingIntentVerifierJournal{Store: store}
+	portal, err := openDaemonPortalWithGitTrustedDirs(
+		startup, "instance", journal, nil,
+		func() time.Time { return time.Unix(100, 0).UTC() }, testGitTrustedDirs(t),
+	)
+	if err != nil {
+		t.Fatalf("open portal: %v", err)
+	}
+	t.Cleanup(func() { _ = portal.Close() })
+	runID := leaf.RunID("11111111-2222-4333-8444-555555555555")
+	effectID, err := l1.EffectID(runID, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operationID, err := l1.OperationID(runID, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipts := []l1.EffectIntentReceipt{
+		{},
+		{
+			RowID: "missing-row", Sequence: 1, HeadHash: strings.Repeat("b", 64),
+			RunID: runID, EffectID: effectID, OperationID: string(operationID),
+			IntentDigest: leaf.Digest(strings.Repeat("a", 64)),
+		},
+	}
+	for index, receipt := range receipts {
+		if _, commitErr := portal.broker.CommitStep(t.Context(), broker.CommitRequest{
+			IntentReceipt: receipt,
+		}); !errors.Is(commitErr, broker.ErrEffectPreconditionsMismatch) {
+			t.Fatalf("missing/mismatched receipt %d error = %v, want %v",
+				index, commitErr, broker.ErrEffectPreconditionsMismatch)
+		}
+	}
+	if got := journal.verifiedCalls(); got != len(receipts) {
+		t.Fatalf("verifier calls = %d, want %d through the journal seam", got, len(receipts))
 	}
 }

@@ -30,6 +30,7 @@ type daemonLogLine struct {
 	Category       string `json:"category"`
 	Reason         string `json:"reason"`
 	ProviderEgress string `json:"provider_egress"`
+	raw            string
 }
 
 func writeDaemonConfig(t *testing.T, dir, body string) string {
@@ -43,7 +44,16 @@ func writeDaemonConfig(t *testing.T, dir, body string) string {
 
 func startDaemonProcess(t *testing.T, binary string, args ...string) (*exec.Cmd, *bufio.Scanner) {
 	t.Helper()
+	return startDaemonProcessEnv(t, nil, binary, args...)
+}
+
+// startDaemonProcessEnv starts the daemon with env, or with the environment of the test when env is nil.
+func startDaemonProcessEnv(
+	t *testing.T, env []string, binary string, args ...string,
+) (*exec.Cmd, *bufio.Scanner) {
+	t.Helper()
 	cmd := exec.CommandContext(t.Context(), binary, append([]string{"daemon"}, args...)...)
+	cmd.Env = env
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	stderrPipe, err := cmd.StderrPipe()
@@ -70,6 +80,7 @@ func waitForDaemonStarting(t *testing.T, scanner *bufio.Scanner) []daemonLogLine
 		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
 			continue
 		}
+		entry.raw = scanner.Text()
 		lines = append(lines, entry)
 		if entry.Msg == "daemon.state" && entry.State == "starting" {
 			return lines

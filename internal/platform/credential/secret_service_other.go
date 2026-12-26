@@ -14,7 +14,7 @@ type Keychain struct{}
 var _ Source = (*Keychain)(nil)
 
 // NewKeychainSource returns an unavailable keychain source on non-Linux targets.
-func NewKeychainSource(_ platform.BootEnvironment, _ uint32) *Keychain {
+func NewKeychainSource(_ platform.BootEnvironment, _ uint32, _ ...string) *Keychain {
 	return &Keychain{}
 }
 

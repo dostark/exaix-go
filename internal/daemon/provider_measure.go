@@ -43,3 +43,13 @@ func (b *providerBroker) logInputMeasure(
 		fieldInputTokens, measure.Tokens,
 	)
 }
+
+// measureModelForRoute selects the estimator model of one resolved route.
+func measureModelForRoute(route l0.CompatibleRoute) string {
+	if route.Kind == l0.RouteKindOpenRouter {
+		if capability, ok := l0.DefaultOpenRouterCapabilities().Lookup(route.Model); ok {
+			return capability.EstimatorModel(route.Model)
+		}
+	}
+	return route.Model
+}

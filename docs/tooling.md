@@ -13,7 +13,8 @@ quick steps. This section gives the reasons and the failure modes.
 **Host tools.** The gates call `git`, `make`, `find`, `curl`, `tar` and `sha256sum`. The
 tests in `make test` run with `CGO_ENABLED=1`, and `RACE=1` adds the race detector, so they
 also need a C compiler (`gcc` or `clang`). Without one, report the missing compiler. Do not
-drop `RACE=1` where a gate requires it.
+drop `RACE=1` where a gate requires it. `make test` stops with a failure when the tests of one
+package run for more than 20 minutes (`-timeout 20m`).
 
 **Install.** Download the archive for the host from <https://go.dev/dl/>. Compare its
 SHA-256 with the digest on that page before you extract it. The user-level layout keeps one
@@ -180,7 +181,8 @@ workflow call the same tool. It checks the subject, `what:`, `rationale:`, `test
 `who:` and `impact:`, the component name inside `what:`, the optional `plan:` shape, and
 the two-bullet rule when a commit changes more than three files. Range mode validates
 every commit in the supplied Git range, so a valid final message cannot hide an earlier
-failure. `make hooks` installs both the pre-commit and commit-msg hooks through the Git
+failure. It skips merge commits and the three commits that `isExemptCommit` names by full hash.
+`make hooks` installs both the pre-commit and commit-msg hooks through the Git
 hook path.
 
 ## Parser cases
@@ -468,8 +470,10 @@ exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-dig
 The run ID comes first. Each option takes a separate value or an equals sign and may appear once.
 `-o` and `--output` select `text`, the default, or `json`. An invalid run ID, digest, request ID or
 option prints the usage line. Without `--request-id`, `exactl` generates a UUIDv4 and prints
-nothing about it; a lost reply uses `plan show`. An approval leaves the run in
-`awaiting_plan_approval` and does not start execution.
+nothing about it; a lost reply uses `plan show`. The approval leaves the run in
+`awaiting_plan_approval` until the daemon's approved-run handoff moves a core five-tool plan to
+`executing`; a deferred execution tool stays in `awaiting_plan_approval` with
+`unsupported_execution_tool`.
 [Request planning](request-planning.md#show-and-approve-a-plan) lists the output fields and
 refusals.
 
@@ -887,12 +891,19 @@ are slow.
 `Makefile` runs the gate lists directly. `make check` runs each target in `CHECK_TARGETS` in
 order and records the tree key in `.git/exaix-check-pass`. The pre-commit hook calls
 `make check-cached`, which skips `make check` when the staged tree, Go version, and untracked
-files match the recorded pass stamp. CI runs `make ci` on every pull request.
+files match the recorded pass stamp.
+
+CI runs the `make ci` list on every push and pull request as two parallel jobs. `make ci-gates`
+runs the vulnerability scan, the static gates and every release build. `make ci-test` runs the
+tests with the race detector.
 
 ## Built-binary tests
 
 The `cmd/exaix` tests run the compiled command, and they take most of the `test` gate.
 
+- `make test` runs them in two processes at the same time. `CLI_SPLIT` in the `Makefile` is the
+  pattern: one process gets it as `-run` and the other as `-skip`, so each test runs exactly once.
+  A test that sets the process environment is serial in its own process only.
 - `TestMain` builds `exaix` once with `CGO_ENABLED=0` into a temporary directory and removes
   it after the run. `buildBinary` gives each test its own directory with `exaix` and `exactl`
   linked to that build. The program selects its role from its name.
@@ -909,6 +920,18 @@ The `cmd/exaix` tests run the compiled command, and they take most of the `test`
   own. A test stays serial when it changes process state: `t.Setenv`, a signal handler, or an
   in-process `attempt qualify` run, which sets the host sentinel variable. Go runs the serial
   tests first and the parallel tests after them, so the two never overlap.
+- `TestBuiltBinaryDaemonFallbackCutover` runs the daemon against local TLS provider servers with no
+  test seam in the program. It runs itself again in private user, network and mount namespaces,
+  where the provider names resolve to public addresses on the loopback device. It needs the `ip`
+  command of `iproute2`. On a host that refuses unprivileged user namespaces it reports a skip,
+  and a skip is not a pass. `go test` prints the skip only with `-v`. With
+  `EXAIX_REQUIRE_CUTOVER=1` a skip of the test or of one of its cases is a failure. The
+  [workflow](../.github/workflows/go.yml) sets the variable for `make ci-test`. Before that, it sets
+  `kernel.apparmor_restrict_unprivileged_userns=0` and `kernel.unprivileged_userns_clone=1` on the
+  runner when the keys exist, and it stops when the runner still refuses the namespaces or has no
+  `ip` command. The variable cannot detect a test that did not run,
+  for example after a rename or with a `-run` filter. To require the test on your host, run:
+  `EXAIX_REQUIRE_CUTOVER=1 go test ./cmd/exaix -run '^TestBuiltBinaryDaemonFallbackCutover$' -count=1 -v`.
 - A parallel test keeps its subtests in order and states it with
   `//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.`
 
@@ -919,6 +942,8 @@ make check        # index, format, agent docs, layers, vet, tidy, lint, tests, a
 make check-step   # fast internal-only static gates, affected tests, and compile check
 make check RACE=1 # the same list with the race detector, before a merge
 make ci           # the CI list: the vulnerability scan, then check with RACE=1 and every release target
+make ci-gates     # the first CI job: the vulnerability scan, the static gates and every release target
+make ci-test      # the second CI job: the tests with the race detector
 make build-all    # build every release target: linux/amd64, linux/arm64, darwin/arm64 and windows/amd64
 make lint         # pinned golangci-lint plus formatter checks
 make lint-version # verified linter version
@@ -930,6 +955,11 @@ make audit-bloat  # manual-only overengineering and design-drag health check
 `make scenarios` runs `TestE2EScenarios` in `cmd/exaix` against the built `exaix` and `exactl` binaries.
 `make test`, and therefore `make check`, runs the same suite.
 
+**Test-only build tag.** The `exaix_fakeoci` tag selects the `*_fakeoci.go` files in `cmd/exaix`. A
+program built with it trusts a fake `podman` in its own directory. No build target refuses the tag:
+`make build` and `make build-all` accept it in `GOFLAGS`. Never release a program built with this
+tag. Before a release build, make sure that `go env GOFLAGS` does not name it.
+
 `TestLiveCutoverBuiltBinariesWithoutDeno` runs the smoke request-to-plan flow with an untagged
 `CGO_ENABLED=0` `exaix` binary and no `deno` on `PATH`, ending with `exactl log verify`. The test
 skips unless `EXA_LIVE_OCI_IMAGE` names a digest-pinned image and rootless Podman is available:
@@ -939,7 +969,7 @@ EXA_LIVE_OCI_IMAGE=alpine@sha256:<64 hex> go test -count=1 -run TestLiveCutoverB
 ```
 
 `make check` refuses to run with unstaged tracked changes, because a staged snapshot
-must not hide a worktree fix. The workflow invokes `make ci`. The local list leaves out the
+must not hide a worktree fix. The workflow invokes `make ci-gates` and `make ci-test`. The local list leaves out the
 vulnerability scan, the race detector and the other release targets, because they are slow;
 CI runs them on every pull request. The pre-commit hook runs
 `make check-cached`, which skips the list when `make check` already passed on the same

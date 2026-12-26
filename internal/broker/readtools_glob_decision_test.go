@@ -1,10 +1,8 @@
-package broker_test
+package broker
 
 import (
 	"slices"
 	"testing"
-
-	"github.com/dostark/exaix-go/internal/broker"
 )
 
 func TestGlobDecisionCases(t *testing.T) {
@@ -65,7 +63,7 @@ func checkGlobCase(t *testing.T, pattern string, candidates, want []string, want
 	t.Helper()
 	var got []string
 	for _, candidate := range candidates {
-		matched, err := broker.MatchGlob(pattern, candidate)
+		matched, err := matchGlob(pattern, candidate)
 		if err != nil {
 			if wantErr == "" || err.Error() != wantErr {
 				t.Fatalf("MatchGlob(%q, %q) err = %v, want %q", pattern, candidate, err, wantErr)

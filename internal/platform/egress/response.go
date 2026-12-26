@@ -2,10 +2,12 @@ package egress
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +22,7 @@ type screenedHTTPResponse struct {
 	code       int
 	retryAfter time.Duration
 	rawBody    []byte
+	errorBody  []byte
 	bodyRead   bool
 	refusal    leaf.ProviderReason
 }
@@ -33,9 +36,16 @@ func (s *Sender) readHTTPResponse(
 		return screenedHTTPResponse{code: code, refusal: leaf.ProviderRedirectRefused}
 	}
 	if code < http.StatusOK || code >= http.StatusMultipleChoices {
-		return screenedHTTPResponse{
+		response := screenedHTTPResponse{
 			code: code, retryAfter: parseRetryAfterDelta(resp.Header.Values(retryAfterHeader)),
 		}
+		if route.Kind == l0.RouteKindOpenRouter {
+			body, err := io.ReadAll(io.LimitReader(resp.Body, int64(l0.OpenRouterErrorBodyMaxBytes)))
+			if err == nil {
+				response.errorBody = body
+			}
+		}
+		return response
 	}
 	if !hasIdentityEncoding(resp.Header.Values(contentEncodingHeader)) {
 		s.logRefused(permit, leaf.ProviderResponseInvalid)
@@ -55,7 +65,7 @@ func handleResponse[T any](
 	route l0.CompatibleRoute,
 	resp *http.Response,
 	secretBytes []byte,
-	onNon2xx func(code int, retryAfter time.Duration) T,
+	onNon2xx func(response screenedHTTPResponse) T,
 	onSuccess func(code int, rawBody []byte) (T, error),
 ) (T, error) {
 	var zero T
@@ -64,7 +74,7 @@ func handleResponse[T any](
 		return zero, postWriteError(response.refusal, response.code)
 	}
 	if !response.bodyRead {
-		return onNon2xx(response.code, response.retryAfter), nil
+		return onNon2xx(response), nil
 	}
 	if reason, failed := s.screenRawResponse(permit, response.rawBody, secretBytes, route.MaxResponseBytes); failed {
 		return zero, postWriteError(reason, response.code)
@@ -83,12 +93,16 @@ func (s *Sender) handleHTTPResponse(
 	secretBytes []byte,
 ) (daemon.ProviderHTTPResult, error) {
 	return handleResponse(s, permit, route, resp, secretBytes,
-		func(code int, retryAfter time.Duration) daemon.ProviderHTTPResult {
+		func(response screenedHTTPResponse) daemon.ProviderHTTPResult {
 			return daemon.ProviderHTTPResult{
-				StatusCode: code, RetryAfter: retryAfter, Stage: daemon.ProviderSendStagePostWrite,
+				StatusCode: response.code, RetryAfter: response.retryAfter,
+				RawErrorBody: response.errorBody, Stage: daemon.ProviderSendStagePostWrite,
 			}
 		},
 		func(code int, rawBody []byte) (daemon.ProviderHTTPResult, error) {
+			if route.Kind == l0.RouteKindOpenRouter {
+				return s.parseAndScreenOpenRouterSuccess(permit, route, code, rawBody, secretBytes)
+			}
 			parsed, err := l0.ParseCompatibleChatResponse(rawBody, route)
 			if err != nil {
 				reason := compatibleResponseReason(err)
@@ -102,6 +116,62 @@ func (s *Sender) handleHTTPResponse(
 	)
 }
 
+func (s *Sender) parseAndScreenOpenRouterSuccess(
+	permit broker.EgressPermit,
+	route l0.CompatibleRoute,
+	code int,
+	rawBody, secretBytes []byte,
+) (daemon.ProviderHTTPResult, error) {
+	decoded, reported, err := l0.DecodeOpenRouterResponse(rawBody, route.MaxResponseBytes, route.Model)
+	if err != nil {
+		reason := compatibleResponseReason(err)
+		s.logRefused(permit, reason)
+		return daemon.ProviderHTTPResult{}, postWriteError(reason, code)
+	}
+	if containsReflectedSecretOpenRouter(secretBytes, decoded) {
+		s.logRefused(permit, leaf.ProviderResponseInvalid)
+		return daemon.ProviderHTTPResult{}, postWriteError(leaf.ProviderResponseInvalid, code)
+	}
+	return daemon.ProviderHTTPResult{
+		StatusCode: code,
+		Result: l0.CompatibleChatResult{
+			Model: decoded.Model, Content: decoded.Content, FinishReason: decoded.FinishReason,
+			Usage: decoded.Usage,
+		},
+		ReportedCost: reported,
+		Stage:        daemon.ProviderSendStagePostWrite,
+	}, nil
+}
+
+func containsReflectedSecretOpenRouter(secretBytes []byte, result l0.OpenRouterResult) bool {
+	if containsReflectedSecret(secretBytes, result.Model, result.Content, result.FinishReason,
+		result.NativeFinishReason) {
+		return true
+	}
+	if result.ReasoningContent != nil && containsReflectedSecret(secretBytes, *result.ReasoningContent) {
+		return true
+	}
+	for _, detail := range result.ReasoningDetails {
+		if containsReflectedSecretJSON(secretBytes, detail) {
+			return true
+		}
+	}
+	if containsReflectedSecretJSON(secretBytes, result.RawToolCalls) {
+		return true
+	}
+	for _, call := range result.ToolCalls {
+		if containsReflectedSecret(secretBytes, call.ID, call.Name) ||
+			containsReflectedSecretJSON(secretBytes, []byte(call.RawArguments)) {
+			return true
+		}
+		encoded, err := json.Marshal(call.Input)
+		if err == nil && containsReflectedSecretJSON(secretBytes, encoded) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Sender) handleRoundHTTPResponse(
 	permit broker.EgressPermit,
 	route l0.CompatibleRoute,
@@ -109,12 +179,16 @@ func (s *Sender) handleRoundHTTPResponse(
 	secretBytes []byte,
 ) (daemon.ProviderRoundHTTPResult, error) {
 	return handleResponse(s, permit, route, resp, secretBytes,
-		func(code int, retryAfter time.Duration) daemon.ProviderRoundHTTPResult {
+		func(response screenedHTTPResponse) daemon.ProviderRoundHTTPResult {
 			return daemon.ProviderRoundHTTPResult{
-				StatusCode: code, RetryAfter: retryAfter, Stage: daemon.ProviderSendStagePostWrite,
+				StatusCode: response.code, RetryAfter: response.retryAfter,
+				RawErrorBody: response.errorBody, Stage: daemon.ProviderSendStagePostWrite,
 			}
 		},
 		func(code int, rawBody []byte) (daemon.ProviderRoundHTTPResult, error) {
+			if route.Kind == l0.RouteKindOpenRouter {
+				return s.parseAndScreenOpenRouterRound(permit, route, code, rawBody, secretBytes)
+			}
 			parsed, err := l0.ParseCompatibleChatToolRoundResponse(rawBody, route)
 			if err != nil {
 				reason := compatibleResponseReason(err)
@@ -132,6 +206,39 @@ func (s *Sender) handleRoundHTTPResponse(
 			}, nil
 		},
 	)
+}
+
+func (s *Sender) parseAndScreenOpenRouterRound(
+	permit broker.EgressPermit,
+	route l0.CompatibleRoute,
+	code int,
+	rawBody, secretBytes []byte,
+) (daemon.ProviderRoundHTTPResult, error) {
+	decoded, reported, err := l0.DecodeOpenRouterResponse(rawBody, route.MaxResponseBytes, route.Model)
+	if err != nil {
+		reason := compatibleResponseReason(err)
+		s.logRefused(permit, reason)
+		return daemon.ProviderRoundHTTPResult{}, postWriteError(reason, code)
+	}
+	if containsReflectedSecretOpenRouter(secretBytes, decoded) {
+		s.logRefused(permit, leaf.ProviderResponseInvalid)
+		return daemon.ProviderRoundHTTPResult{}, postWriteError(leaf.ProviderResponseInvalid, code)
+	}
+	var content *string
+	if decoded.Content != "" {
+		content = &decoded.Content
+	}
+	result := l0.CompatibleChatToolRoundResult{
+		Model: decoded.Model, Content: content, FinishReason: decoded.FinishReason,
+		ReasoningContent: decoded.ReasoningContent,
+		ReasoningDetails: slices.Clone(decoded.ReasoningDetails),
+		RawToolCalls:     slices.Clone(decoded.RawToolCalls),
+		ToolCalls:        slices.Clone(decoded.ToolCalls),
+		Usage:            decoded.Usage,
+	}
+	return daemon.ProviderRoundHTTPResult{
+		StatusCode: code, Result: result, ReportedCost: reported, Stage: daemon.ProviderSendStagePostWrite,
+	}, nil
 }
 
 func (s *Sender) screenRawResponse(
@@ -153,6 +260,18 @@ func compatibleResponseReason(err error) leaf.ProviderReason {
 		return leaf.ProviderResponseTooLarge
 	}
 	return leaf.ProviderResponseInvalid
+}
+
+func containsReflectedSecret(secretBytes []byte, values ...string) bool {
+	if len(secretBytes) == 0 {
+		return false
+	}
+	for _, v := range values {
+		if bytes.Contains([]byte(v), secretBytes) {
+			return true
+		}
+	}
+	return false
 }
 
 func containsReflectedSecretJSON(secretBytes, raw []byte) bool {
@@ -186,6 +305,16 @@ func decodedValueContainsSecret(secretBytes []byte, value any) bool {
 		}
 	}
 	return false
+}
+
+// connect resolves, dials and completes the TLS handshake of one connection. A later end of ctx does
+// not close the connection.
+func (s *Sender) connect(ctx context.Context, origin leaf.EgressOrigin) (*http.ClientConn, error) {
+	dialAddr, err := s.checkedDialAddress(ctx, origin)
+	if err != nil {
+		return nil, err
+	}
+	return s.newPinnedHTTP1Transport(origin, dialAddr).NewClientConn(ctx, origin.Scheme, origin.HostPort())
 }
 
 func hasIdentityEncoding(values []string) bool {

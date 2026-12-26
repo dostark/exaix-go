@@ -62,3 +62,13 @@ const (
 	ToolCallEntryPointReactLoop    ToolCallEntryPoint = "react_loop"
 	ToolCallEntryPointMcp          ToolCallEntryPoint = "mcp"
 )
+
+// CircuitState is a closed kept vocabulary set.
+type CircuitState string
+
+// CircuitState values match the kept reference.
+const (
+	CircuitStateClosed   CircuitState = "closed"
+	CircuitStateOpen     CircuitState = "open"
+	CircuitStateHalfOpen CircuitState = "half-open"
+)

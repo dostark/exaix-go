@@ -117,10 +117,17 @@ type ProviderRoundRequest struct {
 	Prompt             string
 	Tools              []Tool
 	ToolChoice         string
+	ForcedToolName     string
 	DisableParallel    bool
 	NativeConversation *NativeConversation
 	PriorRound         *ProviderToolRound
+	JSONSchema         json.RawMessage
+	Effort             string
+	Thinking           *bool
+	ThinkingBudget     *int64
 	CallIndex          int
+	MaxTokens          *int64
+	Temperature        *float64
 }
 
 // ProviderRoundResponse is one provider reply with its usage and exact replay fields.

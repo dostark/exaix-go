@@ -135,7 +135,7 @@ func TestRunContentRejectsConflictingAndOversizedContent(t *testing.T) {
 	before := runTreeDigest(t, dir)
 
 	_, err := run.PublishRunContent(t.Context(), slot, []byte("other plan"))
-	if category, describeErr := l1.DescribeRunError(err); describeErr != nil || category != l1.RunErrorConflict {
+	if category, describeErr := describeRunError(err); describeErr != nil || category != l1.RunErrorConflict {
 		t.Fatalf("got %v, want a conflict", err)
 	}
 	if !sameRunTree(before, runTreeDigest(t, dir)) {
@@ -144,7 +144,7 @@ func TestRunContentRejectsConflictingAndOversizedContent(t *testing.T) {
 
 	oversized := make([]byte, l1.MaxRunContentBytes+1)
 	_, err = run.PublishRunContent(t.Context(), slot, oversized)
-	if category, _ := l1.DescribeRunError(err); category != l1.RunErrorTooLarge {
+	if category, _ := describeRunError(err); category != l1.RunErrorTooLarge {
 		t.Fatalf("got %v, want the size refusal", err)
 	}
 	if !sameRunTree(before, runTreeDigest(t, dir)) {
@@ -156,7 +156,7 @@ func TestRunContentRejectsConflictingAndOversizedContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = run.ReadRunContent(t.Context(), missingSlot)
-	if category, _ := l1.DescribeRunError(err); category != l1.RunErrorMissing {
+	if category, _ := describeRunError(err); category != l1.RunErrorMissing {
 		t.Fatalf("got %v, want a missing slot", err)
 	}
 }
@@ -177,7 +177,7 @@ func TestRunContentReadRejectsACorruptObject(t *testing.T) {
 		t.Fatal(writeErr)
 	}
 	_, err = run.ReadRunContent(t.Context(), slot)
-	if category, _ := l1.DescribeRunError(err); category != l1.RunErrorCorrupt {
+	if category, _ := describeRunError(err); category != l1.RunErrorCorrupt {
 		t.Fatalf("got %v, want a corrupt object", err)
 	}
 }
@@ -322,7 +322,7 @@ func TestRunDirectoryPublishesRequestAndRunSlots(t *testing.T) {
 		}
 		if _, err = run.PublishRunContent(t.Context(), slot, []byte("different")); err == nil {
 			t.Fatalf("%s accepted different bytes", test.kind)
-		} else if category, detail := l1.DescribeRunError(err); detail != nil || category != l1.RunErrorConflict {
+		} else if category, detail := describeRunError(err); detail != nil || category != l1.RunErrorConflict {
 			t.Fatalf("%s conflict = %q, %v", test.kind, category, detail)
 		}
 	}
@@ -535,9 +535,27 @@ func assertRemovalErrors(t *testing.T, run *l1.RunDirectory, dir string) {
 }
 
 func TestRunDirectoryListRemoveRefusesOtherKinds(t *testing.T) {
-	run, err := l1.NewRunDirectory(runTestID, fakeRunStore{})
+	dir := t.TempDir()
+	run := newRunDirectory(t, dir)
+	heldSlot, err := l1.NewRunSlot(l1.RunSlotHeldChange, "123e4567-e89b-42d3-a456-426614174000")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err = run.ListRunContent(t.Context(), l1.RunSlotHeldChange); err != nil {
+		t.Fatalf("ListRunContent(held-change) = %v, want nil", err)
+	}
+	if err = run.RemoveRunContent(t.Context(), heldSlot); err != nil {
+		t.Fatalf("RemoveRunContent(held-change) = %v, want nil", err)
+	}
+	effectSlot, err := l1.NewRunSlot(l1.RunSlotEffect, "effect-run-1-step-1-round-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = run.ListRunContent(t.Context(), l1.RunSlotEffect); err != nil {
+		t.Fatalf("ListRunContent(effect) = %v, want nil", err)
+	}
+	if err = run.RemoveRunContent(t.Context(), effectSlot); err != nil {
+		t.Fatalf("RemoveRunContent(effect) = %v, want nil", err)
 	}
 	for _, slot := range []l1.RunSlot{
 		{Kind: l1.RunSlotPlan, Item: "plan-1"},
@@ -555,6 +573,77 @@ func TestRunDirectoryListRemoveRefusesOtherKinds(t *testing.T) {
 	}
 }
 
+func TestHeldChangeSlotLifecycleAndRecovery(t *testing.T) {
+	const attemptID = "123e4567-e89b-42d3-a456-426614174000"
+	slot := assertHeldChangeSlotValidation(t, attemptID)
+	dir := t.TempDir()
+	run := newRunDirectory(t, dir)
+	content := []byte(`{"schema_version":1}`)
+	first := assertHeldChangePublishAndRead(t, run, slot, content)
+	assertHeldChangeListAndRemove(t, dir, run, slot, first.Digest)
+}
+
+func assertHeldChangeSlotValidation(t *testing.T, attemptID string) l1.RunSlot {
+	t.Helper()
+	slot, err := l1.NewRunSlot(l1.RunSlotHeldChange, attemptID)
+	if err != nil || slot.Kind != l1.RunSlotHeldChange || slot.Item != attemptID {
+		t.Fatalf("NewRunSlot(held-change, valid) = %+v, %v", slot, err)
+	}
+	for _, bad := range []string{
+		"", "not-a-uuid", "123E4567-e89b-42d3-a456-426614174000",
+		"grant-123e4567-e89b-42d3-a456-426614174000", "../escape",
+	} {
+		if _, err = l1.NewRunSlot(l1.RunSlotHeldChange, bad); !isRunCategory(err, l1.RunErrorInvalidSlot) {
+			t.Errorf("NewRunSlot(held-change, %q) = %v, want invalid_slot", bad, err)
+		}
+	}
+	return slot
+}
+
+func assertHeldChangePublishAndRead(
+	t *testing.T, run *l1.RunDirectory, slot l1.RunSlot, content []byte,
+) l1.RunPublishResult {
+	t.Helper()
+	first, err := run.PublishRunContent(t.Context(), slot, content)
+	if err != nil || first.Outcome != l1.RunPublishCreated {
+		t.Fatalf("publish held-change = %+v, %v", first, err)
+	}
+	repeat, err := run.PublishRunContent(t.Context(), slot, content)
+	if err != nil || repeat.Outcome != l1.RunPublishUnchanged {
+		t.Fatalf("repeat held-change = %+v, %v", repeat, err)
+	}
+	_, conflictErr := run.PublishRunContent(t.Context(), slot, []byte(`{"schema_version":2}`))
+	if !isRunCategory(conflictErr, l1.RunErrorConflict) {
+		t.Fatalf("conflict held-change = %v, want conflict", conflictErr)
+	}
+	read, err := run.ReadRunContent(t.Context(), slot)
+	if err != nil || string(read) != string(content) {
+		t.Fatalf("read held-change = %q, %v", read, err)
+	}
+	return first
+}
+
+func assertHeldChangeListAndRemove(
+	t *testing.T, dir string, run *l1.RunDirectory, slot l1.RunSlot, digest string,
+) {
+	t.Helper()
+	listed, err := run.ListRunContent(t.Context(), l1.RunSlotHeldChange)
+	if err != nil || !slices.Equal(listed, []l1.RunSlot{slot}) {
+		t.Fatalf("list held-change = %+v, %v", listed, err)
+	}
+	if err = run.RemoveRunContent(t.Context(), slot); err != nil {
+		t.Fatalf("RemoveRunContent(held-change) = %v", err)
+	}
+	remaining, err := run.ListRunContent(t.Context(), l1.RunSlotHeldChange)
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("remaining held-change = %+v, %v", remaining, err)
+	}
+	object := filepath.Join(dir, "runs", runTestID, "objects", digest)
+	if _, err = os.Stat(object); err != nil {
+		t.Fatalf("held-change object was removed: %v", err)
+	}
+}
+
 type failingRemoveRunStore struct {
 	fakeRunStore
 	err error
@@ -562,7 +651,15 @@ type failingRemoveRunStore struct {
 
 func (s failingRemoveRunStore) RemoveRunFile(context.Context, string) error { return s.err }
 
+func describeRunError(err error) (string, error) {
+	rejected, ok := errors.AsType[*l1.RunDirectoryError](err)
+	if !ok {
+		return "", err
+	}
+	return rejected.Category, nil
+}
+
 func isRunCategory(err error, want string) bool {
-	got, describeErr := l1.DescribeRunError(err)
+	got, describeErr := describeRunError(err)
 	return describeErr == nil && got == want
 }

@@ -328,6 +328,9 @@ type compatibleRoundServer struct {
 	mu        sync.Mutex
 	bodies    []string
 	responses []string
+	// before runs after the call is recorded and before its response is written.
+	// Returning true ends the handler without a response.
+	before func(index int, r *http.Request) bool
 }
 
 func (s *compatibleRoundServer) handle(t *testing.T, w http.ResponseWriter, r *http.Request) {
@@ -348,6 +351,9 @@ func (s *compatibleRoundServer) handle(t *testing.T, w http.ResponseWriter, r *h
 	index := len(s.bodies)
 	s.bodies = append(s.bodies, string(body))
 	s.mu.Unlock()
+	if s.before != nil && s.before(index, r) {
+		return
+	}
 	if index >= len(s.responses) {
 		t.Errorf("unexpected compatible call %d", index+1)
 		w.WriteHeader(http.StatusInternalServerError)

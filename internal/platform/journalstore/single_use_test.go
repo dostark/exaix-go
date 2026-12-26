@@ -17,6 +17,7 @@ func createdJournal(t *testing.T) *Store {
 	if err := store.EnsureSchema(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	store.SetRunSlotReader(&testEffectSlotReader{})
 	return store
 }
 

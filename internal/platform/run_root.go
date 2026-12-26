@@ -77,6 +77,17 @@ func (r *RunRoot) withWrite(ctx context.Context, fn func(*rootFiles) error) erro
 	return r.withOpen(fn)
 }
 
+// WithWriterLock runs fn while no other writer changes the run root. Close waits until fn returns.
+// The callback must not use the file methods of the run root.
+func (r *RunRoot) WithWriterLock(ctx context.Context, fn func() error) error {
+	return r.withWrite(ctx, func(*rootFiles) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return fn()
+	})
+}
+
 // ReadRunFile returns one regular file below the root.
 func (r *RunRoot) ReadRunFile(ctx context.Context, name string) ([]byte, error) {
 	mapped, err := r.name(name)

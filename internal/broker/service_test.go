@@ -115,12 +115,14 @@ func refusalBroker(t *testing.T, journal *refusalJournal, log *bytes.Buffer) *Br
 	t.Helper()
 	ids := []string{"trace-id", "row-id"}
 	b, err := New(Config{
-		InstanceID: "inst-1",
-		Portals:    []schemas.PortalPermissions{{Alias: "docs", TargetPath: "/private/target"}},
-		Policy:     newReadFixture(t).policy,
-		Roots:      &portalRootProbe{},
-		Journal:    journal,
-		Clock:      func() time.Time { return time.Unix(100, 0) },
+		InstanceID:     "inst-1",
+		Portals:        []schemas.PortalPermissions{{Alias: "docs", TargetPath: "/private/target"}},
+		Policy:         newReadFixture(t).policy,
+		Roots:          &portalRootProbe{},
+		Git:            stubPortalGitResolver{},
+		IntentVerifier: stubIntentVerifier{},
+		Journal:        journal,
+		Clock:          func() time.Time { return time.Unix(100, 0) },
 		NewID: func() (string, error) {
 			id := ids[0]
 			ids = ids[1:]
@@ -156,6 +158,12 @@ func assertRefusalRedacted(t *testing.T, log string, payload []byte) {
 	}
 }
 
+type stubPortalGitResolver struct{}
+
+func (stubPortalGitResolver) Git(PortalRef) (PortalGit, error) {
+	return nil, ErrPortalGitNotActive
+}
+
 type portalRootProbe struct {
 	active    map[string]uint64
 	held      bool
@@ -168,7 +176,7 @@ type portalRootProbe struct {
 	toolHold  int
 }
 
-func (p *portalRootProbe) Activate(alias string, generation uint64, _ string) error {
+func (p *portalRootProbe) Activate(alias string, generation uint64, _ leaf.ResourceID, _ string) error {
 	if p.active == nil {
 		p.active = make(map[string]uint64)
 	}
@@ -289,7 +297,8 @@ func newManagementFixture(t *testing.T, portals []schemas.PortalPermissions) *ma
 	}
 	var err error
 	f.broker, err = New(Config{
-		InstanceID: "inst-1", Portals: portals, Roots: f.roots, Journal: f.journal, Policy: newReadFixture(t).policy,
+		InstanceID: "inst-1", Portals: portals, Roots: f.roots, Git: stubPortalGitResolver{},
+		IntentVerifier: stubIntentVerifier{}, Journal: f.journal, Policy: newReadFixture(t).policy,
 		Clock: func() time.Time { return f.now },
 		NewID: func() (string, error) {
 			seqMu.Lock()
@@ -660,4 +669,35 @@ func assertRevokeAndDeactivateRefusals(t *testing.T) {
 	if got := f.broker.Deactivate(t.Context(), 42, "write-only"); got.Reason != ReasonPortalIneligible {
 		t.Errorf("ineligible portal: %+v", got)
 	}
+}
+
+func TestActivePortalReportsHeldActivation(t *testing.T) {
+	f := newManagementFixture(t, nil)
+	inactive := PortalActivation{InstanceID: f.broker.cfg.InstanceID, PolicyRevision: soloPolicyRev}
+	check := func(name, alias string, want PortalActivation, active bool) {
+		t.Helper()
+		rows := len(f.journal.inputs)
+		if got, ok := f.broker.ActivePortal(alias); ok != active || got != want {
+			t.Errorf("%s: activation = %+v, %v, want %+v, %v", name, got, ok, want, active)
+		}
+		if len(f.journal.inputs) != rows {
+			t.Errorf("%s: the read wrote a row", name)
+		}
+	}
+	check("before", "docs", inactive, false)
+	mustPortalReply(t, f.broker.Activate(t.Context(), 42, "docs"))
+	reply := mustPortalReply(t, f.broker.Activate(t.Context(), 42, "docs"))
+	want := inactive
+	want.Alias, want.RepositoryID, want.Generation = "docs", "portal/docs", reply.Generation
+	want.TargetDigest = leaf.Digest(digestPath("/private/target"))
+	check("active", "docs", want, true)
+	check("unknown", "other", inactive, false)
+	mustPortalReply(t, f.broker.Deactivate(t.Context(), 42, "docs"))
+	check("after", "docs", inactive, false)
+}
+
+type stubIntentVerifier struct{}
+
+func (stubIntentVerifier) VerifyEffectIntent(context.Context, l1.EffectIntentReceipt) error {
+	return nil
 }

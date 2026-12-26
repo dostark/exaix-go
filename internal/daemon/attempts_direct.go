@@ -23,13 +23,14 @@ type attemptRefusedPayload struct {
 }
 
 type attemptStartedPayload struct {
-	AttemptID   string   `json:"attempt_id"`
-	Mode        string   `json:"mode"`
-	ImageDigest string   `json:"image_digest"`
-	Task        string   `json:"task"`
-	Role        string   `json:"role"`
-	Lang        string   `json:"lang"`
-	Skills      []string `json:"skills"`
+	AttemptID   string      `json:"attempt_id"`
+	Mode        string      `json:"mode"`
+	ImageDigest string      `json:"image_digest"`
+	Task        string      `json:"task"`
+	Role        string      `json:"role"`
+	Lang        string      `json:"lang"`
+	Skills      []string    `json:"skills"`
+	AgentSHA256 leaf.Digest `json:"agent_sha256,omitempty"`
 }
 
 type attemptIPCDeniedPayload struct {
@@ -91,6 +92,7 @@ func (c *AttemptCoordinator) executeDirectProviderCall(
 			AttemptID: run.attemptID, TraceID: run.traceID, Mode: attempt.WorkerModeSandboxed,
 			Prompt: *run.req.Prompt, CallSite: run.req.CallSite,
 			Task: AttemptTaskComplete, Classification: leaf.DataClassificationInternal,
+			Restriction: run.req.RouteRestriction,
 		})
 	}
 	if run.req.PlanningTools != nil {
@@ -99,6 +101,7 @@ func (c *AttemptCoordinator) executeDirectProviderCall(
 	return c.cfg.Provider.Complete(ctx, AdmittedCompletion{
 		AttemptID: run.attemptID, TraceID: run.traceID, Mode: attempt.WorkerModeSandboxed,
 		Prompt: *run.req.Prompt, Task: AttemptTaskPlan, Classification: run.req.Classification,
+		Restriction: run.req.RouteRestriction,
 	})
 }
 
@@ -109,10 +112,10 @@ func (c *AttemptCoordinator) executeDirectPlanTools(
 	cfg := c.cfg
 	session, err := NewPlanningToolSession(PlanningToolSessionConfig{
 		AttemptID: run.attemptID, TraceID: run.traceID, Role: run.req.Role,
-		ProviderSelection: cfg.ProviderSelection,
-		Binding:           spec.Binding, Loop: spec.Loop, PromptBudget: spec.PromptBudget,
-		Classification: run.req.Classification,
-		ConfigSource:   cfg.PlanningConfig, BindingChecker: cfg.BindingChecker,
+		ProviderSelection: cfg.ProviderSelection, RoutePlan: cfg.RoutePlan,
+		Binding: spec.Binding, Loop: spec.Loop, PromptBudget: spec.PromptBudget,
+		Classification: run.req.Classification, RouteRestriction: run.req.RouteRestriction,
+		ConfigSource: cfg.PlanningConfig, BindingChecker: cfg.BindingChecker,
 		Tokenizer: cfg.Tokenizer, Provider: cfg.Provider, Portal: cfg.PortalTools,
 		MemorySearch: cfg.MemorySearch,
 		Journal:      cfg.Journal, Clock: cfg.Clock, NewID: cfg.NewID, Logger: cfg.Logger,
@@ -171,7 +174,8 @@ func directExitCode(category string) int {
 }
 
 func validAttemptRequest(req *AttemptRunRequest) bool {
-	if attempt.ValidateImageDigest(req.Image) != nil || !ValidAttemptTimeoutMS(req.TimeoutMS) {
+	if attempt.ValidateImageDigest(req.Image) != nil || !ValidAttemptTimeoutMS(req.TimeoutMS) ||
+		!req.RouteRestriction.Valid() {
 		return false
 	}
 	switch req.Task {
@@ -181,9 +185,40 @@ func validAttemptRequest(req *AttemptRunRequest) bool {
 		return validPlanRequest(req)
 	case AttemptTaskProbe:
 		return validProbeRequest(req)
+	case AttemptTaskExecuteStep:
+		return validExecuteStepRequest(req)
 	default:
 		return false
 	}
+}
+
+func validExecuteStepRequest(req *AttemptRunRequest) bool {
+	if !validExecuteStepFields(req) {
+		return false
+	}
+	if req.Classification != "" && req.Classification != leaf.DataClassificationInternal {
+		return false
+	}
+	if _, err := leaf.ParseRunID(string(req.RunID)); err != nil || req.Step < 1 || req.ExecuteStep == nil {
+		return false
+	}
+	return validExecuteStepSpec(req.RunID, req.Step, *req.ExecuteStep)
+}
+
+func validExecuteStepFields(req *AttemptRunRequest) bool {
+	return req.Role == "" && req.Lang == "" && req.Prompt == nil && req.CallSite == nil &&
+		req.PlanningTools == nil
+}
+
+func validExecuteStepSpec(runID leaf.RunID, step int, spec ExecuteStepSpec) bool {
+	if spec.RunID != runID || spec.Step != step || spec.Task.RunID != runID || spec.Task.Step != step {
+		return false
+	}
+	if !leaf.ValidPlanningPrompt(spec.Prompt) {
+		return false
+	}
+	_, err := attempt.EncodeExecutionTask(spec.Task)
+	return err == nil
 }
 
 func validCompleteRequest(req *AttemptRunRequest) bool {
@@ -221,11 +256,14 @@ func assetRefusalReason(err error) string {
 
 // attemptHandler answers one attempt's worker. It keeps the first report and counts every refusal.
 type attemptHandler struct {
-	coordinator *AttemptCoordinator
-	run         *attemptRun
-	mu          sync.Mutex
-	report      *attempt.WorkerReport
-	denied      int
+	coordinator     *AttemptCoordinator
+	run             *attemptRun
+	mu              sync.Mutex
+	report          *attempt.WorkerReport
+	reportRejected  bool
+	providerRefusal leaf.ProviderReason
+	denied          int
+	executionCall   int
 }
 
 func (h *attemptHandler) Ping(context.Context) error { return nil }
@@ -233,8 +271,14 @@ func (h *attemptHandler) Ping(context.Context) error { return nil }
 func (h *attemptHandler) ReportResult(_ context.Context, r attempt.WorkerReport) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.report != nil {
+	if h.report != nil || h.reportRejected {
 		return errSecondReport
+	}
+	if h.run != nil && h.run.req.Task == AttemptTaskExecuteStep {
+		if err := validateExecuteStepReport(r, executeStepMaxIterations(h.run.req)); err != nil {
+			h.reportRejected = true
+			return err
+		}
 	}
 	h.report = &r
 	return nil
@@ -260,8 +304,10 @@ func (h *attemptHandler) deniedCount() int {
 	return h.denied
 }
 
-func (h *attemptHandler) workerReport() *attempt.WorkerReport {
+func (h *attemptHandler) result() workerResult {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.report
+	return workerResult{
+		report: h.report, reportRejected: h.reportRejected, refusal: h.providerRefusal,
+	}
 }

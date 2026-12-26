@@ -26,18 +26,26 @@ const (
 	scenarioTarget    = "tenant-1/run-1"
 )
 
-func scenarioPlanDigest() leaf.Digest       { return scenarioDigest("plan") }
-func scenarioCriteriaDigest() leaf.Digest   { return scenarioDigest("criteria") }
-func scenarioHoldoutDigest() leaf.Digest    { return scenarioDigest("holdout") }
-func scenarioPolicyRevision() leaf.Digest   { return scenarioDigest("policy") }
-func scenarioRunContent() leaf.Digest       { return scenarioDigest("run") }
+func scenarioPlanDigest() leaf.Digest { return scenarioDigest("plan") }
+
+func scenarioCriteriaDigest() leaf.Digest { return scenarioDigest("criteria") }
+
+func scenarioHoldoutDigest() leaf.Digest { return scenarioDigest("holdout") }
+
+func scenarioPolicyRevision() leaf.Digest { return scenarioDigest("policy") }
+
+func scenarioRunContent() leaf.Digest { return scenarioDigest("run") }
+
 func scenarioPlanDecisionFile() leaf.Digest { return scenarioDigest("plan-decision") }
-func scenarioIntegrationFile() leaf.Digest  { return scenarioDigest("integration-decision") }
-func scenarioEscalationFile() leaf.Digest   { return scenarioDigest("escalation") }
+
+func scenarioIntegrationFile() leaf.Digest { return scenarioDigest("integration-decision") }
+
+func scenarioEscalationFile() leaf.Digest { return scenarioDigest("escalation") }
 
 const scenarioSymbol = "internal/core/l0/decision.go:ConsumeDecision"
 
-func scenarioAddedEvidence() leaf.Digest  { return scenarioDigest("reachability-added") }
+func scenarioAddedEvidence() leaf.Digest { return scenarioDigest("reachability-added") }
+
 func scenarioWiringEvidence() leaf.Digest { return scenarioDigest("reachability-wired") }
 
 // orchestratorFacts are the produced results that Stage 4 verifies before a guarded move.

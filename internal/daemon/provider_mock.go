@@ -60,6 +60,7 @@ func SelectedProviderConfig(cfg schemas.Config, selection l0.ProviderSelection) 
 func NewSelectedProviderBroker(
 	selection l0.ProviderSelection, mock *l0.MockProvider, cfg ProviderConfig,
 ) (ProviderBroker, error) {
+	cfg.Selection = selection
 	if selection.Provider != leaf.ProviderMock {
 		cfg.Config = SelectedProviderConfig(cfg.Config, selection)
 		return NewProviderBroker(cfg)

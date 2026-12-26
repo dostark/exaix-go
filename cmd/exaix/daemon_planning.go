@@ -37,6 +37,8 @@ type daemonPlanning struct {
 	requests    daemonRequestFiles
 	runs        daemon.RunDirectoryFactory
 	planControl *daemon.PlanController
+	execution   daemonExecution
+	lease       l1.EffectLease
 	close       func()
 }
 
@@ -72,8 +74,8 @@ func suppressedSkillsFromEnvironment(lookup func(string) (string, bool)) []strin
 
 // planningConfig builds the config-derived planning continuation fields.
 func planningConfig(
-	startup l1.StartupConfig, selection l0.ProviderSelection, configSource func() daemon.PlanningConfigSnapshot,
-	lookupEnv func(string) (string, bool),
+	startup l1.StartupConfig, selection l0.ProviderSelection, routePlan l0.ProviderRoutePlan,
+	configSource func() daemon.PlanningConfigSnapshot, lookupEnv func(string) (string, bool),
 ) daemon.PlanContinuationConfig {
 	budgetPolicy, promptTokenizer := planningPromptSettings(startup.Config)
 	return daemon.PlanContinuationConfig{
@@ -87,6 +89,7 @@ func planningConfig(
 		BlueprintGrant: l1.BlueprintAccessGrant{
 			Tenant: attemptSourceTenant, Read: true, Tools: planningToolCatalogNames(),
 		},
+		RoutePlan:         routePlan,
 		ProviderSelection: selection,
 		RemoteCeiling: func(route l0.CompatibleRoute) (leaf.DataClassification, bool) {
 			return planningDestinationCeiling(startup.Config, route)
@@ -145,36 +148,48 @@ func daemonBindingChecker(
 //nolint:revive // The explicit dependencies keep the daemon wiring readable.
 func openDaemonPlanning(
 	root string, startup l1.StartupConfig, selection l0.ProviderSelection,
+	routePlan l0.ProviderRoutePlan,
 	configSource func() daemon.PlanningConfigSnapshot, journal *checkpointedJournal, provider daemon.ProviderBroker,
-	portal *broker.Broker, ownerUID uint32, logger *slog.Logger,
+	portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
 ) (daemonPlanning, error) {
 	return openDaemonPlanningWith(openDaemonAttempts,
-		root, startup, selection, configSource, journal, provider, portal, ownerUID, logger)
+		root, startup, selection, routePlan, configSource, journal, provider, portal, ownerUID, logger)
 }
 
-//nolint:revive // The explicit dependencies keep the daemon wiring readable.
+//nolint:revive,funlen // The explicit dependencies and composition root keep the daemon wiring readable.
 func openDaemonPlanningWith(
 	openAttempts planningAttemptsOpener,
 	root string, startup l1.StartupConfig, selection l0.ProviderSelection,
+	routePlan l0.ProviderRoutePlan,
 	configSource func() daemon.PlanningConfigSnapshot, journal *checkpointedJournal, provider daemon.ProviderBroker,
-	portal *broker.Broker, ownerUID uint32, logger *slog.Logger,
+	portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
 ) (daemonPlanning, error) {
+	if configSource == nil {
+		configSource = daemon.StaticPlanningConfig(startup)
+	}
 	resources := &planningResources{}
 	failed := func(err error) (daemonPlanning, error) {
 		resources.close()
 		return daemonPlanning{close: func() {}}, err
 	}
-	e, err := openPlanningStores(root, startup, configSource, journal, ownerUID, logger, resources)
+	e, err := openPlanningStores(root, startup, journal, resources)
 	if err != nil {
 		return failed(err)
 	}
 	requests, runs := e.requests, e.runs
-	submitter := newDaemonRequestSubmitter(requests.requestsRoot, portal, journal, ownerUID, logger)
+	submitter := newDaemonRequestSubmitter(requests.requestsRoot, portal.broker, journal, ownerUID, logger)
 	e.submitter = submitter
 	attempts := openAttempts(root, startup, logger)
 	e.attempts = attempts
 	image := startup.Config.Planning.Image
 	if image == "" || attempts == nil {
+		planControl, controllerErr := newDaemonPlanController(
+			journal, runs, requests, configSource, ownerUID, logger, daemonExecution{},
+		)
+		if controllerErr != nil {
+			return failed(controllerErr)
+		}
+		e.planControl = planControl
 		return e, nil
 	}
 	memoryCtx, cancelMemory := context.WithTimeout(context.Background(), configCheckTimeout)
@@ -185,12 +200,13 @@ func openDaemonPlanningWith(
 	}
 	resources.add(func() { _ = memoryStore.Close() })
 	_, promptTokenizer := planningPromptSettings(startup.Config)
-	bindingChecker := daemonBindingChecker(portal, ownerUID)
+	bindingChecker := daemonBindingChecker(portal.broker, ownerUID)
 	coordinator, err := daemon.NewAttemptCoordinator(daemon.AttemptCoordinatorConfig{
-		Journal: journal, Provider: provider, PortalTools: daemonPortalToolsFunc(portal, ownerUID),
+		Journal: journal, Provider: provider, PortalTools: daemonPortalToolsFunc(portal.broker, ownerUID),
 		MemorySearch:   memoryStore.SearchMemory,
 		PlanningConfig: configSource, Tokenizer: promptTokenizer, BindingChecker: bindingChecker,
-		ProviderSelection: selection, Clock: time.Now, NewID: newUUIDv4, Attempts: attempts, Logger: logger,
+		ProviderSelection: selection, RoutePlan: routePlan,
+		Clock: time.Now, NewID: newUUIDv4, Attempts: attempts, Logger: logger,
 	})
 	if err != nil {
 		return failed(err)
@@ -212,7 +228,29 @@ func openDaemonPlanningWith(
 		return failed(err)
 	}
 	resources.add(func() { _ = skills.Close() })
-	continuationCfg := planningConfig(startup, selection, configSource, os.LookupEnv)
+	ignoreCheck, err := portal.ignoreCheck()
+	if err != nil {
+		return failed(err)
+	}
+	reclaimer, _ := attempts.Runtime.(daemon.AttemptReclaimer)
+	execution, err := openExecution(executionResources{
+		Journal: journal, Runs: runs, Blueprints: agents, Config: configSource,
+		Git: portal, Broker: portal.broker, ActivePortals: portal.broker, IgnoreCheck: ignoreCheck, Lease: e.lease,
+		Attempts: coordinator, Runtime: reclaimer,
+		ProviderSelection: selection, Image: image, Clock: time.Now, NewID: newUUIDv4, Logger: logger,
+	})
+	if err != nil {
+		return failed(err)
+	}
+	e.execution = execution
+	planControl, err := newDaemonPlanController(
+		journal, runs, requests, configSource, ownerUID, logger, execution,
+	)
+	if err != nil {
+		return failed(err)
+	}
+	e.planControl = planControl
+	continuationCfg := planningConfig(startup, selection, routePlan, configSource, os.LookupEnv)
 	continuationCfg.Journal, continuationCfg.Provider = journal, provider
 	continuationCfg.Runs = runs
 	continuationCfg.Blueprints = agents
@@ -222,7 +260,7 @@ func openDaemonPlanningWith(
 	continuationCfg.Views = requests.WritePlanView
 	continuationCfg.Bindings = journal.PortalBinding
 	continuationCfg.BindingChecker = bindingChecker
-	continuationCfg.PortalContext = daemonPortalListingFunc(portal, ownerUID)
+	continuationCfg.PortalContext = daemonPortalListingFunc(portal.broker, ownerUID)
 	continuationCfg.Logger = logger
 	continuation, err := daemon.NewPlanContinuation(continuationCfg)
 	if err != nil {
@@ -245,11 +283,10 @@ func openDaemonPlanningWith(
 	return e, nil
 }
 
-// openPlanningStores opens the view roots and the run root, then builds the plan controller over them.
+// openPlanningStores opens the view roots and the run root and returns the borrowed directory seams.
 // Each opened root joins resources, so the caller releases them on every path.
 func openPlanningStores(
-	root string, startup l1.StartupConfig, configSource func() daemon.PlanningConfigSnapshot,
-	journal *checkpointedJournal, ownerUID uint32, logger *slog.Logger, resources *planningResources,
+	root string, startup l1.StartupConfig, journal *checkpointedJournal, resources *planningResources,
 ) (daemonPlanning, error) {
 	requests, err := openPlanningFiles(root, startup)
 	if err != nil {
@@ -264,18 +301,33 @@ func openPlanningStores(
 	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
 		return l1.NewRunDirectory(string(runID), runRoot)
 	}
-	if configSource == nil {
-		configSource = daemon.StaticPlanningConfig(startup)
+	if journal != nil {
+		journal.SetRunSlotReader(daemon.NewEffectSlotReader(runs))
 	}
-	planControl, err := daemon.NewPlanController(daemon.PlanControllerConfig{
-		Journal: journal, Store: journal, Runs: runs,
-		PublishApproved: requests.PublishApproved, Config: configSource, OwnerUID: ownerUID,
-		Clock: time.Now, NewID: newUUIDv4, Logger: logger,
+	return daemonPlanning{
+		requests: requests, runs: runs, lease: runEffectLease{root: runRoot},
+		close: resources.close,
+	}, nil
+}
+
+func newDaemonPlanController(
+	journal *checkpointedJournal, runs daemon.RunDirectoryFactory, requests daemonRequestFiles,
+	configSource func() daemon.PlanningConfigSnapshot, ownerUID uint32, logger *slog.Logger,
+	execution daemonExecution,
+) (*daemon.PlanController, error) {
+	return daemon.NewPlanController(daemon.PlanControllerConfig{
+		Journal: journal, Store: journal, Runs: runs, PublishApproved: requests.PublishApproved,
+		Config: configSource, OwnerUID: ownerUID, Clock: time.Now, NewID: newUUIDv4,
+		Logger: logger, OnApproved: approvalHook(execution.handoff),
 	})
-	if err != nil {
-		return daemonPlanning{}, err
+}
+
+// approvalHook returns the handoff error. The plan controller logs it once and keeps the approval.
+func approvalHook(handoff *daemon.ExecutionHandoff) func(context.Context, leaf.RunID) error {
+	if handoff == nil {
+		return nil
 	}
-	return daemonPlanning{requests: requests, runs: runs, planControl: planControl, close: resources.close}, nil
+	return handoff.StartApprovedRun
 }
 
 const (

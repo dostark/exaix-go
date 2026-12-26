@@ -213,14 +213,16 @@ func TestStartupConfigFilePrecedence(t *testing.T) {
 		{
 			"explicit wins",
 			l1.StartupConfigSelection{
-				ExplicitPath: "explicit.toml", Environment: fakeEnv{l1.EnvConfigPath: "env.toml"},
+				ExplicitPath: "explicit.toml", Environment: fakeEnv{l1.EnvConfigPath: "env.toml"}.Lookup,
 				StartupDir: startupDir,
 			},
 			"explicit.toml", "ExplicitWS", l1.ConfigSourceExplicitFile,
 		},
 		{
 			"environment wins over the default",
-			l1.StartupConfigSelection{Environment: fakeEnv{l1.EnvConfigPath: "env.toml"}, StartupDir: startupDir},
+			l1.StartupConfigSelection{
+				Environment: fakeEnv{l1.EnvConfigPath: "env.toml"}.Lookup, StartupDir: startupDir,
+			},
 			"env.toml", "EnvWS", l1.ConfigSourceEnvironmentFile,
 		},
 		{

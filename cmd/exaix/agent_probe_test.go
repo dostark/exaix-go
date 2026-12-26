@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/platform/workeripc"
 )
 
@@ -71,12 +72,10 @@ type probeHandler struct {
 	refused []attempt.IPCRefusal
 }
 
-func (h *probeHandler) Complete(context.Context, string, *attempt.CallSite) (attempt.ProviderCompletion, error) {
-	return attempt.ProviderCompletion{}, errors.New("completion_invalid")
-}
-
-func (h *probeHandler) Plan(context.Context, string) (attempt.ProviderCompletion, error) {
-	return attempt.ProviderCompletion{}, errors.New("completion_invalid")
+func (h *probeHandler) ExecutionTurn(
+	context.Context, l0.ProviderRoundRequest, []attempt.ParseErrorEntry,
+) (l0.ProviderRoundResponse, error) {
+	return l0.ProviderRoundResponse{}, errors.New("execution_turn_invalid")
 }
 
 func (h *probeHandler) Ping(context.Context) error {

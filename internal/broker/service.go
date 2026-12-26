@@ -24,7 +24,7 @@ type Journal interface {
 
 // PortalRoots manages activated portal roots through the composition adapter.
 type PortalRoots interface {
-	Activate(alias string, generation uint64, target string) error
+	Activate(alias string, generation uint64, repositoryID leaf.ResourceID, target string) error
 	Deactivate(alias string) error
 	Hold(ctx context.Context, alias string, generation uint64, fn func(PortalFS) error) error
 }
@@ -32,14 +32,16 @@ type PortalRoots interface {
 // Config supplies the trusted state and adapters for one broker instance.
 // Roots supplies the managed root adapter.
 type Config struct {
-	InstanceID string
-	Portals    []schemas.PortalPermissions
-	Policy     l1.ActivatedPolicy
-	Roots      PortalRoots
-	Journal    Journal
-	Clock      func() time.Time
-	NewID      func() (string, error)
-	Logger     *slog.Logger
+	InstanceID     string
+	Portals        []schemas.PortalPermissions
+	Policy         l1.ActivatedPolicy
+	Roots          PortalRoots
+	Git            PortalGitResolver
+	IntentVerifier IntentVerifier
+	Journal        Journal
+	Clock          func() time.Time
+	NewID          func() (string, error)
+	Logger         *slog.Logger
 }
 
 // Broker authorizes portal operations against its daemon-owned state.
@@ -71,7 +73,8 @@ var ErrInvalidConfig = errors.New("invalid_broker_config")
 
 // New binds a broker to one daemon instance and the compiled Solo policy.
 func New(cfg Config) (*Broker, error) {
-	if cfg.InstanceID == "" || cfg.Roots == nil || cfg.Journal == nil || cfg.Clock == nil || cfg.NewID == nil ||
+	if cfg.InstanceID == "" || cfg.Roots == nil || cfg.Git == nil || cfg.IntentVerifier == nil ||
+		cfg.Journal == nil || cfg.Clock == nil || cfg.NewID == nil ||
 		cfg.Policy.Tenant() != soloTenant || cfg.Policy.Revision() != string(soloPolicyRev) ||
 		cfg.Policy.Source() != l1.PolicySourceInstallation {
 		return nil, ErrInvalidConfig
@@ -113,6 +116,24 @@ func (b *Broker) RejectRequest(ctx context.Context, uid uint32, op string, reaso
 	}
 	payload := portalPayload{Op: op}
 	return b.deny(ctx, audit, EventRequestDenied, payload, reason)
+}
+
+// ActivePortal returns the activation of the alias that this broker holds now. The instance and the policy
+// revision are always set; the other fields are set only when the result is true. It writes no row.
+func (b *Broker) ActivePortal(alias string) (PortalActivation, bool) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	activation := PortalActivation{
+		InstanceID: b.cfg.InstanceID, PolicyRevision: leaf.Digest(b.cfg.Policy.Revision()),
+	}
+	entry, state := b.portalState(alias)
+	if !state.Active {
+		return activation, false
+	}
+	activation.Alias, activation.Generation = alias, state.Generation
+	activation.RepositoryID = leaf.ResourceID(portalResourcePrefix + alias)
+	activation.TargetDigest = leaf.Digest(digestPath(entry.TargetPath))
+	return activation, true
 }
 
 // portalState returns the configuration scope and current generation while the broker lock is held.

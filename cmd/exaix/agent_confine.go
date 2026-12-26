@@ -43,6 +43,7 @@ type mountVerification struct {
 
 type agentCompletePaths struct {
 	socket, assets, staging string
+	work                    string
 	mountinfo, netdev       string
 	expectedMounts          []string
 	mounts                  mountVerification
@@ -179,10 +180,7 @@ func (p agentCompletePaths) prepareAndConfine() (agentCompletePaths, agentConfin
 	if netdev == "" {
 		netdev = agentNetDevPath
 	}
-	expected := p.expectedMounts
-	if len(expected) == 0 {
-		expected = agentExpectedMounts()
-	}
+	expected := p.resolvedExpectedMounts()
 	inputs, err := prepareWorkerIsolation(mountinfo, netdev, expected)
 	if err != nil {
 		if errors.Is(err, ErrStaleMountVerification) {
@@ -195,10 +193,20 @@ func (p agentCompletePaths) prepareAndConfine() (agentCompletePaths, agentConfin
 	return p, agentConfinementOK
 }
 
-func agentConfinementReason(failure agentConfinementFailure) string {
+func (p agentCompletePaths) resolvedExpectedMounts() []string {
+	if len(p.expectedMounts) > 0 {
+		return p.expectedMounts
+	}
+	return agentExpectedMountsForWork(p.assets, p.work)
+}
+
+func agentConfinementReason(failure agentConfinementFailure, probe bool) string {
 	switch failure {
 	case agentConfinementMounts:
-		return agentProbeRootWritable
+		if probe {
+			return agentProbeRootWritable
+		}
+		return agentProbeAssetsInvalid
 	case agentConfinementNetwork:
 		return agentProbeNetworkReachable
 	default:

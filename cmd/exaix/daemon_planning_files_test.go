@@ -201,6 +201,7 @@ type planningSetup struct {
 	seams   *daemon.AttemptSeams
 	owner   uint32
 	config  func() daemon.PlanningConfigSnapshot
+	portal  *daemonPortalAdapter
 }
 
 func newPlanningSetup(t *testing.T) *planningSetup {
@@ -217,6 +218,7 @@ func newPlanningSetup(t *testing.T) *planningSetup {
 	s := &planningSetup{
 		root: t.TempDir(), startup: planViewStartup(),
 		journal: newCheckpointedJournal(store, nil), logger: slog.New(slog.DiscardHandler),
+		portal: testPortalAdapter(t),
 		seams: &daemon.AttemptSeams{
 			Runtime: &daemonWorkerRuntime{}, Assets: daemonAttemptAssets{},
 			Workspaces: daemonAttemptWorkspaces{}, Channels: daemonAttemptChannels{}, NewToken: newAttemptToken,
@@ -228,15 +230,17 @@ func newPlanningSetup(t *testing.T) *planningSetup {
 			t.Fatal(err)
 		}
 	}
-	s.startup.Config.Planning.Image = "worker:test"
+	s.startup.Config.Planning.Image = "registry.example/worker@sha256:" + strings.Repeat("1", 64)
 	return s
 }
 
 func (s *planningSetup) open() (daemonPlanning, error) {
 	attempts := func(string, l1.StartupConfig, *slog.Logger) *daemon.AttemptSeams { return s.seams }
 	return openDaemonPlanningWith(
-		attempts, s.root, s.startup, l0.ProviderSelection{}, s.config, s.journal, nil, nil, s.owner,
-		s.logger,
+		attempts, s.root, s.startup,
+		l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock", ID: "mock"},
+		l0.ProviderRoutePlan{},
+		s.config, s.journal, nil, s.portal, s.owner, s.logger,
 	)
 }
 

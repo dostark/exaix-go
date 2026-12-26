@@ -197,12 +197,22 @@ func (c *PlanContinuation) engagePlanningTools(
 func (c *PlanContinuation) remoteDestinationSkip(
 	snapshot PlanningConfigSnapshot,
 ) (leaf.PlanningToolsSkipReason, bool) {
-	selected := SelectedProviderConfig(snapshot.Config, c.cfg.ProviderSelection)
-	if selected.AI == nil || selected.AI.Provider != string(leaf.ProviderOpenAIChat) {
+	selection := c.cfg.ProviderSelection
+	if selection.Provider == leaf.ProviderMock {
 		return "", false
 	}
-	route, err := l0.ResolveCompatibleRoute(selected.AI)
+	if selection.Provider == "" {
+		ai := snapshot.Config.AI
+		if ai == nil || (ai.Provider != string(leaf.ProviderOpenAIChat) &&
+			ai.Provider != string(leaf.ProviderOpenRouter)) {
+			return "", false
+		}
+	}
+	route, err := l0.ResolveRouteForSelection(snapshot.Config, c.cfg.RoutePlan, selection)
 	if err != nil || c.cfg.RemoteCeiling == nil {
+		return skipClassificationExceedsDestination, true
+	}
+	if route.Kind != l0.RouteKindOpenRouter && route.Kind != l0.RouteKindCompatibleChat {
 		return skipClassificationExceedsDestination, true
 	}
 	ceiling, ok := c.cfg.RemoteCeiling(route)

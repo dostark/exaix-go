@@ -32,6 +32,7 @@ var ErrCompatibleProfileUnsupported = errors.New(string(leaf.ProviderProfileUnsu
 
 // CompatibleRoute identifies the resolved endpoint, model, credential reference and response limit.
 type CompatibleRoute struct {
+	Kind             RouteKind
 	Profile          schemas.CompatibleChatProfile
 	ProviderID       string
 	Model            string
@@ -42,6 +43,8 @@ type CompatibleRoute struct {
 	// MaxCompletionTokens is zero when the caller omits the provider option.
 	MaxCompletionTokens int64
 	Temperature         schemas.Field[float64]
+	OpenRouterSiteName  string
+	OpenRouterSiteURL   string
 }
 
 // ResolveCompatibleRoute validates a pinned compatible tuple without consulting the host.
@@ -70,8 +73,9 @@ func ResolveCompatibleRoute(ai *schemas.AiConfig) (CompatibleRoute, error) {
 		return CompatibleRoute{}, err
 	}
 	return compatibleRouteOptions(ai, CompatibleRoute{
-		Profile: profile, ProviderID: string(leaf.ProviderOpenAIChat) + "-" + model,
-		Model: model, Endpoint: origin + compatibleChatPath, Origin: origin, KeyEnv: keyEnv,
+		Kind: RouteKindCompatibleChat, Profile: profile,
+		ProviderID: string(leaf.ProviderOpenAIChat) + "-" + model,
+		Model:      model, Endpoint: origin + compatibleChatPath, Origin: origin, KeyEnv: keyEnv,
 	})
 }
 

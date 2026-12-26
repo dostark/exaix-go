@@ -4,19 +4,21 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -26,20 +28,24 @@ import (
 const (
 	attemptRunImage = "registry.example/worker@sha256:" +
 		"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-	fakeOCITag        = "exaix_fakeoci"
 	fakePodmanName    = "podman"
 	fakeWorkerRuns    = "worker-runs"
 	fakeTamperSwitch  = "tamper"
 	fakeHangSwitch    = "hang"
-	fakeOCIDirMode    = 0o700
-	cgoDisabled       = "0"
 	cgoEnabled        = "1"
 	attemptRowsPrefix = "attempt."
+	processExitProbe  = 250 * time.Millisecond
+
+	// The stop timeout is above the longest drain that the daemon allows while an attempt runs.
+	daemonStopMargin  = 5 * time.Second
+	daemonStopTimeout = daemonDrainLimit + attempt.DefaultCleanupTimeout +
+		daemon.ProviderTerminalAuditBudget + daemonStopMargin
 )
 
 // fakePodmanScript passes every qualification probe by matching the probe script text.
 // As the worker it records the run, plants a link in /staging when the tamper switch exists, and exits 1.
 // The hang switch makes the worker wait until the daemon cancels it.
+// The execute-step branch accepts the fifth /work mount and forwards to the agent wrapper.
 const fakePodmanScript = `#!/bin/sh
 PATH=/usr/bin:/bin
 export PATH
@@ -74,6 +80,38 @@ worker_args() {
 		{ printf 'worker_args_refused\n' >&2; exit 125; }
 	printf 'worker\n' >> "$dir/worker-runs"
 }
+execute_step_args() {
+	case " $* " in
+	*" --userns=keep-id"*|*" keep-id:"*)
+		printf 'keep_id_refused\n' >&2
+		exit 125 ;;
+	esac
+	network= seccomp= assets= staging= work= socket= agent= envfile= mounts=0
+	while [ "$#" -gt 3 ]; do
+		case "$1" in
+		--network=none) network=none ;;
+		--security-opt=seccomp=*) seccomp=${1#--security-opt=seccomp=} ;;
+		--env-file) shift; envfile=$1 ;;
+		--mount) mounts=$((mounts + 1)) ;;
+		type=bind,source=*,target=/assets,readonly)
+			assets=${1#type=bind,source=}; assets=${assets%,target=/assets,readonly} ;;
+		type=bind,source=*,target=/staging)
+			staging=${1#type=bind,source=}; staging=${staging%,target=/staging} ;;
+		type=bind,source=*,target=/work)
+			work=${1#type=bind,source=}; work=${work%,target=/work} ;;
+		type=bind,source=*,target=/run/exaix/worker.sock)
+			socket=${1#type=bind,source=}; socket=${socket%,target=/run/exaix/worker.sock} ;;
+		type=bind,source=*,target=/opt/exaix/bin/exaix,readonly)
+			agent=${1#type=bind,source=}; agent=${agent%,target=/opt/exaix/bin/exaix,readonly} ;;
+		esac
+		shift
+	done
+	[ "$network" = none ] && [ "$mounts" -eq 5 ] && [ "$agent" = "$dir/exaix" ] &&
+		[ -n "$seccomp" ] && [ -f "$seccomp" ] && [ "${seccomp##*/}" = seccomp.json ] &&
+		[ -d "$assets" ] && [ -d "$staging" ] && [ -d "$work" ] &&
+		[ -S "$socket" ] && [ -f "$envfile" ] ||
+		{ printf 'worker_args_refused\n' >&2; exit 125; }
+}
 case "$1" in
 info)
 	printf '%s\n' '{"version":{"Version":"5.0.0"},"host":{"os":"linux","arch":"amd64","kernel":"6.6",` +
@@ -83,6 +121,18 @@ inspect)
 	printf 'Error: no such container\n' >&2
 	exit 125 ;;
 rm)
+	printf 'rm %s\n' "$*" >> "$dir/rm-runs"
+	if [ -f "$dir/block-reclaim" ]; then
+		printf 'blocked\n' > "$dir/reclaim-signal"
+		command -v timeout >/dev/null 2>&1 || {
+			printf 'reclaim_timeout_missing\n' >&2
+			exit 125
+		}
+		timeout 15 head -n 1 "$dir/reclaim-release" >/dev/null 2>&1 || {
+			printf 'reclaim_release_failed\n' >&2
+			exit 125
+		}
+	fi
 	exit 0 ;;
 unshare)
 	printf '%s\n' "$*" >> "$dir/unshare-runs"
@@ -92,6 +142,9 @@ run) ;;
 	exit 125 ;;
 esac
 case "$*" in
+*"/opt/exaix/bin/exaix agent execute-step"*)
+	execute_step_args "$@"
+	exec "$dir/run-execute-step-agent" "$@" ;;
 *"/opt/exaix/bin/exaix agent complete"*)
 	worker_args "$@"
 	exec "$dir/run-completion-agent" "$@" ;;
@@ -141,62 +194,8 @@ type attemptDaemon struct {
 	startup                 []daemonLogLine
 	logs                    *strings.Builder
 	stop                    func()
-}
-
-// buildFakeOCIBinary compiles exaix and exactl with the fake OCI tag, which trusts only their own directory.
-func buildFakeOCIBinary(t *testing.T) string {
-	t.Helper()
-	return buildFakeOCIBinaryCGO(t, cgoDisabled)
-}
-
-// buildFakeOCIBinaryCGO builds the fake OCI programs with the given CGO_ENABLED value.
-func buildFakeOCIBinaryCGO(t *testing.T, cgo string) string {
-	t.Helper()
-	return buildTaggedPrograms(t, fakeOCITag, cgo)
-}
-
-// buildTaggedPrograms gives the test its own owner-only directory with exaix and exactl linked to one
-// build for the tags. A build takes seconds, so the package builds each tag set once.
-func buildTaggedPrograms(t *testing.T, tags, cgo string) string {
-	t.Helper()
-	build, err := taggedBuild(t.Context(), filepath.Dir(sharedBinary(t)), tags, cgo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	if err := os.Chmod(dir, fakeOCIDirMode); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{runtimeProgram, controllerProgram} {
-		if err := linkOrCopy(build, filepath.Join(dir, name)); err != nil {
-			t.Fatalf("place %s: %v", name, err)
-		}
-	}
-	return filepath.Join(dir, runtimeProgram)
-}
-
-// taggedBuild returns the build for the tags and CGO_ENABLED value in root and builds it on first use.
-// It renames a finished build into place, so no test runs a partial file.
-func taggedBuild(ctx context.Context, root, tags, cgo string) (string, error) {
-	path := filepath.Join(root, "tagged-"+tags+"-cgo"+cgo)
-	if _, err := os.Stat(path); err == nil {
-		return path, nil
-	}
-	partial, err := os.MkdirTemp(root, "partial-")
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = os.RemoveAll(partial) }()
-	output := filepath.Join(partial, runtimeProgram)
-	build := exec.CommandContext(ctx, "go", "build", "-tags", tags, "-o", output, ".")
-	build.Env = append(os.Environ(), "CGO_ENABLED="+cgo, "GOWORK=off")
-	if out, err := build.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("build with tags %s: %w\n%s", tags, err, out)
-	}
-	if err := os.Rename(output, path); err != nil {
-		return "", err
-	}
-	return path, nil
+	proc                    *exec.Cmd
+	drained                 <-chan struct{}
 }
 
 func startAttemptDaemon(t *testing.T, withPodman bool) attemptDaemon {
@@ -219,15 +218,24 @@ func startAttemptDaemonAt(t *testing.T, binary, root string) attemptDaemon {
 
 func startAttemptDaemonConfig(t *testing.T, binary, root, config string) attemptDaemon {
 	t.Helper()
+	return startAttemptDaemonEnvSince(t, nil, binary, root, config, 0)
+}
+
+// startAttemptDaemonEnvSince starts the daemon with env and waits for its daemon.ready row after sinceRowID.
+// A nil env is the environment of the test.
+func startAttemptDaemonEnvSince(
+	t *testing.T, env []string, binary, root, config string, sinceRowID int64,
+) attemptDaemon {
+	t.Helper()
 	cfg := writeDaemonConfig(t, root, config)
-	proc, scanner := startDaemonProcess(t, binary, "--config", cfg)
+	proc, scanner := startDaemonProcessEnv(t, env, binary, "--config", cfg)
 	startup := waitForDaemonStarting(t, scanner)
 	if len(startup) == 0 {
 		t.Fatal("daemon did not log its startup")
 	}
 	journal := filepath.Join(root, ".exa", "journal.db")
 	ready := runExactl(t, binary, "log", "wait", "--db", journal, "--event", "daemon.ready",
-		"--since-rowid", "0", "--timeout", "10")
+		"--since-rowid", strconv.FormatInt(sinceRowID, 10), "--timeout", "10")
 	if ready.code != wantOK {
 		t.Fatalf("daemon readiness wait: %+v", ready)
 	}
@@ -243,13 +251,270 @@ func startAttemptDaemonConfig(t *testing.T, binary, root, config string) attempt
 			logsMu.Unlock()
 		}
 	}()
+	var stopOnce sync.Once
 	return attemptDaemon{
 		binary: binary, config: cfg, journal: journal, startup: startup, logs: logs,
+		proc: proc, drained: drained,
 		stop: func() {
-			_ = proc.Process.Signal(syscall.SIGTERM)
-			_ = proc.Wait()
-			<-drained
+			stopOnce.Do(func() { stopAttemptDaemon(t, proc, drained) })
 		},
+	}
+}
+
+// stopAttemptDaemon asks the daemon to stop, then bounds both the exit wait and the log drain.
+func stopAttemptDaemon(t *testing.T, proc *exec.Cmd, drained <-chan struct{}) {
+	t.Helper()
+	if proc.Process == nil {
+		return
+	}
+	_ = proc.Process.Signal(syscall.SIGTERM)
+	waited := make(chan struct{})
+	go func() {
+		_ = proc.Wait()
+		close(waited)
+	}()
+	if !waitForClose(waited) {
+		t.Errorf("daemon did not stop within %s", daemonStopTimeout)
+		_ = proc.Process.Kill()
+		_ = waitForClose(waited)
+	}
+	if drained != nil && !waitForClose(drained) {
+		t.Errorf("daemon log did not close within %s", daemonStopTimeout)
+	}
+}
+
+func waitForClose(done <-chan struct{}) bool {
+	timer := time.NewTimer(daemonStopTimeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+type descendantProcess struct {
+	pid   int
+	pgid  int
+	start uint64
+}
+
+type procStat struct {
+	ppid  int
+	pgid  int
+	start uint64
+}
+
+// readProcStat returns the process identity fields from the Linux proc tree.
+func readProcStat(pid int) (procStat, bool) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return procStat{}, false
+	}
+	return parseProcStat(raw)
+}
+
+func parseProcStat(raw []byte) (procStat, bool) {
+	closeIndex := bytes.LastIndexByte(raw, ')')
+	if closeIndex < 0 || closeIndex+1 >= len(raw) {
+		return procStat{}, false
+	}
+	fields := strings.Fields(string(raw[closeIndex+1:]))
+	// After the comm field, fields[0] is state (field 3), fields[1] ppid (4),
+	// fields[2] pgrp (5), and fields[19] starttime (22).
+	const (
+		ppidField      = 1
+		pgidField      = 2
+		startTimeField = 19
+	)
+	if len(fields) <= startTimeField {
+		return procStat{}, false
+	}
+	ppid, err := strconv.Atoi(fields[ppidField])
+	if err != nil {
+		return procStat{}, false
+	}
+	pgid, err := strconv.Atoi(fields[pgidField])
+	if err != nil {
+		return procStat{}, false
+	}
+	start, err := strconv.ParseUint(fields[startTimeField], 10, 64)
+	if err != nil {
+		return procStat{}, false
+	}
+	return procStat{ppid: ppid, pgid: pgid, start: start}, true
+}
+
+// processDescendants lists every live child of root with its process group and start time.
+func processDescendants(root int) []descendantProcess {
+	table := map[int]procStat{}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	for _, entry := range entries {
+		pid, parseErr := strconv.Atoi(entry.Name())
+		if parseErr != nil {
+			continue
+		}
+		if stat, ok := readProcStat(pid); ok {
+			table[pid] = stat
+		}
+	}
+	pids := descendantPIDs(root, table)
+	out := make([]descendantProcess, 0, len(pids))
+	for _, pid := range pids {
+		stat := table[pid]
+		out = append(out, descendantProcess{pid: pid, pgid: stat.pgid, start: stat.start})
+	}
+	return out
+}
+
+func descendantPIDs(root int, table map[int]procStat) []int {
+	var pids []int
+	seen := map[int]bool{root: true}
+	frontier := []int{root}
+	for len(frontier) > 0 {
+		parent := frontier[0]
+		frontier = frontier[1:]
+		for pid, stat := range table {
+			if stat.ppid != parent || seen[pid] {
+				continue
+			}
+			seen[pid] = true
+			pids = append(pids, pid)
+			frontier = append(frontier, pid)
+		}
+	}
+	return pids
+}
+
+func sameProcessStart(pid int, wantStart uint64) bool {
+	stat, ok := readProcStat(pid)
+	return ok && stat.start == wantStart
+}
+
+// killVerifiedPID signals pid only while it is still the process with wantStart.
+func killVerifiedPID(pid int, wantStart uint64, sig syscall.Signal) error {
+	if !sameProcessStart(pid, wantStart) {
+		return nil
+	}
+	err := syscall.Kill(pid, sig)
+	if errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	return err
+}
+
+// killVerifiedGroup signals process group pgid only while its leader is the process with leaderStart.
+func killVerifiedGroup(pgid int, leaderStart uint64, sig syscall.Signal) error {
+	if !sameProcessStart(pgid, leaderStart) {
+		return nil
+	}
+	err := syscall.Kill(-pgid, sig)
+	if errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	return err
+}
+
+func descendantGroups(descendants []descendantProcess, ownGroup int) map[int]uint64 {
+	starts := make(map[int]uint64, len(descendants))
+	for _, child := range descendants {
+		starts[child.pid] = child.start
+	}
+	groups := map[int]uint64{}
+	for _, child := range descendants {
+		leaderStart, ok := starts[child.pgid]
+		if child.pgid > 0 && child.pgid != ownGroup && ok {
+			groups[child.pgid] = leaderStart
+		}
+	}
+	return groups
+}
+
+func killDescendants(descendants []descendantProcess, ownGroup int) []error {
+	var killErrors []error
+	for pgid, leaderStart := range descendantGroups(descendants, ownGroup) {
+		if err := killVerifiedGroup(pgid, leaderStart, syscall.SIGKILL); err != nil {
+			killErrors = append(killErrors, fmt.Errorf("kill process group %d: %w", pgid, err))
+		}
+	}
+	for _, child := range descendants {
+		if err := killVerifiedPID(child.pid, child.start, syscall.SIGKILL); err != nil {
+			killErrors = append(killErrors, fmt.Errorf("kill descendant %d: %w", child.pid, err))
+		}
+	}
+	return killErrors
+}
+
+// kill terminates the daemon abruptly without a stop drain, as a host crash would.
+// It kills the daemon first to stop new children, then kills every recorded descendant
+// process group and process after a start time check, so no unrelated reused PID is signalled.
+func (d attemptDaemon) kill(t *testing.T) {
+	t.Helper()
+	if d.proc == nil || d.proc.Process == nil {
+		t.Fatal("daemon process is unavailable")
+	}
+	descendants := processDescendants(d.proc.Process.Pid)
+	var killErrors []error
+	if err := d.proc.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		killErrors = append(killErrors, fmt.Errorf("kill daemon: %w", err))
+	}
+	killErrors = append(killErrors, killDescendants(descendants, syscall.Getpgrp())...)
+	_ = d.proc.Wait()
+	if d.drained != nil {
+		_ = waitForClose(d.drained)
+	}
+	if len(killErrors) > 0 {
+		t.Errorf("kill daemon: %v", errors.Join(killErrors...))
+	}
+}
+
+func TestKillVerifiedProcessRejectsDifferentStartTime(t *testing.T) {
+	t.Parallel()
+	cmd := exec.CommandContext(t.Context(), "/bin/sleep", "30")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var waitErr error
+	waited := make(chan struct{})
+	go func() {
+		waitErr = cmd.Wait()
+		close(waited)
+	}()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-waited
+	})
+	stat, ok := readProcStat(cmd.Process.Pid)
+	if !ok || stat.start == 0 {
+		t.Fatalf("readProcStat(%d) = %+v, ok=%v, want a start time", cmd.Process.Pid, stat, ok)
+	}
+	if sameProcessStart(cmd.Process.Pid, stat.start+1) {
+		t.Fatalf("sameProcessStart(%d, %d) = true, want false", cmd.Process.Pid, stat.start+1)
+	}
+	if err := killVerifiedPID(cmd.Process.Pid, stat.start+1, syscall.SIGKILL); err != nil {
+		t.Fatalf("killVerifiedPID with another start time = %v, want nil", err)
+	}
+	if err := killVerifiedGroup(cmd.Process.Pid, stat.start+1, syscall.SIGKILL); err != nil {
+		t.Fatalf("killVerifiedGroup with another start time = %v, want nil", err)
+	}
+	probe := time.NewTimer(processExitProbe)
+	defer probe.Stop()
+	select {
+	case <-waited:
+		t.Fatalf("process %d exited after another start time: %v", cmd.Process.Pid, waitErr)
+	case <-probe.C:
+	}
+	if err := killVerifiedGroup(cmd.Process.Pid, stat.start, syscall.SIGKILL); err != nil {
+		t.Fatalf("killVerifiedGroup with the same start time = %v, want nil", err)
+	}
+	<-waited
+	if waitErr == nil {
+		t.Fatalf("process %d exit = nil, want SIGKILL", cmd.Process.Pid)
 	}
 }
 

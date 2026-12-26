@@ -26,8 +26,10 @@ func (c *PlanController) commitApproval(
 		}
 		if found {
 			row, replayed = stored, true
-			_, conflict := replayApproval(attempt.command, stored)
-			return conflict
+			if stored.RunID != attempt.command.runID || stored.PlanDigest != attempt.command.digest {
+				return refusePlan(PlanReasonStateConflict)
+			}
+			return nil
 		}
 		if checkErr := c.recheckApproval(ctx, tx, attempt); checkErr != nil {
 			return checkErr

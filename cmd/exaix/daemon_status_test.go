@@ -37,6 +37,15 @@ func shortTempDir(t *testing.T) string {
 	return dir
 }
 
+func shortTempDirSocket(t *testing.T) string {
+	t.Helper()
+	dir := shortTempDir(t)
+	if err := os.Chmod(dir, 0o711); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 type statusJSONOutput struct {
 	Status           string                      `json:"status"`
 	PID              *int                        `json:"pid"`
@@ -82,7 +91,7 @@ func assertLiveCapabilities(t *testing.T, parsed statusJSONOutput) {
 func hostWorkerIsolation(t *testing.T) string {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
-	seams := openDaemonAttemptSeams(t.TempDir(), l1.StartupConfig{}, logger)
+	seams := openDaemonAttemptSeams(t.TempDir(), "", l1.StartupConfig{}, logger)
 	if seams == nil {
 		return daemon.ControlUnavailable
 	}

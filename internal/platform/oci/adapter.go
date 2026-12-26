@@ -17,6 +17,7 @@ import (
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/trustedbin"
 )
 
 const (
@@ -111,6 +112,7 @@ var ErrStagingInspection = errors.New("staging_inspection_failed")
 var (
 	errStagingHelperUnavailable = errors.New("staging_helper_unavailable")
 	errStagingUnshareFailed     = errors.New("staging_unshare_failed")
+	errAttemptReclaimFailed     = errors.New("attempt_reclaim_failed")
 )
 
 // DiscoverTrustedBinaries resolves podman and docker binaries from trustedDirs.
@@ -125,63 +127,12 @@ func DiscoverTrustedBinaries(trustedDirs []string) map[string]string {
 }
 
 // ResolveTrustedBinary resolves an approved OCI or staging helper inside trustedDirs.
+// It delegates to trustedbin.Resolve and never accepts a name outside its fixed allowlist.
 func ResolveTrustedBinary(name string, trustedDirs []string) (string, bool) {
 	if !isTrustedHelperName(name) {
 		return "", false
 	}
-	resolvedRoots := resolveTrustedRoots(trustedDirs)
-	for _, dir := range trustedDirs {
-		if dir == "" || !filepath.IsAbs(dir) {
-			continue
-		}
-		candidate := filepath.Join(dir, name)
-		resolved, err := filepath.EvalSymlinks(candidate)
-		if err != nil {
-			continue
-		}
-		if !isSafeExecutable(resolved) {
-			continue
-		}
-		if isUnderAnyRoot(resolved, resolvedRoots) {
-			return resolved, true
-		}
-	}
-	return "", false
-}
-
-func resolveTrustedRoots(dirs []string) []string {
-	roots := make([]string, 0, len(dirs))
-	for _, dir := range dirs {
-		if dir == "" || !filepath.IsAbs(dir) {
-			continue
-		}
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			roots = append(roots, filepath.Clean(resolved))
-		}
-		roots = append(roots, filepath.Clean(dir))
-	}
-	return roots
-}
-
-func isSafeExecutable(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil {
-		return false
-	}
-	mode := info.Mode()
-	return mode.IsRegular() && mode&executablePermMask != 0 && mode&writablePermMask == 0
-}
-
-func isUnderAnyRoot(target string, roots []string) bool {
-	cleanTarget := filepath.Clean(target)
-	for _, root := range roots {
-		rel, err := filepath.Rel(root, cleanTarget)
-		if err == nil && rel != "." && rel != ".." &&
-			!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
-			return true
-		}
-	}
-	return false
+	return trustedbin.Resolve(name, trustedDirs)
 }
 
 // ValidateSocketURI validates a local unix:// socket URI for DOCKER_HOST or CONTAINER_HOST.
@@ -229,16 +180,6 @@ func BuildHostCLIEnv(boot platform.BootEnvironment) ([]ProcessEnvironment, error
 		env = append(env, ProcessEnvironment{Key: key, Value: val})
 	}
 	return env, nil
-}
-
-// BuildRunArgs validates spec and returns the strict SEC-04 argument vector for oci run on backend.
-func BuildRunArgs(spec attempt.AttemptSpec, backend attempt.BackendKind, swapLimit bool) ([]string, error) {
-	if err := attempt.ValidateAttemptSpec(spec); err != nil {
-		return nil, err
-	}
-	args := runFlags(spec, backend, swapLimit)
-	args = append(args, spec.ImageDigest)
-	return append(args, spec.Command...), nil
 }
 
 // runFlags returns the SEC-04 flags that precede the image in every run argv.
@@ -335,6 +276,24 @@ func ReclaimStagingArgv(chownPath, stagingDir string) ([]string, error) {
 	return []string{stagingUnshareArg, chownPath, "-R", "-h", "-P", stagingReclaimOwner, stagingDir}, nil
 }
 
+// HandOverWorkArgv returns the exact argv after the trusted Podman executable for work hand-over.
+func HandOverWorkArgv(chownPath, workDir string) ([]string, error) {
+	if !cleanAbsPath(workDir) || !cleanAbsPath(chownPath) {
+		return nil, ErrMountRefused
+	}
+	return []string{
+		stagingUnshareArg, chownPath, "-R", "-h", "-P", stagingHandOverOwner, workDir,
+	}, nil
+}
+
+// ReclaimWorkArgv returns the exact argv after the trusted Podman executable for work reclaim.
+func ReclaimWorkArgv(chownPath, workDir string) ([]string, error) {
+	if !cleanAbsPath(workDir) || !cleanAbsPath(chownPath) {
+		return nil, ErrMountRefused
+	}
+	return []string{stagingUnshareArg, chownPath, "-R", "-h", "-P", stagingReclaimOwner, workDir}, nil
+}
+
 // InspectStagingOwnershipArgv returns the read-only inspection argv after the trusted Podman executable.
 func InspectStagingOwnershipArgv(findPath, stagingDir string) ([]string, error) {
 	if !cleanAbsPath(stagingDir) || !cleanAbsPath(findPath) {
@@ -413,9 +372,36 @@ func (a *Adapter) ReclaimStaging(ctx context.Context, stagingDir string) error {
 	})
 }
 
+// HandOverWork gives the execute-step work tree to the worker container UID through trusted Podman unshare.
+func (a *Adapter) HandOverWork(ctx context.Context, workDir string) error {
+	return a.runStagingUnshare(ctx, func(chownPath string) ([]string, error) {
+		return HandOverWorkArgv(chownPath, workDir)
+	})
+}
+
+// ReclaimWork returns the execute-step work tree to the daemon user through trusted Podman unshare.
+func (a *Adapter) ReclaimWork(ctx context.Context, workDir string) error {
+	return a.runStagingUnshare(ctx, func(chownPath string) ([]string, error) {
+		return ReclaimWorkArgv(chownPath, workDir)
+	})
+}
+
 // InspectStagingOwnership reads staging ownership through trusted Podman unshare without a host-side walk.
 func (a *Adapter) InspectStagingOwnership(
 	ctx context.Context, stagingDir string,
+) (attempt.StagingOwnershipReport, error) {
+	return a.inspectOwnership(ctx, stagingDir)
+}
+
+// InspectWorkOwnership reads execute-step work ownership through trusted Podman unshare.
+func (a *Adapter) InspectWorkOwnership(
+	ctx context.Context, workDir string,
+) (attempt.StagingOwnershipReport, error) {
+	return a.inspectOwnership(ctx, workDir)
+}
+
+func (a *Adapter) inspectOwnership(
+	ctx context.Context, dir string,
 ) (attempt.StagingOwnershipReport, error) {
 	backend, _, err := a.activeConfig()
 	if err != nil {
@@ -425,7 +411,7 @@ func (a *Adapter) InspectStagingOwnership(
 	if !ok {
 		return attempt.StagingOwnershipReport{}, ErrStagingInspection
 	}
-	args, err := InspectStagingOwnershipArgv(findPath, stagingDir)
+	args, err := InspectStagingOwnershipArgv(findPath, dir)
 	if err != nil {
 		return attempt.StagingOwnershipReport{}, err
 	}
@@ -446,6 +432,34 @@ func (a *Adapter) InspectStagingOwnership(
 		return attempt.StagingOwnershipReport{}, uidErr
 	}
 	return ParseStagingOwnershipOutput([]byte(raw.Stdout), hostUID)
+}
+
+// ReclaimAttempt removes one stale attempt container with trusted Podman and verifies its removal.
+func (a *Adapter) ReclaimAttempt(ctx context.Context, attemptID string) error {
+	if err := attempt.ValidateUUIDv4(attemptID); err != nil {
+		return err
+	}
+	backend, _, err := a.activeConfig()
+	if err != nil {
+		return err
+	}
+	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attempt.DefaultCleanupTimeout)
+	defer cancel()
+	raw, runErr := a.run(cleanCtx, ProcessRequest{
+		Executable:     string(backend),
+		Args:           []string{"rm", "--force", "--ignore", containerNamePref + attemptID},
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: MaxProcessOutputBytes,
+		Timeout:        attempt.DefaultCleanupTimeout,
+	})
+	if runErr != nil || raw.ExitCode != 0 {
+		return errAttemptReclaimFailed
+	}
+	removed, verifyErr := a.VerifyRemoved(cleanCtx, attemptID)
+	if verifyErr != nil || !removed {
+		return errAttemptReclaimFailed
+	}
+	return nil
 }
 
 func stagingHostUID() (uint32, error) {

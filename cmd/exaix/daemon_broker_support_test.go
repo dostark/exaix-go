@@ -50,6 +50,10 @@ func (j *toolBrokerJournal) ChainRows(context.Context) ([]l1.JournalChainRow, er
 	return nil, nil
 }
 
+func (j *toolBrokerJournal) VerifyEffectIntent(context.Context, l1.EffectIntentReceipt) error {
+	return nil
+}
+
 func (j *toolBrokerJournal) lastPayload(t *testing.T, action string) map[string]any {
 	t.Helper()
 	j.mu.Lock()
@@ -75,12 +79,13 @@ func (j *toolBrokerJournal) permitCount() int {
 }
 
 type toolBrokerFixture struct {
-	broker     *broker.Broker
-	roots      *platform.ScopedRoots
-	journal    *toolBrokerJournal
-	target     string
-	grantID    leaf.GrantID
-	generation uint64
+	broker      *broker.Broker
+	roots       *platform.ScopedRoots
+	portalRoots *daemonPortalRoots
+	journal     *toolBrokerJournal
+	target      string
+	grantID     leaf.GrantID
+	generation  uint64
 }
 
 func newToolBrokerFixture(
@@ -99,19 +104,24 @@ func newToolBrokerFixture(
 	roots := platform.NewScopedRoots()
 	t.Cleanup(func() { _ = roots.Close() })
 	journal := &toolBrokerJournal{}
-	var rootsAdapter broker.PortalRoots = daemonPortalRoots{roots: roots, tenant: string(policy.Tenant())}
+	portalRoots := &daemonPortalRoots{
+		roots: roots, tenant: string(policy.Tenant()), active: map[portalGitKey]string{},
+	}
+	var rootsAdapter broker.PortalRoots = portalRoots
 	if wrap != nil {
 		rootsAdapter = wrap(rootsAdapter)
 	}
 	var seqMu sync.Mutex
 	sequence := 0
 	b, err := broker.New(broker.Config{
-		InstanceID: "instance-tools",
-		Portals:    []schemas.PortalPermissions{{Alias: "docs", TargetPath: target}},
-		Policy:     policy,
-		Roots:      rootsAdapter,
-		Journal:    journal,
-		Clock:      func() time.Time { return time.Unix(100, 0).UTC() },
+		InstanceID:     "instance-tools",
+		Portals:        []schemas.PortalPermissions{{Alias: "docs", TargetPath: target}},
+		Policy:         policy,
+		Roots:          rootsAdapter,
+		Git:            portalRoots,
+		IntentVerifier: journal,
+		Journal:        journal,
+		Clock:          func() time.Time { return time.Unix(100, 0).UTC() },
 		NewID: func() (string, error) {
 			seqMu.Lock()
 			defer seqMu.Unlock()
@@ -132,7 +142,7 @@ func newToolBrokerFixture(
 		t.Fatalf("issue grant: %+v", grant)
 	}
 	return &toolBrokerFixture{
-		broker: b, roots: roots, journal: journal, target: target,
+		broker: b, roots: roots, portalRoots: portalRoots, journal: journal, target: target,
 		grantID: grant.GrantID, generation: active.Generation,
 	}
 }

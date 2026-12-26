@@ -12,6 +12,9 @@ import (
 	"net/netip"
 	"strconv"
 	"sync/atomic"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -62,6 +65,9 @@ var ErrInvalidSenderOptions = errors.New("invalid_egress_sender_options")
 // errUnexpectedDialTarget rejects any dial attempt outside the single approved authority.
 var errUnexpectedDialTarget = errors.New("unexpected_dial_target")
 
+// errAddressRefused reports a failed lookup or an answer that is not a public address.
+var errAddressRefused = errors.New("address_refused")
+
 // SenderOptions configures a platform HTTP sender.
 type SenderOptions struct {
 	Credentials credential.Source
@@ -107,11 +113,25 @@ func NewSender(opts SenderOptions) (*Sender, error) {
 	}, nil
 }
 
-// Send validates permit, resolves the credential, and performs one single-use HTTP request.
-func (s *Sender) Send(ctx context.Context, permit broker.EgressPermit) (daemon.ProviderHTTPResult, error) {
+// CredentialAvailable reports whether the named credential resolves. It discards the secret.
+func (s *Sender) CredentialAvailable(ctx context.Context, keyEnv string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	res, err := s.credentials.Lookup(ctx, keyEnv)
+	return err == nil && !res.Secret.IsZero()
+}
+
+// Send validates permit, resolves the credential, and performs one single-use HTTP request. The
+// credential lookup is outside setupLimit.
+func (s *Sender) Send(
+	ctx context.Context, permit broker.EgressPermit, setupLimit time.Duration,
+) (daemon.ProviderHTTPResult, error) {
 	return sendWithCredential(ctx, s, permit,
-		func(origin leaf.EgressOrigin, body, secretBytes []byte) (daemon.ProviderHTTPResult, error) {
-			return sendOnce(ctx, s, permit, origin, body, secretBytes,
+		func(origin leaf.EgressOrigin, secretBytes []byte) (daemon.ProviderHTTPResult, error) {
+			setupCtx, cancelSetup := context.WithTimeout(ctx, setupLimit)
+			defer cancelSetup()
+			return sendOnce(ctx, setupCtx, s, permit, origin, secretBytes,
 				func(route l0.CompatibleRoute, resp *http.Response) (daemon.ProviderHTTPResult, error) {
 					return s.handleHTTPResponse(permit, route, resp, secretBytes)
 				})
@@ -123,8 +143,8 @@ func (s *Sender) SendRound(
 	ctx context.Context, permit broker.EgressPermit,
 ) (daemon.ProviderRoundHTTPResult, error) {
 	return sendWithCredential(ctx, s, permit,
-		func(origin leaf.EgressOrigin, body, secretBytes []byte) (daemon.ProviderRoundHTTPResult, error) {
-			return sendOnce(ctx, s, permit, origin, body, secretBytes,
+		func(origin leaf.EgressOrigin, secretBytes []byte) (daemon.ProviderRoundHTTPResult, error) {
+			return sendOnce(ctx, ctx, s, permit, origin, secretBytes,
 				func(route l0.CompatibleRoute, resp *http.Response) (daemon.ProviderRoundHTTPResult, error) {
 					return s.handleRoundHTTPResponse(permit, route, resp, secretBytes)
 				})
@@ -133,10 +153,10 @@ func (s *Sender) SendRound(
 
 func sendWithCredential[T any](
 	ctx context.Context, s *Sender, permit broker.EgressPermit,
-	send func(origin leaf.EgressOrigin, body, secretBytes []byte) (T, error),
+	send func(origin leaf.EgressOrigin, secretBytes []byte) (T, error),
 ) (T, error) {
 	var zero T
-	origin, body, preErr := validateHTTPPermit(permit)
+	origin, preErr := validateHTTPPermit(permit)
 	if preErr != nil {
 		s.logRefused(permit, preErr.Reason)
 		return zero, preErr
@@ -159,7 +179,7 @@ func sendWithCredential[T any](
 	var out T
 	var sendErr error
 	withErr := lookupRes.Secret.WithBytes(func(secretBytes []byte) error {
-		out, sendErr = send(origin, body, secretBytes)
+		out, sendErr = send(origin, secretBytes)
 		return nil
 	})
 	if withErr != nil {
@@ -172,28 +192,66 @@ func sendWithCredential[T any](
 
 func validateHTTPPermit(
 	permit broker.EgressPermit,
-) (leaf.EgressOrigin, []byte, *daemon.ProviderSendError) {
+) (leaf.EgressOrigin, *daemon.ProviderSendError) {
 	if !permit.Valid() {
-		return leaf.EgressOrigin{}, nil, preSendPolicyError(leaf.ProviderScopeDenied)
+		return leaf.EgressOrigin{}, preSendPolicyError(leaf.ProviderScopeDenied)
 	}
 	route := permit.Route()
 	parsedOrigin, err := leaf.ParseCanonicalEgressOrigin(route.Origin)
-	if err != nil || !transportOriginAllowed(route.Profile, parsedOrigin) {
-		return leaf.EgressOrigin{}, nil, preSendPolicyError(leaf.ProviderAddressNotAllowed)
+	if err != nil {
+		return leaf.EgressOrigin{}, preSendPolicyError(leaf.ProviderAddressNotAllowed)
 	}
-	if route.Endpoint != parsedOrigin.Origin+compatibleEndpointPath ||
-		permit.Origin() != parsedOrigin.Origin ||
-		permit.CredentialRef() != l0.CompatibleCredentialEnv(route.Profile) || !matchesPinnedTransportRoute(route) {
-		return leaf.EgressOrigin{}, nil, preSendPolicyError(leaf.ProviderProfileMismatch)
+	if refusal := validatePermitRoute(route, parsedOrigin, permit.CredentialRef()); refusal != nil {
+		return leaf.EgressOrigin{}, refusal
 	}
-	return parsedOrigin, permit.Body(), nil
+	if permit.Origin() != parsedOrigin.Origin {
+		return leaf.EgressOrigin{}, preSendPolicyError(leaf.ProviderProfileMismatch)
+	}
+	return parsedOrigin, nil
 }
 
-func transportOriginAllowed(profile schemas.CompatibleChatProfile, origin leaf.EgressOrigin) bool {
-	if profile == schemas.CompatibleProfileLocalTest {
-		return origin.Scheme == loopbackScheme && origin.Host == loopbackHost
+func validatePermitRoute(
+	route l0.CompatibleRoute, parsedOrigin leaf.EgressOrigin, credentialRef string,
+) *daemon.ProviderSendError {
+	switch route.Kind {
+	case l0.RouteKindCompatibleChat:
+		if !transportOriginAllowed(route, parsedOrigin) {
+			return preSendPolicyError(leaf.ProviderAddressNotAllowed)
+		}
+		if route.Endpoint != parsedOrigin.Origin+compatibleEndpointPath ||
+			credentialRef != l0.CompatibleCredentialEnv(route.Profile) ||
+			!matchesPinnedTransportRoute(route) {
+			return preSendPolicyError(leaf.ProviderProfileMismatch)
+		}
+		return nil
+	case l0.RouteKindOpenRouter:
+		if !transportOriginAllowed(route, parsedOrigin) {
+			return preSendPolicyError(leaf.ProviderAddressNotAllowed)
+		}
+		if credentialRef != route.KeyEnv || route.Origin != parsedOrigin.Origin ||
+			route.Endpoint != parsedOrigin.Origin+l0.OpenRouterChatPath ||
+			!matchesPinnedOpenRouterRoute(route) {
+			return preSendPolicyError(leaf.ProviderProfileMismatch)
+		}
+		return nil
+	default:
+		return preSendPolicyError(leaf.ProviderProfileMismatch)
 	}
-	return origin.Scheme == publicScheme && origin.Port == origin.DefaultPort()
+}
+
+func transportOriginAllowed(route l0.CompatibleRoute, origin leaf.EgressOrigin) bool {
+	switch route.Kind {
+	case l0.RouteKindOpenRouter:
+		return origin.Scheme == publicScheme && origin.Port == origin.DefaultPort() &&
+			origin.Origin == l0.OpenRouterOrigin
+	case l0.RouteKindCompatibleChat:
+		if route.Profile == schemas.CompatibleProfileLocalTest {
+			return origin.Scheme == loopbackScheme && origin.Host == loopbackHost
+		}
+		return origin.Scheme == publicScheme && origin.Port == origin.DefaultPort()
+	default:
+		return false
+	}
 }
 
 func matchesPinnedTransportRoute(route l0.CompatibleRoute) bool {
@@ -209,6 +267,44 @@ func matchesPinnedTransportRoute(route l0.CompatibleRoute) bool {
 	})
 	return err == nil && pinned.Endpoint == route.Endpoint && pinned.Model == route.Model &&
 		pinned.ProviderID == route.ProviderID
+}
+
+func matchesPinnedOpenRouterRoute(route l0.CompatibleRoute) bool {
+	return route.Kind == l0.RouteKindOpenRouter &&
+		route.Profile == schemas.CompatibleProfileOpenRouter &&
+		route.Model != "" && route.ProviderID == "openrouter-"+route.Model &&
+		route.Origin == l0.OpenRouterOrigin &&
+		route.Endpoint == l0.OpenRouterOrigin+l0.OpenRouterChatPath &&
+		validOpenRouterKeyEnv(route.KeyEnv) &&
+		validOpenRouterSiteField(route.OpenRouterSiteName) &&
+		validOpenRouterSiteField(route.OpenRouterSiteURL)
+}
+
+func validOpenRouterKeyEnv(value string) bool {
+	if value == "" || value[0] < 'A' || value[0] > 'Z' {
+		return false
+	}
+	for i := 1; i < len(value); i++ {
+		ch := value[i]
+		isUpper := ch >= 'A' && ch <= 'Z'
+		isDigit := ch >= '0' && ch <= '9'
+		if !isUpper && !isDigit && ch != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func validOpenRouterSiteField(value string) bool {
+	if value == "" || !utf8.ValidString(value) {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Sender) lookupCredential(
@@ -244,41 +340,27 @@ func postWriteError(reason leaf.ProviderReason, code int) *daemon.ProviderSendEr
 	}
 }
 
+// sendOnce opens one connection under setupCtx and writes one request under ctx. No request byte is
+// written before RoundTrip, and each failure of RoundTrip has an unknown outcome.
 func sendOnce[T any](
-	ctx context.Context,
+	ctx, setupCtx context.Context,
 	s *Sender,
 	permit broker.EgressPermit,
 	origin leaf.EgressOrigin,
-	body, secretBytes []byte,
+	secretBytes []byte,
 	handle func(l0.CompatibleRoute, *http.Response) (T, error),
 ) (T, error) {
 	var zero T
-	dialAddr, ok := s.checkedDialAddress(ctx, origin)
-	if !ok {
-		return zero, s.refuseConnection(
-			ctx, permit, leaf.ProviderAddressNotAllowed, daemon.ProviderSendStagePolicy,
-		)
-	}
-	var dialFailed atomic.Bool
-	transport := s.newPinnedHTTP1Transport(origin, dialAddr, &dialFailed)
-	cc, err := transport.NewClientConn(ctx, origin.Scheme, origin.HostPort())
+	cc, err := s.connect(setupCtx, origin)
 	if err != nil {
-		if dialFailed.Load() {
-			return zero, s.refuseDial(ctx, permit)
-		}
-		reason := leaf.ProviderErrorReason
-		if _, certFailure := errors.AsType[*tls.CertificateVerificationError](err); certFailure ||
-			errors.Is(err, errUnexpectedDialTarget) {
-			reason = leaf.ProviderAddressNotAllowed
-		}
-		return zero, s.refuseConnection(ctx, permit, reason, daemon.ProviderSendStagePolicy)
+		return zero, s.refuseSetup(ctx, permit, err)
 	}
 	defer func() { _ = cc.Close() }()
 	if ctx.Err() != nil {
-		return zero, preSendPolicyError(leaf.ProviderCancelled)
+		return zero, s.refuseSetup(ctx, permit, ctx.Err())
 	}
 	route := permit.Route()
-	req, err := buildAuthorizedPOST(ctx, route.Endpoint, origin, body, secretBytes)
+	req, err := buildAuthorizedPOST(ctx, route, origin, permit.Body(), secretBytes)
 	if err != nil {
 		s.logRefused(permit, leaf.ProviderProfileMismatch)
 		return zero, preSendPolicyError(leaf.ProviderProfileMismatch)
@@ -302,47 +384,51 @@ func sendOnce[T any](
 	return handle(route, resp)
 }
 
-func (s *Sender) checkedDialAddress(ctx context.Context, origin leaf.EgressOrigin) (string, bool) {
+func (s *Sender) checkedDialAddress(ctx context.Context, origin leaf.EgressOrigin) (string, error) {
 	if origin.Scheme == loopbackScheme {
-		return origin.HostPort(), true
+		return origin.HostPort(), nil
 	}
 	answers, err := s.lookupNetIP(ctx, "ip", origin.Host)
 	if err != nil {
-		return "", false
+		if isTimeout(err) {
+			return "", err
+		}
+		return "", errAddressRefused
 	}
 	ip, ok := selectPublicAddress(answers)
 	if !ok {
-		return "", false
+		return "", errAddressRefused
 	}
-	return net.JoinHostPort(ip.String(), strconv.FormatUint(uint64(origin.Port), 10)), true
+	return net.JoinHostPort(ip.String(), strconv.FormatUint(uint64(origin.Port), 10)), nil
 }
 
-func (s *Sender) refuseConnection(
-	ctx context.Context, permit broker.EgressPermit, reason leaf.ProviderReason, stage daemon.ProviderSendStage,
-) *daemon.ProviderSendError {
-	if ctx.Err() != nil {
-		reason = leaf.ProviderCancelled
-	}
-	s.logRefused(permit, reason)
-	return &daemon.ProviderSendError{Reason: reason, Stage: stage}
+// isTimeout reports a timeout of the context or of the resolver, which can end before the context.
+func isTimeout(err error) bool {
+	netErr, ok := errors.AsType[net.Error](err)
+	return errors.Is(err, context.DeadlineExceeded) || (ok && netErr.Timeout())
 }
 
-func (s *Sender) refuseDial(
-	ctx context.Context, permit broker.EgressPermit,
+// refuseSetup classifies a failure before the request write. The ctx parameter is the context of the
+// send, so an expired setup limit is not a cancellation.
+func (s *Sender) refuseSetup(
+	ctx context.Context, permit broker.EgressPermit, setupErr error,
 ) *daemon.ProviderSendError {
-	reason := leaf.ProviderErrorReason
-	if errors.Is(ctx.Err(), context.Canceled) {
-		reason = leaf.ProviderCancelled
+	refusal := &daemon.ProviderSendError{
+		Reason: leaf.ProviderErrorReason, Stage: daemon.ProviderSendStageDial,
 	}
-	s.logRefused(permit, reason)
-	return &daemon.ProviderSendError{
-		Reason: reason,
-		Stage:  daemon.ProviderSendStageDial,
+	_, certFailure := errors.AsType[*tls.CertificateVerificationError](setupErr)
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		refusal = preSendPolicyError(leaf.ProviderCancelled)
+	case certFailure, errors.Is(setupErr, errUnexpectedDialTarget), errors.Is(setupErr, errAddressRefused):
+		refusal = preSendPolicyError(leaf.ProviderAddressNotAllowed)
 	}
+	s.logRefused(permit, refusal.Reason)
+	return refusal
 }
 
 func (s *Sender) newPinnedHTTP1Transport(
-	origin leaf.EgressOrigin, dialAddr string, dialFailed *atomic.Bool,
+	origin leaf.EgressOrigin, dialAddr string,
 ) *http.Transport {
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
@@ -364,20 +450,15 @@ func (s *Sender) newPinnedHTTP1Transport(
 			if network != "tcp" || addr != authority || !dialed.CompareAndSwap(false, true) {
 				return nil, errUnexpectedDialTarget
 			}
-			conn, err := s.dialContext(ctx, network, dialAddr)
-			if err != nil {
-				dialFailed.Store(true)
-				return nil, err
-			}
-			return conn, nil
+			return s.dialContext(ctx, network, dialAddr)
 		},
 	}
 }
 
 func buildAuthorizedPOST(
-	ctx context.Context, endpoint string, origin leaf.EgressOrigin, body, secretBytes []byte,
+	ctx context.Context, route l0.CompatibleRoute, origin leaf.EgressOrigin, body, secretBytes []byte,
 ) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, route.Endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -392,6 +473,11 @@ func buildAuthorizedPOST(
 	req.Header.Set("Accept", jsonMediaType)
 	req.Header.Set("Accept-Encoding", identityEncoding)
 	req.Header.Set("Authorization", bearerPrefix+string(secretBytes))
+	if route.Kind == l0.RouteKindOpenRouter {
+		req.Header.Set("User-Agent", "")
+		req.Header.Set(l0.OpenRouterHeaderReferer, route.OpenRouterSiteURL)
+		req.Header.Set(l0.OpenRouterHeaderTitle, route.OpenRouterSiteName)
+	}
 	return req, nil
 }
 

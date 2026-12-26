@@ -44,12 +44,13 @@ const (
 type daemonProvider struct {
 	broker    daemon.ProviderBroker
 	selection l0.ProviderSelection
+	routePlan l0.ProviderRoutePlan
 }
 
 // remoteEgress reports a remote selection with a qualified egress configuration. The mock opens no egress.
 func (p daemonProvider) remoteEgress(cfg schemas.Config) bool {
 	return p.selection.Provider != leaf.ProviderMock &&
-		daemon.ProviderEgressConfigured(daemon.SelectedProviderConfig(cfg, p.selection))
+		daemon.ProviderEgressConfiguredFor(cfg, p.routePlan, p.selection)
 }
 
 //nolint:revive // The explicit source dependency keeps the production provider wiring readable.
@@ -57,16 +58,24 @@ func openDaemonProviderWithSource(
 	startup l1.StartupConfig, root string, ownerUID uint32, journal *checkpointedJournal, logger *slog.Logger,
 	clock func() time.Time, source func() daemon.PlanningConfigSnapshot, senderOpts egress.SenderOptions,
 ) (daemonProvider, error) {
-	boot := platform.SnapshotBootEnvironment(append([]string{
+	openRouterCfg, err := schemas.OpenRouterConfigFrom(startup.Config)
+	if err != nil {
+		return daemonProvider{}, err
+	}
+	bootNames := append([]string{
 		credential.EnvCompatTestAPIKey,
 		credential.EnvOpenAIAPIKey,
 		credential.EnvDeepSeekAPIKey,
 		credential.EnvDBusSessionBusAddress,
-	}, l0.SelectionEnvKeys()...)...)
-	selection, err := l0.ResolveProviderSelection(startup.Config.AI, l0.NewSelectionEnv(boot.Lookup))
+		openRouterCfg.APIKeyEnv,
+	}, l0.SelectionEnvKeys()...)
+	boot := platform.SnapshotBootEnvironment(bootNames...)
+	env := l0.NewSelectionEnv(boot.Lookup)
+	plan, err := l0.ResolveProviderRoutePlan(startup.Config, env)
 	if err != nil {
 		return daemonProvider{}, err
 	}
+	selection := l0.PrimarySelection(plan, startup.Config.AI, env)
 	cfg := daemon.ProviderConfig{
 		Config:           startup.Config,
 		ConfigGeneration: startup.Generation,
@@ -78,6 +87,8 @@ func openDaemonProviderWithSource(
 		Logger:           logger,
 		Tokenizer:        tokenizer.NewO200k(),
 		Usage:            journal.DailyUsage,
+		RoutePlan:        plan,
+		Selection:        selection,
 	}
 	if source != nil {
 		cfg.CurrentGeneration = func() string { return source().Generation }
@@ -85,11 +96,13 @@ func openDaemonProviderWithSource(
 	var mock *l0.MockProvider
 	if selection.Provider == leaf.ProviderMock {
 		selection, mock, err = openMockProvider(selection, root, logger)
+		cfg.Selection = selection
 	} else {
-		warnEnvironmentCredentials(boot, logger)
+		warnEnvironmentCredentials(boot, logger, openRouterCfg.APIKeyEnv)
 		senderOpts.Credentials = credential.NewProfileResolver(
-			credential.NewEnvSource(boot),
-			credential.NewKeychainSource(boot, ownerUID),
+			credential.NewEnvSource(boot, openRouterCfg.APIKeyEnv),
+			credential.NewKeychainSource(boot, ownerUID, openRouterCfg.APIKeyEnv),
+			openRouterCfg.APIKeyEnv,
 		)
 		senderOpts.Logger = logger
 		cfg.Sender, err = egress.NewSender(senderOpts)
@@ -112,15 +125,21 @@ func openDaemonProviderWithSource(
 	if err != nil {
 		return daemonProvider{}, err
 	}
-	return daemonProvider{broker: broker, selection: selection}, nil
+	return daemonProvider{broker: broker, selection: selection, routePlan: plan}, nil
 }
 
 // warnEnvironmentCredentials logs the names of remote provider keys that are set in the boot environment.
 // Such a value stays readable in /proc/<pid>/environ for the daemon lifetime. The record never holds the value.
-func warnEnvironmentCredentials(boot platform.BootEnvironment, logger *slog.Logger) {
-	var names []string
-	for _, name := range []string{credential.EnvDeepSeekAPIKey, credential.EnvOpenAIAPIKey} {
+func warnEnvironmentCredentials(boot platform.BootEnvironment, logger *slog.Logger, extraNames ...string) {
+	candidates := append([]string{credential.EnvDeepSeekAPIKey, credential.EnvOpenAIAPIKey}, extraNames...)
+	names := make([]string, 0, len(candidates))
+	seen := make(map[string]bool, len(candidates))
+	for _, name := range candidates {
+		if name == "" || seen[name] {
+			continue
+		}
 		if value, found := boot.Lookup(name); found && value != "" {
+			seen[name] = true
 			names = append(names, name)
 		}
 	}

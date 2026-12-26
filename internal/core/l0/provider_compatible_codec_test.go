@@ -914,3 +914,58 @@ func sameInt64Pointer(left, right *int64) bool {
 	}
 	return *left == *right
 }
+
+//nolint:gocyclo // The compatibility test checks old usage and completion payload fields together.
+func TestExistingUsagePayloadsStayDecodableAndByteStable(t *testing.T) {
+	t.Parallel()
+	route := CompatibleRoute{
+		Profile: schemas.CompatibleProfileDeepSeek, ProviderID: "deepseek", Model: "deepseek-flash",
+	}
+	result := CompatibleChatResult{
+		Model: "deepseek-flash", Content: "ok", FinishReason: leaf.ProviderFinishStop,
+		Usage: CompatibleChatUsage{PromptTokens: 11, CompletionTokens: 7, TotalTokens: 18},
+	}
+	const (
+		oldUsageJSON = `{"provider":"deepseek","model":"deepseek-flash","input_tokens":11,` +
+			`"output_tokens":7,"total_tokens":18,"cost_status":"unknown"}`
+		oldCompletedJSON = `{"duration_ms":0,"prompt_tokens":11,"completion_tokens":7,` +
+			`"total_tokens":18,"cache_read_tokens":0,"cache_creation_tokens":0,` +
+			`"cost_status":"unknown","model":"deepseek-flash","trace_id":"trace-1"}`
+	)
+	var usage CompatibleUsagePayload
+	if err := json.Unmarshal([]byte(oldUsageJSON), &usage); err != nil {
+		t.Fatalf("old llm.usage decode: %v", err)
+	}
+	if usage.Provider != "deepseek" || usage.Model != "deepseek-flash" || usage.InputTokens != 11 ||
+		usage.OutputTokens != 7 || usage.TotalTokens != 18 || usage.CostUSD != nil ||
+		usage.CostStatus != "unknown" || usage.CostSource != "" ||
+		usage.ReportedCreditsUSD != nil || usage.UpstreamInferenceCostUSD != nil ||
+		usage.CacheDiscountUSD != nil || usage.EstimatedUSD != nil || usage.DeltaUSD != nil {
+		t.Fatalf("old llm.usage decoded to %+v", usage)
+	}
+	var completed CompatibleCallCompletedPayload
+	if err := json.Unmarshal([]byte(oldCompletedJSON), &completed); err != nil {
+		t.Fatalf("old llm.call.completed decode: %v", err)
+	}
+	if completed.Model != "deepseek-flash" || completed.TraceID != "trace-1" ||
+		completed.PromptTokens != 11 || completed.CompletionTokens != 7 ||
+		completed.TotalTokens != 18 || completed.CostUSD != nil ||
+		completed.CostStatus != "unknown" || completed.CostSource != "" ||
+		completed.ReservedNUSD != nil {
+		t.Fatalf("old llm.call.completed decoded to %+v", completed)
+	}
+	usageRaw, err := json.Marshal(BuildCompatibleUsage(route, result, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(usageRaw) != oldUsageJSON {
+		t.Fatalf("llm.usage bytes = %s, want %s", usageRaw, oldUsageJSON)
+	}
+	completedRaw, err := json.Marshal(BuildCompatibleCallCompleted(route, result, "trace-1", 0, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(completedRaw) != oldCompletedJSON {
+		t.Fatalf("llm.call.completed bytes = %s, want %s", completedRaw, oldCompletedJSON)
+	}
+}

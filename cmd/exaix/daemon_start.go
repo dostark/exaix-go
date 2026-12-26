@@ -131,7 +131,7 @@ func resolveStartTarget(ctx context.Context, explicit string) (startTarget, erro
 	selection := l1.StartupConfigSelection{
 		ExplicitPath: explicit,
 		StartupDir:   dir,
-		Environment:  platform.SnapshotBootEnvironment(l1.EnvConfigPath),
+		Environment:  platform.SnapshotBootEnvironment(l1.EnvConfigPath).Lookup,
 	}
 	selected, _ := selection.Select()
 	configPath, err := filepath.Abs(selected)

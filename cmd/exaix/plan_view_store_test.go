@@ -46,7 +46,11 @@ type planViewFixture struct {
 }
 
 func planViewStartup() l1.StartupConfig {
-	return l1.StartupConfig{Config: schemas.Config{Paths: schemas.DefaultPaths()}}
+	cfg, err := schemas.DecodeConfig([]byte("[system]\nroot = \".\"\n"), schemas.DefaultLimits())
+	if err != nil {
+		panic(err)
+	}
+	return l1.StartupConfig{Config: schemas.Config{Paths: cfg.Paths}}
 }
 
 func newPlanViewFixture(t *testing.T) planViewFixture {

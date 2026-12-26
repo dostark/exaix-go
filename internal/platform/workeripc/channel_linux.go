@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 type channel struct {
@@ -147,7 +149,7 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 	stopConn := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopConn()
 
-	reader := bufio.NewReader(io.LimitReader(conn, MaxLineBytes+1))
+	reader := bufio.NewReader(io.LimitReader(conn, MaxExecutionRequestBytes+1))
 	line, received, ok := readLine(conn, reader)
 	if !ok {
 		if received {
@@ -158,6 +160,14 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 	req, refused, ok := decodeRequest(line, c.token)
 	if !ok {
 		c.refuse(ctx, conn, handler, refused)
+		return
+	}
+	if req.Op == attempt.IPCOpExecutionComplete {
+		if reader.Buffered() > 0 {
+			c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonBadRequest))
+			return
+		}
+		c.serveExecution(ctx, conn, handler, req.executionCall, req.ParseErrors)
 		return
 	}
 	if err := dispatch(ctx, handler, req); err != nil {
@@ -173,27 +183,64 @@ func (c *channel) refuse(ctx context.Context, conn net.Conn, handler Handler, r 
 	writeResponse(conn, Response{Version: ProtocolVersion, Error: r.Reason}, IODeadline)
 }
 
+func (c *channel) serveExecution(
+	ctx context.Context, conn net.Conn, handler Handler,
+	call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry,
+) {
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		return
+	}
+	callCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		var extra [1]byte
+		if _, err := conn.Read(extra[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
+			cancel()
+		}
+	}()
+	result, err := handler.ExecutionTurn(callCtx, call, parseErrors)
+	if deadlineErr := conn.SetReadDeadline(time.Now()); deadlineErr != nil {
+		_ = conn.Close()
+	}
+	<-watched
+	if callCtx.Err() != nil {
+		return
+	}
+	if err != nil {
+		reason := leaf.ProviderErrorReason
+		if refused, ok := errors.AsType[*attempt.ProviderError](err); ok {
+			reason = refused.Reason()
+		}
+		if reason == leaf.ProviderScopeDenied {
+			c.refuse(ctx, conn, handler, refusal(attempt.IPCOpExecutionComplete, string(reason)))
+			return
+		}
+		writeResponseLimit(conn, Response{Version: ProtocolVersion, Error: string(reason)},
+			MaxExecutionResponseBytes, attempt.MaxAttemptTimeout)
+		return
+	}
+	encoded, encodeErr := EncodeExecutionResponse(result)
+	if encodeErr != nil {
+		writeResponseLimit(conn, Response{Version: ProtocolVersion, Error: string(leaf.ProviderResponseTooLarge)},
+			MaxExecutionResponseBytes, attempt.MaxAttemptTimeout)
+		return
+	}
+	writeResponseLimit(conn, Response{Version: ProtocolVersion, OK: true, Execution: &encoded},
+		MaxExecutionResponseBytes, attempt.MaxAttemptTimeout)
+}
+
 // readLine reports whether any byte arrived, so an idle connection closes without a refusal.
 func readLine(conn net.Conn, reader *bufio.Reader) (line []byte, received, ok bool) {
 	if err := conn.SetReadDeadline(time.Now().Add(IODeadline)); err != nil {
 		return nil, false, false
 	}
 	line, err := reader.ReadBytes('\n')
-	if err != nil || len(line) > MaxLineBytes {
+	if err != nil || len(line) > MaxExecutionRequestBytes {
 		return nil, len(line) > 0, false
 	}
 	return line, true, true
-}
-
-func writeResponse(conn net.Conn, resp Response, limit time.Duration) {
-	encoded, err := json.Marshal(resp)
-	if err != nil || len(encoded) >= MaxLineBytes {
-		return
-	}
-	if err := conn.SetWriteDeadline(time.Now().Add(limit)); err != nil {
-		return
-	}
-	_, _ = conn.Write(append(encoded, '\n'))
 }
 
 // Close stops the listener and removes worker.sock through the verified directory handle.
@@ -208,4 +255,19 @@ func (c *channel) Close() error {
 		_ = c.root.Close()
 	})
 	return c.closeErr
+}
+
+func writeResponseLimit(conn net.Conn, resp Response, limitBytes int, limit time.Duration) {
+	encoded, err := json.Marshal(resp)
+	if err != nil || len(encoded) >= limitBytes {
+		return
+	}
+	if err := conn.SetWriteDeadline(time.Now().Add(limit)); err != nil {
+		return
+	}
+	_, _ = conn.Write(append(encoded, '\n'))
+}
+
+func writeResponse(conn net.Conn, resp Response, limit time.Duration) {
+	writeResponseLimit(conn, resp, MaxLineBytes, limit)
 }

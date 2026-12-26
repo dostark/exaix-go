@@ -12,10 +12,14 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
@@ -36,8 +40,11 @@ const (
 	stagingDirName    = "staging"
 	ipcDirName        = "ipc"
 	workerSocketName  = "worker.sock"
-	fieldAttemptID    = "attempt_id"
-	fieldViolations   = "violations"
+
+	artifactEntryScanLimit = 2
+
+	fieldAttemptID  = "attempt_id"
+	fieldViolations = "violations"
 )
 
 // ErrAttemptWorkspace reports an attempt ID, token, asset path or directory that fails the workspace checks.
@@ -51,16 +58,58 @@ type AttemptWorkspace struct {
 	mu         sync.Mutex
 	dir        string
 	executable string
+	agentSHA   leaf.Digest
 	attemptID  string
+	work       bool
 	root       *os.Root
 	logger     *slog.Logger
 }
 
 // PrepareAttemptWorkspace creates an owner-only temporary directory outside .exa and stages the assets read-only.
-// PrepareAttemptWorkspace stages assets and workspace directories for one worker container attempt.
 // It refuses an asset set over policy before it creates anything, and it leaves no directory on failure.
 func PrepareAttemptWorkspace(
 	attemptID, token string, files map[string][]byte, policy attempt.AssetPolicy,
+) (*AttemptWorkspace, error) {
+	return prepareAttemptWorkspace(attemptID, token, files, policy, executeWorkspace{})
+}
+
+type executeWorkspace struct {
+	executable string
+	timeout    time.Duration
+	work       bool
+}
+
+// PrepareExecuteWorkspace prepares one execute-step attempt workspace with the owned /work directory.
+func PrepareExecuteWorkspace(
+	attemptID, token string, files map[string][]byte, executable string, timeout time.Duration,
+) (*AttemptWorkspace, error) {
+	if !filepath.IsAbs(executable) || timeout < attempt.MinAttemptTimeout || timeout > attempt.MaxAttemptTimeout {
+		return nil, ErrAttemptWorkspace
+	}
+	if err := validateExecutionFiles(files); err != nil {
+		return nil, err
+	}
+	return prepareAttemptWorkspace(attemptID, token, files, attempt.DefaultAssetPolicy(),
+		executeWorkspace{executable: executable, timeout: timeout, work: true})
+}
+
+func validateExecutionFiles(files map[string][]byte) error {
+	task, hasTask := files[attempt.ExecutionTaskPath]
+	prompt, hasPrompt := files[attempt.ExecutionPromptPath]
+	if len(files) != 2 || !hasTask || !hasPrompt {
+		return ErrAttemptWorkspace
+	}
+	if _, err := attempt.DecodeExecutionTask(task); err != nil {
+		return err
+	}
+	if len(prompt) == 0 || len(prompt) > attempt.MaxExecutionPromptBytes || !utf8.Valid(prompt) {
+		return ErrAttemptWorkspace
+	}
+	return nil
+}
+
+func prepareAttemptWorkspace(
+	attemptID, token string, files map[string][]byte, policy attempt.AssetPolicy, execute executeWorkspace,
 ) (*AttemptWorkspace, error) {
 	if !stagingSupported {
 		return nil, attempt.ErrUnsupportedProfile
@@ -75,20 +124,24 @@ func PrepareAttemptWorkspace(
 	if !ok {
 		return nil, ErrAttemptWorkspace
 	}
-	executable, err := resolvedExecutable()
-	if err != nil {
-		return nil, err
+	executable := execute.executable
+	if executable == "" {
+		resolved, err := resolvedExecutable()
+		if err != nil {
+			return nil, err
+		}
+		executable = resolved
 	}
 	created, err := os.MkdirTemp("", attemptDirPattern)
 	if err != nil {
 		return nil, ErrAttemptWorkspace
 	}
-	ws, err := openAttemptDir(created, attemptID, executable)
+	ws, err := openAttemptDir(created, attemptID, executable, execute.work)
 	if err != nil {
 		_ = os.RemoveAll(created)
 		return nil, err
 	}
-	if err := ws.stage(rels, files, token); err != nil {
+	if err := ws.stage(rels, files, token, execute.timeout); err != nil {
 		_, _ = ws.Release(false)
 		return nil, err
 	}
@@ -124,7 +177,7 @@ func resolvedExecutable() (string, error) {
 	return resolved, nil
 }
 
-func openAttemptDir(created, attemptID, executable string) (*AttemptWorkspace, error) {
+func openAttemptDir(created, attemptID, executable string, work bool) (*AttemptWorkspace, error) {
 	dir, err := filepath.EvalSymlinks(created)
 	if err != nil || slices.Contains(strings.Split(dir, string(filepath.Separator)), ".exa") {
 		return nil, ErrAttemptWorkspace
@@ -141,19 +194,34 @@ func openAttemptDir(created, attemptID, executable string) (*AttemptWorkspace, e
 		return nil, ErrAttemptWorkspace
 	}
 	return &AttemptWorkspace{
-		dir: dir, executable: executable, attemptID: attemptID, root: root, logger: slog.New(slog.DiscardHandler),
+		dir: dir, executable: executable, attemptID: attemptID, work: work, root: root,
+		logger: slog.New(slog.DiscardHandler),
 	}, nil
 }
 
-func (ws *AttemptWorkspace) stage(rels []string, files map[string][]byte, token string) error {
-	for _, dir := range []struct {
+func stageDirectories(work bool) []struct {
+	name string
+	mode fs.FileMode
+} {
+	dirs := []struct {
 		name string
 		mode fs.FileMode
 	}{
 		{assetsDirName, attemptDirMode},
 		{stagingDirName, stagingDirMode},
 		{ipcDirName, attemptDirMode},
-	} {
+	}
+	if work {
+		dirs = append(dirs, struct {
+			name string
+			mode fs.FileMode
+		}{workDirName, stagingDirMode})
+	}
+	return dirs
+}
+
+func (ws *AttemptWorkspace) stage(rels []string, files map[string][]byte, token string, timeout time.Duration) error {
+	for _, dir := range stageDirectories(ws.work) {
 		if err := ws.mkdirOwner(dir.name, dir.mode); err != nil {
 			return err
 		}
@@ -176,6 +244,14 @@ func (ws *AttemptWorkspace) stage(rels []string, files map[string][]byte, token 
 		}
 	}
 	env := attempt.EnvAttemptToken + "=" + token + "\n"
+	if timeout != 0 {
+		digest, err := attemptExecutableDigest(ws.executable)
+		if err != nil {
+			return err
+		}
+		ws.agentSHA = digest
+		env += attempt.EnvCompletionTimeoutMS + "=" + strconv.FormatInt(timeout.Milliseconds(), 10) + "\n"
+	}
 	return ws.writeFile(tokenEnvName, []byte(env), tokenFileMode)
 }
 
@@ -238,14 +314,64 @@ func (ws *AttemptWorkspace) SeccompProfile() string {
 	return filepath.Join(ws.dir, SeccompProfileName)
 }
 
-// Mounts returns the four Sandboxed bind mounts: assets, staging, worker.sock and the resolved executable.
+// Mounts returns the four Sandboxed bind mounts and the execute-step work mount.
 func (ws *AttemptWorkspace) Mounts() []attempt.MountSpec {
-	return []attempt.MountSpec{
+	mounts := []attempt.MountSpec{
 		{Source: filepath.Join(ws.dir, assetsDirName), Target: attempt.ContainerAssetsDir, ReadOnly: true},
 		{Source: ws.StagingDir(), Target: attempt.ContainerStagingDir},
 		{Source: filepath.Join(ws.dir, ipcDirName, workerSocketName), Target: attempt.ContainerWorkerSocket},
 		{Source: ws.executable, Target: attempt.ContainerExecutable, ReadOnly: true},
 	}
+	if ws.work {
+		mounts = append(mounts, attempt.MountSpec{Source: ws.WorkDir(), Target: attempt.ContainerWorkDir})
+	}
+	return mounts
+}
+
+// WorkDir returns the host path of the execute-step work mount, or an empty string for other tasks.
+func (ws *AttemptWorkspace) WorkDir() string {
+	if !ws.work {
+		return ""
+	}
+	return filepath.Join(ws.dir, workDirName)
+}
+
+// Work returns a rooted handle over the execute-step work directory.
+func (ws *AttemptWorkspace) Work() *os.Root {
+	if ws == nil || !ws.work {
+		return nil
+	}
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	if ws.root == nil {
+		return nil
+	}
+	root, err := ws.root.OpenRoot(workDirName)
+	if err != nil {
+		return nil
+	}
+	return root
+}
+
+// RemoveToken removes token.env through the open root without closing the workspace.
+func (ws *AttemptWorkspace) RemoveToken() error {
+	if ws == nil {
+		return nil
+	}
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	if ws.root == nil {
+		return nil
+	}
+	if err := ws.root.Remove(tokenEnvName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// WorkOwnershipReclaimable reports whether an ownership report found no daemon-owned work entries.
+func WorkOwnershipReclaimable(report attempt.StagingOwnershipReport) bool {
+	return report.DaemonOwned == 0
 }
 
 // EnvFile returns the host path of token.env.
@@ -421,3 +547,82 @@ func (ws *AttemptWorkspace) unlockTree() {
 		return nil
 	})
 }
+
+func attemptExecutableDigest(executable string) (leaf.Digest, error) {
+	root, err := os.OpenRoot(filepath.Dir(executable))
+	if err != nil {
+		return "", ErrAttemptWorkspace
+	}
+	defer func() { _ = root.Close() }()
+	name := filepath.Base(executable)
+	listed, err := root.Lstat(name)
+	if err != nil || !listed.Mode().IsRegular() {
+		return "", ErrAttemptWorkspace
+	}
+	file, opened, err := openListedRegular(root, name, listed, listedFileOpenFlags)
+	if err != nil {
+		return "", ErrAttemptWorkspace
+	}
+	defer func() { _ = file.Close() }()
+	hash := sha256.New()
+	n, err := io.Copy(hash, file)
+	if err != nil || n != opened.Size() {
+		return "", ErrAttemptWorkspace
+	}
+	return leaf.Digest(hex.EncodeToString(hash.Sum(nil))), nil
+}
+
+func (ws *AttemptWorkspace) readArtifact(name string, limit int64) ([]byte, error) {
+	listedDir, err := ws.root.Lstat(stagingDirName)
+	if err != nil || !listedDir.IsDir() {
+		return nil, ErrStagingUnreadable
+	}
+	root, err := ws.root.OpenRoot(stagingDirName)
+	if err != nil {
+		return nil, ErrStagingUnreadable
+	}
+	defer func() { _ = root.Close() }()
+	openedDir, err := root.Stat(".")
+	if err != nil || !os.SameFile(listedDir, openedDir) || !onlyArtifact(root, name) {
+		return nil, ErrStagingUnreadable
+	}
+	return readListedArtifact(root, name, limit)
+}
+
+func onlyArtifact(root *os.Root, name string) bool {
+	dir, err := root.Open(".")
+	if err != nil {
+		return false
+	}
+	defer func() { _ = dir.Close() }()
+	names, err := dir.Readdirnames(artifactEntryScanLimit)
+	return (err == nil || errors.Is(err, io.EOF)) && len(names) == 1 && names[0] == name
+}
+
+func readListedArtifact(root *os.Root, name string, limit int64) ([]byte, error) {
+	listed, err := root.Lstat(name)
+	if err != nil || !validStagedFile(listed, limit) {
+		return nil, ErrStagingUnreadable
+	}
+	file, opened, err := openListedRegular(root, name, listed, listedFileOpenFlags)
+	if err != nil {
+		return nil, ErrStagingUnreadable
+	}
+	defer func() { _ = file.Close() }()
+	if !validStagedFile(opened, limit) {
+		return nil, ErrStagingUnreadable
+	}
+	data, err := readWithinLimit(file, int(limit))
+	if err != nil || int64(len(data)) != listed.Size() {
+		return nil, ErrStagingUnreadable
+	}
+	return data, nil
+}
+
+func validStagedFile(info fs.FileInfo, limit int64) bool {
+	links, ok := stagingLinks(info)
+	return ok && links == 1 && info.Mode().IsRegular() && info.Size() <= limit
+}
+
+// AgentSHA256 returns the host digest of the executable that an execute-step worker runs.
+func (ws *AttemptWorkspace) AgentSHA256() leaf.Digest { return ws.agentSHA }

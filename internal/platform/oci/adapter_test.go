@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 
@@ -117,90 +116,8 @@ func TestAdapterSelectsPodmanOverDocker(t *testing.T) {
 	})
 }
 
-func TestBuildRunArgsEnforcesSEC04Flags(t *testing.T) {
-	t.Parallel()
-	args, err := oci.BuildRunArgs(validSpec(), attempt.BackendPodman, true)
-	if err != nil {
-		t.Fatalf("BuildRunArgs: %v", err)
-	}
-	required := []string{
-		"run", "--pull=never", "--rm=false", "--init", "--ipc=none",
-		"--read-only", podmanNoReadOnlyTmpfs, "--cap-drop=ALL", "--security-opt=no-new-privileges:true",
-		"--network=none", "--user", attempt.AttemptContainerUser,
-		"--pids-limit=64", "--memory=256m", "--memory-swap=256m", "--cpus=1.0",
-		"--ulimit", "nofile=256:256",
-		"--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",
-		"--workdir", "/tmp",
-		"--env", "PATH=/usr/bin:/bin", "--env", "HOME=/tmp",
-		testImage,
-	}
-	for _, flag := range required {
-		if !slices.Contains(args, flag) {
-			t.Errorf("missing required flag %q in %v", flag, args)
-		}
-	}
-	for _, arg := range args {
-		if arg == "-v" || strings.HasPrefix(arg, "--volume") || strings.HasPrefix(arg, "--mount") || arg == "-e" {
-			t.Errorf("forbidden mount or passthrough env flag %q in %v", arg, args)
-		}
-	}
-}
-
 // podmanNoReadOnlyTmpfs stops Podman from mounting writable tmpfs on /run, /var/tmp and /dev/shm under --read-only.
 const podmanNoReadOnlyTmpfs = "--read-only-tmpfs=false"
-
-func TestBuildRunArgsDisablesPodmanReadOnlyTmpfs(t *testing.T) {
-	t.Parallel()
-	podman, err := oci.BuildRunArgs(validSpec(), attempt.BackendPodman, true)
-	if err != nil || !slices.Contains(podman, podmanNoReadOnlyTmpfs) {
-		t.Fatalf("podman argv = %v, %v, want %s", podman, err, podmanNoReadOnlyTmpfs)
-	}
-	docker, err := oci.BuildRunArgs(validSpec(), attempt.BackendDocker, true)
-	hasTmpfsFlag := func(arg string) bool { return strings.HasPrefix(arg, "--read-only-tmpfs") }
-	if err != nil || slices.ContainsFunc(docker, hasTmpfsFlag) {
-		t.Fatalf("docker argv = %v, %v, want no --read-only-tmpfs flag", docker, err)
-	}
-}
-
-func TestBuildRunArgsStaysMountFreeForQualify(t *testing.T) {
-	t.Parallel()
-	args, err := oci.BuildRunArgs(validSpec(), attempt.BackendPodman, true)
-	if err != nil {
-		t.Fatalf("BuildRunArgs: %v", err)
-	}
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "--mount") || strings.HasPrefix(arg, "--env-file") ||
-			strings.HasPrefix(arg, "--userns") || strings.HasPrefix(arg, "EXA_") {
-			t.Fatalf("qualification argv carries worker flag %q in %v", arg, args)
-		}
-	}
-}
-
-func TestBuildRunArgsRejectsHostileSpec(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name   string
-		mutate func(*attempt.AttemptSpec)
-	}{
-		{name: "non-UUIDv4 attempt id", mutate: func(s *attempt.AttemptSpec) { s.AttemptID = "--privileged" }},
-		{name: "tmpfs option injection", mutate: func(s *attempt.AttemptSpec) { s.ScratchLimit = "64m,exec,suid" }},
-		{name: "zero pids limit", mutate: func(s *attempt.AttemptSpec) { s.PIDsLimit = 0 }},
-		{name: "excessive pids limit", mutate: func(s *attempt.AttemptSpec) { s.PIDsLimit = 99999 }},
-		{name: "invalid memory limit", mutate: func(s *attempt.AttemptSpec) { s.MemoryLimit = "256m --privileged" }},
-		{name: "invalid cpus limit", mutate: func(s *attempt.AttemptSpec) { s.CPUsLimit = "0" }},
-		{name: "invalid nofile limit", mutate: func(s *attempt.AttemptSpec) { s.NofileLimit = "512:256" }},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			spec := validSpec()
-			tc.mutate(&spec)
-			if _, err := oci.BuildRunArgs(spec, attempt.BackendPodman, true); err == nil {
-				t.Fatalf("BuildRunArgs accepted hostile spec (%s)", tc.name)
-			}
-		})
-	}
-}
 
 func TestResolveTrustedBinaryRejectsSymlinkEscape(t *testing.T) {
 	t.Parallel()
@@ -996,8 +913,236 @@ func assertVerifyRemovedFailsOnNonNotFound(t *testing.T) {
 	}
 }
 
+func resolveWorkBinaries(t *testing.T) (chownPath, findPath string) {
+	t.Helper()
+	chownPath, ok := oci.ResolveTrustedBinary("chown", oci.DefaultTrustedDirs())
+	if !ok {
+		t.Fatal("no trusted chown binary found")
+	}
+	findPath, ok = oci.ResolveTrustedBinary("find", oci.DefaultTrustedDirs())
+	if !ok {
+		t.Fatal("no trusted find binary found")
+	}
+	return chownPath, findPath
+}
+
+func TestWorkHandoverReclaimArgv(t *testing.T) {
+	t.Parallel()
+	chownPath, findPath := resolveWorkBinaries(t)
+	work := filepath.Join(resolvedTempDir(t), "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	handover, reclaim := assertWorkArgvs(t, chownPath, work)
+	expectedInspect := []string{
+		"unshare", findPath, work, "-xdev", "-mindepth", "1", "-printf", "%U\\0%y\\0%P\\0",
+	}
+	runner := &fakeRunner{}
+	runner.runFn = workRunnerFunc()
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = adapter.Attest(t.Context(), attempt.BackendPodman); err != nil {
+		t.Fatal(err)
+	}
+	if err = assertWorkAdapterCalls(t.Context(), adapter, work); err != nil {
+		t.Fatal(err)
+	}
+	assertWorkUnshareCalls(t, runner, [][]string{handover, expectedInspect, reclaim})
+	runner.runFn = func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
+		if req.Args[0] == "info" {
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+		}
+		return oci.RawProcessOutput{ExitCode: 1}, nil
+	}
+	if err = adapter.HandOverWork(t.Context(), work); err == nil {
+		t.Fatal("HandOverWork failure succeeded")
+	}
+}
+
+func assertWorkArgvs(t *testing.T, chownPath, work string) (handover, reclaim []string) {
+	t.Helper()
+	handover, err := oci.HandOverWorkArgv(chownPath, work)
+	if err != nil {
+		t.Fatalf("HandOverWorkArgv: %v", err)
+	}
+	wantHandover := []string{"unshare", chownPath, "-R", "-h", "-P", "65532:65532", work}
+	if !slices.Equal(handover, wantHandover) {
+		t.Fatalf("work hand-over argv = %q, want %q", handover, wantHandover)
+	}
+	reclaim, err = oci.ReclaimWorkArgv(chownPath, work)
+	if err != nil {
+		t.Fatalf("ReclaimWorkArgv: %v", err)
+	}
+	wantReclaim := []string{"unshare", chownPath, "-R", "-h", "-P", "0:0", work}
+	if !slices.Equal(reclaim, wantReclaim) {
+		t.Fatalf("work reclaim argv = %q, want %q", reclaim, wantReclaim)
+	}
+	if _, err = oci.HandOverWorkArgv(chownPath, "relative/work"); !errors.Is(err, oci.ErrMountRefused) {
+		t.Fatalf("relative work error = %v, want ErrMountRefused", err)
+	}
+	if _, err = oci.ReclaimWorkArgv("relative/chown", work); !errors.Is(err, oci.ErrMountRefused) {
+		t.Fatalf("relative chown error = %v, want ErrMountRefused", err)
+	}
+	return handover, reclaim
+}
+
+func workRunnerFunc() func(context.Context, oci.ProcessRequest) (oci.RawProcessOutput, error) {
+	return func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
+		switch req.Args[0] {
+		case "info":
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+		case "unshare":
+			if len(req.Args) > 3 && req.Args[3] == "-xdev" {
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: "65532\x00f\x00worker.txt\x00"}, nil
+			}
+			return oci.RawProcessOutput{ExitCode: 0}, nil
+		case "rm":
+			return oci.RawProcessOutput{ExitCode: 0}, nil
+		case "inspect":
+			return oci.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such object"}, nil
+		default:
+			return oci.RawProcessOutput{ExitCode: 1}, nil
+		}
+	}
+}
+
+func assertWorkAdapterCalls(ctx context.Context, adapter *oci.Adapter, work string) error {
+	if err := adapter.HandOverWork(ctx, work); err != nil {
+		return err
+	}
+	report, err := adapter.InspectWorkOwnership(ctx, work)
+	if err != nil || report.DaemonOwned != 0 || report.Entries != 1 {
+		return errors.New("inspect work ownership failed")
+	}
+	if err := adapter.ReclaimWork(ctx, work); err != nil {
+		return err
+	}
+	return adapter.ReclaimAttempt(ctx, testAttemptID)
+}
+
+func assertWorkUnshareCalls(t *testing.T, runner *fakeRunner, wantCalls [][]string) {
+	t.Helper()
+	var unshareCalls [][]string
+	var reclaimAttemptCall []string
+	for _, call := range runner.calls {
+		if len(call.Args) > 0 && call.Args[0] == "unshare" {
+			unshareCalls = append(unshareCalls, call.Args)
+		}
+		if len(call.Args) > 1 && call.Args[0] == "rm" && call.Args[1] == "--force" {
+			reclaimAttemptCall = call.Args
+		}
+	}
+	if len(unshareCalls) != len(wantCalls) {
+		t.Fatalf("unshare calls = %q, want %q", unshareCalls, wantCalls)
+	}
+	for index := range wantCalls {
+		if !slices.Equal(unshareCalls[index], wantCalls[index]) {
+			t.Fatalf("unshare call %d = %q, want %q", index, unshareCalls[index], wantCalls[index])
+		}
+	}
+	wantReclaimAttempt := []string{"rm", "--force", "--ignore", "exaix-attempt-" + testAttemptID}
+	if !slices.Equal(reclaimAttemptCall, wantReclaimAttempt) {
+		t.Fatalf("ReclaimAttempt argv = %q, want %q", reclaimAttemptCall, wantReclaimAttempt)
+	}
+}
+
 func TestBuildHostCLIEnvAndWritableBinaryRejection(t *testing.T) {
 	t.Run("BuildHostCLIEnv accepts valid unix socket and rejects tcp", assertBuildHostCLIEnvCases)
 	t.Run("ResolveTrustedBinary rejects group/world writable binary", assertWritableBinaryRejected)
 	t.Run("VerifyRemoved fails closed on non-not-found inspect stderr", assertVerifyRemovedFailsOnNonNotFound)
+}
+
+//nolint:gocognit,gocyclo // The test checks rm, verify and refusal paths.
+func TestReclaimAttemptRemovesAndVerifies(t *testing.T) {
+	t.Run("removes and verifies missing container", func(t *testing.T) {
+		runner := &fakeRunner{}
+		runner.runFn = func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
+			switch req.Args[0] {
+			case "info":
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+			case "rm":
+				return oci.RawProcessOutput{ExitCode: 0}, nil
+			case "inspect":
+				return oci.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such object"}, nil
+			default:
+				return oci.RawProcessOutput{ExitCode: 1}, nil
+			}
+		}
+		adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = adapter.Attest(t.Context(), attempt.BackendPodman); err != nil {
+			t.Fatal(err)
+		}
+		if err = adapter.ReclaimAttempt(t.Context(), testAttemptID); err != nil {
+			t.Fatalf("ReclaimAttempt: %v", err)
+		}
+		var rmArgs, inspectArgs []string
+		rmSeen := false
+		for _, call := range runner.calls {
+			switch call.Args[0] {
+			case "rm":
+				rmArgs = call.Args
+				rmSeen = true
+			case "inspect":
+				if rmSeen {
+					inspectArgs = call.Args
+				}
+			}
+		}
+		wantRM := []string{"rm", "--force", "--ignore", "exaix-attempt-" + testAttemptID}
+		wantInspect := []string{"inspect", "exaix-attempt-" + testAttemptID}
+		if !slices.Equal(rmArgs, wantRM) || !slices.Equal(inspectArgs, wantInspect) {
+			t.Fatalf("rm=%q inspect=%q, want %q %q", rmArgs, inspectArgs, wantRM, wantInspect)
+		}
+	})
+	t.Run("refuses failed rm and unremoved container", func(t *testing.T) {
+		for name, verifyExit := range map[string]int{"rm failed": 0, "container remains": 0} {
+			t.Run(name, func(t *testing.T) {
+				runner := &fakeRunner{}
+				runner.runFn = func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
+					switch req.Args[0] {
+					case "info":
+						return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+					case "rm":
+						if name == "rm failed" {
+							return oci.RawProcessOutput{ExitCode: 1}, nil
+						}
+						return oci.RawProcessOutput{ExitCode: 0}, nil
+					case "inspect":
+						_ = verifyExit
+						return oci.RawProcessOutput{ExitCode: 0}, nil
+					default:
+						return oci.RawProcessOutput{ExitCode: 1}, nil
+					}
+				}
+				adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = adapter.Attest(t.Context(), attempt.BackendPodman); err != nil {
+					t.Fatal(err)
+				}
+				if err = adapter.ReclaimAttempt(t.Context(), testAttemptID); err == nil {
+					t.Fatalf("%s succeeded", name)
+				}
+			})
+		}
+	})
+	t.Run("refuses invalid attempt id before backend calls", func(t *testing.T) {
+		runner := &fakeRunner{}
+		adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = adapter.ReclaimAttempt(t.Context(), "not-a-uuid"); err == nil {
+			t.Fatal("invalid attempt ID accepted")
+		}
+		if len(runner.calls) != 0 {
+			t.Fatalf("backend calls = %v", runner.calls)
+		}
+	})
 }

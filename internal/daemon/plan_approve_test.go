@@ -383,10 +383,12 @@ func TestApproveReplayAndConflict(t *testing.T) {
 	f.store.resetOperations()
 	f.journal.resetReads()
 	configReads := f.config.reads
-	if replay := f.replayed(); !reflect.DeepEqual(*replay.Plan, first) {
-		t.Errorf("replay = %+v, want %+v", *replay.Plan, first)
+	want := first
+	want.State = leaf.RunStateExecuting
+	if replay := f.replayed(); !reflect.DeepEqual(*replay.Plan, want) {
+		t.Errorf("replay = %+v, want %+v", *replay.Plan, want)
 	}
-	if got := f.journal.readNames(); !slices.Equal(got, []string{"approval_by_request"}) {
+	if got := f.journal.readNames(); !slices.Equal(got, []string{"approval_by_request", "events"}) {
 		t.Errorf("replay reads = %v", got)
 	}
 	conflicts := map[string]func(*daemon.ControlRequest){

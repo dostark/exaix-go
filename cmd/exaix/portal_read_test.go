@@ -57,7 +57,7 @@ func startPortalDaemon(t *testing.T) livePortalDaemon {
 
 func startPortalDaemonWithConfig(t *testing.T, configBody func(target string) string) livePortalDaemon {
 	t.Helper()
-	binary, root := buildBinary(t), shortTempDir(t)
+	binary, root := buildFakeOCIBinary(t), shortTempDir(t)
 	target := filepath.Join(root, "docs")
 	mkdirChmod(t, target, 0o700)
 	if err := os.WriteFile(filepath.Join(target, portalReadFile), []byte(portalTestContent), 0o600); err != nil {
@@ -414,21 +414,22 @@ func TestPortalReadDeniedAfterExpiry(t *testing.T) {
 	startup := l1.StartupConfig{Config: schemas.Config{
 		Portals: []schemas.PortalPermissions{{Alias: portalReadAlias, TargetPath: root}},
 	}}
-	portal, closePortal, err := openDaemonPortal(startup, "instance", store, nil, func() time.Time { return now })
+	portal, err := openDaemonPortalWithGitTrustedDirs(startup, "instance", store, nil,
+		func() time.Time { return now }, testGitTrustedDirs(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = closePortal() }()
+	defer func() { _ = portal.Close() }()
 	ttl := int64(1)
-	if reply := portal.Activate(t.Context(), 0, portalReadAlias); reply.Reason != "" {
+	if reply := portal.broker.Activate(t.Context(), 0, portalReadAlias); reply.Reason != "" {
 		t.Fatalf("activate: %+v", reply)
 	}
-	issued := portal.IssueGrant(t.Context(), 0, portalReadAlias, &ttl)
+	issued := portal.broker.IssueGrant(t.Context(), 0, portalReadAlias, &ttl)
 	if issued.Reason != "" || issued.GrantID == "" {
 		t.Fatalf("issue: %+v", issued)
 	}
 	now = now.Add(time.Second)
-	reply := portal.Read(t.Context(), 0, broker.ReadRequest{
+	reply := portal.broker.Read(t.Context(), 0, broker.ReadRequest{
 		Alias: portalReadAlias, GrantID: issued.GrantID, Path: portalReadFile, Action: leaf.ActionKindRead,
 	})
 	if reply.Reason != broker.ReasonGrantExpired || reply.Content != nil {
@@ -630,7 +631,7 @@ func TestPortalRevokeAndDeactivateRejectMalformedArgs(t *testing.T) {
 
 func TestMilestone4StandaloneSecurityAcceptance(t *testing.T) {
 	t.Parallel()
-	binary := buildBinary(t)
+	binary := buildFakeOCIBinary(t)
 	assertStandaloneBuild(t, binary)
 
 	root := shortTempDir(t)
@@ -951,6 +952,7 @@ func assertGrantAlertChainFailure(t *testing.T) {
 		portalJournal: func(store *journalstore.Store, _ daemonJournalLayer) broker.Journal {
 			return failingChainJournal{Store: store, err: errors.New("chain failed")}
 		},
+		gitTrustedDirs: testGitTrustedDirs(t),
 	}
 	code := runDaemonOwned(resolvedRoot, "instance", startup, configPath, logger, &stderr, seam)
 	if code != exitFailure {

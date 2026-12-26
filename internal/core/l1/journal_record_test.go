@@ -27,8 +27,49 @@ const (
 	costModeValue = "value"
 )
 
+const releaseOperation = "publish:plan"
+
 func releaseTime() time.Time {
 	return time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+}
+
+func TestValidateAuditReceiptChecksEveryLink(t *testing.T) {
+	record := scopedReleaseRecord(t)
+	prevHash := strings.Repeat("a", 64)
+	valid := l1.AuditReceipt{
+		RecordID: record.ID, PrevHash: prevHash, Digest: l1.HashJournalRecord(prevHash, record),
+		OperationRef: releaseOperation, Sequence: 7,
+	}
+	if err := l1.ValidateAuditReceipt(valid, record, releaseOperation); err != nil {
+		t.Fatalf("valid receipt refused: %v", err)
+	}
+	// withPrevHash keeps the digest consistent, so only the hash format check can refuse the receipt.
+	withPrevHash := func(hash string) func(*l1.AuditReceipt) {
+		return func(r *l1.AuditReceipt) {
+			r.PrevHash = hash
+			r.Digest = l1.HashJournalRecord(hash, record)
+		}
+	}
+	cases := map[string]func(*l1.AuditReceipt){
+		"record ID":               func(r *l1.AuditReceipt) { r.RecordID = "other" },
+		"operation ref":           func(r *l1.AuditReceipt) { r.OperationRef = "publish:other" },
+		"zero sequence":           func(r *l1.AuditReceipt) { r.Sequence = 0 },
+		"negative sequence":       func(r *l1.AuditReceipt) { r.Sequence = -1 },
+		"short previous hash":     withPrevHash(prevHash[1:]),
+		"uppercase previous hash": withPrevHash(strings.Repeat("A", 64)),
+		"changed previous hash":   func(r *l1.AuditReceipt) { r.PrevHash = strings.Repeat("b", 64) },
+		"empty previous hash":     func(r *l1.AuditReceipt) { r.PrevHash = "" },
+		"changed digest":          func(r *l1.AuditReceipt) { r.Digest = strings.Repeat("0", 64) },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			receipt := valid
+			change(&receipt)
+			if err := l1.ValidateAuditReceipt(receipt, record, releaseOperation); err == nil {
+				t.Errorf("ValidateAuditReceipt accepted %+v", receipt)
+			}
+		})
+	}
 }
 
 // pinnedEntry is what the journal caller supplied for one row. The recorder wrote it before the pinned service ran.
@@ -615,4 +656,16 @@ func TestSecurityJournalInputMatchesEncodedEvent(t *testing.T) {
 	if _, err := l1.SecurityJournalInput(empty); err == nil {
 		t.Fatal("an empty policy revision was accepted")
 	}
+}
+
+func scopedReleaseRecord(t *testing.T) l1.JournalActivity {
+	t.Helper()
+	record, err := l1.EncodeJournalRecord(l1.JournalInput{
+		ID: "permit", TraceID: "trace", Actor: "uid:1", ActionType: "broker.portal.read.allowed",
+		Timestamp: releaseTime(),
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record
 }

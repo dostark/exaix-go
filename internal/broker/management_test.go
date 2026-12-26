@@ -134,10 +134,12 @@ func newGrantAlertFixture(t *testing.T, journal *grantAlertJournal) *grantAlertF
 		Portals: []schemas.PortalPermissions{{
 			Alias: "docs", TargetPath: "/private/target",
 		}},
-		Policy:  policy,
-		Roots:   &portalRootProbe{},
-		Journal: journal,
-		Clock:   func() time.Time { return f.now },
+		Policy:         policy,
+		Roots:          &portalRootProbe{},
+		Git:            stubPortalGitResolver{},
+		IntentVerifier: stubIntentVerifier{},
+		Journal:        journal,
+		Clock:          func() time.Time { return f.now },
 		NewID: func() (string, error) {
 			idsMu.Lock()
 			defer idsMu.Unlock()

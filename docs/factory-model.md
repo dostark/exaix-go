@@ -54,7 +54,7 @@ Every Factory operation binds three inputs: the Exaix behavior it preserves, the
 | Factory operation | Security contract |
 | --- | --- |
 | **Ingress, plan and admit** (`SEC-01`, `SEC-07`) | Authenticate external ingress (chat, issue trackers, peer agents) at the Broker boundary and treat external payloads as `untrusted` data. Verify the immediate and originating principal, tenant, action, resource and policy revision — a wire claim alone grants nothing. Security denial ends that request. Every Plan undergoes independent critic review before the Plan gate; plan auto-approval requires repository opt-in and never covers privileged actions. |
-| **Execute an attempt** (`SEC-04`, `SEC-05`, `SEC-06`, `SEC-08`, `SEC-09`) | Run every attempt in a dedicated OCI container, including Solo. The Broker prepares verified inputs, supplies an isolated staging tree and mediates approved egress. Provider credentials, signer keys, validator holdouts and publication credentials stay outside the worker. Backend loss stops admission. Implementers may add new unit tests (TDD), while pre-existing tests, holdouts and CI/check configs remain tamper-protected. The [provider egress guide](provider-egress.md) shows the brokered model call. |
+| **Execute an attempt** (`SEC-04`, `SEC-05`, `SEC-06`, `SEC-08`, `SEC-09`) | Run every attempt in a dedicated OCI container, including Solo. The Broker prepares verified inputs, supplies an isolated staging tree and mediates approved egress. Provider credentials, signer keys, validator holdouts and publication credentials stay outside the worker. Provider calls follow one pinned route plan and the static capability table without catalog egress; each fallback hop rechecks destination ceiling, privacy pins and credential availability before its own permit, and each route has an isolated circuit breaker. Backend loss stops admission. Implementers may add new unit tests (TDD), while pre-existing tests, holdouts and CI/check configs remain tamper-protected. The [provider egress guide](provider-egress.md) shows the brokered model call. |
 | **Validate and integrate** (`SEC-05`, `SEC-07`, `SEC-10`) | The validator inspects a quiescent read-only candidate and protected checks under separate authority. Candidate code receives neither holdout storage nor the evidence writer. For a multi-step Phase, child step runs merge to the parent working branch via automated checks using child-scoped policy decisions; an independent human approves the final assembled tree hash once. Each child run holds its own grant. A moved base or changed tree requires fresh checks and a new approval. |
 | **Record and recover effects** (`SEC-07`, `SEC-11`) | Persist intent before dispatch and bind each effect to its operation ID, approved inputs and current grant. After interruption, reconcile using an independent receipt or authoritative target state. An unresolved outcome stays parked (`outcome_unknown`); retry budgets never authorize a duplicate dispatch. |
 | **Produce evidence** (`SEC-11`, `SEC-13`) | Preserve the activity journal format and SHA-256 hash chain. Record redacted facts and protected references. Anchor signed checkpoints outside SQLite for offline verification. With a signing key in the Linux Secret Service, the daemon appends Ed25519-signed `journal.checkpoint` rows after every 256 acknowledged non-checkpoint rows and at a clean stop. `exactl log verify` checks the chain, each signature, the covered row and head, and one key identity; an exported mode `0600` checkpoint pin detects rollback, truncation behind the pinned checkpoint or a key change. Without the key the daemon reports `journal_signing=unavailable` and writes no checkpoint. A same-UID process that can read the unlocked Secret Service item remains a residual. |
@@ -86,7 +86,7 @@ Factory state uses **two stores** and **zero mutable database tables**:
 - **Hash chain:** `row_hash` is lowercase SHA-256 of `prev_hash`, `id`, `trace_id`, `actor`, `action_type`, `timestamp` and `sha256(payload)` joined by `\n` (no trailing newline). The first row has an empty `prev_hash`.
 - **Typed events:** `l1.EncodeFactoryJournalEvent` sets `action_type` to the event type; `l1.EncodeSecurityJournalEvent` sets `action_type` to `factory.security.evaluated`. Both place correlation in `trace_id` and scope in `target`.
 - **Synchronous store:** `journalstore.Store.AppendInputs` and `Store.Append` read the head and insert inside one `BEGIN IMMEDIATE` transaction. The ack (`l1.JournalAck` or `l1.AuditReceipt`) arrives only after COMMIT.
-- **Head-linked sink:** `l1.AuditSink.Append` links the record to the head, recomputes the row hash and returns the committed `PrevHash` and `Digest`. `TrustedDispatch.ReleaseAfterAudit` releases the effect only when the receipt binds the record.
+- **Head-linked sink:** `l1.AuditSink.Append` links the record to the head, recomputes the row hash and returns the committed `PrevHash` and `Digest`. `l1.ReleaseScopedAfterAudit` releases the effect only when the receipt binds the record.
 - **Single-use transaction:** `Store.WithWriteTx` runs `RunEvents`, the pure decision rule and `AppendFactoryEvents` in one transaction. The store enforces the rule itself. Factory actions are refused outside `AppendFactoryEvents`. One transaction binds one run. A second `factory.decision.consumed` of one decision anywhere in the journal is refused. A failed call, a panic or an early exit commits nothing. An identity that encoding would change, such as one with invalid UTF-8, is refused before it is stored. The free-text observed result of an effect is not an identity and keeps replacement characters. A security event whose decision reference, effect reference or policy revision would change is refused too. A consumed row that is not JSON refuses every consumption as a row mismatch. The store does not guard the consumption of approval grants.
 - **Run events:** `AppendFactoryEvents` sets the trace to the run, and `RunEvents` reads only the closed Factory transition set.
 
@@ -130,7 +130,7 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
   - *Integration scope:* repository, target ref, base revision and candidate tree (rejected if any is missing).
   - Consumption is recorded as a journal event, never mutated on the decision file.
 - **Approval grant (`schemas.ApprovalGrant`):** Scoped metadata and `content_digest` with no stored state. `AuthorityBindingRecord.MatchesEnvelope` verifies the envelope digest.
-- **Effect intent (`schemas.EffectIntent`):** Carries an idempotency key and preconditions; holds no stored status or observed result.
+- **Effect intent (`schemas.EffectIntent`):** Carries a round-scoped effect ID, operation ID, idempotency key, kind and ordered preconditions; holds no stored status or observed result. The core commit effect uses kind `ref_update` and the seven preconditions described under [core step execution](#core-step-execution).
 - **Evidence (`schemas.Evidence`):** Names the check kind, criterion ID, candidate tree hash and parent base revision.
 - **Escalation (`schemas.Escalation`):** Names the required gate. An `interview_required` or `critic_limit` escalation also names the preallocated decision ID. An escalation ID must fit the run slot form: it starts with a lowercase letter or digit and then uses lowercase letters, digits and hyphens, at most 128 bytes. The journal records the resolution.
 - **Factory events (`schemas.FactoryEvent`):** Version 1 transitions under `factory.`:
@@ -177,7 +177,7 @@ Retrieved text is **data**, never an instruction, regardless of trust level.
 | **Decision** | `ConsumeDecision` | Emits `factory.decision.consumed` for an approved decision matching run, gate and scope. Rejects missing decisions and double consumption. |
 | **Approval grant** | `FoldApprovalGrant`, `ConsumeApprovalGrant` | Rejects revoked, expired, consumed or scope-mismatched grants (operation, tenant, resource, policy revision or digest). |
 | **Policy** | `EvaluatePolicy`, `MatchResourcePattern` | Returns `denied`, `approval_required` or `approved` plus a security event (three stages below). |
-| **Effect** | `DeriveIdempotencyKey`, `FoldEffectState`, `PlanEffectDispatch`, `RecordEffectOutcome`, `ReconcileEffect` | Hashes length-prefixed fields for idempotency. Finished effects return their recorded result; interrupted or `outcome_unknown` effects park until reconciled with a receipt. |
+| **Effect** | `DeriveIdempotencyKey`, `FoldEffectState`, `PlanEffectDispatch`, `RecordEffectOutcome`, `ReconcileEffect` | Hashes length-prefixed fields for idempotency. Finished effects return their recorded result; interrupted or `outcome_unknown` effects park until reconciled with a receipt. A core step commit uses a round-scoped effect ID and operation ID; `outcome_unknown` exits only through reconciliation. |
 | **Evidence** | `VerifyIntegrationEvidence` | Requires a passing check of the required kind for every criterion on the exact target base and candidate tree. Stale evidence rejects the candidate; judged checks alone never satisfy integration. |
 | **Escalation** | `RaiseEscalation`, `ResolveEscalationAndResume`, `EscalateUnresolvable` | A verified human answer to the active interview or critic-limit escalation resumes Planning on approval and cancels on rejection. An amendment keeps the decision open. Execution resume rechecks effect authority, policy and grant. Terminal escalation requires an orchestrator finding bound to the active cause and digest. |
 | **Dispatch** | `EvaluateDispatch` | Returns `allowed`, `queued`, `blocked_policy`, `blocked_budget` or `blocked_grant`. A child run never reuses a parent or sibling approval; the broker derives decision reference and approver from the child run's own decision. A child dispatch names its root as a repository child (F9) or a plan step (F11), and an unclassified child is denied. A run without a parent carries no child classification. A plan-step child accepts only its broker binding, compares it with the separately admitted facts, and never accepts a separate approval or privileged authority. |
@@ -202,10 +202,9 @@ The `internal/core/l1` package wraps `l0` rules and `schemas` decoders with scop
 
 `l1.RunDirectory` publishes immutable content under one run identity:
 
-- **Namespace:** objects live at `runs/<run>/objects/<digest>`; slot descriptors live at `runs/<run>/slots/<kind>/<item>` (`kind` is closed: `request`, `run`, `plan`, `summary`, `evidence`, `escalation`, `specification` or `grant`) and are written last so readers see either absent or complete verified content. A specification slot uses the full lowercase content digest as its item, so each revision stays readable. A grant slot item is `grant-<uuid>`. Only grant slot descriptors can be listed and removed, and a removal keeps the object.
+- **Namespace:** objects live at `runs/<run>/objects/<digest>`; slot descriptors live at `runs/<run>/slots/<kind>/<item>` (`kind` is closed: `request`, `run`, `plan`, `summary`, `evidence`, `escalation`, `specification`, `grant`, `held-change` or `effect`) and are written last so readers see either absent or complete verified content. A specification slot uses the full lowercase content digest as its item, so each revision stays readable. A grant slot item is `grant-<uuid>`. A `held-change` slot uses the attempt ID as its item and carries one canonical `HeldChangeDescriptor`. An `effect` slot uses the round-scoped effect ID as its item and carries canonical `EncodeEffectIntent` bytes. Only `grant`, `held-change` and `effect` slot descriptors can be listed and removed, and a removal keeps the object.
 - `ParkForEscalation` publishes the decoded escalation at its run-scoped escalation ID before returning the park event. A retry with different bytes fails. The park and terminal rows keep the run content digest and carry the escalation content digest separately.
 - **Idempotency & integrity:** equal bytes return `unchanged`; differing bytes for an occupied slot return `conflict` (preserving both); missing/mismatched objects return `corrupt`; payloads over `MaxRunContentBytes` fail before write. Slot visibility is not journal release.
-- **Recovery (`l1.RecoverRunContent`):** holds the run writer lock and generation lease, removes only `.publish-<16-hex>` temporary files, preserves completed objects/descriptors, and reports unreferenced orphans and `IncompleteJournal` mismatches when a `RunRecoveryJournal` is supplied.
 
 ### Candidate and validator view
 
@@ -222,12 +221,7 @@ The `internal/core/l1` package wraps `l0` rules and `schemas` decoders with scop
 
 ### Protected release
 
-The host supplies the admitted deliverable and classifies the exact registered operation as `implementer` or `other_work`. Planning and review use `other_work` and still pass the policy and approval checks. Dispatch with an unknown purpose or deliverable is denied.
-
-- `l1.TrustedDispatch` binds one `ActivatedPolicy` to one host-verified dispatch identity (tenant, resource, run, attempt, generation, decision, expected operation). `NewTrustedDispatch` rejects tenant or policy-revision mismatches.
-- `ReleaseAfterAudit` builds the `l0` input from that binding (never trusting caller-supplied decisions or flags), overwrites the authority revision with the activated revision, derives child-run approver/decision from the child decision, and proceeds only on `DispatchAllowed`.
-- On allow, it encodes `factory.security.evaluated` and obtains an audit sink receipt. The effect callback runs only when record ID, digest, operation reference and a positive sequence all match and the caller remains active, holding its scoped lease until return.
-- A plan-step child carries `l1.TrustedDispatchBinding.ChildClass` and `ChildStep`. `ChildStep` separates the broker binding from the admitted facts. The dispatched run request and working branch must match the binding. The release applies the effect only after the exact operation scope and a matching receipt. A denied binding or path never reaches the effect.
+`l1.ReleaseScopedAfterAudit` appends one permit record through the audit sink and applies the effect only after the receipt binds that record. The effect callback runs only when the record ID, digest, operation reference and a positive sequence all match and the caller remains active. The scoped lease is held from the append until the effect returns, and a lease refusal withholds the effect with no receipt. Every withheld release carries a bounded category from `l1.IsReleaseError` and no record content.
 
 ## Child decision binding
 
@@ -297,22 +291,28 @@ on conflict. A missing or oversized enrichment leaves the prompt without an enri
 
 ## Plan approval records
 
-`exactl plan approve` records one human approval of one stored plan. The run stays in
-`awaiting_plan_approval`, and the approval does not start execution. A run has at most one
-approval.
+`exactl plan approve` records one human approval of one stored plan. A run has at most one
+approval. After the approval transaction commits, the daemon runs the approved-run handoff
+independently of view publication. With a configured execution image and worker runtime, the
+handoff validates the committed approval, grant slot, plan digest and core five-tool plan offer,
+then moves the run from `awaiting_plan_approval` to `executing` once. A plan naming a deferred
+execution tool is refused with `unsupported_execution_tool`, leaves the run in
+`awaiting_plan_approval` and starts no attempt. Without an execution image or worker runtime, the
+run stays in `awaiting_plan_approval`.
 
 The daemon first publishes the grant as the run slot `grant/grant-<uuid>`. One write transaction
 then repeats the checks of the replay ID, the earlier approval, the run state, the run definition,
 the plan, the portal submission, the configuration, the grant bytes and the plan tools. It appends
 the grant events `approved` and `consumed` and the `plan.approved` row. A failed transaction
-appends nothing.
+appends nothing. The approval itself appends no `factory.run.state_changed` row.
 
 The replay path reads the committed `plan.approved` row by `replay_request_id` before any other
 check. The lookup scans `plan.approved` rows newest first and strictly decodes each row until the ID
 matches; a malformed row fails the lookup closed, and the scan cost grows with the number of
 approval rows. For the same run and plan digest it returns the stored result without reading the
-grant slot. Its `state` field is the stored `awaiting_plan_approval`; `plan show` folds the current
-state and validates the slot and current configuration.
+grant slot. It runs the same idempotent handoff and returns the stored approval fields with the
+current folded run state, so a replay after the transition answers `executing`. `plan show` folds
+the current state and validates the slot and current configuration.
 
 ### Approval grant version 2
 
@@ -389,3 +389,374 @@ payload has these keys in this order:
 | `via` | `cli` |
 
 The replay request ID and the request ID of the run are different values.
+
+## Core step execution
+
+An approved core plan runs one `execute-step` attempt for each step, in order, with one serial
+worker in the daemon. The run moves from `awaiting_plan_approval` to `executing` through one handoff
+transaction, and parks with `verification_unported` after the last step commits. The current core
+slice offers exactly five execution tools, in this order:
+
+| Tool | Required parameters | Optional parameters | Side-effect scope |
+| --- | --- | --- | --- |
+| `read_file` | `path` | none | `NONE` |
+| `write_file` | `path`, `content` | none | `PORTAL` |
+| `list_directory` | none | `path` (defaults to the workspace root) | `NONE` |
+| `create_directory` | `path` | none | `PORTAL` |
+| `delete_file` | `path` | none | `PORTAL` |
+
+Tool names and the parameter aliases `file_path`/`filePath` and `file` for `path`, and `body`/
+`content_text`/`file_content` for `content`, canonicalize before validation and execution. A plan
+or a worker call that names any other execution tool is refused with `unsupported_execution_tool`.
+In particular, the deferred tools `search_files`, `search_text`, `move_file`, `copy_file` and
+`patch_file` are not part of this core slice. The plan approval command can accept those five names
+through the plan-gate check, but the approved-run handoff refuses them with
+`unsupported_execution_tool`, leaves the run in `awaiting_plan_approval`, creates no attempt and
+records no effect. The other ten legacy execution names are refused earlier by plan approval. The
+remaining tools, configurable `react.*` inputs, configurable `max_tool_calls`, prompt budgets, ACI
+guidance, native tools, conformance publication or replay, and live rootless Podman behavior are
+not part of this core slice.
+
+### Approved-run handoff
+
+`plan.approve` commits the approval transaction first, then calls the approved-run handoff
+independently of view publication. The handoff reads the committed `plan.approved` row, the run
+definition, the stored plan, the v2 grant slot and the run request IDs. It requires the approval
+outcome `approved`, a non-empty matching `base_revision` and policy revision, a plan digest equal to
+the stored plan digest, and a grant that matches every approval field, the run repository ID and
+the `plan.approve:<run-id>` operation ID. It then validates the plan steps and every action tool
+against the five-tool offer.
+
+In one journal write transaction the handoff re-reads the run events and folds the run state. An
+already `executing` run is an idempotent no-op. Otherwise the run must be `awaiting_plan_approval`
+with a latest state event bound to the same plan digest, and the handoff appends one
+`factory.run.state_changed` event to `executing` with actor `system`. After commit it logs
+`execution.run.started` with `run_id`, `request_id`, `plan_digest` and `step_count`, and notifies the
+scheduler. A refusal or error writes `execution.handoff.failed` with `run_id` and a bounded
+`reason`, does not change the approval, and leaves the run recoverable. A repeated approval request
+ID runs the same idempotent handoff and returns the stored approval fields with the current folded
+run state. Startup recovery calls the same handoff for committed approvals that have no
+`executing` transition.
+
+### Serial scheduler and durable progress
+
+`StepScheduler` owns one worker goroutine. It admits one run at a time, keeps a pending set, a wake
+channel and a stop channel, and closes a `ready` barrier on every `Reconcile` return, including
+errors. The worker selects `ready`, the context and stop while waiting. `Reconcile` first retries
+approved runs without an execution transition, then scans runs whose folded state is `executing`.
+A missing, malformed or multiple grant slot parks the run with `approval_binding_missing`. A
+held or quarantined attempt is discovered and parked once while the run is still `executing`, and
+is never queued, re-executed, reclaimed or removed. A pending attempt's stale container is reclaimed
+with `ReclaimAttempt`; a failed reclaim parks with `effect_reconciliation_required` and stops the
+start. A run whose committed step count reaches the plan step count, with no repair work or effect
+pending, parks with `verification_unported`. Every other run needs a portal binding of this daemon
+instance before it uses Git, as the next section describes. A pending
+effect is then reconciled before the next step. After that the scheduler
+journals `execution.scheduler.resume` with `run_id`, `step`, `round` and reason (`executing_run` or
+`stale_attempt_reclaimed`), logs the same record, and queues the run. Teardown cancels and waits for
+the scheduler before `daemon.stopped` and journal close; a drain timeout logs
+`execution.scheduler.drain_timeout` with `operation` and `timeout_ms`.
+
+Every execution error that is not a cancellation parks the run once with a bounded reason. The
+scheduler first reads the progress again and reconciles a pending effect once. A run whose ref moved
+therefore records one commit and is never dispatched twice. Unreadable progress or a failed
+reconciliation parks with `effect_reconciliation_required`. The
+[daemon guide](daemon.md#execution-lifecycle-and-recovery) lists the reasons.
+
+### Portal binding and the waiting state
+
+The portal binding of a run is the activation that gave its generation. It is the
+`broker.portal.activated` row before the submission of the run, or the latest
+`execution.portal.rebound` row. It has the alias, repository ID, generation, daemon instance, target
+digest and portal policy revision.
+
+A binding of this daemon instance is used as it is, and the Git port refuses a generation that is no
+longer active. A binding of an earlier instance must be replaced once. Until the owner activates the
+portal and all facts match, the run waits: it stays `Executing`, journals `execution.portal.waiting`
+and holds no slot. The wait is not a run state of its own. An activation that matches journals
+`execution.portal.rebound`, and only then can the run use the new generation. A binding that ended
+before the restart, a different policy revision or an invalid binding parks the run with
+`approval_binding_missing`. The [daemon guide](daemon.md#runs-that-wait-for-a-portal) lists the wait
+reasons.
+
+No approval, grant, intent or slot is rewritten. The `portal_generation` of a new effect intent is the
+generation of the current binding. An intent that was written earlier stays valid under the generation
+that was in force at its `factory.effect.intended` row, and it is reconciled through the current
+binding. An intent with any other generation parks with `effect_reconciliation_required`.
+
+### Durable step progress
+
+`RunStepProgress` is the single producer of durable execution progress. It reads `git.commit.created`
+rows into the last committed step, its greatest round, head and tree, and folds `factory.effect.*`
+events for the selected effect. It reads the latest `execution.step.started` row and sets a pending
+attempt only while that attempt has no later terminal `attempt.finished` or `attempt.quarantined`
+row; an older unmatched started row is stale and never becomes pending after a newer attempt starts.
+It reads the latest `execution.step.quarantined` row into the held attempt fields and the latest
+started attempt's terminal row into the terminal attempt fields. It selects `PendingStep` and
+`PendingRound` from durable state: the pending attempt's step and round, else the greatest round of
+the last committed step whose folded effect is `intended` or `outcome_unknown`, else a started
+repair round recorded by `execution.step.started` for the committed step and the next round with no
+matching effect or commit row, else the next uncommitted step at round `1`. It reads the selected
+round's effect slot through the injected run slot reader, strict-decodes the intent when present,
+folds the matching effect events, and fails closed on malformed, out-of-order or mismatched slot or
+event state.
+
+`l1.NextRound` is the single round producer. It returns `1` for the next uncommitted step and
+`progress.Round + 1` for the last committed step, and refuses any other step. `l1.EffectID` returns
+`effect-<run-id>-step-<n>-round-<r>` and `l1.OperationID` returns
+`git-commit-<run-id>-<n>-round-<r>`; round is 1-based and never zero. A repair round on a committed
+step therefore gets a distinct effect ID, operation ID, slot and idempotency key and can commit. A
+retry of the same non-terminal round keeps its round and stays idempotent. After a restart between the
+started row of a repair round and its intent, the run continues with that step and round from the
+durable started row instead of selecting the next step. `RequestRepair` marks a run with a committed step for one
+repair round and wakes the worker; it refuses a run with a held or quarantined attempt.
+
+### Step executor, base export and `/work`
+
+`StepExecutor` validates the committed approval, run definition, plan slot, grant slot, portal
+submission and Blueprint before it starts work. It resolves `Run.Repository.BaseRef` through the
+portal Git port into the object format and base commit. A `grant.BaseRevision` of 40 zeros or the
+format's zero OID is replaced by the resolved base commit; a non-zero revision must equal it. When
+step 1 round 1 already exported a base, the recorded commit is resolved in place of the base ref, so a
+branch that moved does not change the base of the run. A resolution failure, malformed non-zero
+revision, mismatch or generation that is not active parks `approval_binding_missing` with
+no export or effect. For step 1 round 1 the base commit is the resolved base commit and the expected
+old ref is the format's zero OID. For a later step or a repair round the base commit and expected
+old ref are the previous committed head. The executor computes the round with `NextRound` before it
+reserves an attempt.
+
+The executor reserves the single attempt slot and prepares the `execute-step` workspace before it
+exports the base tree. When another attempt holds the slot, it waits until the slot is free or the
+daemon stops. It builds the strict `ExecutionTask` and prompt from the step, Blueprint and
+request objective, sets the five core tools in `AllowedTools`, and uses the existing
+`[agents].max_iterations` and `[agents].timeout_sec` inputs with the fixed task values `temperature
+= 0.1`, `max_tokens = 8192`, `max_tool_calls = 100`, `max_file_bytes = 8 MiB` and
+`tool_result_history_max_chars = 4000`. A timeout outside the attempt bounds parks `attempt_timeout`
+before launch. It exports the base tree through the broker into the workspace `/work` directory,
+journals `execution.base.exported` with `run_id`, `step`, `round`, `commit`, `object_format`,
+`entries` and `bytes`, journals `execution.step.started` with `attempt_id` and `base_commit`, then
+runs the prepared attempt. The prepared slot is released if the attempt is not consumed. The
+worker-facing `/work` mount, task assets, tool behavior and quarantine rules are in
+[Attempt isolation](attempt-isolation.md#step-execution-task).
+
+On a completed attempt the executor verifies the removal proof, reads `step_result.json` and
+verifies its digest and strict shape, walks `/work` into a candidate tree manifest, diffs it against
+the exported base, filters new ignored output, and classifies the changes against the step scope.
+The worker `StepResult.Files` list is advisory and never shrinks or authorizes changes. A missing or
+invalid result, mismatched staged result or failed work-tree walk fails the attempt and parks with
+its bounded reason (`step_result_mismatch`, `asset_mismatch`, `special_file_refused`,
+`hardlink_refused`, `unsupported_tree_entry`, `tree_entry_limit`, `tree_bytes_exceeded`,
+`work_tree_changed` or `export_failed`). The candidate must also be a valid tree without its ignored
+paths, because an ignored link can be the only reason that a kept link stays inside the tree. An
+invalid result parks with `unsupported_tree_entry` before any effect intent. An export failure parks `export_failed`. A completed step
+result that is not accepted fails with the bounded reason and does not advance the step ordinal or
+branch.
+
+### Text-mode ReAct core rules
+
+The core parser accepts `THOUGHT: ` text up to the first ```` ```toml ```` block, `STATUS: COMPLETE`,
+every fenced `toml` action block and absent or null `params` as `{}`. An action must be an object
+with a string `tool` from the five-tool offer, optional object `params` and optional string
+`description`. Valid actions in one block still execute when another action or block fails. The
+bounded parse error texts are `invalid TOML action block`, `ReAct action is not an object`, `tool
+must be one of read_file, write_file, list_directory, create_directory, delete_file`, `ReAct action
+params must be an object` and `ReAct action description must be a string`; multiple issues in one
+action join with `"; "`. A model reply with no valid actions fails the step with
+`No actions generated in ReAct iteration`. The loop fails at the iteration bound with `Reached
+maximum iterations (<n>) without completing task` and over the tool-call bound with `Exceeded
+maximum tool calls (<n>)`.
+
+The core execution prompt has fixed sections in this order: optional system prompt; `AGENT ROLE`
+and `CAPABILITIES`; `CONTEXT` with portal, trace ID, sanitized request and sanitized plan step;
+optional `HISTORY`; four numbered instructions; `AVAILABLE TOOLS` with the five names; tool selection
+guidelines; and the format specification with a `toml` action example and the completion/summary
+lines. The prompt is valid UTF-8 and at most `leaf.MaxPlanningPromptBytes` (256 KiB); a larger
+prompt refuses with `execution prompt exceeds maximum bytes`. User input is sanitized by replacing
+injection headings and phrases with `[REMOVED]`, replacing code fences with `~~~`, and capping to
+`leaf.MaxUserInputLength` runes; invalid UTF-8 is refused. History roles use `THOUGHT:`, `ACTION:
+CALLING TOOL: <tool>(<params>)` and `RESULT: Tool <tool> result: <text>` joined by a blank line. A
+tool result history line is capped to 4000 runes and ends with `...` when truncated. The loop
+offers no native tools, no tool definitions, no prompt section or history budgets, no ACI guidance
+and no configurable `react.*` inputs.
+
+### Scope, ignored output, sensitive paths and HITL
+
+`StepScopeOf` derives the step's exact action paths from the canonical `path` parameter and widens
+only the parent directories of non-root action paths. A root action path widens only that file. A
+move or copy action is refused as `unsupported_execution_tool`. `CheckStepScope` classifies each
+tree change as outside, sensitive, lockfile, new symlink or executable-bit change:
+
+- An exact action path, or a new file under a widened parent directory of a non-root action path,
+  is in scope. Any other change is `out_of_scope_change`.
+- An execution-bearing path (`sensitive_path_change` class `sensitive_path`) is `.github/workflows/**`,
+  `.gitlab-ci.yml`, `.gitattributes`, `.gitignore`, `.gitmodules`, `.vscode/`, `.idea/`,
+  `.devcontainer/`, `.cursor/`, `.claude/`, `.codex/`, `.agents/`, `.mcp.json`,
+  `*.code-workspace`, `.husky/`, `.pre-commit-config.yaml`, shell rc files, `Makefile`,
+  `package.json`, `AGENTS.md` and `CLAUDE.md`. An execution-bearing path requires an exact action
+  path and is never widened by a directory. A directory-widened sensitive path is out of scope.
+- Lockfile changes, new symlinks and executable-bit changes are flags, not refusals. An in-scope
+  step with any flag journals `sensitive_path_change` once with sorted capped paths and sorted
+  unique classes from `sensitive_path`, `lockfile`, `new_symlink` and `executable_bit`.
+
+New paths ignored by the base tree's tracked `.gitignore` files are dropped from the diff and
+counted. They are also left out of the candidate tree that the effect intent and the commit use, so
+ignored output is never committed. A held change keeps the full work tree. Git decides: `gitport.IgnoreChecker` writes only the tracked `.gitignore` files into a
+fresh scratch repository with no templates, no host ignore files and the hardened Git environment,
+asks `git check-ignore --no-index` once for every new path, and removes the scratch directory.
+Directories are queried with a trailing slash. Each path is sent with a `./` prefix, so a name that
+starts with `:` is a file name and not pathspec magic. Ignored-ancestor, directory-only and wildmatch
+rules are therefore exactly Git's. `l0.FilterIgnoredNew` fails closed on a malformed base
+manifest, invalid UTF-8 `.gitignore` content or a failed Git call, and never asks Git when no
+`.gitignore` file or no new path exists; tracked files stay in scope. The content bounds are
+256 KiB per file and 1 MiB total tracked `.gitignore` content, and each Git call has a 30 second
+timeout.
+
+HITL for the core slice covers the three write-class tools `write_file`, `create_directory` and
+`delete_file`. A call whose canonical tool and path pair is not named by a matching approved action
+is refused in the worker with `Tool '<tool>' call denied: confirmation_required`, touches no file,
+is reported in bounded `WorkerReport.RefusedCalls` and is journaled as `hitl.write_refused` with
+`run_id`, `step`, canonical `tool` and canonical relative `path`. `read_file` and `list_directory`
+are read-class and are not HITL-gated. There is no interactive confirmation. The worker refusal is
+early; the final tree scope check runs again in `CommitAcceptedStep` before any effect intent. The
+daemon journals `hitl.covered_by_plan` once per step with sorted unique covered tool names and the
+refused count. An outside change quarantines the attempt with `out_of_scope_change`.
+
+### Held-change retention
+
+A scope-quarantined attempt removes its worker token with `AttemptWorkspace.RemoveToken` before the
+attempt ends. The executor journals the durable `execution.step.quarantined` row with `run_id`,
+`step`, `round`, `attempt_id`, `reason` and capped canonical outside paths before it calls
+`Release(true)`. `Release(true)` closes the work root, keeps the attempt directory and returns its
+path. The executor then publishes one `RunSlotHeldChange` descriptor as the run slot
+`held-change/<attempt-id>`. The descriptor has `schema_version` `1` and holds `run_id`,
+`attempt_id`, `kept_dir`, `manifest_digest` (the SHA-256 `GitTreeDigest` of the candidate tree) and
+the sorted
+unique `changed_paths` of the filtered candidate changes. `MaxHeldChangePaths` is 10,000 and
+`MaxHeldChangeBytes` is 1 MiB. An empty or invalid kept directory, invalid attempt ID or path, over-cap
+path list, encode failure or publish failure logs `execution.held_change_failed` with a bounded
+reason, publishes no descriptor and keeps the directory. The descriptor is the only durable record
+that carries `kept_dir`; journal rows, log records and errors carry only bounded canonical relative
+paths and no host path.
+
+Before `Release(true)`, the retained workspace and removal proof allow `OpenTreeFile` to read the
+candidate files. Startup discovery uses the `StepProgress` held fields from
+`execution.step.quarantined`, the `RunSlotHeldChange` slot paired with a terminal `attempt.finished`
+row, or a terminal `attempt.quarantined` row through `StepProgress`. A marker with no descriptor or
+released workspace logs `execution.held_change_failed` with reason `held_change_missing`, records
+the omitted descriptor, preserves the kept directory without opening or removing it (the token was
+already removed before the marker), and completes the one idempotent `ParkStepRun` with
+`out_of_scope_change` or the attempt reason while the run is still `executing`. Startup never
+queues, re-runs, reclaims or removes a held or quarantined attempt or its descriptor. An owner
+answer decides later whether to release or discard the held changes.
+
+### Effect authority and exact commit
+
+An accepted step acquires one round-scoped effect authority. `IssueEffectIntent` validates the run,
+approval, submission, grant and round, builds the intent with the seven preconditions in this order
+(`base_commit`, `candidate_tree_oid`, `expected_old_ref`, `plan_digest`, `portal_generation`,
+`repository_id`, `target_ref`), derives the idempotency key with `l0.DeriveIdempotencyKey` over the
+run ID, operation ID, `ref_update` kind and SHA-256 Git tree digest, and sets the deterministic
+pinned commit date from the latest `ApprovedAt` as RFC3339 UTC seconds. It encodes the intent with
+`schemas.EncodeEffectIntent` and publishes the effect slot `effect/<effect-id>`. Equal existing slot
+bytes are reused; different bytes refuse `effect_preconditions_mismatch`. A failed journal
+transaction removes a newly published slot and logs `execution.effect_slot_cleanup_failed` with
+`run_id`, `item` and `reason` when removal fails. A failed removal parks the run with
+`effect_reconciliation_required`. Startup and retry remove every orphan effect slot
+with no matching `factory.effect.*` event before re-issuing the intent.
+
+Inside one journal transaction `l0.PlanEffectDispatch` selects exactly one branch:
+
+| Branch | Journal result | Broker call | Outcome |
+| --- | --- | --- | --- |
+| `execute` | Appends `factory.effect.intended` with envelope ID, trace `run_id`, actor `system` and the intent content digest; the ack must be one row and matches the envelope. | `Broker.CommitStep` runs under the run writer lock through `l1.EffectLease`, only with a non-nil `EffectIntentReceipt`. | Success, failure or unknown outcome from `l0.RecordEffectOutcome`. |
+| `return_recorded` | No new row. | None. | Returns the recorded effect status and observed result. |
+| `park_reconciliation` | No new row. `state.Security` identifies the single security row. | None. | Parks with `effect_reconciliation_required`; no second dispatch. |
+
+`CommitAcceptedStep` re-runs the scope check before intent issuance. It calls `CommitStep` only for
+`execute` and a verified receipt. The broker verifies the receipt with the mandatory
+`IntentVerifier` before any Git work, checks the seven preconditions, the intent digest and binding,
+the tree OID and the commit identity and dates, then builds the exact commit described in
+[Portal broker](portal-broker.md#trusted-git-export-and-commit). The receipt has `row_id`,
+`sequence`, `head_hash`, `run_id`, `effect_id`, `operation_id` and `intent_digest`. The run writer
+lock serializes the commit and later run writes.
+
+The outcome rules are exact:
+
+- Success appends `factory.effect.finished` with status `succeeded` and the observed commit OID,
+  plus `git.commit.created` with `run_id`, `step`, `round`, `commit` and `tree`, in one journal
+  transaction. No security row is appended for this success.
+- Failure passes the `factory.effect.finished` row with status `failed` and a bounded reason to
+  `ParkStepRun` with reason `effect_failed`. The failed outcome row, escalation, `Parked`
+  transition and park security row selection commit in one transaction or roll back together. A
+  failed outcome with no security row record still cannot be separated from its park.
+- Unknown outcome appends `factory.effect.outcome_unknown` plus its `RecordEffectOutcome` security
+  row with outcome `outcome_unknown`, `effect_ref=<effect-id>` and cause `effect outcome is
+  unknown`, then parks with `effect_reconciliation_required`. A crash before that park leaves the
+  non-terminal unknown effect selected for reconciliation. The journal then has the effect security
+  row plus the park `result.Security` row with outcome `outcome_unknown`, no `effect_ref` and cause
+  `run parked for an unknown effect outcome`.
+- Reconciliation compares the ref commit before the tree. A step with no net change has the same
+  tree as the expected old commit, so a ref that still holds that commit is always an unchanged ref
+  and never a success.
+- A pending `intended` effect reconciles after a restart and the portal activation, without a new dispatch: a moved ref with the
+  candidate tree appends `factory.effect.finished` with status `succeeded` and `git.commit.created` if
+  absent in one transaction; an unchanged expected old ref appends the failed finished row and its
+  `effect_failed` park in one transaction; any other ref value or read failure records
+  `outcome_unknown`, its security row and the reconciliation park.
+- From `outcome_unknown`, `l0.ReconcileEffect` is the only exit. A moved ref with the candidate tree appends
+  `factory.effect.reconciled` plus its approved security row and appends `git.commit.created` if
+  absent in one transaction. An unchanged expected old ref appends `factory.effect.reconciled` with
+  failed status, the single denied caller security row (`outcome=denied`, cause `reconciliation
+  receipt settled the effect`, `effect_ref=<effect-id>`) and an `effect_failed` park in one
+  transaction. Any other ref value or read failure keeps the parked state and appends no effect
+  event.
+- A terminal `failed` effect always has its `effect_failed` park and returns the recorded result
+  without a broker call or a new row. A terminal `succeeded` effect with no `git.commit.created` row
+  reconciles: a moved ref with the candidate tree appends the missing commit row and leaves the effect
+  terminal, otherwise the run parks with `effect_reconciliation_required`.
+
+`ParkWriter.ParkStepRun` is the single durable park writer, constructed once and injected into
+both the scheduler and the executor. It derives a deterministic escalation ID from the run ID and
+reason, publishes the escalation, and in one journal transaction returns without writing when the
+run is already `Parked`, appends any extra effect event then `result.RunEvent` as the `Parked`
+transition, and appends exactly one selected `factory.security.evaluated` row: the caller security
+event when non-nil, else `result.Security` when non-nil, else none. The selection never appends both.
+The escalation kind is `approval_required` for `approval_binding_missing`, `outcome_unknown` for
+`effect_reconciliation_required`, and `blocked` for every other park reason (`effect_failed`,
+`out_of_scope_change`, `verification_unported`, `export_failed`, `attempt_failed`,
+`attempt_timeout`, `attempt_cancelled` and the bounded attempt quarantine reasons).
+
+The security row count is exact per park reason:
+
+| Park reason | Security rows | Outcome and cause |
+| --- | --- | --- |
+| `approval_binding_missing` (nil caller) | One `result.Security` row | `approval_required`, `run parked for an approval`, no `effect_ref`. |
+| `effect_reconciliation_required` (nil caller) | One `result.Security` row | `outcome_unknown`, `run parked for an unknown effect outcome`, no `effect_ref`. |
+| `effect_reconciliation_required` (`park_reconciliation` caller event) | One caller row, no `result.Security` row | `outcome_unknown`, `effect outcome is unknown and needs reconciliation`, `effect_ref=<effect-id>`. |
+| Broker unknown-outcome branch | The earlier effect row plus one park `result.Security` row | Effect row: `outcome_unknown`, `effect outcome is unknown`, `effect_ref=<effect-id>`. Park row: `outcome_unknown`, `run parked for an unknown effect outcome`, no `effect_ref`. |
+| `effect_failed` with nil caller | Zero rows | None. |
+| `effect_failed` on reconciled failure | One caller row | `denied`, `reconciliation receipt settled the effect`, `effect_ref=<effect-id>`. |
+| Any other blocked park reason with nil caller | Zero rows | None. |
+
+### Execution journal rows
+
+Actor `system`, trace `run_id` unless noted. Each row carries only bounded canonical relative paths
+and no host path or content.
+
+| Action | Payload keys |
+| --- | --- |
+| `execution.base.exported` | `run_id`, `step`, `round`, `commit`, `object_format`, `entries`, `bytes` |
+| `execution.step.started` | `run_id`, `step`, `round`, `attempt_id`, `base_commit` |
+| `execution.step.failed` | `run_id`, `step`, `round`, `reason` |
+| `execution.step.quarantined` | `run_id`, `step`, `round`, `attempt_id`, `reason`, `paths` (sorted, capped at 20) |
+| `execution.step.finished` | `run_id`, `step`, `round`, `commit`, `tree`, `ignored_dropped` (count of ignored new paths that the commit omits) |
+| `execution.scheduler.resume` | `run_id`, `step`, `round`, `reason` |
+| `execution.portal.waiting` | `run_id`, `step`, `round`, `portal`, `portal_generation`, `reason` |
+| `execution.portal.rebound` | `run_id`, `portal`, `repository_id`, `previous_generation`, `previous_instance_id`, `portal_generation`, `instance_id`, `target_digest`, `policy_revision` |
+| `sensitive_path_change` | `run_id`, `step`, `paths` (sorted, capped at 20), `classes` |
+| `hitl.covered_by_plan` | `run_id`, `step`, `tools` (sorted unique canonical names), `refused` |
+| `hitl.write_refused` | `run_id`, `step`, `tool`, `path` |
+| `git.commit.created` | `run_id`, `step`, `round`, `commit`, `tree` |
+| `agent.react_action_parse_failed` | `attempt_id`, `iteration`, `error` |
+| `factory.effect.intended`, `factory.effect.finished`, `factory.effect.outcome_unknown`, `factory.effect.reconciled` | The Factory effect transition fields; record ID is the round-scoped effect ID |
+| `factory.security.evaluated` | The selected security event |

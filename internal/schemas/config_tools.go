@@ -187,7 +187,7 @@ func defaultToolsConfig() ToolsConfig {
 		},
 		GrepSearch: GrepSearchConfig{
 			MaxResults:  defaultGrepMaxResults,
-			ExcludeDirs: []string{".git", "node_modules", "dist", "coverage"},
+			ExcludeDirs: []string{gitDirName, "node_modules", "dist", "coverage"},
 		},
 	}
 }

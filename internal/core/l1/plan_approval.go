@@ -2,6 +2,7 @@ package l1
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -189,10 +190,82 @@ func invalidDecodedField(field string) error {
 	}}}
 }
 
-// PlanApprovalReader reads committed run transition events, plan approvals, and portal submissions.
-type PlanApprovalReader interface {
+// ErrStepNotPending reports a step that the persisted progress does not select for a round.
+var ErrStepNotPending = errors.New("step_not_pending")
+
+// StepProgress is the durable execution progress of one run.
+type StepProgress struct {
+	Committed             int
+	Round                 int
+	Head                  string
+	Tree                  string
+	AttemptID             string
+	AttemptStep           int
+	AttemptRound          int
+	TerminalAttemptID     string
+	TerminalAttemptAction string
+	TerminalAttemptReason string
+	HeldAttemptID         string
+	HeldAttemptReason     string
+	HeldAttemptStep       int
+	HeldAttemptRound      int
+	PendingStep           int
+	PendingRound          int
+	ExportedBase          string // commit of the latest base export
+	EffectIntent          *schemas.EffectIntent
+	EffectStatus          leaf.EffectStatus
+}
+
+// NextRound returns the next effect round of step: 1 for the next uncommitted step and
+// progress.Round+1 for the last committed step. Any other step is refused.
+func NextRound(progress StepProgress, step int) (int, error) {
+	if step < 1 {
+		return 0, ErrStepNotPending
+	}
+	if step == progress.Committed+1 {
+		return 1, nil
+	}
+	if progress.Committed > 0 && step == progress.Committed && progress.Round >= 1 {
+		return progress.Round + 1, nil
+	}
+	return 0, ErrStepNotPending
+}
+
+// StepProgressReader reads the durable execution progress of one run.
+type StepProgressReader interface {
+	RunStepProgress(ctx context.Context, runID leaf.RunID) (StepProgress, error)
+}
+
+// RunStateScanner lists runs by folded state and reads their transition events.
+type RunStateScanner interface {
+	RunStateReader
+	ExecutingRuns(ctx context.Context) ([]leaf.RunID, error)
+}
+
+// ApprovalRunScanner lists approved runs whose latest state is awaiting_plan_approval.
+type ApprovalRunScanner interface {
+	ApprovedUnexecutedRuns(ctx context.Context) ([]leaf.RunID, error)
+}
+
+// RunStateReader reads the stored Factory transition events of one run.
+type RunStateReader interface {
 	RunEvents(ctx context.Context, runID leaf.RunID) ([]schemas.FactoryEvent, error)
+}
+
+// ApprovalReader reads the latest committed plan.approved row by run or replay request.
+type ApprovalReader interface {
 	PlanApprovalByRun(ctx context.Context, runID leaf.RunID) (PlanApprovalState, bool, error)
 	PlanApprovalByRequestID(ctx context.Context, requestID string) (PlanApprovalState, bool, error)
+}
+
+// PortalSubmissionReader reads the latest committed request.portal.bound row by trace.
+type PortalSubmissionReader interface {
 	PortalSubmissionByTrace(ctx context.Context, trace string) (PortalSubmissionState, bool, error)
+}
+
+// PlanApprovalReader reads committed run transition events, plan approvals, and portal submissions.
+type PlanApprovalReader interface {
+	RunStateReader
+	ApprovalReader
+	PortalSubmissionReader
 }

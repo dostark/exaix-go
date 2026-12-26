@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 // ErrUnsupportedWorkerMode reports a worker mode outside the accepted set.
@@ -58,6 +60,8 @@ const (
 	ContainerScratchDir = "/tmp"
 	// EnvAttemptToken names the variable that carries the attempt token in the env file.
 	EnvAttemptToken = "EXA_ATTEMPT_TOKEN" //nolint:gosec // Environment variable name, not a credential.
+	// EnvCompletionTimeoutMS carries the execute-step attempt budget in milliseconds.
+	EnvCompletionTimeoutMS = "EXA_ATTEMPT_COMPLETE_TIMEOUT_MS"
 
 	// IPCOpPing names the worker liveness operation.
 	IPCOpPing = "ping"
@@ -128,6 +132,8 @@ type WorkerRunSpec struct {
 	Mounts         []MountSpec
 	EnvFile        string
 	SeccompProfile string
+	// Task is the worker task name. Only AttemptTaskExecuteStep accepts the /work mount.
+	Task string
 }
 
 // StagingOwnershipReport is host-identity evidence from trusted podman unshare inspection.
@@ -172,9 +178,12 @@ type AssetDigest struct {
 
 // WorkerReport is the untrusted result a worker reports over its IPC channel.
 type WorkerReport struct {
-	Assets               []AssetDigest `json:"assets"`
-	AssetsReadOnly       bool          `json:"assets_read_only"`
-	SeccompProfileSHA256 string        `json:"seccomp_profile_sha256,omitempty"`
+	Assets               []AssetDigest     `json:"assets"`
+	AssetsReadOnly       bool              `json:"assets_read_only"`
+	SeccompProfileSHA256 string            `json:"seccomp_profile_sha256,omitempty"`
+	StepResultSHA256     leaf.Digest       `json:"step_result_sha256,omitempty"`
+	RefusedCalls         []RefusedCall     `json:"refused_calls,omitempty"`
+	ParseErrors          []ParseErrorEntry `json:"parse_errors,omitempty"`
 }
 
 // IPCRefusal records one refused worker IPC request.

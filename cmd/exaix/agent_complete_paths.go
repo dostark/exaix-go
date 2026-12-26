@@ -2,7 +2,9 @@
 
 package main
 
-import "github.com/dostark/exaix-go/internal/attempt"
+import (
+	"github.com/dostark/exaix-go/internal/attempt"
+)
 
 func completionAgentPaths() agentCompletePaths {
 	return agentCompletePaths{
@@ -11,6 +13,6 @@ func completionAgentPaths() agentCompletePaths {
 		staging:        attempt.ContainerStagingDir,
 		mountinfo:      agentMountInfoPath,
 		netdev:         agentNetDevPath,
-		expectedMounts: agentExpectedMounts(),
+		expectedMounts: agentExpectedMountsForWork(attempt.ContainerAssetsDir, ""),
 	}
 }

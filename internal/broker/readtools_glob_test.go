@@ -29,6 +29,14 @@ func loadGlobDialect(t *testing.T) []globDialectCase {
 	return fixture.GlobDialect
 }
 
+func matchGlob(pattern, name string) (bool, error) {
+	re, err := compileGlob(pattern)
+	if err != nil {
+		return false, err
+	}
+	return re.MatchString(name), nil
+}
+
 //nolint:gocyclo,gocognit // The dialect test vectors are kept together with their fixture.
 func TestMatchGlobDialect(t *testing.T) {
 	candidates := []string{
@@ -43,7 +51,7 @@ func TestMatchGlobDialect(t *testing.T) {
 			var got []string
 			var firstErr error
 			for _, candidate := range candidates {
-				matched, err := MatchGlob(tc.Pattern, candidate)
+				matched, err := matchGlob(tc.Pattern, candidate)
 				if err != nil {
 					firstErr = err
 					break
@@ -67,12 +75,12 @@ func TestMatchGlobDialect(t *testing.T) {
 		})
 	}
 	t.Run("root-level doublestar and invalid syntax", func(t *testing.T) {
-		matched, err := MatchGlob("**/*.ts", "root.ts")
+		matched, err := matchGlob("**/*.ts", "root.ts")
 		if err != nil || !matched {
 			t.Fatalf("root-level doublestar = %t, %v", matched, err)
 		}
 		for _, pattern := range []string{"src/{a,{b,c}}", "src/{a,b", "src/[ab", "src/@(a|b).ts"} {
-			if _, err := MatchGlob(pattern, "src/a"); err == nil || err.Error() != "unsupported glob syntax" {
+			if _, err := matchGlob(pattern, "src/a"); err == nil || err.Error() != "unsupported glob syntax" {
 				t.Fatalf("%s error = %v, want unsupported glob syntax", pattern, err)
 			}
 		}

@@ -13,6 +13,9 @@ func (s *service) handlePortal(ctx context.Context, req ControlRequest) ControlR
 	switch req.Op {
 	case ControlOpPortalActivate:
 		reply = s.startup.Portal.Activate(ctx, req.Peer.UID, req.Portal)
+		if reply.Reason == "" {
+			s.startup.ExecutionScheduler.PortalActivated(req.Portal)
+		}
 	case ControlOpPortalDeactivate:
 		reply = s.startup.Portal.Deactivate(ctx, req.Peer.UID, req.Portal)
 	case ControlOpPortalGrantIssue:

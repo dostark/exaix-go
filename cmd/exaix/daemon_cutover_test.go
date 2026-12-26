@@ -36,12 +36,13 @@ func runExaixEmptyPath(t *testing.T, binary string, args ...string) result {
 	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 
-func startDaemonEmptyPath(t *testing.T, binary string, args ...string) (*exec.Cmd, *bytes.Buffer) {
+func startDaemonEmptyPath(t *testing.T, binary string, args ...string) (*exec.Cmd, *syncLogBuffer) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), binary, append([]string{"daemon"}, args...)...)
 	cmd.Env = []string{"PATH="}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	// A failed wait reads the output while the daemon still writes it.
+	stderr := &syncLogBuffer{started: make(chan struct{})}
+	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +52,7 @@ func startDaemonEmptyPath(t *testing.T, binary string, args ...string) (*exec.Cm
 			_ = cmd.Wait()
 		}
 	})
-	return cmd, &stderr
+	return cmd, stderr
 }
 
 func startLogWaitEmptyPath(t *testing.T, binary, journalPath, event, sinceRowID string) (*exec.Cmd, *bytes.Buffer) {

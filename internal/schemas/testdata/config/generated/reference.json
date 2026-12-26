@@ -27,7 +27,7 @@
    "openai": "https://api.example.com/v1x"
   },
   "ai_openrouter": {
-   "api_key_env": "OPENROUTER_API_KEYx",
+   "api_key_env": "OPENROUTER_API_KEY_ALT",
    "cache_control": false,
    "site_name": "Exaixx",
    "site_url": "https://exaix.devx"

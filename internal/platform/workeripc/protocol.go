@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
 )
 
 const (
@@ -59,17 +61,22 @@ type ChannelConfig struct {
 
 // Request is one worker request line.
 type Request struct {
-	Version int                   `json:"v"`
-	Op      string                `json:"op"`
-	Token   string                `json:"token"`
-	Report  *attempt.WorkerReport `json:"report,omitempty"`
+	Version     int                       `json:"v"`
+	Op          string                    `json:"op"`
+	Token       string                    `json:"token"`
+	Report      *attempt.WorkerReport     `json:"report,omitempty"`
+	Execution   *json.RawMessage          `json:"execution,omitempty"`
+	ParseErrors []attempt.ParseErrorEntry `json:"parse_errors,omitempty"`
+
+	executionCall l0.ProviderRoundRequest
 }
 
 // Response is one answer line. Error holds a refusal reason and never a token.
 type Response struct {
-	Version int    `json:"v"`
-	OK      bool   `json:"ok"`
-	Error   string `json:"error,omitempty"`
+	Version   int              `json:"v"`
+	OK        bool             `json:"ok"`
+	Error     string           `json:"error,omitempty"`
+	Execution *json.RawMessage `json:"execution,omitempty"`
 }
 
 // Handler receives authenticated worker requests and every refusal.
@@ -77,6 +84,8 @@ type Response struct {
 type Handler interface {
 	Ping(ctx context.Context) error
 	ReportResult(ctx context.Context, r attempt.WorkerReport) error
+	ExecutionTurn(ctx context.Context, call l0.ProviderRoundRequest,
+		parseErrors []attempt.ParseErrorEntry) (l0.ProviderRoundResponse, error)
 	Refused(ctx context.Context, r attempt.IPCRefusal)
 }
 
@@ -101,11 +110,16 @@ func validateConfig(cfg ChannelConfig) error {
 // decodeRequest checks one line against the token and the closed op set.
 // A refusal never names an op outside that set.
 func decodeRequest(line []byte, token string) (Request, attempt.IPCRefusal, bool) {
+	if len(line) > MaxExecutionRequestBytes {
+		return Request{}, refusal(attempt.IPCOpUnknown, attempt.IPCReasonBadRequest), false
+	}
 	var wire struct {
-		Version int            `json:"v"`
-		Op      string         `json:"op"`
-		Token   string         `json:"token"`
-		Report  jsontext.Value `json:"report"`
+		Version     int            `json:"v"`
+		Op          string         `json:"op"`
+		Token       string         `json:"token"`
+		Report      jsontext.Value `json:"report"`
+		Execution   jsontext.Value `json:"execution"`
+		ParseErrors jsontext.Value `json:"parse_errors"`
 	}
 	if err := jsonv2.Unmarshal(line, &wire, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return Request{}, refusal(attempt.IPCOpUnknown, attempt.IPCReasonBadRequest), false
@@ -115,22 +129,65 @@ func decodeRequest(line []byte, token string) (Request, attempt.IPCRefusal, bool
 	if subtle.ConstantTimeCompare([]byte(req.Token), []byte(token)) != 1 {
 		return Request{}, refusal(op, attempt.IPCReasonUnauthorized), false
 	}
-	if req.Version != ProtocolVersion || !decodeRequestBody(&req, wire.Report) {
+	if len(line) > maxRequestBytes(op) {
+		return Request{}, refusal(op, attempt.IPCReasonBadRequest), false
+	}
+	if req.Version != ProtocolVersion || !decodeRequestBody(&req, wire.Report, wire.Execution, wire.ParseErrors) {
 		return Request{}, refusal(op, attempt.IPCReasonBadRequest), false
 	}
 	return req, attempt.IPCRefusal{}, true
 }
 
+func maxRequestBytes(op string) int {
+	if op == attempt.IPCOpExecutionComplete {
+		return MaxExecutionRequestBytes
+	}
+	return MaxLineBytes
+}
+
 func knownOp(op string) string {
 	switch op {
-	case attempt.IPCOpPing, attempt.IPCOpReportResult:
+	case attempt.IPCOpPing, attempt.IPCOpReportResult, attempt.IPCOpExecutionComplete:
 		return op
 	default:
 		return attempt.IPCOpUnknown
 	}
 }
 
-func decodeRequestBody(req *Request, report jsontext.Value) bool {
+func decodeRequestBody(req *Request, report, execution, parseErrors jsontext.Value) bool {
+	if req.Op == attempt.IPCOpExecutionComplete {
+		return decodeExecutionCompleteBody(req, report, execution, parseErrors)
+	}
+	return decodeSmallBody(req, report, execution, parseErrors)
+}
+
+func decodeExecutionCompleteBody(
+	req *Request, report, execution, parseErrors jsontext.Value,
+) bool {
+	if len(report) != 0 || len(execution) == 0 {
+		return false
+	}
+	call, err := DecodeExecutionRequest(execution)
+	if err != nil {
+		return false
+	}
+	entries, ok := decodeExecutionParseErrors(parseErrors)
+	if !ok {
+		return false
+	}
+	raw := append(json.RawMessage(nil), execution...)
+	req.Execution = &raw
+	req.ParseErrors = entries
+	req.executionCall = call
+	return true
+}
+
+func decodeSmallBody(
+	req *Request, report, execution, parseErrors jsontext.Value,
+) bool {
+	if len(execution) != 0 || len(parseErrors) != 0 {
+		return false
+	}
 	if len(report) != 0 && jsonv2.Unmarshal(report, &req.Report, jsonv2.RejectUnknownMembers(true)) != nil {
 		return false
 	}
