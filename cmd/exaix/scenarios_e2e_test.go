@@ -58,7 +58,7 @@ func newE2EEnv(t *testing.T, config string, extraEnv ...string) e2eEnv {
 		binary:  buildBinary(t),
 		root:    root,
 		journal: filepath.Join(root, ".exa", "journal.db"),
-		extra:   append([]string{l0.EnvLLMProvider + "=mock"}, extraEnv...),
+		extra:   append([]string{l0.EnvLLMProvider + "=mock", tempDirEnv + "=" + shortTempDir(t)}, extraEnv...),
 	}
 }
 

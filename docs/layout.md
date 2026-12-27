@@ -149,10 +149,9 @@ explicit empty declaration uses the granted subset of the default read-only tool
 or empty base tool set grants zero tools. A valid declaration may only narrow the base
 grant and uses the role and generation selected by the host.
 
-`l1.BlueprintAccessConsumer` applies the effective result to one scoped reader and writer.
-A read or write requires the capability's tenant and generation to match the access result.
-A denied read or write returns a typed refusal before calling the host capability.
-Stage 4 owns role startup and the production tool binding.
+`daemon.PlanContinuation` owns the production tool binding for planning. It resolves the access with a
+read-only grant for the Blueprint of the run and offers only permitted tools that the planning reads implement.
+A refused access or an empty offer plans without tools.
 
 ### Context files
 

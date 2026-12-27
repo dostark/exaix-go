@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/platform/daemonhost"
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 const (
@@ -574,7 +576,8 @@ func actionsOf(rows []daemonActivityRow) []string {
 	return actions
 }
 
-// removeKeptAttempt gives the owner write access to every directory, then removes the kept tree.
+// removeKeptAttempt gives the owner write access to every directory, then removes the kept tree. The user namespace
+// of Podman removes a tree that still belongs to the user of a real worker container.
 func removeKeptAttempt(t *testing.T, dir string) {
 	t.Helper()
 	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
@@ -583,8 +586,16 @@ func removeKeptAttempt(t *testing.T, dir string) {
 		}
 		return nil
 	})
-	if err := os.RemoveAll(dir); err != nil {
-		t.Errorf("remove kept attempt: %v", err)
+	err := os.RemoveAll(dir)
+	podman, found := oci.ResolveTrustedBinary(string(attempt.BackendPodman), oci.DefaultTrustedDirs())
+	if errors.Is(err, fs.ErrPermission) && found {
+		// t.Context is canceled before cleanups run.
+		// #nosec G204 -- The binary resolves from the trusted system directories.
+		remove := exec.CommandContext(context.WithoutCancel(t.Context()), podman, "unshare", "rm", "-rf", "--", dir)
+		err = remove.Run()
+	}
+	if err != nil {
+		t.Errorf("remove %s: %v", dir, err)
 	}
 }
 
@@ -1097,8 +1108,8 @@ func TestAttemptRunRefusedWithDynamicExecutable(t *testing.T) {
 }
 
 func TestDaemonStopCancelsRunningAttempt(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp)
+	tmp := shortTempDir(t)
+	t.Setenv(tempDirEnv, tmp)
 	binary := buildFakeOCIBinary(t)
 	dir := filepath.Dir(binary)
 	for name, data := range map[string]string{fakePodmanName: fakePodmanScript, fakeHangSwitch: ""} {

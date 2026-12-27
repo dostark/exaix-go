@@ -106,7 +106,7 @@ type probeFixture struct {
 
 func newProbeFixture(t *testing.T) probeFixture {
 	t.Helper()
-	root := t.TempDir()
+	root := shortTempDir(t)
 	ipc := filepath.Join(root, "ipc")
 	assets := filepath.Join(root, "assets")
 	staging := filepath.Join(root, "staging")

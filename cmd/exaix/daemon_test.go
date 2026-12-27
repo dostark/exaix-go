@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -47,13 +48,43 @@ func startDaemonProcess(t *testing.T, binary string, args ...string) (*exec.Cmd,
 	return startDaemonProcessEnv(t, nil, binary, args...)
 }
 
+// sharedTempDir returns the temporary directory that TestMain made for all tests of the process.
+func sharedTempDir(t *testing.T) string {
+	t.Helper()
+	return filepath.Dir(sharedBinary(t))
+}
+
+// tempDirOf returns the last TMPDIR value of env, which is the one that a child process uses.
+func tempDirOf(env []string) (dir string, found bool) {
+	for _, entry := range slices.Backward(env) {
+		if dir, found = strings.CutPrefix(entry, tempDirEnv+"="); found {
+			return dir, true
+		}
+	}
+	return "", false
+}
+
+// privateTempEnv returns env, or the environment of the test when env is nil, with a private TMPDIR for one daemon.
+// It keeps a TMPDIR that the test sets, also an empty one. The shared directory of TestMain is no such value.
+func privateTempEnv(t *testing.T, env []string) []string {
+	t.Helper()
+	if env == nil {
+		env = os.Environ()
+	}
+	if dir, found := tempDirOf(env); found && dir != sharedTempDir(t) {
+		return env
+	}
+	return append(slices.Clip(env), tempDirEnv+"="+shortTempDir(t))
+}
+
 // startDaemonProcessEnv starts the daemon with env, or with the environment of the test when env is nil.
+// The daemon gets a private TMPDIR when the test sets none.
 func startDaemonProcessEnv(
 	t *testing.T, env []string, binary string, args ...string,
 ) (*exec.Cmd, *bufio.Scanner) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), binary, append([]string{"daemon"}, args...)...)
-	cmd.Env = env
+	cmd.Env = privateTempEnv(t, env)
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	stderrPipe, err := cmd.StderrPipe()
@@ -262,5 +293,54 @@ func TestDaemonEmitsConfigLifecycle(t *testing.T) {
 	}
 	if !hasDaemonRecord(parseDaemonLogLines(got.stderr), "config.load_failed", false) {
 		t.Fatalf("missing config.load_failed JSON record in stderr: %q", got.stderr)
+	}
+}
+
+// TestDaemonHelpersUsePrivateTempDir quarantines a step and requires its attempt directory in the private TMPDIR
+// of that daemon. The cleanup of the subtest must remove the kept tree, also when a directory of it is locked.
+func TestDaemonHelpersUsePrivateTempDir(t *testing.T) {
+	var kept string
+	t.Run("quarantined step", func(t *testing.T) {
+		replies := []string{
+			scenarioChatReply(scenarioWriteTurn("src/a.txt", "covered")), scenarioChatReply(scenarioCompleteTurn()),
+		}
+		f := newExecScenarioFixture(t, execScenarioSingleWritePlan(), replies, "outside/extra.txt")
+		d := f.start(t)
+		defer d.stop()
+		f.activatePortal(t)
+		f.approve(t)
+		kept = f.readHeldDescriptor(t, assertScenarioQuarantinedWithoutCommit(t, f)).KeptDir
+		private, _ := tempDirOf(d.proc.Env)
+		if parent := filepath.Dir(kept); parent == sharedTempDir(t) || parent != private {
+			t.Errorf("attempt directory %s is not in the private TMPDIR %q of the daemon", kept, private)
+		}
+		requireNoError(t, os.Chmod(filepath.Join(kept, "work", "outside"), 0))
+		requireNoError(t, os.Chmod(filepath.Join(kept, "work"), 0o500))
+	})
+	for _, dir := range []string{kept, filepath.Dir(kept)} {
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			t.Errorf("%s after the cleanup: %v, want no directory", dir, err)
+		}
+	}
+}
+
+func TestPrivateTempEnvKeepsTestValue(t *testing.T) {
+	t.Parallel()
+	shared := tempDirEnv + "=" + sharedTempDir(t)
+	for name, env := range map[string][]string{
+		"own directory":         {"PATH=", tempDirEnv + "=/own"},
+		"own after shared":      {shared, tempDirEnv + "=/own"},
+		"empty":                 {tempDirEnv + "="},
+		"directory not present": {shared, tempDirEnv + "=/missing/dir"},
+	} {
+		if got := privateTempEnv(t, env); !slices.Equal(got, env) {
+			t.Errorf("%s: environment = %q, want %q", name, got, env)
+		}
+	}
+	for name, env := range map[string][]string{"nil": nil, "none": {"PATH="}, "shared": {shared}} {
+		got, _ := tempDirOf(privateTempEnv(t, env))
+		if info, err := os.Stat(got); err != nil || !info.IsDir() || got == sharedTempDir(t) {
+			t.Errorf("%s: TMPDIR = %q (%v), want a private directory", name, got, err)
+		}
 	}
 }

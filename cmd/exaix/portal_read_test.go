@@ -1000,6 +1000,7 @@ func assertCorruptJournalRefusesStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), binary, "daemon", "--config", cfgPath)
+	cmd.Env = privateTempEnv(t, nil)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	err = cmd.Run()

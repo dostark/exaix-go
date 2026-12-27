@@ -39,7 +39,7 @@ func runExaixEmptyPath(t *testing.T, binary string, args ...string) result {
 func startDaemonEmptyPath(t *testing.T, binary string, args ...string) (*exec.Cmd, *syncLogBuffer) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), binary, append([]string{"daemon"}, args...)...)
-	cmd.Env = []string{"PATH="}
+	cmd.Env = privateTempEnv(t, []string{"PATH="})
 	// A failed wait reads the output while the daemon still writes it.
 	stderr := &syncLogBuffer{started: make(chan struct{})}
 	cmd.Stderr = stderr

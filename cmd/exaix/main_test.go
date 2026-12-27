@@ -35,22 +35,47 @@ const (
 	sharedBinaryMode = 0o755
 	// Environment variable that carries the path of the shared test build.
 	sharedBuildEnv = "EXAIX_TEST_SHARED_BUILD"
+	// Environment variable that selects the temporary directory of a process.
+	tempDirEnv = "TMPDIR"
 )
 
-// TestMain builds the command once for this package and removes the build after the tests.
+// TestMain makes one temporary directory for the package, builds the command into it and removes it after the tests.
+// Each test and each child process has this directory as TMPDIR, so nothing stays in the directory of the host.
 func TestMain(m *testing.M) {
 	if err := clearInheritedGitEnvironment(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	dir, err := os.MkdirTemp("", "exaix-test-build-")
+	// The name is short, because a socket path below this directory has at most 107 bytes.
+	dir, err := os.MkdirTemp("", "ext-")
+	if err == nil {
+		err = os.Setenv(tempDirEnv, dir)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	code := runWithSharedBuild(m, dir)
-	_ = os.RemoveAll(dir)
+	if left := leftTempDirs(dir); len(left) > 0 {
+		fmt.Fprintf(os.Stderr, "the tests left temporary directories: %v\n", left)
+		code = 1
+	}
+	if err = os.RemoveAll(dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		code = 1
+	}
 	os.Exit(code)
+}
+
+// leftTempDirs returns the attempt directories and the shortTempDir directories that remain in dir.
+func leftTempDirs(dir string) []string {
+	var left []string
+	for _, pattern := range []string{"exaix-attempt-*", "exd-*"} {
+		// The only possible error is a malformed pattern.
+		found, _ := filepath.Glob(filepath.Join(dir, pattern))
+		left = append(left, found...)
+	}
+	return left
 }
 
 // clearInheritedGitEnvironment unsets the GIT_* variables that a git hook exports, such as GIT_DIR,

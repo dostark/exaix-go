@@ -404,11 +404,13 @@ has ten tools, in this order:
 | `list_directory` | none | `path` (defaults to the workspace root) | `NONE` |
 | `search_files` | `pattern` | `path` (defaults to the workspace root) | `NONE` |
 | `create_directory` | `path` | none | `PORTAL` |
-| `search_text` | `pattern` | `path` (defaults to the workspace root), `case_sensitive` (default `true`) | `NONE` |
+| `search_text` | `pattern`, `path` | `case_sensitive` (default `true`) | `NONE` |
 | `move_file` | `from`, `to` | `overwrite` (default `false`) | `PORTAL` |
 | `copy_file` | `source`, `destination` | `overwrite` (default `false`) | `PORTAL` |
 | `delete_file` | `path` | none | `PORTAL` |
 | `patch_file` | `path`, `search`, `replace` | none | `PORTAL` |
+
+The worker also accepts a `search_text` call without `path` and then searches the workspace root.
 
 Tool names and parameter aliases, for example `file_path` for `path`, canonicalize before validation
 and execution. A write call that gives one parameter through two aliases is refused. An `overwrite`

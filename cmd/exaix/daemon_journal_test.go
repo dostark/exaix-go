@@ -119,9 +119,7 @@ func drainStderr(pipe interface{ Read([]byte) (int, error) }, allRaw *strings.Bu
 func runDaemonLifecycleOnce(t *testing.T, binary, configPath string, extraEnv ...string) (string, []daemonLogLine) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), binary, "daemon", "--config", configPath)
-	if len(extraEnv) > 0 {
-		cmd.Env = append(os.Environ(), extraEnv...)
-	}
+	cmd.Env = privateTempEnv(t, append(os.Environ(), extraEnv...))
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)

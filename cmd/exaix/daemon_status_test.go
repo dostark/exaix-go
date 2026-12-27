@@ -25,15 +25,16 @@ import (
 
 const wantControlUnavailable = 5
 
+// shortTempDir makes a directory with a short path and removes it after the test. A failed removal fails the test.
 func shortTempDir(t *testing.T) string {
 	t.Helper()
-	// Short path under /tmp so <dir>/.exa/daemon.sock stays under the 107-byte Linux sun_path limit.
+	// Short path so <dir>/.exa/daemon.sock stays under the 107-byte Linux sun_path limit.
 	//nolint:usetesting // t.TempDir embeds the full test name, which can exceed the 107-byte Unix socket limit.
 	dir, err := os.MkdirTemp("", "exd-*")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Cleanup(func() { removeKeptAttempt(t, dir) })
 	return dir
 }
 

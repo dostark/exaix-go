@@ -376,6 +376,7 @@ func runDaemonFails(t *testing.T, binary, config string) result {
 	t.Helper()
 	var stdout, stderr strings.Builder
 	cmd := exec.CommandContext(t.Context(), binary, "daemon", "--config", config)
+	cmd.Env = privateTempEnv(t, nil)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	code := wantOK

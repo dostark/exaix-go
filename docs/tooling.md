@@ -902,7 +902,7 @@ Retired on 2026-12-23 (the Dafny `internal/verified/` tree, `tools/formalgate`, 
 | Focused | RED, GREEN and fixes | `go test -run '<Test>' ./<package>` | — |
 | Step (internal) | once per `internal/`-only step before commit | `make check-step` | index, format, agent docs, layers, vet, tidy, lint, `go test ./internal/...`, and `go build ./...` |
 | Step (full) | `cmd/` steps or before committing outside `internal/` | `make check` | full host test suite including `cmd/exaix` built-binary tests and `linux/amd64` release build |
-| Close | once, to close a phase or before a merge | `GOFLAGS=-count=1 make check RACE=1` | the race detector; `-count=1` makes every test run fresh instead of reusing a cached pass |
+| Close | once, to close a phase or before a merge | `GOFLAGS=-count=1 make check RACE=1` | the race detector and `make test-memory`; `-count=1` makes every test run fresh instead of reusing a cached pass |
 | CI | every pull request | `make ci` | the vulnerability scan and every release target (`make build-all`) |
 
 Do not run `go test ./...` or `make test` before `make check`: the step tier already runs the
@@ -919,7 +919,7 @@ files match the recorded pass stamp.
 
 CI runs the `make ci` list on every push and pull request as two parallel jobs. `make ci-gates`
 runs the vulnerability scan, the static gates and every release build. `make ci-test` runs the
-tests with the race detector.
+tests with the race detector, and then `make test-memory`.
 
 ## Built-binary tests
 
@@ -928,8 +928,8 @@ The `cmd/exaix` tests run the compiled command, and they take most of the `test`
 - `make test` runs them in two processes at the same time. `CLI_SPLIT` in the `Makefile` is the
   pattern: one process gets it as `-run` and the other as `-skip`, so each test runs exactly once.
   A test that sets the process environment is serial in its own process only.
-- `TestMain` builds `exaix` once with `CGO_ENABLED=0` into a temporary directory and removes
-  it after the run. `buildBinary` gives each test its own directory with `exaix` and `exactl`
+- `TestMain` builds `exaix` once with `CGO_ENABLED=0` into one temporary directory of the process and
+  removes it after the run. `buildBinary` gives each test its own directory with `exaix` and `exactl`
   linked to that build. The program selects its role from its name.
 - A test that needs build tags calls `buildTaggedPrograms`. It builds the command once per
   tag set and `CGO_ENABLED` value in the `TestMain` directory, renames the finished file into
@@ -958,6 +958,16 @@ The `cmd/exaix` tests run the compiled command, and they take most of the `test`
   `EXAIX_REQUIRE_CUTOVER=1 go test ./cmd/exaix -run '^TestBuiltBinaryDaemonFallbackCutover$' -count=1 -v`.
 - A parallel test keeps its subtests in order and states it with
   `//nolint:tparallel // The top-level test is the parallel unit; its subtests run in order.`
+- All tests and their child processes have the `TestMain` directory as `TMPDIR`. The package fails when an
+  attempt directory or a directory of `shortTempDir` is still there after the tests. A test
+  process that is killed or reaches its time limit does not remove its `ext-*` directory.
+- The helpers that start `exaix daemon` give each daemon a private `TMPDIR` from `shortTempDir`, unless the test
+  sets one. Use `shortTempDir` and not `t.TempDir` for a daemon, because a socket path has at most 107 bytes.
+- `TestExecutionToolsStayInsideWorkerMemory` compares the peak memory of the worker tools with the 256 MiB limit
+  of the container. The race detector multiplies the memory of a process, so the test skips there.
+  With `RACE=1`, `make test` therefore ends with `make test-memory`, which runs this one test without the
+  detector. The target fails when the test fails, skips or does not exist. Without `RACE=1`, the suite already runs
+  the test, so `make check` does not run it again.
 
 ## Targets
 
@@ -967,7 +977,8 @@ make check-step   # fast internal-only static gates, affected tests, and compile
 make check RACE=1 # the same list with the race detector, before a merge
 make ci           # the CI list: the vulnerability scan, then check with RACE=1 and every release target
 make ci-gates     # the first CI job: the vulnerability scan, the static gates and every release target
-make ci-test      # the second CI job: the tests with the race detector
+make ci-test      # the second CI job: the tests with the race detector, then the worker memory test
+make test-memory  # the worker memory test without the race detector; it fails when the test does not pass
 make build-all    # build every release target: linux/amd64, linux/arm64, darwin/arm64 and windows/amd64
 make lint         # pinned golangci-lint plus formatter checks
 make lint-version # verified linter version

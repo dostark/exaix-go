@@ -13,13 +13,15 @@ CHECK_STAMP := $(shell git rev-parse --path-format=absolute --git-path exaix-che
 CHECK_KEY = { git write-tree && $(GO) version && git ls-files -o --exclude-standard && \
   git ls-files -o --exclude-standard | git hash-object --stdin-paths; } | git hash-object --stdin
 
-.PHONY: check check-step check-cached ci ci-gates ci-test build-all check-index fmt agentsdoc layercheck vet tidy lint lint-version vuln test test-cli-match test-cli-rest build hooks scenarios audit-bloat
+.PHONY: check check-step check-cached ci ci-gates ci-test build-all check-index fmt agentsdoc layercheck vet tidy lint lint-version vuln test test-memory test-cli-match test-cli-rest build hooks scenarios audit-bloat
 
 STEP_STATIC_TARGETS := check-index fmt agentsdoc layercheck vet tidy lint
 CHECK_TARGETS := $(STEP_STATIC_TARGETS) test build
 # CLI_SPLIT divides the cmd/exaix tests between two processes. One process runs the names that match
 # and the other skips them, so each test runs exactly once. Balance the halves by run time.
 CLI_SPLIT := ^Test[B-O]
+# MEMORY_TEST skips under the race detector, so test-memory runs it without the detector.
+MEMORY_TEST := TestExecutionToolsStayInsideWorkerMemory
 
 # The stamp is written on its own recipe line: make runs a line that names $(MAKE) even under -n,
 # and a dry run must never record a pass.
@@ -102,11 +104,21 @@ GO_TEST = GOWORK=off CGO_ENABLED=1 $(GO) test -timeout 20m $(if $(filter 1,$(RAC
 
 # test runs the cmd/exaix tests in two processes, because many of them set the process environment
 # and cannot run in parallel in one process. The other packages run first and compile the shared code.
+# With RACE=1 the memory test skips in the suite, so test-memory runs it at the end.
 test:
 	@set -eu; rc=0; \
 	packages="$$(GOWORK=off $(GO) list ./...)"; \
 	$(GO_TEST) $$(printf '%s\n' "$$packages" | grep -v '/cmd/exaix$$') || rc=1; \
 	$(MAKE) --no-print-directory -j2 test-cli-match test-cli-rest || rc=1; \
+	$(if $(filter 1,$(RACE)),$(MAKE) --no-print-directory test-memory || rc=1;) \
+	exit "$$rc"
+
+# test-memory compiles without cgo, as the release build does. It needs the pass line of the test, because
+# go test also succeeds when the test skips or when no test has the name.
+test-memory:
+	@rc=0; out="$$(GOWORK=off CGO_ENABLED=0 $(GO) test -timeout 20m -run '^$(MEMORY_TEST)$$' -v ./cmd/exaix 2>&1)" || rc=1; \
+	printf '%s\n' "$$out"; \
+	printf '%s\n' "$$out" | grep -q '^--- PASS: $(MEMORY_TEST) ' || { echo "$(MEMORY_TEST) did not pass."; rc=1; }; \
 	exit "$$rc"
 
 # Each half prints its output at its end, so the two outputs do not mix.
