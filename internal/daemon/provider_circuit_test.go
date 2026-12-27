@@ -1510,6 +1510,46 @@ func TestCircuitRowAppendFailureKeepsRoundTerminalAccounting(t *testing.T) {
 	}
 }
 
+// TestInputTokenLimitReleasesHalfOpenProbe refuses the half-open probe for its size. The refusal must write no
+// permit and must free the probe for the next round.
+func TestInputTokenLimitReleasesHalfOpenProbe(t *testing.T) {
+	t.Parallel()
+	h := newCircuitHarness(t, l0.RouteKindOpenRouter)
+	h.openWithPreDial(t)
+	h.clock.Advance(l0.CircuitDefaultResetTimeout)
+	h.sender.onSendRound = func(
+		context.Context, broker.EgressPermit,
+	) (daemon.ProviderRoundHTTPResult, error) {
+		content := "verified round"
+		return daemon.ProviderRoundHTTPResult{
+			StatusCode: providerTestStatusOK, Stage: daemon.ProviderSendStagePostWrite,
+			Result: l0.CompatibleChatToolRoundResult{
+				Model: h.model, Content: &content, FinishReason: leaf.ProviderFinishStop,
+			},
+		}, nil
+	}
+	counts := func() [4]int {
+		actions := h.journal.actions()
+		return [4]int{
+			h.allowedCount(), countAction(actions, l0.CompatibleCallStarted),
+			countAction(actions, daemon.EventProviderCallSettled), h.sender.count(),
+		}
+	}
+	before := counts()
+	round := openRouterInternalRound(false)
+	round.InputTokenLimit = 1
+	_, err := h.broker.CompleteRound(t.Context(), round)
+	assertProviderReason(t, err, leaf.ProviderContextBudgetExceeded)
+	h.assertCircuitRowCount(t, daemon.EventProviderCircuitHalfOpened, 1)
+	if after := counts(); after != before {
+		t.Fatalf("permits, started calls, settlements and sends = %v, want %v", after, before)
+	}
+	round.InputTokenLimit = 0
+	if _, err = h.broker.CompleteRound(t.Context(), round); err != nil {
+		t.Fatalf("probe after the refused round: %v", err)
+	}
+}
+
 //nolint:gocognit // The journal failure tests check three failure modes and probe release together.
 func TestCircuitHalfOpenRowJournalFailureReleasesProbe(t *testing.T) {
 	t.Parallel()

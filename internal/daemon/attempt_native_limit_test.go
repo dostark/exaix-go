@@ -266,3 +266,55 @@ func TestNativeTurnRefusesHugeRequestEarly(t *testing.T) {
 		t.Fatalf("provider calls = %d, recorded reason %q", a.provider.count(), a.handler.providerRefusal)
 	}
 }
+
+// TestNativeByteLimitPermitsUsualText holds the byte limit between usual text, which the token limit must judge,
+// and a request that is far over it.
+func TestNativeByteLimitPermitsUsualText(t *testing.T) {
+	t.Run("Chinese text near the token limit", func(t *testing.T) {
+		const turns = 11
+		a := newNativeTestAttempt(t, l0.ReplayNativeConversation)
+		spec := a.handler.run.req.ExecuteStep
+		spec.Task.MaxIterations, spec.Native.PromptTokenLimit = turns, nativeDefaultTokenLimit
+		a.provider.onRound = func(_ context.Context, call AdmittedRound) (l0.ProviderRoundResponse, error) {
+			return nativeWideReply(call.Request.CallIndex, 5, 29), nil
+		}
+		reply := a.mustTurn(t, 1, nativeTestPrompt)
+		for turn := 2; turn <= turns; turn++ {
+			reply = a.mustTurn(t, turn, nativeTestPrompt, nativeResultsFor(reply, strings.Repeat("文件", 5000))...)
+		}
+		route := l0.CompatibleRoute{Profile: schemas.CompatibleProfileOpenAI, Model: "compat-fixture-v1"}
+		request, err := l0.BuildCompatibleChatToolRequest(route, a.provider.lastCall().Request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tokens := nativeBodyTokens(t, nil, request.Body); tokens < 100_000 || tokens > nativeDefaultTokenLimit {
+			t.Fatalf("last request has %d tokens, want a count near the limit", tokens)
+		}
+	})
+	for name, tt := range map[string]struct {
+		limit int64
+		bytes int
+		want  leaf.ProviderReason
+	}{
+		"below 16 bytes a token": {limit: 1000, bytes: 15_900},
+		"over 16 bytes a token":  {limit: 1000, bytes: 16_001, want: leaf.ProviderContextBudgetExceeded},
+		"limit zero":             {limit: 0, bytes: 1, want: leaf.ProviderContextBudgetExceeded},
+		"limit that wraps":       {limit: math.MinInt64/16 - 1, bytes: 1, want: leaf.ProviderContextBudgetExceeded},
+		"smallest limit":         {limit: math.MinInt64, bytes: 1, want: leaf.ProviderContextBudgetExceeded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newNativeTestAttempt(t, l0.ReplayNativeConversation)
+			spec := a.handler.run.req.ExecuteStep
+			spec.Prompt, spec.Native.PromptTokenLimit = strings.Repeat("x", tt.bytes), tt.limit
+			if tt.want == "" {
+				a.mustTurn(t, 1, spec.Prompt)
+				return
+			}
+			_, err := a.turn(t.Context(), 1, spec.Prompt)
+			assertExecutionProviderReason(t, err, tt.want)
+			if a.provider.count() != 0 {
+				t.Fatal("the refused turn reached the provider broker")
+			}
+		})
+	}
+}

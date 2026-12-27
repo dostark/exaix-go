@@ -70,7 +70,7 @@ func AdmitNativeRound(
 	if err != nil {
 		return NativeRound{}, err
 	}
-	for _, call := range resp.ToolCalls {
+	for index, call := range resp.ToolCalls {
 		if len(call.ID) > leaf.MaxToolCallIDBytes {
 			return NativeRound{}, errNativeCallID
 		}
@@ -81,8 +81,24 @@ func AdmitNativeRound(
 		if !jsontext.Value(arguments).IsValid() {
 			return NativeRound{}, errNativeArguments
 		}
+		if err := compactToolParams(pending.calls[index].original.Input); err != nil {
+			return NativeRound{}, err
+		}
 	}
 	return NativeRound{pending: pending}, nil
+}
+
+// compactToolParams removes the whitespace between JSON tokens, because the argument limit does not count it and a
+// conversation keeps its arguments.
+func compactToolParams(params ToolParams) error {
+	for index := range params {
+		compact, err := jsonNoEscape(params[index].Value)
+		if err != nil {
+			return err
+		}
+		params[index].Value = json.RawMessage(compact)
+	}
+	return nil
 }
 
 // CompleteNativeRound joins the round with one result for each call, in call order, and cuts long results.

@@ -254,9 +254,13 @@ func (c *channel) Close() error {
 	return c.closeErr
 }
 
+// writeResponseLimit writes one response line. It replaces a line over limitBytes with the refusal response_too_large.
 func writeResponseLimit(conn net.Conn, resp Response, limitBytes int, limit time.Duration) {
 	line, err := encodeLine(resp)
-	if err != nil || len(line) > limitBytes {
+	if err == nil && len(line) > limitBytes {
+		line, err = encodeLine(Response{Version: ProtocolVersion, Error: string(leaf.ProviderResponseTooLarge)})
+	}
+	if err != nil {
 		return
 	}
 	if err := conn.SetWriteDeadline(time.Now().Add(limit)); err != nil {

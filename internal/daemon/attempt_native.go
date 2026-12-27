@@ -20,8 +20,9 @@ const (
 	fieldCallIndex = "call_index"
 
 	// A conversation with more bytes than this for each token of the limit is refused before the daemon builds the
-	// complete request and counts its tokens. Usual text and source code have three to five bytes for each token.
-	maxNativeBytesPerToken = 8
+	// complete request and counts its tokens. Usual text and source code have 3 to 12 bytes for each token. Indented
+	// code and tables can have up to 16. Text with long runs of one character can have more.
+	maxNativeBytesPerToken = 16
 )
 
 // NativeExecutionSpec holds the native limits of one attempt. It stays in the daemon.
@@ -46,6 +47,10 @@ type nativeTurns struct {
 func (n *nativeTurns) claim(
 	call l0.ProviderRoundRequest, results []attempt.ToolResultEntry, spec *ExecuteStepSpec,
 ) (l0.ProviderRoundRequest, error) {
+	// The provider broker has no limit for a value below 1, so such a limit refuses here.
+	if spec.Native.PromptTokenLimit < 1 {
+		return call, providerReasonErr(leaf.ProviderContextBudgetExceeded)
+	}
 	policy, conversation := spec.Native.Policy, spec.Native.Replay == l0.ReplayNativeConversation
 	first := call.CallIndex == 1
 	if first == (n.open != nil) || (first && len(results) != 0) || (conversation && call.Prompt != spec.Prompt) {

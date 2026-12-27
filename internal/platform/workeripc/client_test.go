@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/workeripc"
 )
 
@@ -90,5 +92,37 @@ func TestFixSendKeepsMarkupInsideLineLimits(t *testing.T) {
 	}
 	if !slices.Equal(ch.handler.results, request.ToolResults) {
 		t.Fatalf("the daemon got %d results that are not equal to the sent results", len(ch.handler.results))
+	}
+}
+
+// TestFixSendNamesOversizeReply gets replies whose complete line is at the limit and over it. The encoded line is
+// longer than the encoded reply, so the size of the reply alone does not decide.
+func TestFixSendNamesOversizeReply(t *testing.T) {
+	const limit, separator = workeripc.MaxExecutionResponseBytes, "\u2028"
+	ch := serveChannel(t, ipcAttemptID, ipcToken)
+	ch.handler.reply = "x"
+	lineRest := len(exchange(t, ch.path, requestLine(t, executionRequest(t, ipcToken)))) - 1
+	payload, err := workeripc.EncodeExecutionResponse(l0.ProviderRoundResponse{
+		Model: "fixture", Content: "x", FinishReason: leaf.ProviderFinishStop,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		reply  string
+		reason string
+	}{
+		"line at the limit":        {reply: strings.Repeat("x", limit-lineRest)},
+		"line one byte over":       {strings.Repeat("x", limit-lineRest+1), "response_too_large"},
+		"payload at the limit":     {strings.Repeat("x", limit-len(payload)+1), "response_too_large"},
+		"600 KB of line separator": {strings.Repeat(separator, 600_000/len(separator)), "response_too_large"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ch.handler.reply = tt.reply
+			resp, err := workeripc.Send(t.Context(), ch.path, executionRequest(t, ipcToken))
+			if err != nil || resp.OK != (tt.reason == "") || resp.Error != tt.reason {
+				t.Fatalf("Send = %t %q, %v, want reason %q", resp.OK, resp.Error, err, tt.reason)
+			}
+		})
 	}
 }

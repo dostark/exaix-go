@@ -43,6 +43,30 @@ func TestNativeRoundLifecycle(t *testing.T) {
 	t.Run("valid round completes", assertNativeRoundCompletes)
 	t.Run("invalid provider rounds refuse", assertNativeRoundRefusals)
 	t.Run("results must match the round", assertNativeResultRefusals)
+	t.Run("whitespace of arguments is not kept", assertNativeArgumentsCompact)
+}
+
+// assertNativeArgumentsCompact completes a round whose arguments are below the byte limit only without whitespace.
+func assertNativeArgumentsCompact(t *testing.T) {
+	t.Helper()
+	call := nativeTestCall("a", "")
+	call.Input[0].Value = json.RawMessage(`{"x":` + strings.Repeat(" ", 1<<20) + `["a  <b", 1.50]}`)
+	sent := len(call.Input[0].Value)
+	round, err := AdmitNativeRound(ProviderRoundResponse{ToolCalls: []ProviderToolCall{call}}, nativeTestPolicy(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := CompleteNativeRound(round, []ToolCallResult{successResult("a", `{}`)}, nativeTestPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := done.Turns()[0].ToolInput[0].Value
+	if string(kept) != `{"x":["a  <b",1.50]}` || cap(round.pending.calls[0].original.Input[0].Value) > 1024 {
+		t.Fatalf("kept %d bytes of the arguments: %.100s", len(kept), kept)
+	}
+	if len(call.Input[0].Value) != sent {
+		t.Fatal("the reply for the worker changed")
+	}
 }
 
 func assertNativeRoundCompletes(t *testing.T) {
