@@ -7,6 +7,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/tiktoken-go/tokenizer/codec"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/platform/tokenizer"
@@ -109,3 +112,53 @@ func TestO200kIsSafeForConcurrentUse(t *testing.T) {
 		t.Errorf("concurrent count failed: %v", err)
 	}
 }
+
+// TestCountTokensBoundsWhitespaceRuns checks that a long whitespace run needs linear time, that the count of a run
+// up to the bound is the count of the library, and that a cut run differs by a few tokens only.
+func TestCountTokensBoundsWhitespaceRuns(t *testing.T) {
+	tok, library := tokenizer.NewO200k(), codec.NewO200kBase()
+	count := func(text string) int {
+		t.Helper()
+		got, err := tok.CountTokens(text, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	want := func(text string) int {
+		t.Helper()
+		got, err := library.Count(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	count("load the vocabulary")
+
+	units := []string{" \n", "\n ", "\t\n", " \r", "\r\n", " ", "\n", "\u00a0\n", "\u2028\n", "   \n\t", ".\n\n"}
+	for _, unit := range units {
+		for _, runes := range []int{1023, 1024} {
+			text := "a" + firstRunes(strings.Repeat(unit, runes), runes) + "b"
+			if got, exact := count(text), want(text); got != exact {
+				t.Errorf("run of %d runes of %q = %d tokens, want %d", runes, unit, got, exact)
+			}
+		}
+		text := "word" + firstRunes(strings.Repeat(unit, 4000), 4000) + "word"
+		if got, exact := count(text), want(text); max(got-exact, exact-got) > 8 {
+			t.Errorf("run of 4000 runes of %q = %d tokens, want %d with a difference of at most 8", unit, got, exact)
+		}
+	}
+
+	// A linear count needs 16 times the time of the small text and a quadratic count 256 times.
+	elapsed := func(size int) time.Duration {
+		start := time.Now()
+		count(strings.Repeat(" \n", size/len(" \n")))
+		return time.Since(start)
+	}
+	small := elapsed(16 << 10)
+	if large, limit := elapsed(256<<10), max(5*time.Second, 64*small); large > limit {
+		t.Errorf("256 KiB of space and line feed took %v, want at most %v", large, limit)
+	}
+}
+
+func firstRunes(text string, limit int) string { return string([]rune(text)[:limit]) }

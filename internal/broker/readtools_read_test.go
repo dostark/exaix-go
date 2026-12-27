@@ -299,3 +299,89 @@ func TestReadFileRefusesOverConfiguredCap(t *testing.T) {
 		t.Errorf("invalid UTF-8 content = %d bytes, %v; want at most %d", len(data.Content), err, mib)
 	}
 }
+
+// noPortalFS fails the test on each portal access.
+type noPortalFS struct{ t *testing.T }
+
+func (f noPortalFS) Read(_ context.Context, name string, _ int) ([]byte, error) {
+	f.t.Errorf("read of %q reached the portal", name)
+	return nil, &ReadError{Reason: ReasonFileMissing}
+}
+
+func (f noPortalFS) List(_ context.Context, dir string) ([]PortalEntry, error) {
+	f.t.Errorf("list of %q reached the portal", dir)
+	return nil, &ReadError{Reason: ReasonFileMissing}
+}
+
+func readToolNames() []string {
+	return []string{readFileTool, listDirTool, "search_files", searchTextTool}
+}
+
+func pathCall(t *testing.T, tool, path string) l0.ProviderToolCall {
+	t.Helper()
+	return boundedCall(t, tool, `{"pattern":"secret","path":`+string(mustJSONString(path))+`}`)
+}
+
+func TestPlanningToolsRefuseGitDirectory(t *testing.T) {
+	for _, path := range []string{
+		".git", ".git/config", "sub/.git/HEAD", "sub/.git", "./.git/config", "sub//.git/", ".GIT/config",
+		"git~1/config", "GIT~1", ".git./config", ".git /config",
+	} {
+		for _, tool := range readToolNames() {
+			got := ExecuteTool(t.Context(), noPortalFS{t: t}, pathCall(t, tool, path), searchLimits())
+			if got.Success || got.Error == nil || *got.Error != PathDeniedMessage {
+				t.Errorf("%s of %q = %+v, want path denial", tool, path, got)
+			}
+		}
+	}
+	file := func(data string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(data)} }
+	fsys := treeFS{root: portalTreeRoot, source: fstest.MapFS{
+		"portal/.gitignore": file("secret\n"), "portal/.github/x": file("secret\n"), "portal/a.git/x": file("secret\n"),
+	}}
+	for _, tt := range []struct{ tool, path string }{
+		{readFileTool, ".gitignore"},
+		{readFileTool, ".github/x"},
+		{readFileTool, "a.git/x"},
+		{listDirTool, ".github"},
+		{"search_files", ".github"},
+		{searchTextTool, "a.git"},
+	} {
+		if got := ExecuteTool(t.Context(), fsys, pathCall(t, tt.tool, tt.path), searchLimits()); !got.Success {
+			t.Errorf("%s of %q = %+v, want success", tt.tool, tt.path, got)
+		}
+	}
+}
+
+func TestPlanningListAndSearchSkipGit(t *testing.T) {
+	file := func(data string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(data)} }
+	fsys := treeFS{root: portalTreeRoot, source: fstest.MapFS{
+		"portal/.git/config":    file("secret token\n"),
+		"portal/.GIT/config":    file("secret token\n"),
+		"portal/.gitignore":     file("secret rule\n"),
+		"portal/sub/.git":       file("gitdir: secret token\n"),
+		"portal/sub/readme.txt": file("secret readme\n"),
+		"portal/sub/git~1/HEAD": file("secret token\n"),
+	}}
+	for name, excludes := range map[string][]string{"default list": defaultTestExcludes(), "empty list": {}} {
+		limits := searchLimits()
+		limits.GrepExcludeDirs = excludes
+		for _, tt := range []struct{ tool, params, want string }{
+			{
+				listDirTool, `{}`,
+				`{"entries":[{"name":".gitignore","isDirectory":false},{"name":"sub","isDirectory":true}]}`,
+			},
+			{listDirTool, `{"path":"sub"}`, `{"entries":[{"name":"readme.txt","isDirectory":false}]}`},
+			{"search_files", `{"pattern":"**"}`, `{"files":[".gitignore","sub/readme.txt"]}`},
+			{"search_files", `{"pattern":".git/*"}`, `{"files":[]}`},
+			{
+				searchTextTool, `{"pattern":"secret"}`, `[{"file":".gitignore","line":1,"content":"secret rule"},` +
+					`{"file":"sub/readme.txt","line":1,"content":"secret readme"}]`,
+			},
+		} {
+			got := ExecuteTool(t.Context(), fsys, boundedCall(t, tt.tool, tt.params), limits)
+			if !got.Success || string(got.Data) != tt.want {
+				t.Errorf("%s: %s %s = %s (error %v), want %s", name, tt.tool, tt.params, got.Data, got.Error, tt.want)
+			}
+		}
+	}
+}

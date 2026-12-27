@@ -411,7 +411,8 @@ Path traversal detected`. The two search tools and `list_directory` also accept 
   `{name, isDirectory}`. The worker cuts the content of one read to 1 MiB.
 - `search_files` returns `data.files`. `search_text` returns `{file, line, content}` objects, skips a
   file over 8 MiB or over `tools.max_file_bytes`, and cuts a line to 4096 characters. Both obey the
-  pattern and walk limits of [search in planning](request-planning.md#planning-read-tools).
+  pattern and walk limits of [search in planning](request-planning.md#planning-read-tools). They have no
+  deadline of their own: a search ends with the time limit of the step.
 - `write_file` gives a new file mode `0644`. When it replaces a file with an executable bit, the new
   content gets mode `0755`. It never keeps a setuid, setgid or sticky bit.
 - `patch_file` replaces text that occurs exactly once. Text that is absent or occurs more than once

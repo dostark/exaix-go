@@ -8,8 +8,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -226,5 +228,78 @@ func TestFitPlanValidationFeedback(t *testing.T) {
 		PlanFeedbackLimits{MaxBytes: 1 << 20, MaxTokens: fixedTokens - 1})
 	if !errors.Is(err, ErrPlanFeedbackTooLarge) {
 		t.Fatalf("a token limit below the fixed feedback text = %v, want ErrPlanFeedbackTooLarge", err)
+	}
+}
+
+// TestPlanReplyStructureBound refuses a plan reply with too many keys or values before the TOML decoder builds them.
+func TestPlanReplyStructureBound(t *testing.T) {
+	const first = "tool = \"read_file\"\ndescription = \"a.b=[1,2]\" # x.y={}\n[params]\npath = \"a.txt\"\nlimit = 1"
+	block := func(number int, body string) string {
+		return fmt.Sprintf("```toml\n# TOML_BLOCK:%d\n%s\n```\n", number, body)
+	}
+	reply := func(list string) string {
+		return `{"title":"T","description":"D","steps":[{"step":1,"title":"A","description":"B",` +
+			`"actions":"TOML_BLOCK:1"},{"step":2,"title":"C","description":"D","actions":"TOML_BLOCK:2"}]}` + "\n" +
+			block(1, first) +
+			block(2, "tool = \"read_file\"\n[params]\npath = \"b.txt\"\nlist = ["+list+"]")
+	}
+	// Each block has five marks without the values.
+	const values = reactMaxStructureMarks - 5 - 5
+	plan, err := ParsePlanReply(reply(strings.Repeat("0,", values)))
+	if err != nil || len(plan.Steps.Value) != 2 {
+		t.Fatalf("a reply with %d marks: %d steps, %v", reactMaxStructureMarks, len(plan.Steps.Value), err)
+	}
+	if list := plan.Steps.Value[1].Actions.Value[0].Params["list"]; len(list.Items) != values {
+		t.Errorf("the second block has %d values, want %d", len(list.Items), values)
+	}
+	assertStructureRefused(t, "one mark over the bound", reply(strings.Repeat("0,", values+1)))
+
+	var keys strings.Builder
+	for index := range 60_000 {
+		fmt.Fprintf(&keys, "k%d=1\n", index)
+	}
+	large := `{"title":"T"}` + "\n" + block(1, keys.String())
+	// The best of three calls counts, because another process can hold the host.
+	best := time.Hour
+	for range 3 {
+		start := time.Now()
+		assertStructureRefused(t, "60000 keys", large)
+		if best = min(best, time.Since(start)); best <= time.Second {
+			return
+		}
+	}
+	t.Errorf("the refusal of 60000 keys took %v, want at most 1 s", best)
+}
+
+func assertStructureRefused(t *testing.T, name, reply string) {
+	t.Helper()
+	_, err := ParsePlanReply(reply)
+	invalid, ok := errors.AsType[*PlanValidationError](err)
+	if !ok || invalid.Message != reactTOMLBlockErrorMessage {
+		t.Errorf("%s: error %v, want %s", name, err, reactTOMLBlockErrorMessage)
+	}
+}
+
+// TestPlanReplyOpenCommentsStayLinear parses the largest reply of open block comments. A scan to the end of the
+// reply for each comment needs more than ten seconds.
+func TestPlanReplyOpenCommentsStayLinear(t *testing.T) {
+	const open = "/*x"
+	content := strings.Repeat(open, (leaf.MaxPlanningReplyBytes-2)/len(open))
+	elapsed := func(text string) time.Duration {
+		start := time.Now()
+		if _, err := ParsePlanReply("{" + text + "}"); err == nil {
+			t.Error("a reply of open comments is a plan")
+		}
+		return time.Since(start)
+	}
+	// A linear scan needs 16 times the time of the small reply and a quadratic scan 256 times.
+	small := elapsed(content[:len(content)/16])
+	if large, limit := elapsed(content), max(time.Second, 64*small); large > limit {
+		t.Errorf("the reply took %v, want at most %v", large, limit)
+	}
+
+	const mixed = `{"a":"/*x",/*c*/"b":1/*d}`
+	if got, want := stripBlockComments(mixed), `{"a":"/*x","b":1/*d}`; got != want {
+		t.Errorf("stripBlockComments(%s) = %s, want %s", mixed, got, want)
 	}
 }

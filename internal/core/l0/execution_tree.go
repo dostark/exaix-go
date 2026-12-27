@@ -697,13 +697,15 @@ func validateTreePathPart(path, part string) error {
 	if len(part) > maxPathComponentBytes {
 		return fmt.Errorf("tree path %q has an overlong component", path)
 	}
-	if isGitComponent(part) {
+	if IsGitComponent(part) {
 		return fmt.Errorf("tree path %q has a .git component", path)
 	}
 	return nil
 }
 
-func isGitComponent(part string) bool {
+// IsGitComponent reports whether one path component names a Git directory or file: .git in any letter case, also with
+// dots or spaces at its end, or the short name git~1.
+func IsGitComponent(part string) bool {
 	trimmed := strings.TrimRight(strings.ToLower(part), ". ")
 	return trimmed == ".git" || trimmed == "git~1"
 }
@@ -834,7 +836,7 @@ func (s *symlinkResolveState) leaveParent() error {
 }
 
 func (r *symlinkResolver) enter(part string, state *symlinkResolveState) error {
-	if isGitComponent(part) {
+	if IsGitComponent(part) {
 		return fmt.Errorf("symlink %q targets a .git component", state.origin)
 	}
 	state.stack = append(state.stack, part)

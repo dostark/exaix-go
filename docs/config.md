@@ -403,7 +403,7 @@ A changed value applies to the next step attempt after a [reload](#durable-overr
 | `react.tool_result_history_max_chars` | `4000` | `200` to `100000`, integer | Maximum characters of one tool result in the prompt history of text mode. A longer result keeps its start and ends with `...`. |
 | `tools.max_file_bytes` | `4194304` | `1024` to `33554432`, integer | Maximum file size for `read_file`, `write_file`, `patch_file` and `copy_file`. `search_text` skips a larger file. `move_file` has no size limit. |
 | `tools.grep_search.max_results` | `50` | `1` to `200` in execution | Maximum matches of one `search_text` call. A value outside the bounds uses `50`. |
-| `tools.grep_search.exclude_dirs` | `[".git", "node_modules", "dist", "coverage"]` | list of names | Directories that `search_text` does not search, in planning and in execution. An empty list excludes nothing. Keep `.git` in the list: a match in `.git/config` can send a credential to the provider. The [other planning tools](request-planning.md#planning-read-tools) do not use this list. |
+| `tools.grep_search.exclude_dirs` | `[".git", "node_modules", "dist", "coverage"]` | list of names | Directories that `search_text` does not search, in planning and in execution. An empty list excludes no other directory. The search never reads `.git`, also when the list does not have it. The [other planning tools](request-planning.md#planning-read-tools) do not use this list, and they also refuse `.git`. |
 | `budget.cost_target_tokens_per_request` | none | `5043` or more, integer | Lowers the prompt budget below the context window of 128000 tokens. See [prompt budgets](attempt-isolation.md#prompt-budgets-and-skills). |
 
 The limit of 100 tool calls for one step is fixed.

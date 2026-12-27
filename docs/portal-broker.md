@@ -130,6 +130,8 @@ tool: `portal read` reports `not_regular`, and a read tool returns `Access denie
 outside allowed roots`. The scoped root refuses a regular file whose link count is above 1 or
 whose device differs from the root, and a listing skips a directory on another device. On a
 platform that cannot supply the file identity, the read or listing returns `unsupported`.
+The read tools also refuse a path with a `.git` component and leave out such an entry from a result.
+`portal read` has no such rule: an operator with a grant can read a file in `.git`.
 
 On Linux, `TestBrokerReadsRefuseHardLinksAndMounts/mount_crossing` and
 `TestReadToolsRefuseEscapes/mount_crossing` mount a tmpfs inside the activated root and assert

@@ -108,6 +108,9 @@ func executeListDirectory(
 	}
 	out := make([]listEntryData, 0, len(entries))
 	for _, entry := range entries {
+		if l0.IsGitComponent(entry.Name) {
+			continue
+		}
 		out = append(out, listEntryData{Name: entry.Name, IsDirectory: entry.IsDir})
 	}
 	slices.SortFunc(out, func(left, right listEntryData) int {
@@ -135,6 +138,8 @@ func callPath(call l0.ProviderToolCall, fallback string) (string, bool) {
 	return fallback, true
 }
 
+// validToolPath returns the clean relative form of value. It refuses a path that leaves the root or that has a .git
+// component, because a repository configuration can hold a credential.
 func validToolPath(value string) (string, bool) {
 	if value == "" || value == "." {
 		return ".", true
@@ -150,7 +155,8 @@ func validToolPath(value string) (string, bool) {
 	if cleaned == "." {
 		return ".", true
 	}
-	if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") ||
+		slices.ContainsFunc(strings.Split(cleaned, "/"), l0.IsGitComponent) {
 		return "", false
 	}
 	return cleaned, true

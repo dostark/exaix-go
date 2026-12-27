@@ -286,7 +286,8 @@ func extractXMLTexts(xml, tag string) []string {
 	return texts
 }
 
-// ExtractTomlActionBlocks parses every marked fenced TOML block and removes it from the envelope.
+// ExtractTomlActionBlocks parses every marked fenced TOML block and removes it from the envelope. The blocks share
+// the bound of keys and values of one reply.
 func ExtractTomlActionBlocks(raw string) (TomlActionBlocks, error) {
 	matches := planTomlBlockRegex.FindAllStringSubmatchIndex(raw, -1)
 	if matches == nil {
@@ -294,7 +295,7 @@ func ExtractTomlActionBlocks(raw string) (TomlActionBlocks, error) {
 	}
 	actions := map[int][]schemas.PlanAction{}
 	var envelope strings.Builder
-	last := 0
+	last, freeMarks := 0, reactMaxStructureMarks
 	for _, match := range matches {
 		envelope.WriteString(raw[last:match[0]])
 		last = match[1]
@@ -302,7 +303,7 @@ func ExtractTomlActionBlocks(raw string) (TomlActionBlocks, error) {
 		if err != nil {
 			return TomlActionBlocks{}, errors.New("invalid TOML block marker")
 		}
-		action, parseErr := parseTomlAction(raw[match[4]:match[5]])
+		action, parseErr := parseTomlAction(raw[match[4]:match[5]], &freeMarks)
 		if parseErr != nil {
 			return TomlActionBlocks{}, parseErr
 		}
@@ -312,10 +313,10 @@ func ExtractTomlActionBlocks(raw string) (TomlActionBlocks, error) {
 	return TomlActionBlocks{Envelope: envelope.String(), Actions: actions}, nil
 }
 
-func parseTomlAction(body string) (schemas.PlanAction, error) {
-	value, err := schemas.DecodeTOML([]byte(body), schemas.DefaultLimits())
+func parseTomlAction(body string, freeMarks *int) (schemas.PlanAction, error) {
+	value, err := decodeReactBlock(body, freeMarks)
 	if err != nil || value.Kind != schemas.KindMap {
-		return schemas.PlanAction{}, errors.New("invalid TOML action block")
+		return schemas.PlanAction{}, errors.New(reactTOMLBlockErrorMessage)
 	}
 	tool := value.Fields[planKeyTool]
 	if tool.Kind != schemas.KindString || tool.Text == "" {

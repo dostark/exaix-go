@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"path"
 	"regexp"
 	"slices"
@@ -29,6 +30,11 @@ const (
 	patternRequiredMessage = "pattern is required"
 	invalidPatternMessage  = "invalid search pattern"
 	maxBoundedLineRunes    = 4096
+
+	// The most costly pattern of MaxSearchPatternBytes needs about 2 ms for each character. These two values
+	// bound the text that a match reads after the end of the call.
+	maxPlainLineBytes  = 256
+	deadlineCheckRunes = 64
 )
 
 type searchFilesData struct {
@@ -106,6 +112,9 @@ func (w *searchWalker) walk(dir, relative string, depth int, visit func(relative
 		return err
 	}
 	for _, entry := range entries {
+		if ctxErr := w.ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		if w.stopWalking() || !w.beginEntry() {
 			return nil
 		}
@@ -127,7 +136,7 @@ func (w *searchWalker) stopWalking() bool {
 func (w *searchWalker) visitEntry(
 	dir, relative string, depth int, entry PortalEntry, visit func(relative string) error,
 ) error {
-	if !validEntryName(entry.Name) {
+	if !validEntryName(entry.Name) || l0.IsGitComponent(entry.Name) {
 		return nil
 	}
 	childRelative := joinSearchPath(relative, entry.Name)
@@ -306,12 +315,48 @@ func (w *searchWalker) scanFile(name string, re *regexp.Regexp) error {
 	number := 0
 	for line := range strings.SplitSeq(strings.TrimSuffix(replaceInvalidUTF8(data), "\n"), "\n") {
 		number++
-		if re.MatchString(line) && !w.keep(name, number, strings.TrimSpace(line)) {
+		matched, matchErr := w.matchLine(re, line)
+		if matchErr != nil {
+			return matchErr
+		}
+		if matched && !w.keep(name, number, strings.TrimSpace(line)) {
 			w.limit = true
 			return nil
 		}
 	}
 	return nil
+}
+
+// matchLine reports whether re matches line. It returns the context error when the call ended, because a match that
+// stopped is not a result.
+func (w *searchWalker) matchLine(re *regexp.Regexp, line string) (bool, error) {
+	matched := false
+	if len(line) <= maxPlainLineBytes {
+		matched = re.MatchString(line)
+	} else if prefix, _ := re.LiteralPrefix(); strings.Contains(line, prefix) {
+		// The prefix search is fast, and MatchReader does not have it.
+		matched = re.MatchReader(&deadlineReader{ctx: w.ctx, text: strings.NewReader(line)})
+	}
+	if err := w.ctx.Err(); err != nil {
+		return false, err
+	}
+	return matched, nil
+}
+
+// deadlineReader reads text and ends early when its context ends.
+type deadlineReader struct {
+	ctx  context.Context
+	text *strings.Reader
+	read int
+}
+
+// ReadRune returns io.EOF at the end of the text or of the context.
+func (r *deadlineReader) ReadRune() (char rune, size int, err error) {
+	if r.read%deadlineCheckRunes == 0 && r.ctx.Err() != nil {
+		return 0, 0, io.EOF
+	}
+	r.read++
+	return r.text.ReadRune()
 }
 
 // keepFile records one path. It stops the walk when the kept paths exceed the content limit.

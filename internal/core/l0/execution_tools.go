@@ -442,7 +442,7 @@ func CanonicalWorkPath(raw string) (string, bool) {
 		return "", false
 	}
 	for _, segment := range parts {
-		if segment == "" || segment == "." || segment == ".." || isGitComponent(segment) {
+		if segment == "" || segment == "." || segment == ".." || IsGitComponent(segment) {
 			return "", false
 		}
 	}

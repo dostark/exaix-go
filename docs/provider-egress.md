@@ -909,4 +909,6 @@ at debug level with `attempt_id`, `provider`, `model`, `encoding` and `input_tok
 the larger of the prompt count and the count of the request messages and tools. An `o200k_base`
 model is counted with the `o200k_base` tokenizer. A `claude-` or `gemini-` model, a model with
 another encoding and a mock call use a length estimate, and `encoding` is `heuristic`. A tokenizer
-error also falls back to the estimate and records `provider.measure` as a warning.
+error also falls back to the estimate and records `provider.measure` as a warning. The tokenizer
+counts a run of more than 1,024 whitespace characters in parts, so the count can then differ by a few
+tokens for each part. The text that the daemon sends does not change.

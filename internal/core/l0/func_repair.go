@@ -110,7 +110,15 @@ func stripLineComments(input string) string {
 
 // stripBlockComments removes /* ... */ comments outside double-quoted JSON strings.
 func stripBlockComments(input string) string {
-	return stripCommentsOutsideStrings(input, true)
+	// Text after the last end mark has no complete comment. A search for an end mark there scans the rest of the
+	// text for each start mark.
+	const endMark = "*/"
+	last := strings.LastIndex(input, endMark)
+	if last < 0 {
+		return input
+	}
+	last += len(endMark)
+	return stripCommentsOutsideStrings(input[:last], true) + input[last:]
 }
 
 func stripCommentsOutsideStrings(input string, block bool) string {

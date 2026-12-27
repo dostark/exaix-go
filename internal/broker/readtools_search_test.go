@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -526,5 +527,116 @@ func TestFixSearchFilesBoundsKeptPaths(t *testing.T) {
 				t.Fatalf("kept %d paths, want %d", len(paths), tt.want)
 			}
 		})
+	}
+}
+
+// countedContext ends with a passed deadline at its check number checks, so that a test needs no clock.
+type countedContext struct {
+	context.Context
+	checks int
+}
+
+func (c *countedContext) Err() error {
+	c.checks--
+	if c.checks < 0 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func assertDeadlineExceeded(t *testing.T, name string, got l0.ToolCallResult) {
+	t.Helper()
+	if got.Success || got.Error == nil || *got.Error != DeadlineExceededMessage || len(got.Data) != 0 {
+		t.Errorf("%s = success %t, data %.80s, error %v; want %s",
+			name, got.Success, got.Data, got.Error, DeadlineExceededMessage)
+	}
+}
+
+func TestSearchTextStopsInsideOneLine(t *testing.T) {
+	const checks = 100 // More checks than files and lines, so that only a check inside the line can end the call.
+	line := bytes.Repeat([]byte("a"), 4<<20)
+	fsys := boundedFS{name: "long.txt", bytes: line}
+	costly := boundedCall(t, searchTextTool, `{"pattern":"(a?){200}b"}`)
+	for name, params := range map[string]string{
+		"no match":            `{"pattern":"(a?){200}b"}`,
+		"false match at end":  `{"pattern":"a$"}`,
+		"false match of line": `{"pattern":"^a+$","case_sensitive":false}`,
+	} {
+		ctx := &countedContext{Context: t.Context(), checks: checks}
+		got := ExecuteTool(ctx, fsys, boundedCall(t, searchTextTool, params), ToolLimits{GrepMaxResults: 1})
+		assertDeadlineExceeded(t, name, got)
+	}
+
+	// One of three calls must end in time, because another process can hold the host.
+	for range 3 {
+		limit, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		got := ExecuteTool(t.Context(), fsys, costly, ToolLimits{CallDeadline: 200 * time.Millisecond})
+		late := limit.Err()
+		cancel()
+		assertDeadlineExceeded(t, "deadline of 200 ms", got)
+		if late == nil {
+			return
+		}
+	}
+	t.Error("a call with a deadline of 200 ms took more than 2 s")
+}
+
+// TestSearchTextChecksDeadlineOften bounds the characters that a match reads after the end of the call. The most
+// costly pattern that the limit permits needs more than one millisecond for each character.
+func TestSearchTextChecksDeadlineOften(t *testing.T) {
+	const checks, maxRunes = 4, 1024
+	text := strings.Repeat("a", 4096)
+	reader := &deadlineReader{
+		ctx: &countedContext{Context: t.Context(), checks: checks}, text: strings.NewReader(text),
+	}
+	if regexp.MustCompile("a+b").MatchReader(reader) {
+		t.Error("the pattern matched")
+	}
+	if read := len(text) - reader.text.Len(); read > maxRunes {
+		t.Errorf("the match read %d characters in %d checks, want at most %d", read, checks, maxRunes)
+	}
+	if maxPlainLineBytes > maxRunes {
+		t.Errorf("a line of %d bytes has no check, want at most %d", maxPlainLineBytes, maxRunes)
+	}
+}
+
+func TestSearchFilesStopsInsideOneDirectory(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	call := boundedCall(t, "search_files", `{"pattern":"**"}`)
+	got := ExecuteTool(ctx, cancelAfterListFS{cancel: cancel}, call, ToolLimits{})
+	if got.Success || got.Error == nil || *got.Error != canceledMessage {
+		t.Errorf("search_files after the end of the call = %+v, want %s", got, canceledMessage)
+	}
+}
+
+// cancelAfterListFS ends the call when it returns the entries of its only directory.
+type cancelAfterListFS struct{ cancel context.CancelFunc }
+
+func (cancelAfterListFS) Read(context.Context, string, int) ([]byte, error) { return nil, nil }
+
+func (f cancelAfterListFS) List(context.Context, string) ([]PortalEntry, error) {
+	f.cancel()
+	return []PortalEntry{{Name: "a.txt"}, {Name: "b.txt"}}, nil
+}
+
+func TestSearchTextLongLineMatchesSame(t *testing.T) {
+	patterns := []string{
+		"^start", "^middle", "end$", "^end$", `\bmiddle\b`, `\biddle`, `\Bend\b`, "MIDDLE", "(?i)MIDDLE", "(?i)ſtart",
+		"^$", "", "x{3}end$", "absent", "start$",
+		"a|end$", `漢`, `\x{FFFD}`, `^start.*end$`, `^start\s.*middle`, `[^x]end`,
+	}
+	for _, length := range []int{
+		maxPlainLineBytes - 1, maxPlainLineBytes, maxPlainLineBytes + 1, 4096, 4097,
+	} {
+		const head, tail = "start 漢 ", " middle \ufffd end"
+		line := head + strings.Repeat("x", length-len(head)-len(tail)) + tail
+		walker := searchWalker{ctx: t.Context()}
+		for _, pattern := range patterns {
+			re := regexp.MustCompile(pattern)
+			got, err := walker.matchLine(re, line)
+			if want := re.MatchString(line); err != nil || got != want {
+				t.Errorf("%q on %d bytes = %t, %v; want %t", pattern, length, got, err, want)
+			}
+		}
 	}
 }

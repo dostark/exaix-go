@@ -794,15 +794,21 @@ Planning rounds offer four read-only tools over the request portal: `read_file`,
   skipped, and each file scan reads at most 8 MiB. The result is a JSON array of
   `{ "file", "line", "content" }` objects in sorted file and line order, up to
   `tools.grep_search.max_results` matches and the broker result cap. The `file` is portal-relative
-  and the content is trimmed. A search call has the five second call deadline and returns
-  `deadline_exceeded` when it expires.
+  and the content is trimmed.
+
+A call of either search tool has the five second call deadline, also inside one large directory or
+one long line. It returns `deadline_exceeded` when the deadline expires, and no partial result.
 
 The pattern of both search tools has at most 512 bytes. A longer or invalid pattern is refused with
 `invalid search pattern`. The same limit applies in step execution.
 
-These tools read the live portal directory, also `.git`. Only `search_text` uses the exclude list. A
-model can thus read `.git/config` with `read_file`, and the text goes to the provider. Keep no
-credentials in the files of a portal, also not in a remote URL or a header of `.git/config`.
+These tools read the live portal directory, but not its Git data. A path with a `.git` component is
+refused with `Access denied: path is outside allowed roots`, at any depth, in any letter case and also as
+`git~1`. The list and both searches leave out such an entry without a note in the result. This is also
+true for the `.git` file of a worktree or a submodule. `.gitignore` and `.github` are not Git data.
+
+Only `search_text` uses the exclude list. The other tools read each other file of the portal, and the
+text goes to the provider. Keep no credentials in the files of a portal.
 
 Paths are relative to the portal root. A path may start with `@<alias>/` for the request portal; the prefix is removed before the broker runs the call. Another alias, an absolute path and a `..` segment are refused before any broker read with `Access denied: path is outside the request portal`. An absolute search pattern or a `..` path segment is refused with `Access denied: path is outside allowed roots`.
 
@@ -882,3 +888,8 @@ LEFT-TO-RIGHT ISOLATE prints as `a b c`. The table omits the payload; `-o json` 
 original valid strings for both the target and payload.
 
 Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `skill_load_failed`, `portal_binding_stale`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.
+
+A plan reply is invalid when its fenced TOML action blocks together have more than 10,000 structure
+marks. The marks are the `.`, `,`, `=`, `[` and `{` characters outside strings and comments. An action
+with a description and two parameters has six. The daemon asks again with `invalid TOML action block`,
+as for each invalid reply, and the run fails with `plan_validation_failed` after two retries.
