@@ -788,6 +788,38 @@ func TestBuiltBinaryUnsetIsAppliedByDaemon(t *testing.T) {
 	}
 }
 
+// TestDaemonStartNamesRefusedOverrides starts the daemon with values that an older version stored. The error
+// names each key and no value, and `config unset` repairs the start.
+func TestDaemonStartNamesRefusedOverrides(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the daemon runtime is Linux only")
+	}
+	binary, root := buildBinary(t), t.TempDir()
+	configPath := filepath.Join(root, "exa.toml")
+	writeConfigText(t, configPath, "[system]\nroot = \".\"\n[ai]\nprovider = \"mock\"\n"+
+		"[ai.mock]\nstrategy = \"pattern\"\n[quality_gate]\nenabled = false\n"+
+		"[planning]\ntools_enabled = false\n")
+	keys := []string{"react.max_tokens", "react.tool_result_history_max_chars"}
+	const want = "daemon error: not_a_number\ninvalid config value for react.max_tokens: not_a_number\n" +
+		"invalid config value for react.tool_result_history_max_chars: not_a_number\n"
+	for _, key := range keys {
+		expectConfigResult(t, runConfigAt(t, binary, root, configPath, "set", key, "8192"), result{})
+		configSQL(t, filepath.Join(root, ".exa", "config.db"),
+			"UPDATE config_overrides SET value='8192.5' WHERE key='"+key+"'")
+	}
+	got := runExaix(t, binary, "daemon", "--config", configPath)
+	if got.code != wantInvalid || !strings.HasSuffix(got.stderr, want) || strings.Contains(got.stderr, "8192.5") {
+		t.Fatalf("daemon = %+v, want the end %q and no value", got, want)
+	}
+	for _, key := range keys {
+		expectConfigResult(t, runConfigAt(t, binary, root, configPath, "unset", key), result{})
+	}
+	t.Cleanup(func() { stopAdminDaemon(binary, configPath) })
+	if started := runExactl(t, binary, "daemon", "start", "--config", configPath); started.code != wantOK {
+		t.Fatalf("daemon start after unset = %+v", started)
+	}
+}
+
 type configParseCase struct {
 	name   string
 	input  string

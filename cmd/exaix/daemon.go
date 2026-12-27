@@ -88,7 +88,11 @@ func runDaemon(args []string, _, stderr io.Writer) int {
 	if err != nil {
 		reason := configQueryCategory(context.Background(), err)
 		logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID, daemonFieldReason, reason)
-		return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+		message := daemonErrorPrefix + reason
+		if refused, ok := errors.AsType[*l1.ConfigOverridesError](err); ok {
+			message += "\n" + refused.Error()
+		}
+		return writeLine(stderr, message, exitFailure)
 	}
 	levelVar.Set(slogLevelOf(startup.Config.System.LogLevel))
 

@@ -11,9 +11,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 type adminRegistryFixture struct {
@@ -245,20 +248,31 @@ func TestGoOnlyAdminSettingsRegistered(t *testing.T) {
 	}
 }
 
-// TestReactAdminSettingsRefuseFractions keeps `config set` equal to the decoder of [react]. A stored fraction
-// would stop each later start of the daemon.
+// TestReactAdminSettingsRefuseFractions keeps the bounds and the fraction rule of `config set` equal to the decoder
+// of [react]. A stored value that the decoder refuses would stop each later start of the daemon.
 func TestReactAdminSettingsRefuseFractions(t *testing.T) {
 	registry := l1.NewAdminConfigRegistryWithGoOnly()
-	for key, valid := range map[string]bool{
-		"react.max_tokens": false, "react.tool_result_history_max_chars": false, "react.temperature": true,
+	for key, step := range map[string]float64{
+		"react.max_tokens": 1, "react.tool_result_history_max_chars": 1, "react.temperature": 0.01,
 	} {
-		raw := "500.5"
-		if valid {
-			raw = "0.5"
+		definition, found := registry.Definition(key)
+		if !found || !definition.HasBounds {
+			t.Fatalf("%s definition = %+v, want bounds", key, definition)
 		}
-		_, err := registry.Resolve(key, l1.ConfigSources{Overrides: []l1.ConfigOverride{{Key: key, Value: &raw}}})
-		if (err == nil) != valid {
-			t.Errorf("override %s = %s error = %v, want valid %t", key, raw, err, valid)
+		fraction := definition.Min + step/2
+		for value, valid := range map[float64]bool{
+			definition.Min: true, definition.Max: true, fraction: step < 1,
+			definition.Min - step: false, definition.Max + step: false,
+		} {
+			raw := strconv.FormatFloat(value, 'f', -1, 64)
+			_, err := registry.Resolve(key, l1.ConfigSources{Overrides: []l1.ConfigOverride{{Key: key, Value: &raw}}})
+			if (err == nil) != valid {
+				t.Errorf("override %s = %s error = %v, want valid %t", key, raw, err, valid)
+			}
+			document := "[system]\n[react]\n" + strings.TrimPrefix(key, "react.") + " = " + raw + "\n"
+			if _, err = schemas.DecodeConfig([]byte(document), schemas.DefaultLimits()); (err == nil) != valid {
+				t.Errorf("file value %s = %s error = %v, want valid %t", key, raw, err, valid)
+			}
 		}
 	}
 }

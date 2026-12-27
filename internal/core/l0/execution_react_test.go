@@ -1,6 +1,7 @@
 package l0
 
 import (
+	"encoding/json"
 	"errors"
 	"math/rand/v2"
 	"runtime"
@@ -179,6 +180,59 @@ func TestParseReActResponseCoreCases(t *testing.T) {
 		t.Parallel()
 		checkNullReactParams(t)
 	})
+}
+
+// TestReActBlockStructureBound refuses a block with too many keys or values before the TOML decoder builds them.
+// Text in a string or in a comment is not structure.
+func TestReActBlockStructureBound(t *testing.T) {
+	t.Parallel()
+
+	const write = "[[actions]]\ntool = \"write_file\"\n[actions.params]\npath = \"a.txt\"\ncontent = "
+	noise := strings.Repeat("a.b=[{'x',1}], # ", 20_000)
+	double := strings.Repeat(`a.b=[{"x",1}], # `, 20_000)
+	for name, tt := range map[string]struct{ value, content string }{
+		"basic":         {`"` + strings.ReplaceAll(double, `"`, `\"`) + `\\"`, double + `\`},
+		"literal":       {"'" + double + `\'`, double + `\`},
+		"multi basic":   {`"""` + double + `\""".` + `"""""`, double + `""".""`},
+		"multi literal": {"'''" + noise + "''.\n" + noise + "'''''", noise + "''.\n" + noise + "''"},
+		"comment":       {"'x' # it's \"" + noise + "\n# " + double, "x"},
+	} {
+		block := write + tt.value + "\n[[actions]]\ntool = 'read_file'\n"
+		got := ParseReActResponse("```toml\n" + block + "```")
+		if len(got.ParseErrors) != 0 || len(got.Actions) != 2 {
+			t.Errorf("%s: %d actions, errors %v", name, len(got.Actions), got.ParseErrors)
+			continue
+		}
+		var content string
+		if err := json.Unmarshal(got.Actions[0].Params[0].Value, &content); err != nil || content != tt.content {
+			t.Errorf("%s: the content changed, error %v", name, err)
+		}
+	}
+
+	// The valid block after each case has three marks.
+	const valid = "\n```\n```toml\n[[actions]]\ntool = \"read_file\"\n```"
+	for name, tt := range map[string]struct {
+		block   string
+		refused bool
+	}{
+		"at the bound":     {"x = [" + strings.Repeat("0,", 9995) + "]", false},
+		"over the bound":   {"x = [" + strings.Repeat("0,", 9999) + "]", true},
+		"dotted key":       {strings.Repeat("a.", 20_000) + "a = 1", true},
+		"quoted key":       {strings.Repeat(`"".''.`, 20_000) + "a = 1", true},
+		"table header":     {"[" + strings.Repeat("a.", 20_000) + "a]", true},
+		"short keys":       {strings.Repeat("[[a]]\nb=1\n", 5_000), true},
+		"after the string": {"a = \"\"\"x\\\"\"\"\"\"\"\nb = [" + strings.Repeat("0,", 20_000) + "]", true},
+	} {
+		got := ParseReActResponse("```toml\n" + tt.block + valid)
+		if len(got.Actions) != 1 || (len(got.ParseErrors) == 1) != tt.refused {
+			t.Errorf("%s: %d actions, errors %v, want refused %t", name, len(got.Actions), got.ParseErrors, tt.refused)
+		}
+	}
+	// The blocks of one reply share the bound.
+	half := "```toml\nx = [" + strings.Repeat("0,", 6000) + "]\n```\n"
+	if got := ParseReActResponse(half + half); len(got.ParseErrors) != 1 {
+		t.Errorf("two half blocks: errors %v, want one", got.ParseErrors)
+	}
 }
 
 func TestParseReActResponseCoreExactErrors(t *testing.T) {

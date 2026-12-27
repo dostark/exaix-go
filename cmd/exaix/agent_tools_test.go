@@ -980,6 +980,7 @@ func runWorkerMemoryChild(t *testing.T, dir string) {
 		t.Fatalf("search_files failed: %+v", failure)
 	}
 	runLargestTurns(t, loop)
+	runHostileActionBlocks(t, loop)
 	status, err := os.ReadFile("/proc/self/status")
 	requireNoError(t, err)
 	_, peak, _ := strings.Cut(string(status), "VmHWM:")
@@ -1010,5 +1011,31 @@ func runLargestTurns(t *testing.T, loop *reactLoop) {
 		}
 		_, err = workeripc.EncodeExecutionRequest(l0.ProviderRoundRequest{Prompt: prompt, CallIndex: turn})
 		requireNoError(t, err)
+	}
+}
+
+// runHostileActionBlocks gives the loop replies of almost 1 MiB. One block has very many keys or values, and
+// the next block reads and patches the largest file.
+func runHostileActionBlocks(t *testing.T, loop *reactLoop) {
+	t.Helper()
+	const size = workeripc.MaxExecutionResponseBytes - (4 << 10)
+	fill := func(unit string) string { return strings.Repeat(unit, size/len(unit)) }
+	tables := "[" + strings.Repeat("{a=1},", 9000) + "],"
+	marks := []string{"x", "y"}
+	for turn, hostile := range []string{
+		fill("a.") + "a=1", "[" + fill("a.") + "a]", "x=[" + fill(tables) + "]",
+	} {
+		reply := "```toml\n" + hostile + "\n```\n```toml\n" +
+			"[[actions]]\ntool = \"read_file\"\n[actions.params]\npath = \"control.bin\"\n" +
+			"[[actions]]\ntool = \"patch_file\"\n[actions.params]\npath = \"control.bin\"\n" +
+			fmt.Sprintf("search = %q\nreplace = %q\n```\n", marks[(turn+1)%2], marks[turn%2])
+		raw, err := workeripc.EncodeExecutionResponse(l0.ProviderRoundResponse{Model: "m", Content: reply})
+		requireNoError(t, err)
+		round, err := workeripc.DecodeExecutionResponse(raw)
+		requireNoError(t, err)
+		calls := loop.toolCalls
+		if result, done := loop.handleResponse(turn+1, round); done || loop.toolCalls != calls+2 {
+			t.Fatalf("hostile reply %d: calls %d, done %t, result %+v", turn, loop.toolCalls-calls, done, result)
+		}
 	}
 }

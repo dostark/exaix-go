@@ -16,6 +16,23 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
+// ConfigOverridesError reports the stored overrides that the registry refuses, in key order.
+type ConfigOverridesError struct {
+	Refused []*ConfigValueError
+}
+
+// Error returns one line for each refused override, with its key and its category and no value.
+func (e *ConfigOverridesError) Error() string {
+	lines := make([]string, 0, len(e.Refused))
+	for _, refused := range e.Refused {
+		lines = append(lines, refused.Error())
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Unwrap returns the first refused override.
+func (e *ConfigOverridesError) Unwrap() error { return e.Refused[0] }
+
 // LoadStartupConfigWithOverrides loads one startup file, overlays the registered config.db overrides
 // and returns the merged configuration. The generation covers the TOML bytes and the override set.
 //
@@ -73,13 +90,15 @@ func loadStartupConfigWithOverrides(
 }
 
 // applyConfigOverrides overlays the registered overrides on one decoded TOML value.
-// Unknown keys are skipped. The returned lines describe the applied overrides in key order.
+// Unknown keys are skipped. Refused overrides are a ConfigOverridesError.
+// The returned lines describe the applied overrides in key order.
 func applyConfigOverrides(
 	value schemas.Value, registry *ConfigRegistry, overrides []ConfigOverride,
 ) (schemas.Value, []string, error) {
 	sorted := slices.Clone(overrides)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Key < sorted[j].Key })
 	lines := make([]string, 0, len(sorted))
+	var refused []*ConfigValueError
 	for _, override := range sorted {
 		if _, found := registry.Definition(override.Key); !found {
 			continue
@@ -87,6 +106,10 @@ func applyConfigOverrides(
 		resolved, err := registry.Resolve(override.Key, ConfigSources{
 			Overrides: []ConfigOverride{override},
 		})
+		if invalid, ok := errors.AsType[*ConfigValueError](err); ok {
+			refused = append(refused, invalid)
+			continue
+		}
 		if err != nil {
 			return schemas.Value{}, nil, err
 		}
@@ -96,6 +119,9 @@ func applyConfigOverrides(
 		}
 		setConfigPath(&value, strings.Split(override.Key, "."), converted)
 		lines = append(lines, override.Key+"="+resolved.Display())
+	}
+	if len(refused) > 0 {
+		return schemas.Value{}, nil, &ConfigOverridesError{Refused: refused}
 	}
 	return value, lines, nil
 }

@@ -77,6 +77,33 @@ func TestLoadStartupConfigWithOverrides(t *testing.T) {
 	}
 }
 
+// TestRefusedOverridesNameEachKey keeps each key in the error, so that the operator can unset all of them.
+func TestRefusedOverridesNameEachKey(t *testing.T) {
+	const document = "[system]\nroot = \".\"\n"
+	reader := fakeReader{name: "exa.config.toml", data: []byte(document)}
+	fraction, high, valid := "8192.5", "987654321", "0.5"
+	_, err := l1.LoadStartupConfigWithOverrides(
+		t.Context(), reader, "exa.config.toml", l1.ConfigSourceDefaultFile, "trace", nil,
+		l1.NewAdminConfigRegistryWithGoOnly(), []l1.ConfigOverride{
+			{Key: "react.tool_result_history_max_chars", Value: &high},
+			{Key: "react.temperature", Value: &valid},
+			{Key: "react.max_tokens", Value: &fraction},
+		},
+	)
+	refused, ok := errors.AsType[*l1.ConfigOverridesError](err)
+	if !ok {
+		t.Fatalf("error = %v, want ConfigOverridesError", err)
+	}
+	const want = "invalid config value for react.max_tokens: not_a_number\n" +
+		"invalid config value for react.tool_result_history_max_chars: out_of_range"
+	if refused.Error() != want {
+		t.Errorf("error = %q, want %q", refused, want)
+	}
+	if got := l1.ConfigFailureCategory(err); got != l1.ConfigValueNotANumber {
+		t.Errorf("category = %q, want the category of the first key", got)
+	}
+}
+
 func TestLoadStartupConfigWithOverridesAppliesConcretePatternKey(t *testing.T) {
 	registry := l1.NewAdminConfigRegistry()
 	const document = "[system]\nroot = \".\"\n[paths]\nruntime = \".exa\"\n" +

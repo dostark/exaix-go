@@ -2,6 +2,7 @@ package l0
 
 import (
 	"encoding/json"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -23,6 +24,10 @@ const (
 	reactDescriptionErrorMessage = "ReAct action description must be a string"
 	reactTOMLBlockErrorMessage   = "invalid TOML action block"
 	reactActionIssueCapacity     = 3
+	// This bounds the keys and values in all action blocks of one reply. A step runs at most 100 actions, so a
+	// usable reply needs far fewer.
+	reactMaxStructureMarks = 10_000
+	tomlMaxEndQuotes       = 2
 )
 
 const (
@@ -58,6 +63,8 @@ const (
 	executionToolGuidanceHeading = "\n\nACI TOOL GUIDANCE:\n"
 	executionBlockSeparator      = "\n\n"
 )
+
+var errReactBlockStructure = errors.New("action block has too many keys or values")
 
 var (
 	reactHeadingInjectionPattern = regexp.MustCompile(
@@ -130,12 +137,13 @@ func ParseReActResponse(response string) ReactResponse {
 	thought, present := reactThought(response)
 	var actions []ReactAction
 	var parseErrors []string
+	freeMarks := reactMaxStructureMarks
 	for _, block := range reactTOMLBlocks(response) {
 		trimmed := jsTrim(block)
 		if trimmed == "" {
 			continue
 		}
-		root, err := schemas.DecodeTOML([]byte(trimmed), schemas.DefaultLimits())
+		root, err := decodeReactBlock(trimmed, &freeMarks)
 		if err != nil {
 			parseErrors = append(parseErrors, reactTOMLBlockErrorMessage)
 			continue
@@ -194,6 +202,63 @@ func reactTOMLBlocks(response string) []string {
 		offset = contentStart + end + len(codeFence)
 	}
 	return blocks
+}
+
+// decodeReactBlock decodes one action block and takes its marks from freeMarks. A block with too many marks is an
+// error before the decoder builds it.
+func decodeReactBlock(block string, freeMarks *int) (schemas.Value, error) {
+	marks := tomlStructureMarks(block)
+	if marks > *freeMarks {
+		return schemas.Value{}, errReactBlockStructure
+	}
+	*freeMarks -= marks
+	return schemas.DecodeTOML([]byte(block), schemas.DefaultLimits())
+}
+
+// tomlStructureMarks counts the marks that start a key, a value or a table. Marks in strings and comments do not
+// count. Each node of a decoded block needs one mark, and a node can use more than 1 KB for two bytes of text.
+func tomlStructureMarks(block string) int {
+	marks := 0
+	for index := 0; index < len(block); index++ {
+		switch block[index] {
+		case '.', ',', '=', '[', '{':
+			marks++
+		case '#':
+			length := strings.IndexByte(block[index:], '\n')
+			if length < 0 {
+				return marks
+			}
+			index += length
+		case '"', '\'':
+			index = tomlStringEnd(block, index) - 1
+		}
+	}
+	return marks
+}
+
+// tomlStringEnd returns the index after the string that starts at start, or the text length when it has no end.
+func tomlStringEnd(text string, start int) int {
+	quote := text[start : start+1]
+	end, extra := quote, 0
+	if triple := strings.Repeat(quote, len(`"""`)); strings.HasPrefix(text[start:], triple) {
+		end, extra = triple, tomlMaxEndQuotes
+	}
+	for index := start + len(end); index < len(text); index++ {
+		if quote == `"` && text[index] == '\\' {
+			index++
+			continue
+		}
+		if !strings.HasPrefix(text[index:], end) {
+			continue
+		}
+		// A multi-line string can have one or two quotes before its end mark.
+		index += len(end)
+		for ; extra > 0 && strings.HasPrefix(text[index:], quote); extra-- {
+			index++
+		}
+		return index
+	}
+	return len(text)
 }
 
 func parseReactActionValue(value schemas.Value, parseErrors *[]string) (ReactAction, bool) {
