@@ -87,7 +87,7 @@ func execTestPromptInput(task attempt.ExecutionTask, history []l0.HistoryEntry) 
 		TraceID:       task.Prompt.TraceID,
 		PortalContext: task.Prompt.PortalContext, Skills: task.Prompt.Skills, ToolGuidance: task.Prompt.ToolGuidance,
 		History: history, HistoryMaxRunes: task.HistoryMaxRunes,
-		VisibleTools: l0.CoreExecutionToolNames(),
+		VisibleTools: l0.CoreExecutionToolNames(), NativeTools: task.NativeReplay != "",
 	}
 }
 
@@ -115,6 +115,7 @@ func execTestTaskFiles(t *testing.T, task attempt.ExecutionTask) map[string][]by
 type execTestTurn struct {
 	call        l0.ProviderRoundRequest
 	parseErrors []attempt.ParseErrorEntry
+	results     []attempt.ToolResultEntry
 }
 
 type execTestHandler struct {
@@ -139,9 +140,12 @@ func (h *execTestHandler) Refused(context.Context, attempt.IPCRefusal) {}
 
 func (h *execTestHandler) ExecutionTurn(
 	_ context.Context, call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry,
+	results []attempt.ToolResultEntry,
 ) (l0.ProviderRoundResponse, error) {
 	h.mu.Lock()
-	h.turns = append(h.turns, execTestTurn{call: call, parseErrors: slices.Clone(parseErrors)})
+	h.turns = append(h.turns, execTestTurn{
+		call: call, parseErrors: slices.Clone(parseErrors), results: slices.Clone(results),
+	})
 	onTurn := h.onTurn
 	err := h.err
 	reply := ""
@@ -796,7 +800,7 @@ func TestProviderRefusalEndsAttempt(t *testing.T) {
 			_, turnErr = handler.ExecutionTurn(ctx, l0.ProviderRoundRequest{
 				Prompt: "execution prompt", CallIndex: 1,
 				MaxTokens: &maxTokens, Temperature: &temperature,
-			}, nil)
+			}, nil, nil)
 			_ = handler.ReportResult(ctx, report)
 		}
 		harness.runtime.outcome = attempt.AttemptOutcome{

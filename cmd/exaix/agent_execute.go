@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -228,6 +229,7 @@ func executionPromptInput(task attempt.ExecutionTask, history []l0.HistoryEntry)
 		History:         history,
 		HistoryMaxRunes: task.HistoryMaxRunes,
 		VisibleTools:    l0.CoreExecutionToolNames(),
+		NativeTools:     task.NativeReplay != "",
 	}
 }
 
@@ -240,6 +242,7 @@ type reactLoop struct {
 	history    []l0.HistoryEntry
 	written    map[string]struct{}
 	pending    []attempt.ParseErrorEntry
+	results    []attempt.ToolResultEntry // answers to the tool calls of the last native reply
 	toolCalls  int
 	iterations int
 }
@@ -298,10 +301,15 @@ func (l *reactLoop) requestTurn(iteration int) (l0.ProviderRoundResponse, *attem
 	}
 	resp, err := workeripc.Send(l.ctx, l.socket, workeripc.Request{
 		Op: attempt.IPCOpExecutionComplete, Token: l.token, Execution: &raw, ParseErrors: l.pending,
+		ToolResults: l.results,
 	})
-	l.pending = make([]attempt.ParseErrorEntry, 0)
+	l.pending, l.results = make([]attempt.ParseErrorEntry, 0), nil
 	if err != nil {
-		result := l.finish(execOutcomeFailed, agentExecuteExchangeFailed)
+		reason := agentExecuteExchangeFailed
+		if errors.Is(err, workeripc.ErrExecutionFrame) {
+			reason = workeripc.ErrExecutionFrame.Error()
+		}
+		result := l.finish(execOutcomeFailed, reason)
 		return l0.ProviderRoundResponse{}, &result
 	}
 	if !resp.OK {
@@ -327,6 +335,9 @@ func (l *reactLoop) requestTurn(iteration int) (l0.ProviderRoundResponse, *attem
 func (l *reactLoop) handleResponse(
 	iteration int, round l0.ProviderRoundResponse,
 ) (attempt.StepResult, bool) {
+	if l.task.NativeReplay != "" {
+		return l.handleNativeResponse(round)
+	}
 	parsed := l0.ParseReActResponse(round.Content)
 	l.pending = appendExecutionParseErrors(l.pending, iteration, parsed.ParseErrors)
 	if parsed.Thought != "" {
@@ -381,6 +392,9 @@ func (l *reactLoop) recordAction(
 ) {
 	if result.Success {
 		l.recordWrittenFile(action)
+	}
+	if l.task.NativeReplay == attempt.NativeReplayConversation {
+		return // the daemon replays the calls and the results
 	}
 	paramsJSON, _ := json.Marshal(canonical.Params)
 	l.addHistory(execRoleAction, leaf.ReactCallingToolPrefix+canonical.Name+"("+string(paramsJSON)+")")

@@ -51,18 +51,27 @@ const (
 	MaxReportedParseErrors = 16
 	// MaxParseErrorBytes bounds one reported parse-error text.
 	MaxParseErrorBytes = 512
+	// MaxToolResultEntries bounds the tool results of one native turn.
+	MaxToolResultEntries = 128
+	// MaxToolResultBytes bounds the content of one tool result.
+	MaxToolResultBytes = 64 << 10
+	// NativeReplayGroupedRound is the replay mode whose prompt has the history and whose daemon adds the last round.
+	NativeReplayGroupedRound = "grouped_round"
+	// NativeReplayConversation is the replay mode that repeats the first prompt. The daemon adds the conversation.
+	NativeReplayConversation = "native_conversation"
 	// IPCOpExecutionComplete names the authenticated worker execution-turn operation.
 	IPCOpExecutionComplete = "execution_complete"
 
-	maxExecutionIterations = 100
-	minExecutionTokens     = 100
-	maxExecutionTokens     = 100000
-	maxExecutionTemp       = 2.0
-	minExecutionResultLine = 200
-	maxExecutionResultLine = 100000
-	maxExecutionHistory    = 4000000
-	maxWorkPathDepth       = 64
-	executionSchemaV1      = 1
+	maxExecutionIterations   = 100
+	minExecutionTokens       = 100
+	maxExecutionTokens       = 100000
+	maxExecutionTemp         = 2.0
+	minExecutionResultLine   = 200
+	maxExecutionResultLine   = 100000
+	maxExecutionCallsPerTurn = 20
+	maxExecutionHistory      = 4000000
+	maxWorkPathDepth         = 64
+	executionSchemaV1        = 1
 )
 
 const (
@@ -124,6 +133,8 @@ type ExecutionTask struct {
 	HistoryMaxRunes           int               `json:"history_max_runes"` // zero sets no bound for the section
 	Temperature               float64           `json:"temperature"`
 	MaxTokens                 int               `json:"max_tokens"`
+	NativeReplay              string            `json:"native_replay"`      // empty selects text mode
+	MaxCallsPerTurn           int               `json:"max_calls_per_turn"` // zero in text mode
 }
 
 // StepResult is the strict staged step_result.json asset of an execute-step attempt.
@@ -146,6 +157,13 @@ type RefusedCall struct {
 type ParseErrorEntry struct {
 	Iteration int    `json:"iteration"`
 	Error     string `json:"error"`
+}
+
+// ToolResultEntry answers one tool call of the last native round.
+type ToolResultEntry struct {
+	ID      string `json:"id"`
+	Content string `json:"content"`
+	IsError bool   `json:"is_error"`
 }
 
 // EncodeStepResult returns the canonical encoding of a valid step result.
@@ -226,6 +244,8 @@ type executionTaskWire struct {
 	HistoryMaxRunes           *int                   `json:"history_max_runes"`
 	Temperature               *float64               `json:"temperature"`
 	MaxTokens                 *int                   `json:"max_tokens"`
+	NativeReplay              *string                `json:"native_replay"`
+	MaxCallsPerTurn           *int                   `json:"max_calls_per_turn"`
 }
 
 type executionPromptWire struct {
@@ -260,7 +280,8 @@ func executionTaskWireComplete(wire executionTaskWire) bool {
 }
 
 func toolBoundsWireComplete(wire executionTaskWire) bool {
-	return wire.GrepMaxResults != nil && wire.GrepExcludeDirs != nil && wire.HistoryMaxRunes != nil
+	return wire.GrepMaxResults != nil && wire.GrepExcludeDirs != nil && wire.HistoryMaxRunes != nil &&
+		wire.NativeReplay != nil && wire.MaxCallsPerTurn != nil
 }
 
 func promptBlocksWireComplete(wire executionPromptWire) bool {
@@ -299,6 +320,8 @@ func decodeExecutionTaskWire(data []byte) (decodedExecutionTask, bool) {
 		HistoryMaxRunes:           *wire.HistoryMaxRunes,
 		Temperature:               *wire.Temperature,
 		MaxTokens:                 *wire.MaxTokens,
+		NativeReplay:              *wire.NativeReplay,
+		MaxCallsPerTurn:           *wire.MaxCallsPerTurn,
 	}}, true
 }
 
@@ -460,7 +483,7 @@ func validateExecutionTaskBounds(task ExecutionTask) error {
 	}
 	if task.MaxToolCalls != DefaultExecutionMaxToolCalls ||
 		task.MaxFileBytes < MinExecutionMaxFileBytes || task.MaxFileBytes > MaxExecutionMaxFileBytes ||
-		!validTextLimits(task) {
+		!validTextLimits(task) || !validNativeLimits(task) {
 		return ErrInvalidExecutionTask
 	}
 	if math.IsNaN(task.Temperature) || math.IsInf(task.Temperature, 0) ||
@@ -482,6 +505,17 @@ func validTextLimits(task ExecutionTask) bool {
 		!slices.ContainsFunc(task.GrepExcludeDirs, func(dir string) bool {
 			return dir == "" || !utf8.ValidString(dir)
 		})
+}
+
+func validNativeLimits(task ExecutionTask) bool {
+	switch task.NativeReplay {
+	case "":
+		return task.MaxCallsPerTurn == 0
+	case NativeReplayGroupedRound, NativeReplayConversation:
+		return task.MaxCallsPerTurn >= 1 && task.MaxCallsPerTurn <= maxExecutionCallsPerTurn
+	default:
+		return false
+	}
 }
 
 func validateStepResult(result StepResult) error {

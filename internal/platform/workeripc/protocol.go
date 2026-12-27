@@ -67,6 +67,7 @@ type Request struct {
 	Report      *attempt.WorkerReport     `json:"report,omitempty"`
 	Execution   *json.RawMessage          `json:"execution,omitempty"`
 	ParseErrors []attempt.ParseErrorEntry `json:"parse_errors,omitempty"`
+	ToolResults []attempt.ToolResultEntry `json:"tool_results,omitempty"`
 
 	executionCall l0.ProviderRoundRequest
 }
@@ -84,8 +85,8 @@ type Response struct {
 type Handler interface {
 	Ping(ctx context.Context) error
 	ReportResult(ctx context.Context, r attempt.WorkerReport) error
-	ExecutionTurn(ctx context.Context, call l0.ProviderRoundRequest,
-		parseErrors []attempt.ParseErrorEntry) (l0.ProviderRoundResponse, error)
+	ExecutionTurn(ctx context.Context, call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry,
+		results []attempt.ToolResultEntry) (l0.ProviderRoundResponse, error)
 	Refused(ctx context.Context, r attempt.IPCRefusal)
 }
 
@@ -107,20 +108,23 @@ func validateConfig(cfg ChannelConfig) error {
 	return nil
 }
 
+type requestWire struct {
+	Version     int            `json:"v"`
+	Op          string         `json:"op"`
+	Token       string         `json:"token"`
+	Report      jsontext.Value `json:"report"`
+	Execution   jsontext.Value `json:"execution"`
+	ParseErrors jsontext.Value `json:"parse_errors"`
+	ToolResults jsontext.Value `json:"tool_results"`
+}
+
 // decodeRequest checks one line against the token and the closed op set.
 // A refusal never names an op outside that set.
 func decodeRequest(line []byte, token string) (Request, attempt.IPCRefusal, bool) {
 	if len(line) > MaxExecutionRequestBytes {
 		return Request{}, refusal(attempt.IPCOpUnknown, attempt.IPCReasonBadRequest), false
 	}
-	var wire struct {
-		Version     int            `json:"v"`
-		Op          string         `json:"op"`
-		Token       string         `json:"token"`
-		Report      jsontext.Value `json:"report"`
-		Execution   jsontext.Value `json:"execution"`
-		ParseErrors jsontext.Value `json:"parse_errors"`
-	}
+	var wire requestWire
 	if err := jsonv2.Unmarshal(line, &wire, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return Request{}, refusal(attempt.IPCOpUnknown, attempt.IPCReasonBadRequest), false
 	}
@@ -132,7 +136,7 @@ func decodeRequest(line []byte, token string) (Request, attempt.IPCRefusal, bool
 	if len(line) > maxRequestBytes(op) {
 		return Request{}, refusal(op, attempt.IPCReasonBadRequest), false
 	}
-	if req.Version != ProtocolVersion || !decodeRequestBody(&req, wire.Report, wire.Execution, wire.ParseErrors) {
+	if req.Version != ProtocolVersion || !decodeRequestBody(&req, wire) {
 		return Request{}, refusal(op, attempt.IPCReasonBadRequest), false
 	}
 	return req, attempt.IPCRefusal{}, true
@@ -154,41 +158,43 @@ func knownOp(op string) string {
 	}
 }
 
-func decodeRequestBody(req *Request, report, execution, parseErrors jsontext.Value) bool {
+func decodeRequestBody(req *Request, wire requestWire) bool {
 	if req.Op == attempt.IPCOpExecutionComplete {
-		return decodeExecutionCompleteBody(req, report, execution, parseErrors)
+		return decodeExecutionCompleteBody(req, wire)
 	}
-	return decodeSmallBody(req, report, execution, parseErrors)
+	return decodeSmallBody(req, wire)
 }
 
-func decodeExecutionCompleteBody(
-	req *Request, report, execution, parseErrors jsontext.Value,
-) bool {
-	if len(report) != 0 || len(execution) == 0 {
+func decodeExecutionCompleteBody(req *Request, wire requestWire) bool {
+	if len(wire.Report) != 0 || len(wire.Execution) == 0 {
 		return false
 	}
-	call, err := DecodeExecutionRequest(execution)
+	call, err := DecodeExecutionRequest(wire.Execution)
 	if err != nil {
 		return false
 	}
-	entries, ok := decodeExecutionParseErrors(parseErrors)
+	entries, ok := decodeExecutionParseErrors(wire.ParseErrors)
 	if !ok {
 		return false
 	}
-	raw := append(json.RawMessage(nil), execution...)
+	results, ok := decodeExecutionToolResults(wire.ToolResults)
+	if !ok {
+		return false
+	}
+	raw := append(json.RawMessage(nil), wire.Execution...)
 	req.Execution = &raw
 	req.ParseErrors = entries
+	req.ToolResults = results
 	req.executionCall = call
 	return true
 }
 
-func decodeSmallBody(
-	req *Request, report, execution, parseErrors jsontext.Value,
-) bool {
-	if len(execution) != 0 || len(parseErrors) != 0 {
+func decodeSmallBody(req *Request, wire requestWire) bool {
+	if len(wire.Execution) != 0 || len(wire.ParseErrors) != 0 || len(wire.ToolResults) != 0 {
 		return false
 	}
-	if len(report) != 0 && jsonv2.Unmarshal(report, &req.Report, jsonv2.RejectUnknownMembers(true)) != nil {
+	if len(wire.Report) != 0 &&
+		jsonv2.Unmarshal(wire.Report, &req.Report, jsonv2.RejectUnknownMembers(true)) != nil {
 		return false
 	}
 	switch req.Op {

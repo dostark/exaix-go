@@ -159,9 +159,11 @@ type execFullScenarioOptions struct {
 	format   l0.GitObjectFormat
 	planJSON string
 	// plans is the number of requests that are planned before the first turn. Zero is one.
-	plans  int
-	turns  []string
-	before func(index int, r *http.Request) bool
+	plans int
+	turns []string
+	// replies are whole provider replies that follow the turns.
+	replies []string
+	before  func(index int, r *http.Request) bool
 	// otherRepo is the repository of a second portal with the alias restartOtherAlias.
 	otherRepo string
 	// config is added to the end of the daemon configuration.
@@ -180,6 +182,7 @@ func newExecFullScenarioFixture(t *testing.T, opts execFullScenarioOptions) *exe
 	for _, turn := range opts.turns {
 		responses = append(responses, scenarioChatReply(turn))
 	}
+	responses = append(responses, opts.replies...)
 	server := &compatibleRoundServer{responses: responses, before: opts.before}
 	httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		server.handle(t, w, r)

@@ -94,10 +94,44 @@ func TestExecutionTaskBounds(t *testing.T) {
 	}
 }
 
+func TestExecutionTaskNativeFields(t *testing.T) {
+	for _, tt := range []struct {
+		replay string
+		calls  int
+		valid  bool
+	}{
+		{replay: "", valid: true},
+		{replay: "", calls: 1},
+		{replay: "grouped_round"},
+		{replay: "grouped_round", calls: 1, valid: true},
+		{replay: "grouped_round", calls: 20, valid: true},
+		{replay: "grouped_round", calls: 21},
+		{replay: "native_conversation"},
+		{replay: "native_conversation", calls: 1, valid: true},
+		{replay: "native_conversation", calls: 20, valid: true},
+		{replay: "native_conversation", calls: 21},
+		{replay: "native_conversation", calls: -1},
+		{replay: "other", calls: 4},
+		{replay: "Grouped_round", calls: 4},
+	} {
+		task := validExecutionTask()
+		task.NativeReplay, task.MaxCallsPerTurn = tt.replay, tt.calls
+		if _, err := EncodeExecutionTask(task); (err == nil) != tt.valid {
+			t.Errorf("EncodeExecutionTask %q with %d calls = %v, want valid %t", tt.replay, tt.calls, err, tt.valid)
+		}
+		got, err := DecodeExecutionTask(validTaskRaw(t, task))
+		if (err == nil) != tt.valid || (tt.valid && !reflect.DeepEqual(got, task)) {
+			t.Errorf("DecodeExecutionTask %q with %d calls = %+v, %v, want valid %t",
+				tt.replay, tt.calls, got, err, tt.valid)
+		}
+	}
+}
+
 func assertExecutionPromptMembers(t *testing.T, raw []byte) {
 	t.Helper()
 	members := map[string]string{
 		"portal_context": `""`, "skills": `""`, "tool_guidance": `""`, "history_max_runes": "0",
+		"native_replay": `""`, "max_calls_per_turn": "0",
 	}
 	for name, zero := range members {
 		member := `"` + name + `":` + zero

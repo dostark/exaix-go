@@ -264,6 +264,7 @@ type attemptHandler struct {
 	providerRefusal leaf.ProviderReason
 	denied          int
 	executionCall   int
+	native          nativeTurns
 }
 
 func (h *attemptHandler) Ping(context.Context) error { return nil }

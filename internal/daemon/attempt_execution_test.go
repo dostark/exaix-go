@@ -196,7 +196,7 @@ func TestExecutionTurnRejectsBadIndexAndUnauthenticatedWorker(t *testing.T) {
 		provider := &executionTestProvider{}
 		handler := newExecutionTestHandler(t, journal, provider, 10)
 		handler.run.req.Task = AttemptTaskComplete
-		_, err := handler.ExecutionTurn(t.Context(), call, nil)
+		_, err := handler.ExecutionTurn(t.Context(), call, nil, nil)
 		assertExecutionProviderReason(t, err, leaf.ProviderScopeDenied)
 		if provider.count() != 0 || len(journal.rows) != 0 {
 			t.Fatalf("provider calls = %d, journal rows = %d", provider.count(), len(journal.rows))
@@ -207,7 +207,7 @@ func TestExecutionTurnRejectsBadIndexAndUnauthenticatedWorker(t *testing.T) {
 		provider := &executionTestProvider{}
 		handler := newExecutionTestHandler(t, journal, provider, 10)
 		handler.run.req.ExecuteStep = nil
-		_, err := handler.ExecutionTurn(t.Context(), call, nil)
+		_, err := handler.ExecutionTurn(t.Context(), call, nil, nil)
 		assertExecutionProviderReason(t, err, leaf.ProviderScopeDenied)
 		if provider.count() != 0 || len(journal.rows) != 0 {
 			t.Fatalf("provider calls = %d, journal rows = %d", provider.count(), len(journal.rows))
@@ -216,7 +216,7 @@ func TestExecutionTurnRejectsBadIndexAndUnauthenticatedWorker(t *testing.T) {
 	t.Run("missing provider", func(t *testing.T) {
 		journal := &executionTestJournal{}
 		handler := newExecutionTestHandler(t, journal, nil, 10)
-		_, err := handler.ExecutionTurn(t.Context(), call, nil)
+		_, err := handler.ExecutionTurn(t.Context(), call, nil, nil)
 		assertExecutionProviderReason(t, err, leaf.ProviderScopeDenied)
 		if len(journal.rows) != 0 {
 			t.Fatalf("journal rows = %d, want 0", len(journal.rows))
@@ -228,7 +228,7 @@ func TestExecutionTurnRejectsBadIndexAndUnauthenticatedWorker(t *testing.T) {
 		handler := newExecutionTestHandler(t, journal, provider, 10)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		_, err := handler.ExecutionTurn(ctx, call, nil)
+		_, err := handler.ExecutionTurn(ctx, call, nil, nil)
 		assertExecutionProviderReason(t, err, leaf.ProviderCancelled)
 		if provider.count() != 0 || len(journal.rows) != 0 {
 			t.Fatalf("provider calls = %d, journal rows = %d", provider.count(), len(journal.rows))
@@ -241,7 +241,7 @@ func TestExecutionTurnRejectsBadIndexAndUnauthenticatedWorker(t *testing.T) {
 			handler := newExecutionTestHandler(t, journal, provider, 2)
 			bad := call
 			bad.CallIndex = index
-			_, err := handler.ExecutionTurn(t.Context(), bad, nil)
+			_, err := handler.ExecutionTurn(t.Context(), bad, nil, nil)
 			assertExecutionProviderReason(t, err, leaf.ProviderScopeDenied)
 			if provider.count() != 0 || len(journal.rows) != 0 {
 				t.Fatalf("provider calls = %d, journal rows = %d", provider.count(), len(journal.rows))
@@ -252,10 +252,10 @@ func TestExecutionTurnRejectsBadIndexAndUnauthenticatedWorker(t *testing.T) {
 		journal := &executionTestJournal{}
 		provider := &executionTestProvider{}
 		handler := newExecutionTestHandler(t, journal, provider, 10)
-		if _, err := handler.ExecutionTurn(t.Context(), call, nil); err != nil {
+		if _, err := handler.ExecutionTurn(t.Context(), call, nil, nil); err != nil {
 			t.Fatal(err)
 		}
-		_, err := handler.ExecutionTurn(t.Context(), call, nil)
+		_, err := handler.ExecutionTurn(t.Context(), call, nil, nil)
 		assertExecutionProviderReason(t, err, leaf.ProviderScopeDenied)
 		if provider.count() != 1 {
 			t.Fatalf("provider calls = %d, want 1", provider.count())
@@ -267,13 +267,13 @@ func TestExecutionTurnRejectsBadIndexAndUnauthenticatedWorker(t *testing.T) {
 		handler := newExecutionTestHandler(t, journal, provider, 10)
 		second := call
 		second.CallIndex = 2
-		if _, err := handler.ExecutionTurn(t.Context(), call, nil); err != nil {
+		if _, err := handler.ExecutionTurn(t.Context(), call, nil, nil); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := handler.ExecutionTurn(t.Context(), second, nil); err != nil {
+		if _, err := handler.ExecutionTurn(t.Context(), second, nil, nil); err != nil {
 			t.Fatal(err)
 		}
-		_, err := handler.ExecutionTurn(t.Context(), call, nil)
+		_, err := handler.ExecutionTurn(t.Context(), call, nil, nil)
 		assertExecutionProviderReason(t, err, leaf.ProviderScopeDenied)
 		if provider.count() != 2 {
 			t.Fatalf("provider calls = %d, want 2", provider.count())
@@ -320,7 +320,7 @@ func TestExecutionTurnRejectsBadIndexAndUnauthenticatedWorker(t *testing.T) {
 				parseErrors := []attempt.ParseErrorEntry{
 					{Iteration: 1, Error: "invalid TOML action block"},
 				}
-				_, err := handler.ExecutionTurn(t.Context(), bad, parseErrors)
+				_, err := handler.ExecutionTurn(t.Context(), bad, parseErrors, nil)
 				assertExecutionProviderReason(t, err, leaf.ProviderScopeDenied)
 				if provider.count() != 0 || len(journal.rows) != 0 {
 					t.Fatalf("provider calls = %d, journal rows = %d", provider.count(), len(journal.rows))
@@ -348,7 +348,7 @@ func TestExecutionTurnRejectsBadIndexAndUnauthenticatedWorker(t *testing.T) {
 				journal := &executionTestJournal{}
 				provider := &executionTestProvider{}
 				handler := newExecutionTestHandler(t, journal, provider, 2)
-				_, err := handler.ExecutionTurn(t.Context(), call, parseErrors)
+				_, err := handler.ExecutionTurn(t.Context(), call, parseErrors, nil)
 				assertExecutionProviderReason(t, err, leaf.ProviderScopeDenied)
 				if provider.count() != 0 || len(journal.rows) != 0 {
 					t.Fatalf("provider calls = %d, journal rows = %d", provider.count(), len(journal.rows))
@@ -382,7 +382,7 @@ func TestExecutionTurnJournalsParseErrors(t *testing.T) {
 		}, nil
 	}
 	call := executionTestRoundCall()
-	response, err := handler.ExecutionTurn(t.Context(), call, parseErrors)
+	response, err := handler.ExecutionTurn(t.Context(), call, parseErrors, nil)
 	if err != nil || response.Content != "done" {
 		t.Fatalf("ExecutionTurn = %+v, %v", response, err)
 	}
@@ -933,7 +933,7 @@ func sendTaskTurn(t *testing.T, handler *attemptHandler, index int) error {
 	task, call := handler.run.req.ExecuteStep.Task, executionTestRoundCall()
 	maxTokens := int64(task.MaxTokens)
 	call.CallIndex, call.MaxTokens, call.Temperature = index, &maxTokens, &task.Temperature
-	_, err := handler.ExecutionTurn(t.Context(), call, nil)
+	_, err := handler.ExecutionTurn(t.Context(), call, nil, nil)
 	return err
 }
 

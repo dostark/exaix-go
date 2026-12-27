@@ -11,6 +11,8 @@ const (
 	MaxPlanningPromptBytes = 262144
 	// MaxPlanningReplyBytes bounds one planning reply.
 	MaxPlanningReplyBytes = 1 << 20
+	// MaxToolCallIDBytes bounds the ID of one provider tool call that a worker answers.
+	MaxToolCallIDBytes = 512
 	// ProviderFinishStop identifies a final text completion.
 	ProviderFinishStop = "stop"
 )

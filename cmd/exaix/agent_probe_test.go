@@ -73,7 +73,7 @@ type probeHandler struct {
 }
 
 func (h *probeHandler) ExecutionTurn(
-	context.Context, l0.ProviderRoundRequest, []attempt.ParseErrorEntry,
+	context.Context, l0.ProviderRoundRequest, []attempt.ParseErrorEntry, []attempt.ToolResultEntry,
 ) (l0.ProviderRoundResponse, error) {
 	return l0.ProviderRoundResponse{}, errors.New("execution_turn_invalid")
 }

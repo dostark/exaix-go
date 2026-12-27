@@ -28,6 +28,8 @@ type ExecuteStepSpec struct {
 	Step   int
 	Prompt string
 	Task   attempt.ExecutionTask
+	// Native selects native tool turns. Nil is text mode.
+	Native *NativeExecutionSpec
 }
 
 type attemptParseErrorPayload struct {
@@ -56,23 +58,26 @@ type executeStepJudgement struct {
 	result           workerResult
 }
 
-// ExecutionTurn admits one authenticated core text ReAct turn for an execute-step attempt.
+// ExecutionTurn admits one authenticated ReAct turn for an execute-step attempt. In native mode the worker
+// sends only its prompt and the tool results, and the daemon adds the tools and the replayed conversation.
 func (h *attemptHandler) ExecutionTurn(
 	ctx context.Context, call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry,
+	results []attempt.ToolResultEntry,
 ) (l0.ProviderRoundResponse, error) {
-	task, err := h.executionTurnReady(ctx)
+	spec, err := h.executionTurnReady(ctx)
 	if err != nil {
 		return l0.ProviderRoundResponse{}, err
 	}
-	if claimErr := h.claimExecutionTurn(call, parseErrors, task); claimErr != nil {
-		return l0.ProviderRoundResponse{}, claimErr
+	request, err := h.claimExecutionTurn(call, parseErrors, results, spec)
+	if err != nil {
+		return l0.ProviderRoundResponse{}, err
 	}
 	if journalErr := h.journalParseErrors(ctx, parseErrors); journalErr != nil {
 		return l0.ProviderRoundResponse{}, journalErr
 	}
 	response, err := h.coordinator.cfg.Provider.CompleteRound(ctx, AdmittedRound{
 		AttemptID: h.run.attemptID, TraceID: h.run.traceID, Mode: attempt.WorkerModeSandboxed,
-		Task: AttemptTaskExecuteStep, Classification: leaf.DataClassificationInternal, Request: call,
+		Task: AttemptTaskExecuteStep, Classification: leaf.DataClassificationInternal, Request: request,
 		// The prompt carries portal content, so the round never falls back to another destination.
 		Restriction: leaf.RouteRestrictionPortalContent,
 	})
@@ -82,43 +87,57 @@ func (h *attemptHandler) ExecutionTurn(
 	if ctx.Err() != nil {
 		return l0.ProviderRoundResponse{}, h.recordRoundRefusal(providerReasonErr(leaf.ProviderCancelled))
 	}
+	if spec.Native != nil {
+		return h.admitNativeReply(response, spec.Native)
+	}
 	return response, nil
 }
 
-func (h *attemptHandler) executionTurnReady(ctx context.Context) (attempt.ExecutionTask, error) {
+func (h *attemptHandler) executionTurnReady(ctx context.Context) (*ExecuteStepSpec, error) {
 	if h == nil || h.run == nil || h.coordinator == nil ||
 		h.run.req.Task != AttemptTaskExecuteStep || h.run.req.ExecuteStep == nil {
-		return attempt.ExecutionTask{}, providerReasonErr(leaf.ProviderScopeDenied)
+		return nil, providerReasonErr(leaf.ProviderScopeDenied)
 	}
 	if ctx.Err() != nil {
-		return attempt.ExecutionTask{}, providerReasonErr(leaf.ProviderCancelled)
+		return nil, providerReasonErr(leaf.ProviderCancelled)
 	}
 	if h.coordinator.cfg.Provider == nil {
-		return attempt.ExecutionTask{}, providerReasonErr(leaf.ProviderScopeDenied)
+		return nil, providerReasonErr(leaf.ProviderScopeDenied)
 	}
-	task := h.run.req.ExecuteStep.Task
-	if task.MaxIterations < 1 {
-		return attempt.ExecutionTask{}, providerReasonErr(leaf.ProviderScopeDenied)
+	spec := h.run.req.ExecuteStep
+	if spec.Task.MaxIterations < 1 {
+		return nil, providerReasonErr(leaf.ProviderScopeDenied)
 	}
-	return task, nil
+	return spec, nil
 }
 
 func (h *attemptHandler) claimExecutionTurn(
-	call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry, task attempt.ExecutionTask,
-) error {
-	if !validExecutionCall(call, task) {
-		return providerReasonErr(leaf.ProviderScopeDenied)
+	call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry, results []attempt.ToolResultEntry,
+	spec *ExecuteStepSpec,
+) (l0.ProviderRoundRequest, error) {
+	if !validExecutionCall(call, spec.Task) {
+		return l0.ProviderRoundRequest{}, providerReasonErr(leaf.ProviderScopeDenied)
 	}
-	if err := validateExecutionParseErrors(parseErrors, task.MaxIterations); err != nil {
-		return providerReasonErr(leaf.ProviderScopeDenied)
+	if err := validateExecutionParseErrors(parseErrors, spec.Task.MaxIterations); err != nil {
+		return l0.ProviderRoundRequest{}, providerReasonErr(leaf.ProviderScopeDenied)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if call.CallIndex != h.executionCall+1 {
-		return providerReasonErr(leaf.ProviderScopeDenied)
+	if call.CallIndex != h.executionCall+1 || (spec.Native == nil && len(results) != 0) {
+		return l0.ProviderRoundRequest{}, providerReasonErr(leaf.ProviderScopeDenied)
+	}
+	if spec.Native != nil {
+		request, reason := h.native.claim(call, results, spec)
+		if reason != "" {
+			if reason != leaf.ProviderScopeDenied {
+				h.providerRefusal = reason
+			}
+			return l0.ProviderRoundRequest{}, providerReasonErr(reason)
+		}
+		call = request
 	}
 	h.executionCall = call.CallIndex
-	return nil
+	return call, nil
 }
 
 func (h *attemptHandler) journalParseErrors(

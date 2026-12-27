@@ -13,20 +13,23 @@ import (
 const (
 	// EventAgentResponseRefused is the Go-only action of a planning round stopped by a refusal.
 	EventAgentResponseRefused = "agent.response_refused"
+	// ToolChoiceAuto lets the model choose between a tool call and a final answer.
+	ToolChoiceAuto = "auto"
+	// ToolCallInvalidArgumentsText is the result of a call whose arguments are not a JSON object.
+	ToolCallInvalidArgumentsText = "tool call arguments are not a valid JSON object; call skipped"
+	// ToolCallLimitText is the result of a call above the call limit of its round.
+	ToolCallLimitText = "tool call limit reached for this round; call skipped"
 
 	eventDynamicToolCall          = "dynamic_tool_call"
 	eventToolAliasRewritten       = "tool.alias.rewritten"
 	eventSecurityPathAccessDenied = "security.path_access_denied"
 
-	planningLogPhase                 = "planning"
-	planningLoopToolChoiceAuto       = "auto"
-	planningLoopToolChoiceNone       = "none"
-	planningLoopAssistantProvider    = "openai-chat"
-	planningLoopTranscriptFormat     = "\n<%s tool=\"%s\" round=\"%d\">\n%s\n</%s>\n"
-	planningLoopSegmentSeparator     = "\n\n"
-	planningLoopInvalidArgumentsText = "tool call arguments are not a valid JSON object; call skipped"
-	planningLoopCallLimitText        = "tool call limit reached for this round; call skipped"
-	planningLoopNotInCatalogFormat   = "Tool '%s' is not in the planning catalog"
+	planningLogPhase               = "planning"
+	planningLoopToolChoiceNone     = "none"
+	planningLoopAssistantProvider  = "openai-chat"
+	planningLoopTranscriptFormat   = "\n<%s tool=\"%s\" round=\"%d\">\n%s\n</%s>\n"
+	planningLoopSegmentSeparator   = "\n\n"
+	planningLoopNotInCatalogFormat = "Tool '%s' is not in the planning catalog"
 
 	planningLoopCallCeilingText       = "Tool round exceeds the accepted call ceiling"
 	planningLoopArgumentCeilingText   = "Tool call arguments exceed the byte ceiling"
@@ -396,7 +399,7 @@ func (l *PlanningToolLoop) NextRequest() (ProviderRoundRequest, error) {
 		req.NativeConversation = l.buildNativeConversation(isFinal)
 		if !isFinal {
 			req.Tools = slices.Clone(l.toolDefs)
-			req.ToolChoice = planningLoopToolChoiceAuto
+			req.ToolChoice = ToolChoiceAuto
 			req.DisableParallel = l.cfg.Policy.Mode == leaf.ToolsRoundModeOff
 		} else {
 			req.ToolChoice = planningLoopToolChoiceNone
@@ -409,7 +412,7 @@ func (l *PlanningToolLoop) NextRequest() (ProviderRoundRequest, error) {
 		if isFinal {
 			req.ToolChoice = planningLoopToolChoiceNone
 		} else {
-			req.ToolChoice = planningLoopToolChoiceAuto
+			req.ToolChoice = ToolChoiceAuto
 			req.DisableParallel = l.cfg.Policy.Mode == leaf.ToolsRoundModeOff
 		}
 		if l.priorRound != nil {
@@ -586,12 +589,7 @@ func (l *PlanningToolLoop) finishRound(pending *pendingRound) error {
 	if l.cfg.Replay == ReplayNativeConversation {
 		return l.finishNativeRound(pending)
 	}
-	limits := roundLimits{
-		maxResponseCalls: l.cfg.Policy.MaxResponseCalls,
-		maxArgumentBytes: l.cfg.Policy.MaxArgumentBytes,
-		maxReplayBytes:   l.cfg.Policy.MaxReplayBytes,
-	}
-	round, err := buildProviderToolRound(pending, limits)
+	round, err := buildProviderToolRound(pending, l.cfg.Policy.roundLimits())
 	if err != nil {
 		return err
 	}

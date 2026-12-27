@@ -29,6 +29,9 @@ func Send(ctx context.Context, socketPath string, req Request) (Response, error)
 		limitBytes = MaxExecutionRequestBytes
 	}
 	if len(line) > limitBytes {
+		if req.Op == attempt.IPCOpExecutionComplete {
+			return Response{}, errors.Join(ErrExchange, ErrExecutionFrame)
+		}
 		return Response{}, ErrExchange
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, IODeadline)

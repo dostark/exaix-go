@@ -216,8 +216,8 @@ type AttemptChannel interface {
 type WorkerHandler interface {
 	Ping(ctx context.Context) error
 	ReportResult(ctx context.Context, r attempt.WorkerReport) error
-	ExecutionTurn(ctx context.Context, call l0.ProviderRoundRequest,
-		parseErrors []attempt.ParseErrorEntry) (l0.ProviderRoundResponse, error)
+	ExecutionTurn(ctx context.Context, call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry,
+		results []attempt.ToolResultEntry) (l0.ProviderRoundResponse, error)
 	Refused(ctx context.Context, r attempt.IPCRefusal)
 }
 

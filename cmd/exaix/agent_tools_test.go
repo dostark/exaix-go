@@ -981,6 +981,7 @@ func runWorkerMemoryChild(t *testing.T, dir string) {
 	}
 	runLargestTurns(t, loop)
 	runHostileActionBlocks(t, loop)
+	runLargestNativeTurns(t, loop)
 	status, err := os.ReadFile("/proc/self/status")
 	requireNoError(t, err)
 	_, peak, _ := strings.Cut(string(status), "VmHWM:")
@@ -1036,6 +1037,71 @@ func runHostileActionBlocks(t *testing.T, loop *reactLoop) {
 		calls := loop.toolCalls
 		if result, done := loop.handleResponse(turn+1, round); done || loop.toolCalls != calls+2 {
 			t.Fatalf("hostile reply %d: calls %d, done %t, result %+v", turn, loop.toolCalls-calls, done, result)
+		}
+	}
+}
+
+const (
+	largestNativeCalls     = 64
+	largestNativePermitted = 20
+)
+
+// largestNativeReply has 64 calls with the longest IDs and almost 1 MiB. The first 20 calls read and patch the
+// largest file.
+func largestNativeReply(t *testing.T) []byte {
+	t.Helper()
+	fill := strings.Repeat("a",
+		(workeripc.MaxExecutionResponseBytes-(64<<10))/(largestNativeCalls-largestNativePermitted))
+	round := l0.ProviderRoundResponse{Model: "m"}
+	for index := range largestNativeCalls {
+		name, params := "read_file", `{"path":"control.bin"}`
+		switch {
+		case index >= largestNativePermitted:
+			name, params = "write_file", `{"path":"a.txt","content":"`+fill+`"}`
+		case index%4 == 1:
+			name, params = "patch_file", `{"path":"control.bin","search":"x","replace":"y"}`
+		case index%4 == 3:
+			name, params = "patch_file", `{"path":"control.bin","search":"y","replace":"x"}`
+		}
+		call := toolCallJSON(t, name, params)
+		call.ID = fmt.Sprintf("%0*d", leaf.MaxToolCallIDBytes, index)
+		round.ToolCalls = append(round.ToolCalls, call)
+	}
+	raw, err := workeripc.EncodeExecutionResponse(round)
+	requireNoError(t, err)
+	if len(raw) < workeripc.MaxExecutionResponseBytes-(64<<10) {
+		t.Fatalf("native reply has %d bytes only", len(raw))
+	}
+	return raw
+}
+
+// runLargestNativeTurns gives the loop the largest native replies. After each one the loop makes the next request
+// line with the largest prompt and one result for each call.
+func runLargestNativeTurns(t *testing.T, loop *reactLoop) {
+	t.Helper()
+	loop.task.NativeReplay = attempt.NativeReplayGroupedRound
+	loop.task.MaxCallsPerTurn, loop.socket = largestNativePermitted, "/nonexistent/worker.sock"
+	raw := largestNativeReply(t)
+	for turn := 1; turn <= 2; turn++ {
+		round, err := workeripc.DecodeExecutionResponse(raw)
+		requireNoError(t, err)
+		if result, done := loop.handleResponse(turn, round); done {
+			t.Fatalf("native turn %d ended the loop: %+v", turn, result)
+		}
+		size := 0
+		for index, result := range loop.results {
+			size += len(result.Content)
+			if result.IsError != (index >= largestNativePermitted) {
+				t.Fatalf("native result %d = %.200s, error %t", index, result.Content, result.IsError)
+			}
+		}
+		if len(loop.results) != largestNativeCalls || size < largestNativePermitted/2*attempt.MaxToolResultBytes {
+			t.Fatalf("native turn %d has %d results of %d bytes", turn, len(loop.results), size)
+		}
+		// The line is complete before the worker connects, so the missing socket is the first failure.
+		_, failure := loop.requestTurn(turn + 1)
+		if failure == nil || failure.Answer != agentExecuteExchangeFailed {
+			t.Fatalf("native request %d = %+v, want a full line that has no channel", turn, failure)
 		}
 	}
 }

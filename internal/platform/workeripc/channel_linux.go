@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
-	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -167,7 +166,7 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 			c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonBadRequest))
 			return
 		}
-		c.serveExecution(ctx, conn, handler, req.executionCall, req.ParseErrors)
+		c.serveExecution(ctx, conn, handler, req)
 		return
 	}
 	if err := dispatch(ctx, handler, req); err != nil {
@@ -184,8 +183,7 @@ func (c *channel) refuse(ctx context.Context, conn net.Conn, handler Handler, r 
 }
 
 func (c *channel) serveExecution(
-	ctx context.Context, conn net.Conn, handler Handler,
-	call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry,
+	ctx context.Context, conn net.Conn, handler Handler, req Request,
 ) {
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
 		return
@@ -200,7 +198,7 @@ func (c *channel) serveExecution(
 			cancel()
 		}
 	}()
-	result, err := handler.ExecutionTurn(callCtx, call, parseErrors)
+	result, err := handler.ExecutionTurn(callCtx, req.executionCall, req.ParseErrors, req.ToolResults)
 	if deadlineErr := conn.SetReadDeadline(time.Now()); deadlineErr != nil {
 		_ = conn.Close()
 	}

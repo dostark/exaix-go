@@ -57,7 +57,7 @@ func (h *recordingHandler) Ping(context.Context) error {
 }
 
 func (h *recordingHandler) ExecutionTurn(
-	_ context.Context, _ l0.ProviderRoundRequest, _ []attempt.ParseErrorEntry,
+	_ context.Context, _ l0.ProviderRoundRequest, _ []attempt.ParseErrorEntry, _ []attempt.ToolResultEntry,
 ) (l0.ProviderRoundResponse, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

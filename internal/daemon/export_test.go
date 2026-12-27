@@ -25,6 +25,20 @@ func BuildRouteRequest(
 	return buildRouteRequest(cfg, plan, routeID, route, req, managedHop)
 }
 
+// NativeSpecOf exposes the native limits of an attempt to external daemon tests.
+func NativeSpecOf(handler WorkerHandler) *NativeExecutionSpec {
+	answering, ok := handler.(*attemptHandler)
+	if !ok {
+		return nil
+	}
+	return answering.run.req.ExecuteStep.Native
+}
+
+// NativeSpecFor exposes the native gate to external daemon tests.
+func NativeSpecFor(cfg schemas.Config, selection l0.ProviderSelection) (*NativeExecutionSpec, error) {
+	return nativeExecutionSpec(cfg, selection, l0.PromptBudget{})
+}
+
 // CutExecutionPrompt exposes the section cuts to external daemon tests.
 func CutExecutionPrompt(prompt *attempt.ExecutionPrompt, budget l0.PromptBudgetSections) []string {
 	return cutExecutionPrompt(prompt, budget)

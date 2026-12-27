@@ -3,6 +3,7 @@ package workeripc
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -193,5 +194,99 @@ func testExecutionSmallOpBound(t *testing.T) {
 		Op: attempt.IPCOpPing, Token: strings.Repeat("a", MaxLineBytes),
 	}); err == nil {
 		t.Fatal("Send accepted a small op over 16 KiB")
+	}
+}
+
+func resultsLine(t *testing.T, op, results string) []byte {
+	t.Helper()
+	line := `{"v":1,"op":"` + op + `","token":"` + executionTestToken + `","tool_results":` + results
+	if op == attempt.IPCOpExecutionComplete {
+		line += `,"execution":{"prompt":"p","call_index":2}`
+	}
+	return []byte(line + "}\n")
+}
+
+func TestExecutionToolResultsCodec(t *testing.T) {
+	entry := func(id, content string) string {
+		return `{"id":"` + id + `","content":"` + content + `","is_error":false}`
+	}
+	list := func(count int) string {
+		return "[" + strings.Repeat(entry("a", "")+",", count-1) + entry("a", "") + "]"
+	}
+	for name, results := range map[string]string{
+		"128 entries":       list(attempt.MaxToolResultEntries),
+		"ID of 512 bytes":   "[" + entry(strings.Repeat("i", leaf.MaxToolCallIDBytes), "x") + "]",
+		"content of 64 KiB": "[" + entry("a", strings.Repeat("x", attempt.MaxToolResultBytes)) + "]",
+	} {
+		if _, refused, ok := decodeRequest(resultsLine(t, "execution_complete", results), executionTestToken); !ok {
+			t.Errorf("%s refused: %+v", name, refused)
+		}
+	}
+	for name, results := range map[string]string{
+		"129 entries": list(attempt.MaxToolResultEntries + 1), "null": "null", "no array": entry("a", "x"),
+		"empty ID":                "[" + entry("", "x") + "]",
+		"ID of 513 bytes":         "[" + entry(strings.Repeat("i", leaf.MaxToolCallIDBytes+1), "x") + "]",
+		"content over 64 KiB":     "[" + entry("a", strings.Repeat("x", attempt.MaxToolResultBytes+1)) + "]",
+		"invalid UTF-8 content":   "[" + entry("a", "\xff") + "]",
+		"invalid UTF-8 ID":        "[" + entry("\xff", "x") + "]",
+		"unknown member":          `[{"id":"a","content":"x","is_error":false,"name":"read_file"}]`,
+		"missing is_error":        `[{"id":"a","content":"x"}]`,
+		"missing content":         `[{"id":"a","is_error":false}]`,
+		"null content":            `[{"id":"a","content":null,"is_error":false}]`,
+		"repeated member":         `[{"id":"a","id":"b","content":"x","is_error":false}]`,
+		"line of more than 2 MiB": "[" + entry("a", strings.Repeat("x", MaxExecutionRequestBytes)) + "]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertExecutionRequestRefusal(t, resultsLine(t, "execution_complete", results))
+		})
+	}
+	for _, op := range []string{attempt.IPCOpPing, attempt.IPCOpReportResult} {
+		assertExecutionRequestRefusal(t, resultsLine(t, op, "[]"))
+	}
+	for _, member := range []string{
+		`"tools":[]`, `"tool_choice":"auto"`, `"prior_round":{}`, `"native_conversation":{}`, `"disable_parallel":true`,
+	} {
+		assertExecutionRequestRefusal(t, executionRequestLine(t, `{"prompt":"p","call_index":2,`+member+`}`, ""))
+	}
+	assertToolResultsSend(t)
+	assertToolCallInputRoundTrip(t)
+}
+
+func assertToolResultsSend(t *testing.T) {
+	t.Helper()
+	raw := json.RawMessage(`{"prompt":"p","call_index":2}`)
+	request := Request{
+		Version: ProtocolVersion, Op: attempt.IPCOpExecutionComplete, Token: executionTestToken, Execution: &raw,
+		ToolResults: []attempt.ToolResultEntry{{ID: "a", Content: "<\"é\n"}, {ID: "b", Content: "no", IsError: true}},
+	}
+	line, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, ok := decodeRequest(append(line, '\n'), executionTestToken)
+	if !ok || !reflect.DeepEqual(got.ToolResults, request.ToolResults) {
+		t.Errorf("round trip = %+v, %t, want %+v", got.ToolResults, ok, request.ToolResults)
+	}
+	request.ToolResults[0].Content = strings.Repeat("x", MaxExecutionRequestBytes)
+	if _, err = Send(t.Context(), "/nonexistent/worker.sock", request); !errors.Is(err, ErrExecutionFrame) {
+		t.Errorf("Send of a line over 2 MiB = %v, want %v", err, ErrExecutionFrame)
+	}
+}
+
+// assertToolCallInputRoundTrip checks that the worker can tell invalid arguments from an empty object.
+func assertToolCallInputRoundTrip(t *testing.T) {
+	t.Helper()
+	response := l0.ProviderRoundResponse{ToolCalls: []l0.ProviderToolCall{
+		{ID: "a", Name: "read_file"},
+		{ID: "b", Name: "read_file", Input: l0.ToolParams{}},
+		{ID: "c", Name: "read_file", Input: l0.ToolParams{{Key: "path", Value: json.RawMessage(`"a.txt"`)}}},
+	}}
+	raw, err := EncodeExecutionResponse(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeExecutionResponse(raw)
+	if err != nil || !reflect.DeepEqual(got, response) {
+		t.Errorf("tool calls = %+v, %v, want %+v", got, err, response)
 	}
 }

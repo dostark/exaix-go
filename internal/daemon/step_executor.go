@@ -288,13 +288,13 @@ func (s *stepExecutor) ExecuteStep(
 		return StepOutcome{}, s.park(ctx, runID, reasonSkillLoadFailed, grant)
 	}
 	runCtx.binding.skills = skills
-	task, prompt, err := s.buildCoreExecutionTask(
+	spec, err := s.buildCoreExecutionTask(
 		runCtx.binding, runCtx.snapshot, runCtx.portalRef.Alias, runID, step,
 	)
 	if err != nil {
 		return StepOutcome{}, s.park(ctx, runID, executionTaskRefusal(err), grant)
 	}
-	prepared, err := s.prepareAttempt(ctx, runID, step, prompt, task, runCtx.timeoutMS)
+	prepared, err := s.prepareAttempt(ctx, spec, runCtx.timeoutMS)
 	if err != nil {
 		return StepOutcome{}, err
 	}
@@ -360,16 +360,12 @@ func (s *stepExecutor) prepareRunContext(
 
 // prepareAttempt waits while another attempt, such as a planning attempt, holds the single slot.
 func (s *stepExecutor) prepareAttempt(
-	ctx context.Context, runID leaf.RunID, step int, prompt string,
-	task attempt.ExecutionTask, timeoutMS int64,
+	ctx context.Context, spec *ExecuteStepSpec, timeoutMS int64,
 ) (*PreparedAttempt, error) {
 	req := AttemptRunRequest{
-		Image: s.cfg.Image, Task: AttemptTaskExecuteStep, TraceID: string(runID),
-		RunID: runID, Step: step, TimeoutMS: timeoutMS,
-		Classification: leaf.DataClassificationInternal,
-		ExecuteStep: &ExecuteStepSpec{
-			RunID: runID, Step: step, Prompt: prompt, Task: task,
-		},
+		Image: s.cfg.Image, Task: AttemptTaskExecuteStep, TraceID: string(spec.RunID),
+		RunID: spec.RunID, Step: spec.Step, TimeoutMS: timeoutMS,
+		Classification: leaf.DataClassificationInternal, ExecuteStep: spec,
 	}
 	for {
 		prepared, err := s.cfg.Attempts.PrepareExecution(ctx, req)
@@ -768,20 +764,44 @@ func executionTaskRefusal(err error) string {
 	}
 }
 
+// nativeExecutionSpec returns the native limits when the setting is on and the provider has a replay mode. Nil
+// is text mode.
+func nativeExecutionSpec(
+	cfg schemas.Config, selection l0.ProviderSelection, budget l0.PromptBudget,
+) (*NativeExecutionSpec, error) {
+	replay := l0.RouteReplay(selection)
+	if !cfg.Execution.NativeToolsEnabled || replay == "" {
+		//nolint:nilnil // Nil limits select text mode.
+		return nil, nil
+	}
+	tools, planning := normalizePlanningConfigs(cfg)
+	policy, err := l0.ResolveToolsRoundPolicy(tools, planning, leaf.ToolsRoundLoopReact)
+	if err != nil {
+		return nil, errors.Join(ErrExecutionConfig, err)
+	}
+	return &NativeExecutionSpec{
+		Policy: policy, Replay: replay, PromptTokenLimit: budget.TotalBudgetTokens - budget.SafetyBufferTokens,
+	}, nil
+}
+
 func (s *stepExecutor) buildCoreExecutionTask(
 	binding executionBinding, snapshot PlanningConfigSnapshot, alias string, runID leaf.RunID, step int,
-) (attempt.ExecutionTask, string, error) {
+) (*ExecuteStepSpec, error) {
 	maxIterations, err := executionMaxIterations(snapshot.Config.Agents.MaxIterations)
 	if err != nil {
-		return attempt.ExecutionTask{}, "", err
+		return nil, err
 	}
 	actions, err := executionActionsForStep(binding.step)
 	if err != nil {
-		return attempt.ExecutionTask{}, "", err
+		return nil, err
 	}
-	sections, historyRunes, err := s.budgetedPrompt(binding, snapshot.Config.Agents, alias, runID, step)
+	sections, budget, err := s.budgetedPrompt(binding, snapshot.Config.Agents, alias, runID, step)
 	if err != nil {
-		return attempt.ExecutionTask{}, "", err
+		return nil, err
+	}
+	native, err := nativeExecutionSpec(snapshot.Config, s.cfg.ProviderSelection, budget)
+	if err != nil {
+		return nil, err
 	}
 	allowedTools := l0.CoreExecutionToolNames()
 	prompt, err := l0.BuildExecutionPrompt(l0.PromptInput{
@@ -789,10 +809,10 @@ func (s *stepExecutor) buildCoreExecutionTask(
 		Capabilities: strings.Join(sections.Capabilities, ", "), Request: sections.Request,
 		Plan: sections.Plan, Portal: sections.Portal, TraceID: sections.TraceID,
 		PortalContext: sections.PortalContext, Skills: sections.Skills, ToolGuidance: sections.ToolGuidance,
-		VisibleTools: allowedTools,
+		VisibleTools: allowedTools, NativeTools: native != nil,
 	})
 	if err != nil {
-		return attempt.ExecutionTask{}, "", err
+		return nil, err
 	}
 	grep, react := portalToolLimits(snapshot.Config.Tools), snapshot.Config.React
 	// The configuration permits an empty name. It matches no directory, and the task refuses it.
@@ -804,19 +824,23 @@ func (s *stepExecutor) buildCoreExecutionTask(
 		Actions: actions, AllowedTools: allowedTools, MaxIterations: maxIterations,
 		MaxToolCalls: attempt.DefaultExecutionMaxToolCalls, MaxFileBytes: int64(snapshot.Config.Tools.MaxFileBytes),
 		GrepMaxResults: grep.GrepMaxResults, GrepExcludeDirs: excludeDirs,
-		ToolResultHistoryMaxChars: react.ToolResultHistoryMaxChars, HistoryMaxRunes: historyRunes,
-		Temperature: react.Temperature, MaxTokens: react.MaxTokens,
+		ToolResultHistoryMaxChars: react.ToolResultHistoryMaxChars,
+		HistoryMaxRunes:           budgetRunes(budget.Sections.LoopHistory),
+		Temperature:               react.Temperature, MaxTokens: react.MaxTokens,
+	}
+	if native != nil {
+		task.NativeReplay, task.MaxCallsPerTurn = string(native.Replay), native.Policy.ExecutionCap
 	}
 	if _, err := attempt.EncodeExecutionTask(task); err != nil {
-		return attempt.ExecutionTask{}, "", err
+		return nil, err
 	}
-	return task, prompt, nil
+	return &ExecuteStepSpec{RunID: runID, Step: step, Prompt: prompt, Task: task, Native: native}, nil
 }
 
-// budgetedPrompt returns the prompt sections inside their budgets and the rune bound of the loop history.
+// budgetedPrompt returns the prompt sections inside their budgets and the budget.
 func (s *stepExecutor) budgetedPrompt(
 	binding executionBinding, agents schemas.AgentsConfig, alias string, runID leaf.RunID, step int,
-) (attempt.ExecutionPrompt, int, error) {
+) (attempt.ExecutionPrompt, l0.PromptBudget, error) {
 	prompt := attempt.ExecutionPrompt{
 		SystemPrompt: binding.blueprint.SystemPrompt, Role: executionRole(binding),
 		Capabilities: append([]string{}, binding.blueprint.Capabilities...),
@@ -840,11 +864,11 @@ func (s *stepExecutor) budgetedPrompt(
 		},
 	})
 	if err != nil {
-		return attempt.ExecutionPrompt{}, 0, err
+		return attempt.ExecutionPrompt{}, l0.PromptBudget{}, err
 	}
 	skills := l0.FitExecutionSkills(binding.skills, budgetRunes(budget.Sections.Skills))
 	if skills.CriticalDropped {
-		return attempt.ExecutionPrompt{}, 0, errExecutionSkillsTooLarge
+		return attempt.ExecutionPrompt{}, l0.PromptBudget{}, errExecutionSkillsTooLarge
 	}
 	prompt.Skills = skills.Text
 	if len(skills.Dropped) > 0 {
@@ -868,7 +892,7 @@ func (s *stepExecutor) budgetedPrompt(
 		s.cfg.Logger.Warn(RecordExecutionPromptTruncated,
 			fieldRunID, string(runID), fieldStep, step, fieldSections, cut)
 	}
-	return prompt, historyRunes, nil
+	return prompt, budget, nil
 }
 
 // skillsTokens estimates four runes for each token and rounds up.

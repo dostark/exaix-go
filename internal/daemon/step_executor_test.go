@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -238,6 +239,7 @@ type executorOptions struct {
 	policy        l0.PromptBudgetPolicy
 	window        int64
 	agents        func(*schemas.AgentsConfig)
+	config        func(*schemas.Config)
 	// catalog holds the installed skills, and the run was planned with the skills that approved names.
 	catalog  *skillCatalog
 	approved []string
@@ -329,6 +331,9 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		snap.Config.Tools.MaxFileBytes = opts.maxFileBytes
 		snap.Config.Tools.GrepSearch = opts.grep
 		snap.Config.React = opts.react
+		if opts.config != nil {
+			opts.config(&snap.Config)
+		}
 	})
 	factoryRequest := schemas.FactoryRequest{
 		RequestID: planRequestID, Deliverable: leaf.DeliverablePlan, Objective: opts.objective,
@@ -411,7 +416,7 @@ func executorPrompt(t *testing.T, task attempt.ExecutionTask) string {
 		Plan: task.Prompt.Plan, Portal: task.Prompt.Portal, TraceID: task.Prompt.TraceID,
 		PortalContext: task.Prompt.PortalContext, Skills: task.Prompt.Skills,
 		ToolGuidance: task.Prompt.ToolGuidance, HistoryMaxRunes: task.HistoryMaxRunes,
-		VisibleTools: task.AllowedTools,
+		VisibleTools: task.AllowedTools, NativeTools: task.NativeReplay != "",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1048,6 +1053,91 @@ func assertTruncatedRecord(t *testing.T, f *executorFixture, sections ...any) {
 	if len(records) != 1 || records[0]["run_id"] != planRunIDValue || records[0]["step"] != float64(1) ||
 		!reflect.DeepEqual(records[0]["sections"], sections) {
 		t.Fatalf("records = %v, want one with run_id, step and sections %v", records, sections)
+	}
+}
+
+type nativeGateCase struct {
+	provider leaf.ProviderType
+	config   func(*schemas.Config)
+	replay   string
+	calls    int
+}
+
+func TestNativeGate(t *testing.T) {
+	native := func(cfg *schemas.Config) { cfg.Execution.NativeToolsEnabled = true }
+	ownLimit := func(cfg *schemas.Config) {
+		native(cfg)
+		cfg.Tools.MaxCallsPerTurn = 9
+	}
+	parallelOff := func(cfg *schemas.Config) {
+		native(cfg)
+		cfg.Tools.ParallelCalls = leaf.ToolsRoundModeOff
+	}
+	for name, tt := range map[string]nativeGateCase{
+		"default mock":        {provider: leaf.ProviderMock},
+		"default openai-chat": {provider: leaf.ProviderOpenAIChat},
+		"mock":                {provider: leaf.ProviderMock, config: native, replay: "grouped_round", calls: 4},
+		"openai-chat": {
+			provider: leaf.ProviderOpenAIChat, config: native, replay: "native_conversation", calls: 4,
+		},
+		"own call limit":     {provider: leaf.ProviderMock, config: ownLimit, replay: "grouped_round", calls: 9},
+		"parallel calls off": {provider: leaf.ProviderMock, config: parallelOff, replay: "grouped_round", calls: 1},
+	} {
+		t.Run(name, func(t *testing.T) { assertNativeGate(t, tt) })
+	}
+	t.Run("provider without a replay mode", assertNativeGateProvider)
+}
+
+func assertNativeGate(t *testing.T, tt nativeGateCase) {
+	t.Helper()
+	f := newExecutorFixture(t, func(o *executorOptions) { o.provider, o.config = tt.provider, tt.config })
+	var spec *daemon.NativeExecutionSpec
+	f.h.channels.script = func(_ context.Context, handler daemon.WorkerHandler) {
+		spec = daemon.NativeSpecOf(handler)
+	}
+	task, prompt := f.executedTask(t)
+	want := expectedExecutorTask(t, f.opts)
+	want.NativeReplay, want.MaxCallsPerTurn = tt.replay, tt.calls
+	if task.NativeReplay != tt.replay || task.MaxCallsPerTurn != tt.calls || prompt != executorPrompt(t, want) {
+		t.Fatalf("task = %q with %d calls, want %q with %d and the prompt of that mode",
+			task.NativeReplay, task.MaxCallsPerTurn, tt.replay, tt.calls)
+	}
+	if strings.Contains(prompt, "[[actions]]") != (tt.replay == "") {
+		t.Fatalf("text format in the prompt of mode %q", tt.replay)
+	}
+	if tt.replay == "" {
+		if spec != nil {
+			t.Fatalf("native limits = %+v, want none", *spec)
+		}
+		return
+	}
+	const window = daemon.DefaultPlanningContextWindowTokens
+	limit := window - int64(math.Floor(float64(window)*leaf.SafetyBufferRatio))
+	if spec == nil || string(spec.Replay) != tt.replay || spec.Policy.ExecutionCap != tt.calls ||
+		spec.Policy.ResultTokenCap != leaf.DefaultToolsMaxResultTokens || spec.PromptTokenLimit != limit {
+		t.Fatalf("native limits = %+v, want %q, %d calls and %d tokens", spec, tt.replay, tt.calls, limit)
+	}
+}
+
+// assertNativeGateProvider asks the gate directly, because the executor does not start on such a provider.
+func assertNativeGateProvider(t *testing.T) {
+	t.Helper()
+	cfg, err := schemas.DecodeConfig(
+		[]byte("[system]\n[execution]\nnative_tools_enabled = true\n"), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock := l0.ProviderSelection{Provider: leaf.ProviderMock}
+	if spec, mockErr := daemon.NativeSpecFor(cfg, mock); mockErr != nil || spec == nil {
+		t.Errorf("limits for mock = %+v, %v", spec, mockErr)
+	}
+	spec, err := daemon.NativeSpecFor(cfg, l0.ProviderSelection{Provider: leaf.ProviderAnthropic})
+	if err != nil || spec != nil {
+		t.Errorf("limits for a provider without a replay mode = %+v, %v, want text mode", spec, err)
+	}
+	cfg.Tools.MaxCallsPerTurn = 21
+	if _, err = daemon.NativeSpecFor(cfg, mock); !errors.Is(err, daemon.ErrExecutionConfig) {
+		t.Errorf("limits with 21 calls = %v, want %v", err, daemon.ErrExecutionConfig)
 	}
 }
 

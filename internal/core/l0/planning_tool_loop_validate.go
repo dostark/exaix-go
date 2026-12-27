@@ -33,21 +33,12 @@ func (l *PlanningToolLoop) admitRound(resp ProviderRoundResponse) (*pendingRound
 	if err != nil {
 		return nil, err
 	}
-	limits := roundLimits{
-		maxResponseCalls: l.cfg.Policy.MaxResponseCalls,
-		maxArgumentBytes: l.cfg.Policy.MaxArgumentBytes,
-		maxReplayBytes:   l.cfg.Policy.MaxReplayBytes,
-	}
-	return validateProviderRound(resp.ToolCalls, assistant, limits, l.consumedIDs)
+	return validateProviderRound(resp.ToolCalls, assistant, l.cfg.Policy.roundLimits(), l.consumedIDs)
 }
 
 func (l *PlanningToolLoop) admitNativeRound(resp ProviderRoundResponse) (*pendingRound, error) {
-	limits := roundLimits{
-		maxResponseCalls: l.cfg.Policy.MaxResponseCalls,
-		maxArgumentBytes: l.cfg.Policy.MaxArgumentBytes,
-		maxReplayBytes:   l.cfg.Policy.MaxReplayBytes,
-	}
-	pending, err := validateProviderRound(resp.ToolCalls, ProviderAssistantReplay{}, limits, l.consumedIDs)
+	pending, err := validateProviderRound(resp.ToolCalls, ProviderAssistantReplay{},
+		l.cfg.Policy.roundLimits(), l.consumedIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -208,12 +199,12 @@ func (l *PlanningToolLoop) processCall(
 	original := call.original
 	if index >= l.cfg.Policy.ExecutionCap {
 		events, err := l.recordDaemonFailure(pending, index, original.Name, original.Input,
-			planningLoopCallLimitText)
+			ToolCallLimitText)
 		return nil, events, err
 	}
 	if call.invalidArguments {
 		events, err := l.recordDaemonFailure(pending, index, original.Name, original.Input,
-			planningLoopInvalidArgumentsText)
+			ToolCallInvalidArgumentsText)
 		return nil, events, err
 	}
 	l.toolCallCount++

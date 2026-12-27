@@ -27,7 +27,8 @@ const (
 	executionJSONNull       = "null"
 )
 
-var errExecutionFrame = errors.New("execution_frame_invalid")
+// ErrExecutionFrame reports an execution turn that is not valid or that is over its size limit.
+var ErrExecutionFrame = errors.New("execution_frame_invalid")
 
 type executionRequestWire struct {
 	Prompt      jsontext.Value `json:"prompt"`
@@ -44,10 +45,10 @@ type executionRequestEncodeWire struct {
 }
 
 type executionToolCallWire struct {
-	ID           string        `json:"id"`
-	Name         string        `json:"name"`
-	Input        l0.ToolParams `json:"input"`
-	RawArguments string        `json:"raw_arguments,omitempty"`
+	ID           string         `json:"id"`
+	Name         string         `json:"name"`
+	Input        *l0.ToolParams `json:"input"` // null for arguments that are not a JSON object
+	RawArguments string         `json:"raw_arguments,omitempty"`
 }
 
 type executionResponseWire struct {
@@ -66,7 +67,7 @@ type executionResponseWire struct {
 // EncodeExecutionRequest encodes the core text execution turn fields of one provider round request.
 func EncodeExecutionRequest(call l0.ProviderRoundRequest) (json.RawMessage, error) {
 	if !validExecutionRequestCall(call) {
-		return nil, errExecutionFrame
+		return nil, ErrExecutionFrame
 	}
 	wire := executionRequestEncodeWire{Prompt: call.Prompt, CallIndex: call.CallIndex}
 	if call.MaxTokens != nil {
@@ -79,7 +80,7 @@ func EncodeExecutionRequest(call l0.ProviderRoundRequest) (json.RawMessage, erro
 	}
 	raw, err := jsonv2.Marshal(wire)
 	if err != nil || len(raw) > MaxExecutionRequestBytes {
-		return nil, errExecutionFrame
+		return nil, ErrExecutionFrame
 	}
 	return json.RawMessage(raw), nil
 }
@@ -87,27 +88,27 @@ func EncodeExecutionRequest(call l0.ProviderRoundRequest) (json.RawMessage, erro
 // DecodeExecutionRequest decodes one strict execution_complete request body.
 func DecodeExecutionRequest(raw []byte) (l0.ProviderRoundRequest, error) {
 	if len(raw) == 0 || len(raw) > MaxExecutionRequestBytes {
-		return l0.ProviderRoundRequest{}, errExecutionFrame
+		return l0.ProviderRoundRequest{}, ErrExecutionFrame
 	}
 	var wire executionRequestWire
 	if jsonv2.Unmarshal(raw, &wire, jsonv2.RejectUnknownMembers(true)) != nil {
-		return l0.ProviderRoundRequest{}, errExecutionFrame
+		return l0.ProviderRoundRequest{}, ErrExecutionFrame
 	}
 	prompt, ok := decodeExecutionString(wire.Prompt)
 	if !ok || !leaf.ValidPlanningPrompt(prompt) {
-		return l0.ProviderRoundRequest{}, errExecutionFrame
+		return l0.ProviderRoundRequest{}, ErrExecutionFrame
 	}
 	callIndex, ok := decodeExecutionInt(wire.CallIndex)
 	if !ok || callIndex < 1 || callIndex > maxExecutionCallIndex {
-		return l0.ProviderRoundRequest{}, errExecutionFrame
+		return l0.ProviderRoundRequest{}, ErrExecutionFrame
 	}
 	maxTokens, ok := decodeExecutionMaxTokens(wire.MaxTokens)
 	if !ok {
-		return l0.ProviderRoundRequest{}, errExecutionFrame
+		return l0.ProviderRoundRequest{}, ErrExecutionFrame
 	}
 	temperature, ok := decodeExecutionTemperature(wire.Temperature)
 	if !ok {
-		return l0.ProviderRoundRequest{}, errExecutionFrame
+		return l0.ProviderRoundRequest{}, ErrExecutionFrame
 	}
 	return l0.ProviderRoundRequest{
 		Prompt: prompt, CallIndex: callIndex, MaxTokens: maxTokens, Temperature: temperature,
@@ -158,10 +159,10 @@ func validExecutionTemperature(value float64) bool {
 func EncodeExecutionResponse(response l0.ProviderRoundResponse) (json.RawMessage, error) {
 	if !utf8.ValidString(response.Model) || !utf8.ValidString(response.Content) ||
 		!utf8.ValidString(response.FinishReason) || !utf8.ValidString(response.StopReason) {
-		return nil, errExecutionFrame
+		return nil, ErrExecutionFrame
 	}
 	if response.ReasoningContent != nil && !utf8.ValidString(*response.ReasoningContent) {
-		return nil, errExecutionFrame
+		return nil, ErrExecutionFrame
 	}
 	wire := executionResponseWire{
 		Model: response.Model, Content: response.Content, FinishReason: response.FinishReason,
@@ -169,21 +170,14 @@ func EncodeExecutionResponse(response l0.ProviderRoundResponse) (json.RawMessage
 		ReasoningDetails: response.ReasoningDetails, RawToolCalls: response.RawToolCalls,
 		PromptTokens: response.PromptTokens, CompletionTokens: response.CompletionTokens,
 	}
-	if len(response.ToolCalls) > 0 {
-		wire.ToolCalls = make([]executionToolCallWire, 0, len(response.ToolCalls))
-		for _, call := range response.ToolCalls {
-			if !utf8.ValidString(call.ID) || !utf8.ValidString(call.Name) ||
-				!utf8.ValidString(call.RawArguments) {
-				return nil, errExecutionFrame
-			}
-			wire.ToolCalls = append(wire.ToolCalls, executionToolCallWire{
-				ID: call.ID, Name: call.Name, Input: call.Input, RawArguments: call.RawArguments,
-			})
-		}
+	calls, ok := encodeExecutionToolCalls(response.ToolCalls)
+	if !ok {
+		return nil, ErrExecutionFrame
 	}
+	wire.ToolCalls = calls
 	raw, err := jsonv2.Marshal(wire)
 	if err != nil || len(raw) > MaxExecutionResponseBytes {
-		return nil, errExecutionFrame
+		return nil, ErrExecutionFrame
 	}
 	return json.RawMessage(raw), nil
 }
@@ -191,18 +185,18 @@ func EncodeExecutionResponse(response l0.ProviderRoundResponse) (json.RawMessage
 // DecodeExecutionResponse decodes one strict execution_complete response body.
 func DecodeExecutionResponse(raw []byte) (l0.ProviderRoundResponse, error) {
 	if len(raw) == 0 || len(raw) > MaxExecutionResponseBytes {
-		return l0.ProviderRoundResponse{}, errExecutionFrame
+		return l0.ProviderRoundResponse{}, ErrExecutionFrame
 	}
 	var wire executionResponseWire
 	if jsonv2.Unmarshal(raw, &wire, jsonv2.RejectUnknownMembers(true)) != nil {
-		return l0.ProviderRoundResponse{}, errExecutionFrame
+		return l0.ProviderRoundResponse{}, ErrExecutionFrame
 	}
 	if !utf8.ValidString(wire.Model) || !utf8.ValidString(wire.Content) ||
 		!utf8.ValidString(wire.FinishReason) || !utf8.ValidString(wire.StopReason) {
-		return l0.ProviderRoundResponse{}, errExecutionFrame
+		return l0.ProviderRoundResponse{}, ErrExecutionFrame
 	}
 	if wire.ReasoningContent != nil && !utf8.ValidString(*wire.ReasoningContent) {
-		return l0.ProviderRoundResponse{}, errExecutionFrame
+		return l0.ProviderRoundResponse{}, ErrExecutionFrame
 	}
 	response := l0.ProviderRoundResponse{
 		Model: wire.Model, Content: wire.Content, FinishReason: wire.FinishReason,
@@ -210,19 +204,46 @@ func DecodeExecutionResponse(raw []byte) (l0.ProviderRoundResponse, error) {
 		ReasoningDetails: wire.ReasoningDetails, RawToolCalls: wire.RawToolCalls,
 		PromptTokens: wire.PromptTokens, CompletionTokens: wire.CompletionTokens,
 	}
-	if len(wire.ToolCalls) > 0 {
-		response.ToolCalls = make([]l0.ProviderToolCall, 0, len(wire.ToolCalls))
-		for _, call := range wire.ToolCalls {
-			if !utf8.ValidString(call.ID) || !utf8.ValidString(call.Name) ||
-				!utf8.ValidString(call.RawArguments) {
-				return l0.ProviderRoundResponse{}, errExecutionFrame
-			}
-			response.ToolCalls = append(response.ToolCalls, l0.ProviderToolCall{
-				ID: call.ID, Name: call.Name, Input: call.Input, RawArguments: call.RawArguments,
-			})
-		}
+	calls, ok := decodeExecutionToolCalls(wire.ToolCalls)
+	if !ok {
+		return l0.ProviderRoundResponse{}, ErrExecutionFrame
 	}
+	response.ToolCalls = calls
 	return response, nil
+}
+
+func validToolCallText(id, name, arguments string) bool {
+	return utf8.ValidString(id) && utf8.ValidString(name) && utf8.ValidString(arguments)
+}
+
+func encodeExecutionToolCalls(calls []l0.ProviderToolCall) ([]executionToolCallWire, bool) {
+	var wire []executionToolCallWire
+	for _, call := range calls {
+		if !validToolCallText(call.ID, call.Name, call.RawArguments) {
+			return nil, false
+		}
+		item := executionToolCallWire{ID: call.ID, Name: call.Name, RawArguments: call.RawArguments}
+		if call.Input != nil {
+			item.Input = &call.Input
+		}
+		wire = append(wire, item)
+	}
+	return wire, true
+}
+
+func decodeExecutionToolCalls(wire []executionToolCallWire) ([]l0.ProviderToolCall, bool) {
+	var calls []l0.ProviderToolCall
+	for _, item := range wire {
+		if !validToolCallText(item.ID, item.Name, item.RawArguments) {
+			return nil, false
+		}
+		call := l0.ProviderToolCall{ID: item.ID, Name: item.Name, RawArguments: item.RawArguments}
+		if item.Input != nil {
+			call.Input = *item.Input
+		}
+		calls = append(calls, call)
+	}
+	return calls, true
 }
 
 func decodeExecutionString(raw jsontext.Value) (string, bool) {
@@ -295,6 +316,33 @@ func decodeExecutionParseErrors(raw jsontext.Value) ([]attempt.ParseErrorEntry, 
 		return nil, false
 	}
 	return entries, true
+}
+
+func decodeExecutionToolResults(raw jsontext.Value) ([]attempt.ToolResultEntry, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte(executionJSONNull)) {
+		return nil, false
+	}
+	var wire []struct {
+		ID      *string `json:"id"`
+		Content *string `json:"content"`
+		IsError *bool   `json:"is_error"`
+	}
+	if jsonv2.Unmarshal(raw, &wire, jsonv2.RejectUnknownMembers(true)) != nil ||
+		len(wire) > attempt.MaxToolResultEntries {
+		return nil, false
+	}
+	results := make([]attempt.ToolResultEntry, 0, len(wire))
+	for _, item := range wire {
+		if item.ID == nil || item.Content == nil || item.IsError == nil || *item.ID == "" ||
+			len(*item.ID) > leaf.MaxToolCallIDBytes || len(*item.Content) > attempt.MaxToolResultBytes {
+			return nil, false
+		}
+		results = append(results, attempt.ToolResultEntry{ID: *item.ID, Content: *item.Content, IsError: *item.IsError})
+	}
+	return results, true
 }
 
 func decodeExecutionResponseLine(line []byte) (Response, bool) {

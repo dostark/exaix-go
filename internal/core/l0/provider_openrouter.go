@@ -496,7 +496,7 @@ func OpenRouterRetryRequest(
 	}
 	if openRouterForcedToolChoice(in) {
 		next := in
-		next.ToolChoice = planningLoopToolChoiceAuto
+		next.ToolChoice = ToolChoiceAuto
 		next.ForcedToolName = ""
 		return next, true, nil
 	}
@@ -825,7 +825,7 @@ func openRouterToolChoice(in OpenRouterRequest) (json.RawMessage, error) {
 	switch in.ToolChoice {
 	case "":
 		return nil, nil
-	case planningLoopToolChoiceAuto, openRouterToolChoiceAny:
+	case ToolChoiceAuto, openRouterToolChoiceAny:
 		return json.RawMessage(`"auto"`), nil
 	default:
 		return nil, ErrCompatibleRequestInvalid

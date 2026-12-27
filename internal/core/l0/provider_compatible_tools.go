@@ -97,7 +97,7 @@ func compatibleToolOptions(
 		return options, nil
 	}
 	switch request.ToolChoice {
-	case "", planningLoopToolChoiceAuto, planningLoopToolChoiceNone:
+	case "", ToolChoiceAuto, planningLoopToolChoiceNone:
 		options.toolChoice = request.ToolChoice
 	default:
 		return options, ErrCompatibleRequestInvalid
