@@ -79,6 +79,35 @@ func TestExecutionTaskStrictDecode(t *testing.T) {
 	assertExecutionTaskSizeLimit(t)
 }
 
+// TestExecutionTaskApprovedActionsRequired gives a task without the member, with null and with the wrong type.
+func TestExecutionTaskApprovedActionsRequired(t *testing.T) {
+	task := validExecutionTask()
+	task.Prompt.ApprovedActions = "1. tool"
+	raw, err := EncodeExecutionTask(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const member = `"approved_actions":"1. tool",`
+	if decoded, decodeErr := DecodeExecutionTask(raw); decodeErr != nil || !reflect.DeepEqual(decoded, task) {
+		t.Fatalf("round trip = %+v, %v, want %+v", decoded, decodeErr, task)
+	}
+	for name, text := range map[string]string{
+		"missing": "", "null": `"approved_actions":null,`, "wrong type": `"approved_actions":[],`,
+	} {
+		changed := bytes.Replace(raw, []byte(member), []byte(text), 1)
+		if bytes.Equal(changed, raw) {
+			t.Fatalf("the encoded task has no %s", member)
+		}
+		if _, err := DecodeExecutionTask(changed); !errors.Is(err, ErrInvalidExecutionTask) {
+			t.Errorf("%s member = %v, want %v", name, err, ErrInvalidExecutionTask)
+		}
+	}
+	task.Prompt.ApprovedActions = "\xff"
+	if _, err := EncodeExecutionTask(task); !errors.Is(err, ErrInvalidExecutionTask) {
+		t.Errorf("invalid UTF-8 = %v, want %v", err, ErrInvalidExecutionTask)
+	}
+}
+
 func TestExecutionTaskBounds(t *testing.T) {
 	for chars, valid := range map[int]bool{199: false, 200: true, 4000: true, 100000: true, 100001: false} {
 		task := validExecutionTask()
@@ -130,8 +159,9 @@ func TestExecutionTaskNativeFields(t *testing.T) {
 func assertExecutionPromptMembers(t *testing.T, raw []byte) {
 	t.Helper()
 	members := map[string]string{
-		"portal_context": `""`, "skills": `""`, "tool_guidance": `""`, "history_max_runes": "0",
-		"native_replay": `""`, "max_calls_per_turn": "0",
+		"approved_actions": `""`, "portal_context": `""`, "skills": `""`, "tool_guidance": `""`,
+		"history_max_runes": "0",
+		"native_replay":     `""`, "max_calls_per_turn": "0",
 	}
 	for name, zero := range members {
 		member := `"` + name + `":` + zero

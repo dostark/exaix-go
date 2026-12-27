@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +36,9 @@ const (
 	parityAttempts  = 3
 	parityHeldCall  = parityCalls - 1
 	parityLargeSize = 2049
+	// This provider call is the first turn of the second step.
+	parityChangesCall = 4
+	parityMovedFile   = `docs/2026 "März"/moved.txt`
 )
 
 // parityReceipt is the evidence of one run of the cutover scenario.
@@ -117,12 +121,12 @@ func parityTurns() (reads, writes, changes parityTurn) {
 	changes = parityTurn{
 		actions: []scenarioPlanAction{
 			parityAction("patch_file", "path", "src/a.txt", "search", "one", "replace", "two"),
-			parityAction("move_file", "from", "docs/old.txt", "to", "docs/moved.txt"),
+			parityAction("move_file", "from", "docs/old.txt", "to", parityMovedFile),
 			parityAction("delete_file", "path", "docs/drop.txt"),
 		},
 		results: []string{
 			`patch_file result: {"path":"src/a.txt"}`,
-			`move_file result: {"from":"docs/old.txt","to":"docs/moved.txt"}`,
+			`move_file result: {"from":"docs/old.txt","to":"docs/2026 \"März\"/moved.txt"}`,
 			`delete_file result: {"path":"docs/drop.txt"}`,
 		},
 	}
@@ -134,7 +138,7 @@ func parityCommitLogs() []scenarioCommitLog {
 	one := parityBaseFiles()
 	one["src/a.txt"], one["copy/a.txt"] = "step one", "step one"
 	two := maps.Clone(one)
-	two["src/a.txt"], two["docs/moved.txt"] = "step two", two["docs/old.txt"]
+	two["src/a.txt"], two[parityMovedFile] = "step two", two["docs/old.txt"]
 	delete(two, "docs/old.txt")
 	delete(two, "docs/drop.txt")
 	return []scenarioCommitLog{
@@ -170,6 +174,43 @@ func scenarioActionsTurn(actions []scenarioPlanAction) string {
 	}
 	text.WriteString("```")
 	return text.String()
+}
+
+// approvedActionsOf reads the approved actions of an execution prompt. Its result has only what the prompt shows.
+func approvedActionsOf(prompt string) []scenarioPlanAction {
+	_, section, _ := strings.Cut(prompt, "\nApproved Actions: ")
+	section, _, _ = strings.Cut(section, "\n\n")
+	var actions []scenarioPlanAction
+	for _, line := range strings.Split(section, "\n")[1:] {
+		name, raw, _ := strings.Cut(line, ": ")
+		var value string
+		if json.Unmarshal([]byte(raw), &value) != nil {
+			continue // overwrite is not a string, and these actions do not set it.
+		}
+		if strings.HasSuffix(name, ". tool") {
+			actions = append(actions, parityAction(value))
+			continue
+		}
+		actions[len(actions)-1].Params[strings.TrimSpace(name)] = value
+	}
+	return actions
+}
+
+// changesFromPrompt answers the first turn of the second step only from the prompt of that turn. The step
+// text does not name a path.
+func changesFromPrompt(index int, body string) string {
+	if index != parityChangesCall {
+		return ""
+	}
+	var request struct {
+		Messages []struct {
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if json.Unmarshal([]byte(body), &request) != nil || len(request.Messages) == 0 {
+		return ""
+	}
+	return scenarioChatReply(scenarioActionsTurn(approvedActionsOf(request.Messages[len(request.Messages)-1].Content)))
 }
 
 // holdProviderCall holds the reply of one provider call until release runs or the client is gone.
@@ -211,14 +252,14 @@ func runParityScenario(
 	t *testing.T, image string, plant func(t *testing.T, f *execScenarioFixture),
 ) (f *execScenarioFixture, receipt string) {
 	t.Helper()
-	reads, writes, changes := parityTurns()
+	reads, writes, _ := parityTurns()
 	before, entered, release := holdProviderCall(parityHeldCall)
 	f = newExecFullScenarioFixture(t, execFullScenarioOptions{
 		format: l0.GitObjectFormatSHA1, planJSON: parityPlanJSON(t), config: parityConfig, image: image,
-		before: before,
+		before: before, respond: changesFromPrompt,
 		turns: []string{
 			scenarioActionsTurn(reads.actions), scenarioActionsTurn(writes.actions), scenarioCompleteTurn(),
-			scenarioActionsTurn(changes.actions), scenarioCompleteTurn(),
+			"The reply comes from the prompt.", scenarioCompleteTurn(),
 		},
 		replies: []string{
 			scenarioChatReply("<content>" + scenarioOneStepPlanJSON(t) + "</content>"),
@@ -290,9 +331,21 @@ func assertParityRequests(t *testing.T, bodies []string) {
 			}
 		}
 	}
+	assertApprovedActionsShown(t, prompts[1:parityChangesCall], slices.Concat(reads.actions, writes.actions))
+	assertApprovedActionsShown(t, prompts[parityChangesCall:], changes.actions)
 	for _, tool := range l0.CoreExecutionToolNames() {
 		if !used[tool] {
 			t.Errorf("no turn uses %s", tool)
+		}
+	}
+}
+
+// assertApprovedActionsShown requires each approved action with all its parameters in each prompt of a step.
+func assertApprovedActionsShown(t *testing.T, prompts []string, approved []scenarioPlanAction) {
+	t.Helper()
+	for index, prompt := range prompts {
+		if shown := approvedActionsOf(prompt); !reflect.DeepEqual(shown, approved) {
+			t.Errorf("prompt %d of the step shows the actions %+v, want %+v", index+1, shown, approved)
 		}
 	}
 }

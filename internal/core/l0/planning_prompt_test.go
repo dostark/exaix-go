@@ -3,6 +3,7 @@ package l0
 import (
 	"encoding/json"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,19 @@ type planningPromptReference struct {
 		Defaults []string `json:"defaults"`
 		Expected []string `json:"expected"`
 	} `json:"skills_precedence"`
+	// toolNames holds the tools that the unchanged reference text offers.
+	toolNames []string
+}
+
+// plannerToolNames returns the names in the tool list of the planning instructions.
+func plannerToolNames(t *testing.T, text string) []string {
+	t.Helper()
+	_, rest, _ := strings.Cut(text, "must be exactly one of these execution tool names: ")
+	list, _, found := strings.Cut(rest, ".\n")
+	if !found {
+		t.Fatal("the planning instructions have no tool list")
+	}
+	return strings.Split(list, ", ")
 }
 
 func loadPlanningPromptReference(t *testing.T) planningPromptReference {
@@ -30,7 +44,63 @@ func loadPlanningPromptReference(t *testing.T) planningPromptReference {
 	if decodeErr := json.Unmarshal(raw, &reference); decodeErr != nil {
 		t.Fatal(decodeErr)
 	}
+	reference.toolNames = plannerToolNames(t, reference.SchemaInstructions)
+	for _, text := range []*string{&reference.SchemaInstructions, &reference.PlainPrompt} {
+		*text = offerExecutableToolsOnly(t, *text)
+	}
 	return reference
+}
+
+// offerExecutableToolsOnly makes the named changes to the reference text: the tools that execution refuses, the
+// run_command contract and the run_deno_task text go away. Each other difference still fails a comparison.
+func offerExecutableToolsOnly(t *testing.T, text string) string {
+	t.Helper()
+	replace := func(old, next string) {
+		if strings.Count(text, old) != 1 {
+			t.Fatalf("the reference text does not have %.60q one time", old)
+		}
+		text = strings.Replace(text, old, next, 1)
+	}
+	replace("create_directory, run_command, fetch_url, search_text,", "create_directory, search_text,")
+	replace("delete_file, git_info, run_deno_task, patch_file, query_relationships, find_dependents, query_symbols, "+
+		"get_module_dependencies, remember_fact, search_memory.", "delete_file, patch_file.")
+	start, end := strings.Index(text, "- run_command: "), strings.Index(text, "- patch_file parameters: ")
+	if start < 0 || end < start || strings.Count(text[start:end], "\n") != len([]string{"contract", "parameters"}) {
+		t.Fatal("the reference text does not have the two run_command lines before patch_file")
+	}
+	replace(text[start:end], "")
+	return text
+}
+
+func TestPlannerToolListEqualsExecutionList(t *testing.T) {
+	planning := PlanSchemaInstructions()
+	if names := plannerToolNames(t, planning); !slices.Equal(names, CoreExecutionToolNames()) {
+		t.Fatalf("planning tool names = %q, want %q", names, CoreExecutionToolNames())
+	}
+	guidance, _ := RenderAciDocFragments(CoreExecutionTools(), CoreExecutionToolNames(), 1<<20)
+	texts := map[string]string{"planning instructions": planning}
+	for name, native := range map[string]bool{"text prompt": false, "native prompt": true} {
+		prompt, err := BuildExecutionPrompt(PromptInput{
+			VisibleTools: CoreExecutionToolNames(), ToolGuidance: guidance, NativeTools: native,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts[name] = prompt
+	}
+	refused := slices.DeleteFunc(loadPlanningPromptReference(t).toolNames, func(name string) bool {
+		return slices.Contains(CoreExecutionToolNames(), name)
+	})
+	if !slices.Contains(refused, "run_command") || !slices.Contains(refused, "run_deno_task") {
+		t.Fatalf("refused reference tools = %q", refused)
+	}
+	for _, tool := range refused {
+		for name, text := range texts {
+			if strings.Contains(text, tool) {
+				t.Errorf("the %s has the tool %s, which execution refuses", name, tool)
+			}
+		}
+	}
 }
 
 func planningSkill(id, name, description, content string, critical bool) SkillMatch {

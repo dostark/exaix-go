@@ -46,11 +46,15 @@ const (
 
 	// One tool call adds this estimate to the history.
 	executionToolCallTokens = 200
-	executionPortalRoot     = "."
-	fieldSections           = "sections"
-	fieldCause              = "cause"
-	fieldSkills             = "skills"
-	fieldSkillCount         = "skill_count"
+	// The prompt shows at most this size of the parameters that are not a path or overwrite.
+	maxActionValueBytes = 128 << 10
+	// These parameters leave at least this size of the prompt for the history.
+	minHistoryBytes     = 64 << 10
+	executionPortalRoot = "."
+	fieldSections       = "sections"
+	fieldCause          = "cause"
+	fieldSkills         = "skills"
+	fieldSkillCount     = "skill_count"
 
 	// The refusal record names at most this number of skills.
 	maxRefusedSkillNames = 16
@@ -71,7 +75,10 @@ const (
 // ErrExecutionConfig reports a persisted execution configuration that has no valid core task.
 var ErrExecutionConfig = errors.New("execution_config_invalid")
 
-var errExecutionSkillsTooLarge = errors.New("a critical skill does not fit in the prompt")
+var (
+	errExecutionSkillsTooLarge = errors.New("a critical skill does not fit in the prompt")
+	errApprovedActionsTooLarge = errors.New("the approved actions do not fit in the prompt")
+)
 
 // PortalGitResolver returns the trusted Git port of one active portal binding.
 type PortalGitResolver interface {
@@ -755,6 +762,7 @@ func executionTaskRefusal(err error) string {
 	_, overWindow := errors.AsType[*l0.ContextBudgetExceededError](err)
 	switch {
 	case overWindow, errors.Is(err, l0.ErrInvalidPromptBudgetInput), errors.Is(err, errExecutionSkillsTooLarge),
+		errors.Is(err, errApprovedActionsTooLarge),
 		isPrompt && prompt.Reason == l0.ExecutionPromptTooLarge:
 		return reasonPromptBudgetExceeded
 	case errors.Is(err, attempt.ErrExecutionTaskTooLarge):
@@ -795,7 +803,7 @@ func (s *stepExecutor) buildCoreExecutionTask(
 	if err != nil {
 		return nil, err
 	}
-	sections, budget, err := s.budgetedPrompt(binding, snapshot.Config.Agents, alias, runID, step)
+	budget, err := s.promptBudget(binding)
 	if err != nil {
 		return nil, err
 	}
@@ -803,14 +811,12 @@ func (s *stepExecutor) buildCoreExecutionTask(
 	if err != nil {
 		return nil, err
 	}
+	sections, err := s.budgetedPrompt(binding, budget.Sections, snapshot.Config.Agents, alias, runID, native != nil)
+	if err != nil {
+		return nil, err
+	}
 	allowedTools := l0.CoreExecutionToolNames()
-	prompt, err := l0.BuildExecutionPrompt(l0.PromptInput{
-		SystemPrompt: sections.SystemPrompt, Role: sections.Role,
-		Capabilities: strings.Join(sections.Capabilities, ", "), Request: sections.Request,
-		Plan: sections.Plan, Portal: sections.Portal, TraceID: sections.TraceID,
-		PortalContext: sections.PortalContext, Skills: sections.Skills, ToolGuidance: sections.ToolGuidance,
-		VisibleTools: allowedTools, NativeTools: native != nil,
-	})
+	prompt, err := l0.BuildExecutionPrompt(executionPromptInput(sections, native != nil))
 	if err != nil {
 		return nil, err
 	}
@@ -837,10 +843,34 @@ func (s *stepExecutor) buildCoreExecutionTask(
 	return &ExecuteStepSpec{RunID: runID, Step: step, Prompt: prompt, Task: task, Native: native}, nil
 }
 
-// budgetedPrompt returns the prompt sections inside their budgets and the budget.
+func executionPromptInput(sections attempt.ExecutionPrompt, native bool) l0.PromptInput {
+	return l0.PromptInput{
+		SystemPrompt: sections.SystemPrompt, Role: sections.Role,
+		Capabilities: strings.Join(sections.Capabilities, ", "), Request: sections.Request,
+		Plan: sections.Plan, ApprovedActions: sections.ApprovedActions, Portal: sections.Portal,
+		TraceID: sections.TraceID, PortalContext: sections.PortalContext, Skills: sections.Skills,
+		ToolGuidance: sections.ToolGuidance, VisibleTools: l0.CoreExecutionToolNames(), NativeTools: native,
+	}
+}
+
+// promptBudget allocates the budget of a step prompt. The estimate has only the history and the skills. The
+// other sections are cut to their budgets, so their full size must not refuse the step. An enforced policy
+// gives a request without an estimate no budget and no cut.
+func (s *stepExecutor) promptBudget(binding executionBinding) (l0.PromptBudget, error) {
+	return l0.AllocatePromptBudget(l0.PromptBudgetInput{
+		Model: binding.run.Agent.Model, ContextWindowTokens: s.cfg.ContextWindow, Policy: s.cfg.BudgetPolicy,
+		Hints: l0.PromptUsageHints{
+			LoopHistory: attempt.DefaultExecutionMaxToolCalls * executionToolCallTokens,
+			Skills:      skillsTokens(l0.FitExecutionSkills(binding.skills, 0).Text),
+		},
+	})
+}
+
+// budgetedPrompt returns the prompt sections inside their budgets.
 func (s *stepExecutor) budgetedPrompt(
-	binding executionBinding, agents schemas.AgentsConfig, alias string, runID leaf.RunID, step int,
-) (attempt.ExecutionPrompt, l0.PromptBudget, error) {
+	binding executionBinding, budget l0.PromptBudgetSections, agents schemas.AgentsConfig,
+	alias string, runID leaf.RunID, native bool,
+) (attempt.ExecutionPrompt, error) {
 	prompt := attempt.ExecutionPrompt{
 		SystemPrompt: binding.blueprint.SystemPrompt, Role: executionRole(binding),
 		Capabilities: append([]string{}, binding.blueprint.Capabilities...),
@@ -853,30 +883,24 @@ func (s *stepExecutor) budgetedPrompt(
 			PortalAlias: alias, PortalRoot: executionPortalRoot,
 		}),
 	}
-	// The estimate has only the history and the skills. The other sections are cut to their budgets, so their
-	// full size must not refuse the step. An enforced policy gives a request without an estimate no budget and
-	// no cut.
-	budget, err := l0.AllocatePromptBudget(l0.PromptBudgetInput{
-		Model: binding.run.Agent.Model, ContextWindowTokens: s.cfg.ContextWindow, Policy: s.cfg.BudgetPolicy,
-		Hints: l0.PromptUsageHints{
-			LoopHistory: attempt.DefaultExecutionMaxToolCalls * executionToolCallTokens,
-			Skills:      skillsTokens(l0.FitExecutionSkills(binding.skills, 0).Text),
-		},
-	})
-	if err != nil {
-		return attempt.ExecutionPrompt{}, l0.PromptBudget{}, err
-	}
-	skills := l0.FitExecutionSkills(binding.skills, budgetRunes(budget.Sections.Skills))
+	skills := l0.FitExecutionSkills(binding.skills, budgetRunes(budget.Skills))
 	if skills.CriticalDropped {
-		return attempt.ExecutionPrompt{}, l0.PromptBudget{}, errExecutionSkillsTooLarge
+		return attempt.ExecutionPrompt{}, errExecutionSkillsTooLarge
 	}
 	prompt.Skills = skills.Text
 	if len(skills.Dropped) > 0 {
 		s.cfg.Logger.Warn(RecordExecutionSkillsDropped,
-			fieldRunID, string(runID), fieldStep, step, fieldDropped, skills.Dropped)
+			fieldRunID, string(runID), fieldStep, binding.step.Step, fieldDropped, skills.Dropped)
 	}
-	cut := cutExecutionPrompt(&prompt, budget.Sections)
-	historyRunes := budgetRunes(budget.Sections.LoopHistory)
+	var err error
+	if prompt.ApprovedActions, _, err = l0.RenderApprovedActions(binding.step, 0); err != nil {
+		return attempt.ExecutionPrompt{}, err
+	}
+	if approvedStepRunes(prompt, budget) < 1 {
+		return attempt.ExecutionPrompt{}, errApprovedActionsTooLarge
+	}
+	cut := cutExecutionPrompt(&prompt, budget)
+	historyRunes := budgetRunes(budget.LoopHistory)
 	if agents.InjectAciDocs {
 		limit := int(agents.AciDocPromptMaxChars)
 		if historyRunes > 0 {
@@ -888,11 +912,40 @@ func (s *stepExecutor) budgetedPrompt(
 			cut = append(cut, "tool_guidance")
 		}
 	}
+	valuesCut, err := showActionValues(&prompt, binding.step, budget, native)
+	if valuesCut {
+		cut = append(cut, "approved_actions")
+	}
 	if len(cut) > 0 {
 		s.cfg.Logger.Warn(RecordExecutionPromptTruncated,
-			fieldRunID, string(runID), fieldStep, step, fieldSections, cut)
+			fieldRunID, string(runID), fieldStep, binding.step.Step, fieldSections, cut)
 	}
-	return prompt, budget, nil
+	return prompt, err
+}
+
+// approvedStepRunes returns the runes of the plan budget that the approved actions leave for the step text.
+func approvedStepRunes(prompt attempt.ExecutionPrompt, budget l0.PromptBudgetSections) int {
+	return budgetRunes(budget.Plan) - utf8.RuneCountInString(prompt.ApprovedActions)
+}
+
+// showActionValues adds the other parameters of the approved actions to a prompt that has all other sections. It
+// uses the free part of the plan budget and keeps bytes for the history. It reports whether a value is cut.
+func showActionValues(
+	prompt *attempt.ExecutionPrompt, step schemas.PlanStep, budget l0.PromptBudgetSections, native bool,
+) (bool, error) {
+	base, err := l0.BuildExecutionPrompt(executionPromptInput(*prompt, native))
+	if err != nil {
+		return false, err
+	}
+	// A rune has at least one byte, so a bound in bytes also holds the plan budget in runes.
+	room := min(approvedStepRunes(*prompt, budget)-utf8.RuneCountInString(prompt.Plan), maxActionValueBytes,
+		leaf.MaxPlanningPromptBytes-len(base)-minHistoryBytes)
+	text, cut, err := l0.RenderApprovedActions(step, max(room, 0))
+	if err != nil {
+		return false, err
+	}
+	prompt.ApprovedActions = text
+	return cut, nil
 }
 
 // skillsTokens estimates four runes for each token and rounds up.
@@ -903,20 +956,21 @@ func skillsTokens(text string) int64 {
 
 func budgetRunes(tokens int64) int { return int(tokens * leaf.TokenEstimationCharsPerToken) }
 
-// cutExecutionPrompt cuts each section to its own budget and returns the task member names of the cut ones.
+// cutExecutionPrompt cuts each section to its own budget and returns the task member names of the cut ones. The
+// step text gets the plan budget without the approved actions, which are never cut here.
 func cutExecutionPrompt(prompt *attempt.ExecutionPrompt, budget l0.PromptBudgetSections) []string {
 	var names []string
 	for _, section := range []struct {
-		name   string
-		text   *string
-		tokens int64
+		name  string
+		text  *string
+		runes int
 	}{
-		{"system_prompt", &prompt.SystemPrompt, budget.System},
-		{"request", &prompt.Request, budget.Memory},
-		{"plan", &prompt.Plan, budget.Plan},
-		{"portal_context", &prompt.PortalContext, budget.PortalKnowledge},
+		{"system_prompt", &prompt.SystemPrompt, budgetRunes(budget.System)},
+		{"request", &prompt.Request, budgetRunes(budget.Memory)},
+		{"plan", &prompt.Plan, approvedStepRunes(*prompt, budget)},
+		{"portal_context", &prompt.PortalContext, budgetRunes(budget.PortalKnowledge)},
 	} {
-		text := l0.TruncateRunes(*section.text, budgetRunes(section.tokens))
+		text := l0.TruncateRunes(*section.text, section.runes)
 		if len(text) < len(*section.text) {
 			names = append(names, section.name)
 			*section.text = text

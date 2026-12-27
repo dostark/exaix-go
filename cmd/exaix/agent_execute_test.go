@@ -50,14 +50,15 @@ func execTestTask() attempt.ExecutionTask {
 		Step:          1,
 		Title:         "Write file",
 		Prompt: attempt.ExecutionPrompt{
-			SystemPrompt:  "system",
-			Role:          "coder",
-			Capabilities:  []string{"write_file"},
-			Request:       "write a file",
-			Plan:          "write src/a.txt",
-			Portal:        "portal",
-			TraceID:       "trace-1",
-			PortalContext: "portal block", Skills: "skill block", ToolGuidance: "guidance block",
+			SystemPrompt:    "system",
+			Role:            "coder",
+			Capabilities:    []string{"write_file"},
+			Request:         "write a file",
+			Plan:            "write src/a.txt",
+			ApprovedActions: "approved block",
+			Portal:          "portal",
+			TraceID:         "trace-1",
+			PortalContext:   "portal block", Skills: "skill block", ToolGuidance: "guidance block",
 		},
 		Actions: []attempt.ExecutionAction{{
 			Tool:   "write_file",
@@ -78,14 +79,15 @@ func execTestTask() attempt.ExecutionTask {
 
 func execTestPromptInput(task attempt.ExecutionTask, history []l0.HistoryEntry) l0.PromptInput {
 	return l0.PromptInput{
-		SystemPrompt:  task.Prompt.SystemPrompt,
-		Role:          task.Prompt.Role,
-		Capabilities:  strings.Join(task.Prompt.Capabilities, ", "),
-		Request:       task.Prompt.Request,
-		Plan:          task.Prompt.Plan,
-		Portal:        task.Prompt.Portal,
-		TraceID:       task.Prompt.TraceID,
-		PortalContext: task.Prompt.PortalContext, Skills: task.Prompt.Skills, ToolGuidance: task.Prompt.ToolGuidance,
+		SystemPrompt:    task.Prompt.SystemPrompt,
+		Role:            task.Prompt.Role,
+		Capabilities:    strings.Join(task.Prompt.Capabilities, ", "),
+		Request:         task.Prompt.Request,
+		Plan:            task.Prompt.Plan,
+		ApprovedActions: task.Prompt.ApprovedActions,
+		Portal:          task.Prompt.Portal,
+		TraceID:         task.Prompt.TraceID,
+		PortalContext:   task.Prompt.PortalContext, Skills: task.Prompt.Skills, ToolGuidance: task.Prompt.ToolGuidance,
 		History: history, HistoryMaxRunes: task.HistoryMaxRunes,
 		VisibleTools: l0.CoreExecutionToolNames(), NativeTools: task.NativeReplay != "",
 	}
@@ -617,9 +619,10 @@ func TestReactLoopHistoryBudget(t *testing.T) {
 	}
 
 	for name, edit := range map[string]func(*attempt.ExecutionTask){
-		"portal_context": func(task *attempt.ExecutionTask) { task.Prompt.PortalContext = "changed" },
-		"skills":         func(task *attempt.ExecutionTask) { task.Prompt.Skills = "changed" },
-		"tool_guidance":  func(task *attempt.ExecutionTask) { task.Prompt.ToolGuidance = "changed" },
+		"approved_actions": func(task *attempt.ExecutionTask) { task.Prompt.ApprovedActions = "changed" },
+		"portal_context":   func(task *attempt.ExecutionTask) { task.Prompt.PortalContext = "changed" },
+		"skills":           func(task *attempt.ExecutionTask) { task.Prompt.Skills = "changed" },
+		"tool_guidance":    func(task *attempt.ExecutionTask) { task.Prompt.ToolGuidance = "changed" },
 	} {
 		t.Run("changed "+name, func(t *testing.T) {
 			files := execTestTaskFiles(t, task)

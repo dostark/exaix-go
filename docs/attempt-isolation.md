@@ -440,9 +440,18 @@ cost target is `budget.cost_target_tokens_per_request`, or `costTargetTokens` in
 1. It drops ordinary skills that do not fit, each one whole, and logs `execution.skills.dropped`. It
    never drops a critical skill. A critical skill that does not fit parks the run with
    `prompt_budget_exceeded`. The skills share is about 9% of the budget.
+1. It writes the tool, the paths and `overwrite` of each
+   [approved action](factory-model.md#text-mode-react-core-rules) into the plan share. They are never
+   cut. When they leave no space for the step text, the run parks with `prompt_budget_exceeded`. With
+   the default budget, the plan share has 207360 characters, or 184320 when the plan has skills.
 1. It cuts each other section that is over its share and logs `execution.prompt.truncated` with the
    section names. With the default budget, a system prompt is cut over 110592 characters, or over
-   101376 characters when the plan has skills.
+   101376 characters when the plan has skills. The step text can use the rest of the plan share.
+1. It adds the other parameters of the approved actions, such as `content` and `search`. Together they
+   have at most the smallest of these sizes: the rest of the plan share, 128 KiB, and the free bytes of
+   the prompt minus 64 KiB for the history. Short values stay complete and the largest ones are cut. A
+   cut value ends with ` [truncated]` after its closing quotation mark. When there is no space for a
+   value, `[truncated]` replaces it. Such a cut does not stop the step.
 1. A prompt that is still over 262144 bytes parks the run with `prompt_budget_exceeded`.
 
 The park reason is the same for each cause. Do the repair for your cause, then submit the request
@@ -452,6 +461,7 @@ again:
 | --- | --- |
 | The estimate of step 1 is over the budget | Increase the cost target, or use fewer or shorter skills. All skills of the plan count, also ordinary ones |
 | A critical skill does not fit | Shorten the critical skills, or increase the cost target |
+| The paths of the approved actions leave no space for the step text | Ask for smaller steps with fewer actions, or increase the cost target |
 | The prompt is over 262144 bytes | Shorten the Blueprint, the request, the step or the skills. A higher cost target does not help |
 
 A cost target over 128000 has no effect. `[budget_enforcement]` with `enabled = false` in the startup

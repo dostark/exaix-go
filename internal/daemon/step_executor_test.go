@@ -252,6 +252,8 @@ const (
 		"- Use list_directory and read_file to inspect the portal before responding.\n" +
 		"- Base analysis and changes only on files under the portal root.\n" +
 		"- Start in src/ when present; otherwise inspect top-level folders."
+	// This text shows the tool and the path of the action in executorPlan. The content comes after it.
+	executorApprovedHead = "1. tool: \"write_file\"\n   path: \"src/a.txt\""
 	// This bound is four runes for each of the 5760 tokens that the default policy gives the history.
 	executorHistoryRunes = 23040
 )
@@ -393,7 +395,8 @@ func expectedExecutorTask(t *testing.T, opts executorOptions) attempt.ExecutionT
 			Request: opts.objective,
 			Plan: leaf.PromptPlanStepTaskPrefix + "Edit file" +
 				leaf.PromptPlanStepReasoningPrefix + "Write src/a.txt",
-			Portal: planAlias, TraceID: planRunIDValue, PortalContext: executorPortalContext,
+			ApprovedActions: executorApprovedHead + "\n   content: \"hello\"",
+			Portal:          planAlias, TraceID: planRunIDValue, PortalContext: executorPortalContext,
 		},
 		Actions: []attempt.ExecutionAction{{
 			Tool:   "write_file",
@@ -413,7 +416,8 @@ func executorPrompt(t *testing.T, task attempt.ExecutionTask) string {
 	prompt, err := l0.BuildExecutionPrompt(l0.PromptInput{
 		SystemPrompt: task.Prompt.SystemPrompt, Role: task.Prompt.Role,
 		Capabilities: strings.Join(task.Prompt.Capabilities, ", "), Request: task.Prompt.Request,
-		Plan: task.Prompt.Plan, Portal: task.Prompt.Portal, TraceID: task.Prompt.TraceID,
+		Plan: task.Prompt.Plan, ApprovedActions: task.Prompt.ApprovedActions,
+		Portal: task.Prompt.Portal, TraceID: task.Prompt.TraceID,
 		PortalContext: task.Prompt.PortalContext, Skills: task.Prompt.Skills,
 		ToolGuidance: task.Prompt.ToolGuidance, HistoryMaxRunes: task.HistoryMaxRunes,
 		VisibleTools: task.AllowedTools, NativeTools: task.NativeReplay != "",
@@ -1296,7 +1300,10 @@ func sizedPromptOptions(t *testing.T, size int) func(*executorOptions) {
 	return func(o *executorOptions) {
 		relaxed := false
 		o.policy.Enabled = &relaxed
-		base := len(executorPrompt(t, expectedExecutorTask(t, *o))) - len("You are careful.")
+		// A prompt of this size has no room for the content of the action.
+		task := expectedExecutorTask(t, *o)
+		task.Prompt.ApprovedActions = executorApprovedHead + "\n   [truncated]"
+		base := len(executorPrompt(t, task)) - len("You are careful.")
 		o.blueprint = strings.ReplaceAll(executorBlueprintRaw, "You are careful.", strings.Repeat("s", size-base))
 	}
 }
@@ -1354,6 +1361,150 @@ func TestExecutionPromptRefusalReasons(t *testing.T) {
 			t.Fatalf("prompt = %d bytes, want %d", len(prompt), leaf.MaxPlanningPromptBytes)
 		}
 	})
+}
+
+// executorActions gives the plan step these actions and this description.
+func executorActions(description string, actions ...schemas.PlanAction) func(*executorOptions) {
+	return func(o *executorOptions) {
+		o.plan.Steps.Value[0].Description = description
+		o.plan.Steps.Value[0].Actions = schemas.Set(actions)
+	}
+}
+
+func executorAction(tool string, params ...string) schemas.PlanAction {
+	action := schemas.PlanAction{Tool: tool, Params: map[string]schemas.Value{}}
+	for index := 0; index < len(params); index += 2 {
+		action.Params[params[index]] = schemas.Value{Kind: schemas.KindString, Text: params[index+1]}
+	}
+	return action
+}
+
+// longPathActions returns 50 moves. Each path has 1024 bytes with spaces, quotation marks and other scripts.
+func longPathActions() (actions []schemas.PlanAction, lines []string) {
+	const count, size = 50, leaf.MaxPortalPathBytes
+	path := func(name string, index int) string {
+		text := fmt.Sprintf(`%s "%02d"/漢 é/`, name, index)
+		return text + strings.Repeat("x", size-len(text))
+	}
+	for index := range count {
+		from, to := path("from", index), path("to", index)
+		actions = append(actions, executorAction("move_file", "from", from, "to", to))
+		quoted := strings.NewReplacer(`"`, `\"`)
+		lines = append(lines, fmt.Sprintf("\n%d. tool: \"move_file\"\n   from: \"", index+1)+quoted.Replace(from)+
+			"\"\n   to: \""+quoted.Replace(to)+"\"\n   overwrite: false\n")
+	}
+	return actions, lines
+}
+
+func TestExecutionPromptShowsApprovedActions(t *testing.T) {
+	moves, moveLines := longPathActions()
+	native := func(o *executorOptions) {
+		o.config = func(cfg *schemas.Config) { cfg.Execution.NativeToolsEnabled = true }
+	}
+	archive := executorActions("Archive the old document.",
+		executorAction("move_file", "from", "docs/old.txt", "to", "docs/archive/2026.txt"))
+	archiveLines := []string{"\n1. tool: \"move_file\"\n   from: \"docs/old.txt\"\n" +
+		"   to: \"docs/archive/2026.txt\"\n   overwrite: false\n\n"}
+	for name, tt := range map[string]struct {
+		edits []func(*executorOptions)
+		lines []string
+	}{
+		"a description without paths": {[]func(*executorOptions){archive}, archiveLines},
+		"grouped native mode":         {[]func(*executorOptions){archive, native}, archiveLines},
+		"native conversation": {[]func(*executorOptions){archive, native, func(o *executorOptions) {
+			o.provider = leaf.ProviderOpenAIChat
+		}}, archiveLines},
+		"50 moves with the longest paths": {
+			[]func(*executorOptions){
+				executorActions(strings.Repeat("漢", leaf.MaxUserInputLength+1), moves...),
+			}, moveLines,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newExecutorFixture(t, tt.edits...)
+			task, prompt := f.executedTask(t)
+			for _, lines := range tt.lines {
+				if !strings.Contains(prompt, lines) {
+					t.Fatalf("the prompt has no lines %q", lines)
+				}
+			}
+			if prompt != executorPrompt(t, task) {
+				t.Fatal("the prompt asset differs from the prompt of the task")
+			}
+			if records := f.f.records("execution.prompt.truncated"); len(records) != 0 {
+				t.Fatalf("records = %v, want none", records)
+			}
+		})
+	}
+}
+
+func TestApprovedActionsBudget(t *testing.T) {
+	// The plan gets 33% of the usable 18000 tokens and 60% of the 3600 tokens that the request and the skills do
+	// not use, with four runes for each token.
+	const target, planRunes = 20000, (5940 + 2160) * 4
+	head := len("1. tool: \"read_file\"\n   path: \"\"")
+	reads := func(size int) func(*executorOptions) {
+		return executorActions("Read a file.", executorAction("read_file", "path", strings.Repeat("p", size-head)))
+	}
+	t.Run("the required lines have the size of the plan budget", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := newFailureFixture(t, costTarget(target), reads(planRunes))
+			f.startAfterFault(t, func() {})
+			f.assertParkedOnce(t, "prompt_budget_exceeded")
+			if len(f.h.workspaces.prepared) != 0 || len(f.f.journal.rowsOf(daemon.EventExecutionStepStarted)) != 0 {
+				t.Fatal("a refused prompt prepared or started an attempt")
+			}
+		})
+	})
+	t.Run("the step text gets the rest", func(t *testing.T) {
+		f := newExecutorFixture(t, costTarget(target), reads(planRunes-len("CURRENT")))
+		task, _ := f.executedTask(t)
+		if task.Prompt.Plan != "CURRENT" || len(task.Prompt.ApprovedActions) != planRunes-len("CURRENT") {
+			t.Fatalf("plan = %q, approved actions = %d bytes", task.Prompt.Plan, len(task.Prompt.ApprovedActions))
+		}
+		assertTruncatedRecord(t, f, "plan")
+	})
+	content := func(o *executorOptions) {
+		o.plan.Steps.Value[0].Actions.Value[0].Params["content"] = schemas.Value{
+			Kind: schemas.KindString, Text: strings.Repeat("c", 1_000_000),
+		}
+	}
+	const history, maximum = 64 << 10, 128 << 10
+	for name, tt := range map[string]struct {
+		edit func(*executorOptions)
+		// size returns the expected bytes of the section.
+		size func(task attempt.ExecutionTask, prompt string) int
+	}{
+		"128 KiB": {func(*executorOptions) {}, func(attempt.ExecutionTask, string) int {
+			return len(executorApprovedHead) + maximum
+		}},
+		"the rest of the plan budget": {costTarget(target), func(task attempt.ExecutionTask, _ string) int {
+			return planRunes - len(task.Prompt.Plan)
+		}},
+		"the bytes that the history leaves free": {func(o *executorOptions) {
+			o.objective = strings.Repeat("漢", leaf.MaxUserInputLength)
+			o.blueprint = strings.ReplaceAll(executorBlueprintRaw, "You are careful.", strings.Repeat("s", 100000))
+		}, func(task attempt.ExecutionTask, prompt string) int {
+			return leaf.MaxPlanningPromptBytes - history - (len(prompt) - len(task.Prompt.ApprovedActions))
+		}},
+	} {
+		t.Run("content over "+name, func(t *testing.T) {
+			f := newExecutorFixture(t, content, tt.edit)
+			task, prompt := f.executedTask(t)
+			text, size := task.Prompt.ApprovedActions, tt.size(task, prompt)
+			// The size of the mark for an action without its value stays reserved.
+			if len(text) > size || len(text) < size-len("\n   [truncated]") ||
+				!strings.HasPrefix(text, executorApprovedHead+"\n   content: \"ccc") ||
+				!strings.HasSuffix(text, "ccc\" [truncated]") {
+				t.Fatalf("approved actions = %d bytes, want at most %d and almost as many: %.200q",
+					len(text), size, text)
+			}
+			if free := leaf.MaxPlanningPromptBytes - len(prompt); free < history {
+				t.Fatalf("free bytes for the history = %d, want at least %d", free, history)
+			}
+			assertTruncatedRecord(t, f, "approved_actions")
+		})
+	}
 }
 
 func twoStepExecutorPlan() schemas.Plan {

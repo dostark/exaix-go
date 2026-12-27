@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -331,6 +332,8 @@ type compatibleRoundServer struct {
 	// before runs after the call is recorded and before its response is written.
 	// Returning true ends the handler without a response.
 	before func(index int, r *http.Request) bool
+	// respond makes the response from the request body. An empty result selects the recorded response.
+	respond func(index int, body string) string
 }
 
 func (s *compatibleRoundServer) handle(t *testing.T, w http.ResponseWriter, r *http.Request) {
@@ -360,7 +363,11 @@ func (s *compatibleRoundServer) handle(t *testing.T, w http.ResponseWriter, r *h
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = io.WriteString(w, s.responses[index])
+	response := s.responses[index]
+	if s.respond != nil {
+		response = cmp.Or(s.respond(index, string(body)), response)
+	}
+	_, _ = io.WriteString(w, response)
 }
 
 func (s *compatibleRoundServer) recorded() []string {

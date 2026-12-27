@@ -506,7 +506,9 @@ These structured `slog` records report execution without host paths, content, to
 of execution, scope, HITL and effects are in the [Factory model](factory-model.md#core-step-execution).
 
 `execution.prompt.truncated` and `execution.skills.dropped` do not stop the step. The names in
-`sections` are `system_prompt`, `request`, `plan`, `portal_context` and `tool_guidance`. For
+`sections` are `system_prompt`, `request`, `plan`, `portal_context`, `tool_guidance` and
+`approved_actions`. The last one means that the prompt does not show a complete `content`, `search` or
+other value of an approved action. The tool, the paths and `overwrite` are always complete. For
 `attempt.directory.kept`, see
 [Directories that the daemon could not remove](attempt-isolation.md#directories-that-the-daemon-could-not-remove).
 

@@ -221,6 +221,7 @@ func executionPromptInput(task attempt.ExecutionTask, history []l0.HistoryEntry)
 		Capabilities:    strings.Join(task.Prompt.Capabilities, ", "),
 		Request:         task.Prompt.Request,
 		Plan:            task.Prompt.Plan,
+		ApprovedActions: task.Prompt.ApprovedActions,
 		Portal:          task.Prompt.Portal,
 		TraceID:         task.Prompt.TraceID,
 		PortalContext:   task.Prompt.PortalContext,

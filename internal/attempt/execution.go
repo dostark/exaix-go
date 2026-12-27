@@ -106,8 +106,10 @@ type ExecutionPrompt struct {
 	Capabilities []string `json:"capabilities"`
 	Request      string   `json:"request"`
 	Plan         string   `json:"plan"`
-	Portal       string   `json:"portal"`
-	TraceID      string   `json:"trace_id"`
+	// ApprovedActions is a required string. It is empty when the step has no action.
+	ApprovedActions string `json:"approved_actions"`
+	Portal          string `json:"portal"`
+	TraceID         string `json:"trace_id"`
 	// PortalContext, Skills and ToolGuidance are required strings and can be empty.
 	PortalContext string `json:"portal_context"`
 	Skills        string `json:"skills"`
@@ -249,16 +251,17 @@ type executionTaskWire struct {
 }
 
 type executionPromptWire struct {
-	SystemPrompt  *string   `json:"system_prompt"`
-	Role          *string   `json:"role"`
-	Capabilities  *[]string `json:"capabilities"`
-	Request       *string   `json:"request"`
-	Plan          *string   `json:"plan"`
-	Portal        *string   `json:"portal"`
-	TraceID       *string   `json:"trace_id"`
-	PortalContext *string   `json:"portal_context"`
-	Skills        *string   `json:"skills"`
-	ToolGuidance  *string   `json:"tool_guidance"`
+	SystemPrompt    *string   `json:"system_prompt"`
+	Role            *string   `json:"role"`
+	Capabilities    *[]string `json:"capabilities"`
+	Request         *string   `json:"request"`
+	Plan            *string   `json:"plan"`
+	ApprovedActions *string   `json:"approved_actions"`
+	Portal          *string   `json:"portal"`
+	TraceID         *string   `json:"trace_id"`
+	PortalContext   *string   `json:"portal_context"`
+	Skills          *string   `json:"skills"`
+	ToolGuidance    *string   `json:"tool_guidance"`
 }
 
 type executionActionWire struct {
@@ -285,7 +288,7 @@ func toolBoundsWireComplete(wire executionTaskWire) bool {
 }
 
 func promptBlocksWireComplete(wire executionPromptWire) bool {
-	return wire.PortalContext != nil && wire.Skills != nil && wire.ToolGuidance != nil
+	return wire.ApprovedActions != nil && wire.PortalContext != nil && wire.Skills != nil && wire.ToolGuidance != nil
 }
 
 func decodeExecutionTaskWire(data []byte) (decodedExecutionTask, bool) {
@@ -332,16 +335,17 @@ func decodeExecutionPromptWire(wire *executionPromptWire) (ExecutionPrompt, bool
 		return ExecutionPrompt{}, false
 	}
 	return ExecutionPrompt{
-		SystemPrompt:  *wire.SystemPrompt,
-		Role:          *wire.Role,
-		Capabilities:  append([]string{}, (*wire.Capabilities)...),
-		Request:       *wire.Request,
-		Plan:          *wire.Plan,
-		Portal:        *wire.Portal,
-		TraceID:       *wire.TraceID,
-		PortalContext: *wire.PortalContext,
-		Skills:        *wire.Skills,
-		ToolGuidance:  *wire.ToolGuidance,
+		SystemPrompt:    *wire.SystemPrompt,
+		Role:            *wire.Role,
+		Capabilities:    append([]string{}, (*wire.Capabilities)...),
+		Request:         *wire.Request,
+		Plan:            *wire.Plan,
+		ApprovedActions: *wire.ApprovedActions,
+		Portal:          *wire.Portal,
+		TraceID:         *wire.TraceID,
+		PortalContext:   *wire.PortalContext,
+		Skills:          *wire.Skills,
+		ToolGuidance:    *wire.ToolGuidance,
 	}, true
 }
 
@@ -421,8 +425,8 @@ func validateExecutionTask(task ExecutionTask) error {
 
 func validateExecutionPrompt(prompt ExecutionPrompt) error {
 	texts := []string{
-		prompt.SystemPrompt, prompt.Role, prompt.Request, prompt.Plan, prompt.Portal, prompt.TraceID,
-		prompt.PortalContext, prompt.Skills, prompt.ToolGuidance,
+		prompt.SystemPrompt, prompt.Role, prompt.Request, prompt.Plan, prompt.ApprovedActions,
+		prompt.Portal, prompt.TraceID, prompt.PortalContext, prompt.Skills, prompt.ToolGuidance,
 	}
 	for _, text := range texts {
 		if !utf8.ValidString(text) {

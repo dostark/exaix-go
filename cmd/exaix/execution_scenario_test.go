@@ -167,6 +167,8 @@ type execFullScenarioOptions struct {
 	// replies are whole provider replies that follow the turns.
 	replies []string
 	before  func(index int, r *http.Request) bool
+	// respond makes a provider reply from its request. An empty result selects the recorded reply.
+	respond func(index int, body string) string
 	// otherRepo is the repository of a second portal with the alias restartOtherAlias.
 	otherRepo string
 	// config is added to the end of the daemon configuration.
@@ -188,7 +190,7 @@ func newExecFullScenarioFixture(t *testing.T, opts execFullScenarioOptions) *exe
 		responses = append(responses, scenarioChatReply(turn))
 	}
 	responses = append(responses, opts.replies...)
-	server := &compatibleRoundServer{responses: responses, before: opts.before}
+	server := &compatibleRoundServer{responses: responses, before: opts.before, respond: opts.respond}
 	httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		server.handle(t, w, r)
 	}))

@@ -1,6 +1,9 @@
 package l0
 
-// PlanSchemaInstructions returns the kept JSON plan schema instructions.
+import "strings"
+
+// PlanSchemaInstructions returns the JSON plan schema instructions. They offer only the tools that execution
+// runs.
 func PlanSchemaInstructions() string {
 	return "" +
 		"You are in the PLANNING phase. Your task is to create a structured plan, not to " +
@@ -49,21 +52,10 @@ func PlanSchemaInstructions() string {
 		"ring\n})\n})\n}\n\nCommon Requirements:\n- \"title\": string (1-200 chars, the plan name" +
 		")\n- \"description\": string\n- \"steps\": array of objects (if this is an execution p" +
 		"lan)\n- \"steps[].actions[].tool\" must be exactly one of these execution tool name" +
-		"s: read_file, write_file, list_directory, search_files, create_directory, run_co" +
-		"mmand, fetch_url, search_text, move_file, copy_file, delete_file, git_info, run_" +
-		"deno_task, patch_file, query_relationships, find_dependents, query_symbols, get_" +
-		"module_dependencies, remember_fact, search_memory.\n  Choose the tool by what it " +
+		"s: " + strings.Join(CoreExecutionToolNames(), ", ") + ".\n  Choose the tool by what it " +
 		"does. Do not invent a tool name.\n- Planning-time tools have their own permission" +
 		"s. The following execution-action contracts do not grant or remove planning-time" +
-		" access.\n- run_command: Execute one allowed command such as pwd, ls, git, grep, " +
-		"or exactl with validated arguments. Shell operators, scripts, deno, npm, and nod" +
-		"e are not supported. Use run_deno_task for its supported Deno tasks; report othe" +
-		"r test commands as unavailable. Returns data.output and data.exitCode.\n- run_com" +
-		"mand parameters: {\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"desc" +
-		"ription\":\"Command to execute (must be whitelisted)\"},\"cwd\":{\"type\":\"string\",\"des" +
-		"cription\":\"Working directory within an authorized root\"},\"args\":{\"type\":\"array\"," +
-		"\"items\":{\"type\":\"string\"},\"description\":\"Command arguments\"}},\"required\":[\"comma" +
-		"nd\"]}\n- patch_file parameters: {\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"st" +
+		" access.\n- patch_file parameters: {\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"st" +
 		"ring\",\"description\":\"Path to file to patch\"},\"search\":{\"type\":\"string\",\"descript" +
 		"ion\":\"Exact string to find in the file (including whitespace/indentation). Must " +
 		"match exactly once.\"},\"replace\":{\"type\":\"string\",\"description\":\"Replacement stri" +
