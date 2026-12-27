@@ -1,5 +1,5 @@
 {
-  "comment": "Exaix worker allowlist for Go go1.27.5 linux/amd64 and linux/arm64; traced live probe and completion.",
+  "comment": "Exaix worker allowlist for Go go1.27.5 linux/amd64 and linux/arm64; traced live probe and completion. The file tools of execute-step need fchmod and mkdirat.",
   "defaultAction": "SCMP_ACT_ERRNO",
   "defaultErrnoRet": 1,
   "archMap": [
@@ -51,6 +51,7 @@
         "exit_group",
         "faccessat",
         "fchdir",
+        "fchmod",
         "fcntl",
         "fstat",
         "fstatfs",
@@ -77,6 +78,7 @@
         "landlock_restrict_self",
         "madvise",
         "mincore",
+        "mkdirat",
         "mmap",
         "mprotect",
         "munmap",

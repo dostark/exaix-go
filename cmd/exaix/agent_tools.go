@@ -549,11 +549,22 @@ func (e *coreToolExecutor) ensureWorkDirectories(ctx context.Context, parts []st
 		if mkdirErr := e.root.Mkdir(prefix, coreToolDirMode); mkdirErr != nil {
 			return mkdirErr
 		}
-		if chmodErr := e.root.Chmod(prefix, coreToolDirMode); chmodErr != nil {
+		if chmodErr := e.setDirectoryMode(prefix); chmodErr != nil {
 			return chmodErr
 		}
 	}
 	return nil
+}
+
+// setDirectoryMode sets the mode of a new directory through a handle. Root.Chmod needs fchmodat2 or
+// /proc/self/fd, and the worker seccomp profile permits only fchmod.
+func (e *coreToolExecutor) setDirectoryMode(name string) error {
+	handle, err := e.root.OpenFile(name, os.O_RDONLY|agentWorkOpenFlags, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = handle.Close() }()
+	return handle.Chmod(coreToolDirMode)
 }
 
 // replacementFileMode returns the mode for a write to path. It keeps only the executable state of an
@@ -618,15 +629,15 @@ func (e *coreToolExecutor) replaceFile(
 		cleanup()
 		return err
 	}
+	if err = file.Chmod(mode); err != nil {
+		cleanup()
+		return err
+	}
 	if err = file.Sync(); err != nil {
 		cleanup()
 		return err
 	}
 	if err = file.Close(); err != nil {
-		_ = e.root.Remove(tempName)
-		return err
-	}
-	if err = e.root.Chmod(tempName, mode); err != nil {
 		_ = e.root.Remove(tempName)
 		return err
 	}
