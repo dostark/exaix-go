@@ -15,8 +15,8 @@ import (
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
-// nativeDefaultTokenLimit is the token limit of the default prompt budget.
-const nativeDefaultTokenLimit = 108800
+// nativeDefaultTokenLimit is the default token limit: 90% of the prompt budget of 128000 tokens.
+const nativeDefaultTokenLimit = 115200
 
 // nativeLimitTokenizer counts one token for three bytes, so its count is not equal to the length estimate.
 type nativeLimitTokenizer struct{}

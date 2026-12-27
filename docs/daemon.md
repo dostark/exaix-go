@@ -343,10 +343,11 @@ An execution error parks the run once. The `run.parked` record and the escalatio
 | `unsupported_tree_entry` | The work tree without its ignored paths is not a valid tree |
 | `invalid_write_action` | A write action of the stored plan has a missing, unsafe or ambiguous path, or an `overwrite` that is not a boolean. Submit the request again |
 | `move_destination_ignored` | Git ignores the destination of an approved move, so a commit would lose the file. The step makes no commit. Change the destination or the tracked `.gitignore`, then submit the request again |
-| `prompt_budget_exceeded` | The step does not fit the prompt budget. [Prompt budgets](attempt-isolation.md#prompt-budgets-and-skills) gives the limits and the repair |
+| `prompt_budget_exceeded` | The step does not fit the prompt budget. [Prompt budgets](attempt-isolation.md#prompt-budgets-and-skills) gives the causes and the repair of each one |
 | `execution_task_too_large` | The encoded step task is over 2 MiB. Divide the step or shorten its actions, then submit the request again |
 | `skill_load_failed` | The skills of the plan are missing, changed or not readable. The record `execution.skills.refused` gives the [cause](#causes-of-a-skill-refusal) |
-| `attempt_timeout`, `attempt_cancelled` | The attempt ran out of time or was cancelled, or `agents.timeout_sec` is outside the attempt bounds |
+| `attempt_timeout` | The attempt ran out of time, or `agents.timeout_sec` is below `5`. Increase `agents.timeout_sec`, at most to `300`, or divide the step. Then submit the request again |
+| `attempt_cancelled` | The attempt was cancelled. Submit the request again |
 | The provider refusal, for example `context_budget_exceeded`, `response_invalid` or `scope_denied` | The provider path refused a model turn. The [refusal reasons](provider-egress.md#refusal-reasons) give the action |
 | `effect_failed` | Reconciliation found that the Git ref did not move |
 | `effect_reconciliation_required` | The state of a Git effect cannot be read or settled, or its slot cannot be removed |

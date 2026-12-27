@@ -105,9 +105,10 @@ unstaged edits. Stage or revert them first.
 
 An approved plan runs through one `execute-step` attempt per step in a serial scheduler. A step has
 ten file tools that read, search, write, move, copy, patch and delete inside a read-write `/work`
-mount. Each write must equal an approved action of the plan. The daemon exports the bound base tree
-into `/work`, checks the step scope, the ignored output and the sensitive paths, and creates one
-exact commit on `refs/heads/factory/<run-id>` through the portal broker. A durable effect record binds
+mount. Each write must use the tool and the paths of an approved action. An approval does not fix the
+content, so [review the commit](docs/request-planning.md#what-an-approval-permits) before you use it.
+The daemon exports the bound base tree into `/work`, checks the step scope, the ignored output and the
+sensitive paths, and creates one exact commit on `refs/heads/factory/<run-id>` through the portal broker. A durable effect record binds
 the commit. After the last step commits, the run parks with reason `verification_unported`.
 
 - [Step execution settings](docs/config.md#core-step-execution-settings): `[react]`, file and search

@@ -181,10 +181,28 @@ Execution runs the same ten tools. An action with another tool is refused with
   has no `.`, `..` or `.git` component. A missing path, two aliases for one parameter, a write to `.`
   or an `overwrite` that is not a boolean is refused with `invalid_write_action`.
 
-An approval permits exactly the writes of the plan. A step can also create new files in the parent
-directory of a written, created, deleted or patched path, but not in the portal root. A move permits
-its two paths, and a copy permits only its destination. A read action permits no write. The
-[scope rules](factory-model.md#scope-ignored-output-sensitive-paths-and-hitl) give the details.
+### What an approval permits
+
+An approval permits changes of paths. It does not fix the content.
+
+- The tool, the paths and the `overwrite` value of a write must equal an approved action. The content
+  of `write_file` and the `search` and `replace` texts of `patch_file` can differ from the text in the
+  plan view.
+- After a step, the daemon checks only which paths changed. On an approved path it accepts each
+  change: new content, a deletion, a changed executable bit, or a symbolic link that stays inside the
+  repository.
+- A step can also create new files in the parent directory of a written, created, deleted or patched
+  path, and in all directories below that parent. This does not apply when the parent is the portal
+  root, or to a [sensitive path](factory-model.md#scope-ignored-output-sensitive-paths-and-hitl).
+- A move permits its two paths, and a copy permits only its destination. A read action permits no
+  write.
+
+Review the commits on `refs/heads/factory/<run-id>` before you merge, build or run them. Each step
+makes one commit. In the portal repository, run:
+
+```text
+git log -p <base-branch>..refs/heads/factory/<run-id>
+```
 
 Before you approve a plan that copies a file and deletes its source, check that Git does not ignore
 the destination. An ignored copy is not committed, so the commit has only the deletion. A move to an
@@ -766,7 +784,7 @@ Planning rounds offer four read-only tools over the request portal: `read_file`,
   `tools.max_round_replay_bytes` or the broker result cap is truncated to fit.
 - `search_text` takes `pattern` and `path`, plus an optional `case_sensitive` flag (default
   `true`). The pattern is Go RE2.
-  Directories in `tools.grep_search.exclude_dirs` are skipped, a file that contains a NUL byte is
+  Directories in [`tools.grep_search.exclude_dirs`](config.md#core-step-execution-settings) are skipped, a file that contains a NUL byte is
   skipped, and each file scan reads at most 8 MiB. The result is a JSON array of
   `{ "file", "line", "content" }` objects in sorted file and line order, up to
   `tools.grep_search.max_results` matches and the broker result cap. The `file` is portal-relative
@@ -775,6 +793,10 @@ Planning rounds offer four read-only tools over the request portal: `read_file`,
 
 The pattern of both search tools has at most 512 bytes. A longer or invalid pattern is refused with
 `invalid search pattern`. The same limit applies in step execution.
+
+These tools read the live portal directory, also `.git`. Only `search_text` uses the exclude list. A
+model can thus read `.git/config` with `read_file`, and the text goes to the provider. Keep no
+credentials in the files of a portal, also not in a remote URL or a header of `.git/config`.
 
 Paths are relative to the portal root. A path may start with `@<alias>/` for the request portal; the prefix is removed before the broker runs the call. Another alias, an absolute path and a `..` segment are refused before any broker read with `Access denied: path is outside the request portal`. An absolute search pattern or a `..` path segment is refused with `Access denied: path is outside allowed roots`.
 

@@ -623,7 +623,8 @@ manifest, invalid UTF-8 `.gitignore` content or a failed Git call, and never ask
 timeout.
 
 HITL covers the six tools with the scope `PORTAL`. A call must equal one approved action of the step in
-its tool, target path, source path and `overwrite` value. The worker refuses
+its tool, target path, source path and `overwrite` value.
+[The content can differ](request-planning.md#what-an-approval-permits). The worker refuses
 any other call with `Tool '<tool>' call denied: confirmation_required` and touches no file.
 The call is reported in bounded `WorkerReport.RefusedCalls` and is journaled as `hitl.write_refused` with
 `run_id`, `step`, canonical `tool` and canonical relative target `path`. The four tools

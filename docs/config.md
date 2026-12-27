@@ -403,8 +403,8 @@ A changed value applies to the next step attempt after a [reload](#durable-overr
 | `react.tool_result_history_max_chars` | `4000` | `200` to `100000`, integer | Maximum characters of one tool result in the prompt history of text mode. A longer result keeps its start and ends with `...`. |
 | `tools.max_file_bytes` | `4194304` | `1024` to `33554432`, integer | Maximum file size for `read_file`, `write_file`, `patch_file` and `copy_file`. `search_text` skips a larger file. `move_file` has no size limit. |
 | `tools.grep_search.max_results` | `50` | `1` to `200` in execution | Maximum matches of one `search_text` call. A value outside the bounds uses `50`. |
-| `tools.grep_search.exclude_dirs` | `[".git", "node_modules", "dist", "coverage"]` | list of names | Directories that `search_text` does not search. An empty list excludes nothing. |
-| `budget.cost_target_tokens_per_request` | none | `5043` or more | Lowers the prompt budget below the context window of 128000 tokens. See [prompt budgets](attempt-isolation.md#prompt-budgets-and-skills). |
+| `tools.grep_search.exclude_dirs` | `[".git", "node_modules", "dist", "coverage"]` | list of names | Directories that `search_text` does not search, in planning and in execution. An empty list excludes nothing. Keep `.git` in the list: a match in `.git/config` can send a credential to the provider. The [other planning tools](request-planning.md#planning-read-tools) do not use this list. |
+| `budget.cost_target_tokens_per_request` | none | `5043` or more, integer | Lowers the prompt budget below the context window of 128000 tokens. See [prompt budgets](attempt-isolation.md#prompt-budgets-and-skills). |
 
 The limit of 100 tool calls for one step is fixed.
 
@@ -452,11 +452,11 @@ explains the behavior. These settings limit a native turn:
 | Key | Default | Bounds | Effect |
 | --- | --- | --- | --- |
 | `tools.parallel_calls` | `auto` | `auto`, `off` | `off` runs one call for each turn. |
-| `tools.max_calls_per_turn` | `4` | `1` to `20` | Calls that run in one turn. The other calls of the reply are skipped, and the model gets an error for each. |
-| `tools.max_response_calls` | `64` | `1` to `128` | Calls in one reply. A reply with more is refused. |
-| `tools.max_call_argument_bytes` | `65536` | `1024` to `1048576` | Size of the arguments of one call. The size counts JSON text without HTML escapes, also in planning. |
-| `tools.max_round_replay_bytes` | `1048576` | `16384` to `16777216` | Size of one completed round with its results. |
-| `tools.max_result_tokens` | `2048` | `128` to `16384` | Tokens of one tool result. A longer result is cut and ends with ` [truncated]`. |
+| `tools.max_calls_per_turn` | `4` | `1` to `20`, integer | Calls that run in one turn. The other calls of the reply are skipped, and the model gets an error for each. |
+| `tools.max_response_calls` | `64` | `1` to `128`, integer | Calls in one reply. A reply with more is refused. The value must be at least `tools.max_calls_per_turn` and at least `planning.max_tool_calls_per_round` (default `3`). A lower value [stops the next start](#repair-a-refused-override). |
+| `tools.max_call_argument_bytes` | `65536` | `1024` to `1048576`, integer | Size of the arguments of one call. The size counts JSON text without HTML escapes, also in planning. |
+| `tools.max_round_replay_bytes` | `1048576` | `16384` to `16777216`, integer | Size of one completed round with its results. |
+| `tools.max_result_tokens` | `2048` | `128` to `16384`, integer | Tokens of one tool result. A longer result is cut and ends with ` [truncated]`. |
 
 ### Guardrail timeout
 
@@ -625,6 +625,42 @@ Remove each named override, then start the daemon again:
 exactl config unset react.max_tokens
 exactl config unset tools.max_file_bytes
 ```
+
+`config set` checks one key only. It accepts some values that the complete configuration refuses. The
+start then prints only a category, for example `daemon error: custom`, and names no key:
+
+| Category | Check |
+| --- | --- |
+| `custom` | A rule between two keys, or a retired value, from the list below |
+| `invalid_type` | A fraction in an integer setting, for example `128.5` for `tools.max_result_tokens` |
+| `invalid_config` | More than one of these problems |
+| Any other category | One key has a value that its setting does not accept |
+
+The rules that give `custom` for a registered key are:
+
+- `tools.max_response_calls` is at least `tools.max_calls_per_turn` and at least
+  `planning.max_tool_calls_per_round`.
+- `dogfood.context.output_reserve_tokens` is less than `dogfood.context.max_input_tokens`.
+- `dogfood.context.portal_tokens` plus `dogfood.context.memory_tokens` is at most
+  `dogfood.context.max_input_tokens`.
+- `paths.flows` is not `Flows`.
+
+To find the key:
+
+1. Run `exactl config check-file <path>` on the startup file. It names the path of each problem in that
+   file. It does not read the overrides.
+1. List the changed keys, newest first. The `target` of each row is the key:
+
+   ```sh
+   exactl log list --db ./.exa/journal.db --filter action_type=config.updated -o json
+   ```
+
+1. Run `exactl config history <key>` to see the stored values of a key. Remove the wrong value with
+   `exactl config unset <key>`, or set a correct one.
+
+When the daemon runs, `config set` of such a value exits 1 with `config_reload_failed`, but the value
+stays stored. The daemon keeps its old settings. `exactl daemon status` and `exactl daemon stop` then
+refuse with `config error: custom` until you repair the override.
 
 ## Startup records
 

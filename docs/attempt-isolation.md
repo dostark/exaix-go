@@ -287,8 +287,10 @@ non-execute task and refuses an execute-step attempt without it.
 The worker never sees the workspace, the runtime directory, `daemon.sock`, `journal.db`, the OCI runtime socket or the host environment. Each attempt directory is a fresh `exaix-attempt-*` directory in the system temporary directory, owned by the daemon user with mode `0711`. Its `ipc` directory has mode `0711`, asset directories have mode `0555`, asset files have mode `0444`, `staging` and `work` have mode `0700`, `seccomp.json` has mode `0444`, and `token.env` has mode `0600`.
 
 During a run, the worker owns `/work` and `/staging` and can change their mode. Another local user
-can then read the repository copy through the attempt root. Use a dedicated host, or give the daemon
-a private `TMPDIR`, to close this window. After the container is removed, the daemon sets the attempt
+can then read or change the repository copy through the attempt root. A changed file at an approved
+path can reach the commit. To close this window, use a dedicated host, or start the daemon with a
+private `TMPDIR`: a directory with mode `0700` that belongs to the daemon user and has no `.exa`
+directory in its path. After the container is removed, the daemon sets the attempt
 root, `staging` and `work` to mode `0700`. A crash of the daemon skips this step: the attempt root
 keeps mode `0711` and `work` can stay open, up to mode `0777`, until you
 [remove the directory](#cleaning-up-after-a-daemon-crash).
@@ -420,6 +422,7 @@ Path traversal detected`. The two search tools and `list_directory` also accept 
 
 The six write tools need an approval in the plan. The tool, the target path, and for a move or copy
 also the source path and the `overwrite` value, must equal one approved action of the step.
+[The content can differ](request-planning.md#what-an-approval-permits) from the plan.
 Otherwise the worker refuses the call with `Tool '<tool>' call denied: confirmation_required` and
 touches no file. It reports at most 16 refused calls. The four read tools need no approval. There is
 no interactive confirmation. The daemon checks the [step scope](factory-model.md#scope-ignored-output-sensitive-paths-and-hitl)
@@ -427,8 +430,9 @@ again after the attempt, and that check decides.
 
 ### Prompt budgets and skills
 
-The prompt budget is the context window of 128000 tokens, or `budget.cost_target_tokens_per_request`
-when that is lower. The daemon fits each step prompt in this order:
+The prompt budget is the context window of 128000 tokens, or the cost target when that is lower. The
+cost target is `budget.cost_target_tokens_per_request`, or `costTargetTokens` in
+`[budget_enforcement]` when the first key is absent. The daemon fits each step prompt in this order:
 
 1. It estimates 20000 tokens for the history plus the size of the skills. When this estimate is over
    the budget, the run parks with `prompt_budget_exceeded`. The smallest usable cost target is
@@ -437,11 +441,23 @@ when that is lower. The daemon fits each step prompt in this order:
    never drops a critical skill. A critical skill that does not fit parks the run with
    `prompt_budget_exceeded`. The skills share is about 9% of the budget.
 1. It cuts each other section that is over its share and logs `execution.prompt.truncated` with the
-   section names. With the default budget, only a system prompt over about 110000 characters is cut.
+   section names. With the default budget, a system prompt is cut over 110592 characters, or over
+   101376 characters when the plan has skills.
 1. A prompt that is still over 262144 bytes parks the run with `prompt_budget_exceeded`.
 
-To repair `prompt_budget_exceeded`, increase the cost target, or shorten the Blueprint, the critical
-skills or the request. Then submit the request again.
+The park reason is the same for each cause. Do the repair for your cause, then submit the request
+again:
+
+| Cause | Repair |
+| --- | --- |
+| The estimate of step 1 is over the budget | Increase the cost target, or use fewer or shorter skills. All skills of the plan count, also ordinary ones |
+| A critical skill does not fit | Shorten the critical skills, or increase the cost target |
+| The prompt is over 262144 bytes | Shorten the Blueprint, the request, the step or the skills. A higher cost target does not help |
+
+A cost target over 128000 has no effect. `[budget_enforcement]` with `enabled = false` in the startup
+file switches the enforcement off. Step 1 then parks no run, and each section can use the complete
+prompt budget. The limit of 262144 bytes stays. `config set` of `budget.cloud_enforcement_enabled` has
+no effect here.
 
 A step uses the same skills as its plan. Planning stores the name, the digest and the critical flag
 of each skill, and the daemon compares them before each step. A skill that changed, or a plan from
@@ -463,9 +479,11 @@ call ID, so it cannot add a tool or a message.
   call is already paid. Text mode has the same rule. Increase `react.max_tokens`, at most to `[ai].max_tokens`, or divide the step.
 - A reply over a call, argument or round limit fails the attempt with `response_invalid`. The record
   [`execution.native.refused`](daemon.md#execution-log-records) names the limit.
-- `context_budget_exceeded` means that the conversation is over the prompt budget, 108800 tokens by
-  default. Before it counts tokens, the daemon refuses messages of more than 16 bytes for each token
-  of that limit, 1740800 bytes by default. Text with long runs of one character can reach this limit
+- `context_budget_exceeded` means that the conversation is over the native token limit. This limit is
+  90% of the [prompt budget](#prompt-budgets-and-skills), 115200 tokens by default. A cost target
+  below 128000 decreases it. When the enforcement is off, it is the complete prompt budget. Before it
+  counts tokens, the daemon refuses messages of more than 16 bytes for each token of the native token
+  limit, 1843200 bytes by default. Text with long runs of one character can reach this limit
   first. Divide the step, or decrease `tools.max_result_tokens` or `tools.max_calls_per_turn`.
 - One request line of the worker has at most 2 MiB. Many large results in one turn can pass this
   limit and give the worker `execution_frame_invalid`; the run parks with `attempt_failed`.
@@ -540,7 +558,7 @@ When container removal fails or `inspect` returns a daemon error instead of not-
 
 ### Recovering a kept attempt directory
 
-A `quarantined` attempt run keeps its attempt directory and prints it on the `Kept: ` line (`kept_dir` in JSON). The daemon has already removed the token file. Treat the content as untrusted. When `staging_unreadable`, `staging_reclaim_failed`, or `worker_uid_mapped` keeps a subordinate-owned tree, reclaim it with trusted Podman before the cleanup commands:
+A `quarantined` attempt run keeps its attempt directory and prints it on the `Kept: ` line (`kept_dir` in JSON). The daemon has already removed the token file. Treat the content as untrusted. When `staging_unreadable`, `staging_reclaim_failed`, `worker_uid_mapped` or `cleanup_failed` keeps a subordinate-owned tree, reclaim it with trusted Podman before the cleanup commands. For `cleanup_failed`, first [remove the container](#recovering-from-a-lost-backend):
 
 ```text
 podman unshare chown -R -h -P 0:0 <kept_dir>/staging
@@ -607,7 +625,8 @@ after 30 seconds, at 128 directory levels, or at the first entry that it cannot 
 - An entry belongs to another user.
 
 The record has no path, and a restart does not remove the directory. Follow
-[Cleaning up after a daemon crash](#cleaning-up-after-a-daemon-crash) to find and remove it. A daemon
+[Cleaning up after a daemon crash](#cleaning-up-after-a-daemon-crash) to find and remove it. When these
+commands also fail for an entry of another user, ask the administrator of the host to remove it. A daemon
 stop during a long cleanup can return `drain_timeout`; the record can then be absent, so also look
 for left directories after that reason.
 
@@ -628,19 +647,58 @@ attempt run error: quarantined: cleanup_failed
    podman rm -f exaix-attempt-<attempt_id>
    ```
 
-1. Remove the kept directory as in [Recovering a kept attempt directory](#recovering-a-kept-attempt-directory), and verify the journal chain.
+1. Reclaim and remove the kept directory as in [Recovering a kept attempt directory](#recovering-a-kept-attempt-directory), and verify the journal chain.
 
 ### Cleaning up after a daemon crash
 
 A daemon that stops normally removes every attempt directory that it does not keep. When a removal fails, the daemon logs `attempt.release.failed` with the attempt and trace IDs. A daemon that crashed or was killed during an attempt can leave an `exaix-attempt-*` directory in the system temporary directory, and a container. The next start removes the container of a stale execute-step attempt, except when the [grant or effect slot of the run is damaged](daemon.md#runs-that-wait-for-a-portal). It never removes a directory. The left directory keeps [open modes](#sandboxed-worker-mode) until you remove it. The directory of an execute-step attempt can hold a full copy of the repository files in `work`, so remove it when you do not need it.
 
-1. Confirm that no daemon runs: `exactl daemon status` prints `Status: Stopped`. A running daemon owns the attempt directories that exist.
-1. Remove the left containers with the [Quarantine recovery](#quarantine-recovery) commands.
-1. Find the directories that you must keep. The commands in the next step select every attempt directory, also the kept directory of a quarantined attempt and of a held change. The `Kept: ` line of the attempt or the `kept_dir` value of the `runs/<run-id>/slots/held-change/<attempt-id>` descriptor names it. A log record `execution.held_change_failed` means that a held change has no descriptor, so inspect the directories first. Add `! -path '<kept_dir>'` after the `-name` test of each command for each directory to keep.
-1. List the left attempt directories, give the owner write access, then remove them. If a worker user still owns `staging` or `work`, first run `podman unshare chown -R -h -P 0:0` on that directory:
+Run all commands as the daemon user, never as root, and in one `bash` shell. They delete directories, so
+check each result before you continue.
+
+1. Confirm that no daemon of this user runs, in any workspace. The directories of a running daemon look
+   the same. This command must print nothing:
 
    ```bash
-   find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*'
-   find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*' -exec chmod -R u+rwX {} +
-   find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*' -exec rm -rf {} +
+   pgrep -u "$(id -u)" -af 'exaix daemon'
+   ```
+
+1. Remove the left containers with the [Quarantine recovery](#quarantine-recovery) commands.
+1. Set `TMPDIR` to the resolved temporary directory of the daemon. `<daemon-tmpdir>` is the `TMPDIR`
+   value of the shell or service that started the daemon, or `/tmp` when it had none. The command must
+   print the directory that you expect:
+
+   ```bash
+   export TMPDIR="$(readlink -e '<daemon-tmpdir>' || echo /nonexistent)"; echo "$TMPDIR"
+   ```
+
+1. Find the names of the directories that you must keep: each kept directory of a quarantined attempt
+   and of a held change. The name is the last part of the `Kept: ` line of the attempt, or of the
+   `kept_dir` value of the `runs/<run-id>/slots/held-change/<attempt-id>` descriptor. A log record
+   `execution.held_change_failed` means that a held change has no descriptor, so inspect the
+   directories first.
+1. List the left attempt directories. Add one `! -name '<kept-name>'` for each name to keep. Without a
+   name to keep, omit this part. Exclude by name and not by path, because a path that is written in
+   another way does not match:
+
+   ```bash
+   find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*' ! -name '<kept-name>'
+   ```
+
+   The list must contain only directories that you want to delete, and no name to keep. If it is
+   different, stop.
+
+1. If a worker user still owns `staging` or `work` in a listed directory, reclaim it:
+
+   ```bash
+   podman unshare chown -R -h -P 0:0 <listed-dir>/staging
+   podman unshare chown -R -h -P 0:0 <listed-dir>/work
+   ```
+
+1. Give the owner write access, then remove the directories. Use the same `! -name` parts as in the
+   list command:
+
+   ```bash
+   find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*' ! -name '<kept-name>' -exec chmod -R u+rwX {} +
+   find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*' ! -name '<kept-name>' -exec rm -rf {} +
    ```
