@@ -154,7 +154,6 @@ type StepExecutorConfig struct {
 	Image             string
 	ContextWindow     int64
 	BudgetPolicy      l0.PromptBudgetPolicy
-	Tokenizer         l0.Tokenizer
 }
 
 type stepExecutor struct {
@@ -719,15 +718,11 @@ func (s *stepExecutor) budgetedPrompt(
 			PortalAlias: alias, PortalRoot: executionPortalRoot,
 		}),
 	}
-	model := binding.run.Agent.Model
-	tokens := func(text string) int64 { return l0.CountPromptTokens(s.cfg.Tokenizer, model, text) }
+	// The estimate has only the history. The other sections are cut to their budgets, so their full size must
+	// not refuse the step. An enforced policy gives a request without an estimate no budget and no cut.
 	budget, err := l0.AllocatePromptBudget(l0.PromptBudgetInput{
-		Model: model, ContextWindowTokens: s.cfg.ContextWindow, Policy: s.cfg.BudgetPolicy,
-		Hints: l0.PromptUsageHints{
-			System: tokens(prompt.SystemPrompt), Plan: tokens(prompt.Plan),
-			PortalKnowledge: tokens(prompt.PortalContext), Memory: tokens(prompt.Request),
-			LoopHistory: attempt.DefaultExecutionMaxToolCalls * executionToolCallTokens,
-		},
+		Model: binding.run.Agent.Model, ContextWindowTokens: s.cfg.ContextWindow, Policy: s.cfg.BudgetPolicy,
+		Hints: l0.PromptUsageHints{LoopHistory: attempt.DefaultExecutionMaxToolCalls * executionToolCallTokens},
 	})
 	if err != nil {
 		return attempt.ExecutionPrompt{}, 0, err

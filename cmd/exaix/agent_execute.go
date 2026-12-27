@@ -330,7 +330,7 @@ func (l *reactLoop) handleResponse(
 	parsed := l0.ParseReActResponse(round.Content)
 	l.pending = appendExecutionParseErrors(l.pending, iteration, parsed.ParseErrors)
 	if parsed.Thought != "" {
-		l.history = append(l.history, l0.HistoryEntry{Role: execRoleThought, Content: parsed.Thought})
+		l.addHistory(execRoleThought, parsed.Thought)
 	}
 	if parsed.IsComplete && len(parsed.Actions) == 0 {
 		return l.finish(execOutcomeCompleted, round.Content), true
@@ -383,16 +383,14 @@ func (l *reactLoop) recordAction(
 		l.recordWrittenFile(action)
 	}
 	paramsJSON, _ := json.Marshal(canonical.Params)
-	l.history = append(l.history, l0.HistoryEntry{
-		Role:    execRoleAction,
-		Content: leaf.ReactCallingToolPrefix + canonical.Name + "(" + string(paramsJSON) + ")",
-	})
-	l.history = append(l.history, l0.HistoryEntry{
-		Role: execRoleResult,
-		Content: l0.FormatToolResultHistoryLine(
-			canonical.Name, executionToolResultContent(result), l.task.ToolResultHistoryMaxChars,
-		),
-	})
+	l.addHistory(execRoleAction, leaf.ReactCallingToolPrefix+canonical.Name+"("+string(paramsJSON)+")")
+	l.addHistory(execRoleResult, l0.FormatToolResultHistoryLine(
+		canonical.Name, executionToolResultContent(result), l.task.ToolResultHistoryMaxChars,
+	))
+}
+
+func (l *reactLoop) addHistory(role, content string) {
+	l.history = l0.AppendHistory(l.history, l0.HistoryEntry{Role: role, Content: content}, l.task.HistoryMaxRunes)
 }
 
 // recordWrittenFile adds the file that a successful write, patch, move or copy made or changed. A move

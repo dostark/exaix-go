@@ -597,19 +597,33 @@ func testDaemonRunAbortsOnReconcileFailure(t *testing.T) {
 	}
 }
 
-// TestExecutionUsesPlanningBudgetInputs runs the built daemon with a cost target. Without the configured policy,
-// the daemon cuts nothing. Without the planning tokenizer, the estimate of the system prompt is over the target
-// and the run parks.
+// TestExecutionUsesPlanningBudgetInputs runs the built daemon with a system prompt over its budget. The kept
+// length shows the cost target of the configuration, and the context window when there is no cost target.
+// 90% of the smaller value is usable. The system prompt gets 20% of it and a fifth of the 20% that the request
+// and the skills do not use.
 func TestExecutionUsesPlanningBudgetInputs(t *testing.T) {
+	for name, tt := range map[string]struct {
+		config     string
+		size, kept int
+	}{
+		"cost target":    {"[budget]\ncost_target_tokens_per_request = 26000\n", 30000, (4680 + 936) * 4},
+		"context window": {"", 120000, (23040 + 4608) * 4},
+	} {
+		t.Run(name, func(t *testing.T) { assertSystemPromptBudget(t, tt.config, tt.size, tt.kept) })
+	}
+}
+
+func assertSystemPromptBudget(t *testing.T, config string, size, kept int) {
+	t.Helper()
 	f := newExecScenarioFixture(t, execScenarioSingleWritePlan(), []string{
 		scenarioChatReply(scenarioWriteTurn("src/a.txt", "covered")), scenarioChatReply(scenarioCompleteTurn()),
 	}, "")
-	blueprint := strings.ReplaceAll(execScenarioBlueprint, "Be concise.", strings.Repeat("=", 30000))
+	blueprint := strings.ReplaceAll(execScenarioBlueprint, "Be concise.", strings.Repeat("=", size))
 	path := filepath.Join(f.root, "Blueprints", "Agents", "coder.md")
 	if err := os.WriteFile(path, []byte(blueprint), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f.body += "[budget]\ncost_target_tokens_per_request = 26000\n"
+	f.body += config
 	d := f.start(t)
 	f.activatePortal(t)
 	f.approve(t)
@@ -621,8 +635,6 @@ func TestExecutionUsesPlanningBudgetInputs(t *testing.T) {
 		!reflect.DeepEqual(records[0]["sections"], []any{"system_prompt"}) {
 		t.Fatalf("records = %v, want one cut of the system prompt", records)
 	}
-	// 90% of the target is usable. The system prompt gets 20% of it and a fifth of the 10% for skills.
-	const kept = (4680 + 468) * 4
 	bodies := f.server.recorded()
 	if len(bodies) != 2 || !strings.Contains(bodies[0], strings.Repeat("=", kept)) ||
 		strings.Contains(bodies[0], strings.Repeat("=", kept+1)) {

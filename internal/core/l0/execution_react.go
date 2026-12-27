@@ -311,35 +311,53 @@ func BuildExecutionPrompt(in PromptInput) (string, error) {
 	return head + history + instructions, nil
 }
 
+// AppendHistory adds one entry and removes the entries that no later prompt can show. The newest entry stays,
+// because a prompt can show its end. The entry gets its own copy of the text, so that a short entry does not
+// keep the full model reply. The caller must not use entries again.
+func AppendHistory(entries []HistoryEntry, entry HistoryEntry, maxRunes int) []HistoryEntry {
+	entry.Content = strings.Clone(entry.Content)
+	entries = append(entries, entry)
+	start := historyStart(entries, maxRunes, leaf.MaxPlanningPromptBytes)
+	return slices.Delete(entries, 0, min(start, len(entries)-1))
+}
+
 // executionHistoryText renders the newest history entries that fit in both bounds. When the last entry alone
 // is over maxRunes, the text keeps the end of that entry.
 func executionHistoryText(entries []HistoryEntry, maxRunes, maxBytes int) string {
-	lines := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		lines = append(lines, strings.ToUpper(entry.Role)+": "+entry.Content)
-	}
-	if maxRunes > 0 && len(lines) > 0 {
-		last := lines[len(lines)-1]
-		if lines = newestLines(lines, maxRunes, utf8.RuneCountInString); len(lines) == 0 {
-			lines = []string{lastRunes(last, maxRunes)}
+	start := historyStart(entries, maxRunes, maxBytes)
+	if start == len(entries) && start > 0 && maxRunes > 0 {
+		last := entries[start-1]
+		if text := lastRunes(historyLabel(last)+last.Content, maxRunes); len(text) <= maxBytes {
+			return text
 		}
+		return ""
 	}
-	byteLength := func(line string) int { return len(line) }
-	return strings.Join(newestLines(lines, maxBytes, byteLength), executionBlockSeparator)
+	lines := make([]string, 0, len(entries)-start)
+	for _, entry := range entries[start:] {
+		lines = append(lines, historyLabel(entry)+entry.Content)
+	}
+	return strings.Join(lines, executionBlockSeparator)
 }
 
-// newestLines returns the longest tail of lines whose joined size is at most limit.
-func newestLines(lines []string, limit int, size func(string) int) []string {
-	start, total := len(lines), 0
+func historyLabel(entry HistoryEntry) string { return strings.ToUpper(entry.Role) + ": " }
+
+// historyStart returns the index of the oldest entry that fits, with all newer entries, in both bounds. It
+// reads the entries from the newest one and stops at the first that does not fit.
+func historyStart(entries []HistoryEntry, maxRunes, maxBytes int) int {
+	start, runes, size := len(entries), 0, 0
 	for start > 0 {
-		total += size(lines[start-1])
-		if total > limit {
+		entry := entries[start-1]
+		label := historyLabel(entry)
+		size += len(label) + len(entry.Content)
+		runes += utf8.RuneCountInString(label) + utf8.RuneCountInString(entry.Content)
+		if size > maxBytes || (maxRunes > 0 && runes > maxRunes) {
 			break
 		}
-		total += len(executionBlockSeparator)
+		size += len(executionBlockSeparator)
+		runes += len(executionBlockSeparator)
 		start--
 	}
-	return lines[start:]
+	return start
 }
 
 func lastRunes(text string, limit int) string {

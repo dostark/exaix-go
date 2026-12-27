@@ -2,6 +2,8 @@ package l0
 
 import (
 	"errors"
+	"math/rand/v2"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -600,8 +602,12 @@ func TestPromptUTF8BudgetsAndHistory(t *testing.T) {
 	if got := promptHistory(t, in); got != "" {
 		t.Errorf("history of %d bytes stays, want none", len(got))
 	}
+}
 
-	in.History, in.SystemPrompt = nil, ""
+func TestExecutionPromptByteLimit(t *testing.T) {
+	t.Parallel()
+	in := sectionPromptInput()
+	in.SystemPrompt = ""
 	base, err := BuildExecutionPrompt(in)
 	if err != nil {
 		t.Fatal(err)
@@ -611,11 +617,104 @@ func TestPromptUTF8BudgetsAndHistory(t *testing.T) {
 	if prompt, buildErr := BuildExecutionPrompt(in); buildErr != nil || len(prompt) != leaf.MaxPlanningPromptBytes {
 		t.Errorf("prompt at the limit = %d bytes, %v", len(prompt), buildErr)
 	}
-	in.SystemPrompt += "x"
+	fill := strings.Repeat("r", 100-len("HISTORY:\nRESULT: "))
+	for extra, kept := range map[string]bool{"": true, "r": false} {
+		in.SystemPrompt = strings.Repeat("x", room-100)
+		in.History = []HistoryEntry{{Role: "result", Content: fill + extra}}
+		prompt, buildErr := BuildExecutionPrompt(in)
+		if buildErr != nil || strings.Contains(prompt, "RESULT: "+fill) != kept ||
+			(kept && len(prompt) != leaf.MaxPlanningPromptBytes) {
+			t.Errorf("one entry of %d bytes: prompt = %d bytes, %v, want kept %t",
+				len(fill+extra), len(prompt), buildErr, kept)
+		}
+	}
+	in.SystemPrompt = strings.Repeat("x", room+1)
 	in.History = []HistoryEntry{{Role: "result", Content: "dropped first"}}
 	_, err = BuildExecutionPrompt(in)
 	if refusal, ok := errors.AsType[*ExecutionPromptError](err); !ok || refusal.Reason != ExecutionPromptTooLarge {
 		t.Errorf("prompt of one byte over the limit = %v", err)
+	}
+}
+
+// simpleHistoryText renders every entry and then drops whole lines from the front. It is the reference for
+// the renderer that starts at the newest entry.
+func simpleHistoryText(entries []HistoryEntry, maxRunes, maxBytes int) string {
+	lines := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		lines = append(lines, strings.ToUpper(entry.Role)+": "+entry.Content)
+	}
+	dropUntilFit := func(limit int, size func(string) int) {
+		for len(lines) > 0 && size(strings.Join(lines, "\n\n")) > limit {
+			lines = lines[1:]
+		}
+	}
+	if maxRunes > 0 && len(lines) > 0 {
+		last := []rune(lines[len(lines)-1])
+		dropUntilFit(maxRunes, utf8.RuneCountInString)
+		if len(lines) == 0 {
+			lines = []string{string(last[max(0, len(last)-maxRunes):])}
+		}
+	}
+	dropUntilFit(maxBytes, func(text string) int { return len(text) })
+	return strings.Join(lines, "\n\n")
+}
+
+// TestFixExecutionHistoryMatchesSimpleReference grows random histories as the loop does. The trimmed history
+// must give the text of the full history at each length, for the rune bound and for the bytes of each prompt.
+func TestFixExecutionHistoryMatchesSimpleReference(t *testing.T) {
+	t.Parallel()
+	random := rand.New(rand.NewPCG(1, 2))
+	var cut, dropped, empty int
+	for range 3000 {
+		maxRunes, maxBytes := random.IntN(60), random.IntN(140)-5
+		count := 1 + random.IntN(8)
+		full, trimmed := make([]HistoryEntry, 0, count), make([]HistoryEntry, 0, count)
+		for range count {
+			entry := HistoryEntry{
+				Role:    []string{"thought", "action", "result"}[random.IntN(3)],
+				Content: strings.Repeat([]string{"a", "漢", "😀"}[random.IntN(3)], random.IntN(40)),
+			}
+			full, trimmed = append(full, entry), AppendHistory(trimmed, entry, maxRunes)
+			want := simpleHistoryText(full, maxRunes, maxBytes)
+			for _, entries := range [][]HistoryEntry{full, trimmed} {
+				if got := executionHistoryText(entries, maxRunes, maxBytes); got != want {
+					t.Fatalf("%d of %d entries %+v at %d runes and %d bytes = %q, want %q",
+						len(entries), len(full), full, maxRunes, maxBytes, got, want)
+				}
+			}
+			switch {
+			case want == "":
+				empty++
+			case !strings.Contains(want, historyLabel(entry)):
+				cut++
+			case len(trimmed) < len(full):
+				dropped++
+			}
+		}
+	}
+	if min(cut, dropped, empty) == 0 {
+		t.Fatalf("cases: %d cut, %d dropped, %d empty, want all three", cut, dropped, empty)
+	}
+}
+
+func TestFixExecutionHistoryCopiesOnlyVisibleEntries(t *testing.T) {
+	in := sectionPromptInput()
+	in.HistoryMaxRunes = 23040
+	in.History = slices.Repeat([]HistoryEntry{{Role: "thought", Content: strings.Repeat("a", 1_000_000)}}, 100)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if _, err := BuildExecutionPrompt(in); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	if used := after.TotalAlloc - before.TotalAlloc; used > 8<<20 {
+		t.Fatalf("a prompt with 100 MB of old history used %d bytes", used)
+	}
+
+	kept := AppendHistory(nil, HistoryEntry{Role: "result", Content: strings.Repeat("a", 200_000)}, 0)
+	kept = AppendHistory(kept, HistoryEntry{Role: "result", Content: strings.Repeat("b", 100_000)}, 0)
+	if len(kept) != 1 || !strings.HasPrefix(kept[0].Content, "b") {
+		t.Fatalf("a history over the prompt bytes keeps %d entries, want the newest one", len(kept))
 	}
 }
 

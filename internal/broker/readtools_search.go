@@ -20,7 +20,8 @@ const (
 	MaxWalkDepth = 32
 	// MaxSearchFileBytes bounds the bytes one search tool scans per file.
 	MaxSearchFileBytes = 8 << 20
-	// MaxSearchPatternBytes bounds the pattern of a text search. A short pattern can compile to a large program.
+	// MaxSearchPatternBytes bounds the pattern of a file or text search. A short pattern can compile to a
+	// large program.
 	MaxSearchPatternBytes = 512
 
 	patternParamKey        = "pattern"
@@ -75,6 +76,9 @@ func executeSearchFiles(
 	}
 	if patternEscapes(rawPattern) {
 		return toolFailure(call.ID, PathDeniedMessage)
+	}
+	if len(rawPattern) > MaxSearchPatternBytes {
+		return toolFailure(call.ID, invalidPatternMessage)
 	}
 	globRe, err := compileGlob(rawPattern)
 	if err != nil {

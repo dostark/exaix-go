@@ -880,6 +880,47 @@ func TestExecutionToolsStayInsideWorkerMemory(t *testing.T) {
 	}
 }
 
+// TestFixReactLoopHistoryStaysBounded gives the loop 100 replies of 1 MB. The first kind has a long thought. The
+// second kind has a short thought, which must not keep the text of its reply. The live heap must stay small.
+func TestFixReactLoopHistoryStaysBounded(t *testing.T) {
+	const turns, replyBytes, limit = 100, 1_000_000, 8 << 20
+	const action = "\n```toml\n[[actions]]\ntool = \"list_directory\"\n[actions.params]\npath = \".\"\n```\n"
+	for name, reply := range map[string]func(padding string) string{
+		"long thought": func(padding string) string { return "THOUGHT: " + padding + action },
+		"long reply":   func(padding string) string { return "THOUGHT: short" + action + padding },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, err := os.OpenRoot(t.TempDir())
+			requireNoError(t, err)
+			defer func() { _ = root.Close() }()
+			task := execTestTask()
+			task.HistoryMaxRunes = 23040
+			loop := &reactLoop{
+				ctx: t.Context(), task: task, executor: newCoreToolExecutor(root), written: map[string]struct{}{},
+			}
+			heap := func() uint64 {
+				runtime.GC()
+				var stats runtime.MemStats
+				runtime.ReadMemStats(&stats)
+				return stats.HeapAlloc
+			}
+			before := heap()
+			for turn := range turns {
+				content := reply(strings.Repeat("a", replyBytes))
+				if result, done := loop.handleResponse(turn+1, l0.ProviderRoundResponse{Content: content}); done {
+					t.Fatalf("turn %d ended the loop: %+v", turn+1, result)
+				}
+			}
+			if after := heap(); after > before+limit {
+				t.Fatalf("live heap grew by %d bytes, want at most %d", after-before, limit)
+			}
+			if _, err = l0.BuildExecutionPrompt(executionPromptInput(task, loop.history)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // writeLongPathTree makes almost as many files as one search visits. Each path has about 1.2 KB, and JSON
 // doubles each quotation mark of a name.
 func writeLongPathTree(t *testing.T, dir string) {

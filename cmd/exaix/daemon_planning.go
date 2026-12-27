@@ -240,7 +240,6 @@ func openDaemonPlanningWith(
 		Attempts: coordinator, Runtime: reclaimer,
 		ProviderSelection: selection, Image: image, Clock: time.Now, NewID: newUUIDv4, Logger: logger,
 		ContextWindow: continuationCfg.ContextWindow, BudgetPolicy: continuationCfg.BudgetPolicy,
-		Tokenizer: continuationCfg.Tokenizer,
 	})
 	if err != nil {
 		return failed(err)

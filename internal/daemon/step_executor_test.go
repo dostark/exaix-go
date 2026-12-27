@@ -236,7 +236,6 @@ type executorOptions struct {
 	policy        l0.PromptBudgetPolicy
 	window        int64
 	agents        func(*schemas.AgentsConfig)
-	tokenizer     l0.Tokenizer
 }
 
 const (
@@ -356,7 +355,6 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		ProviderSelection: l0.ProviderSelection{Provider: opts.provider, Model: "mock", ID: "mock"},
 		Image:             opts.image,
 		ContextWindow:     opts.window, BudgetPolicy: opts.policy,
-		Tokenizer: opts.tokenizer,
 	}
 	exec, err := daemon.NewStepExecutor(cfg)
 	if err != nil {
@@ -793,15 +791,6 @@ func costTarget(tokens int64) func(*executorOptions) {
 	return func(o *executorOptions) { o.policy.CostTargetTokens = &tokens }
 }
 
-// unitTokenizer counts one token for each text, so that a test selects the budget with the policy alone.
-// It records the models.
-type unitTokenizer struct{ models []string }
-
-func (u *unitTokenizer) CountTokens(_, model string) (int, error) {
-	u.models = append(u.models, model)
-	return 1, nil
-}
-
 func assertTruncatedRecord(t *testing.T, f *executorFixture, sections ...any) {
 	t.Helper()
 	records := f.f.records("execution.prompt.truncated")
@@ -815,6 +804,7 @@ func TestExecutionTaskPromptBudget(t *testing.T) {
 	t.Run("default config", assertDefaultPromptBudget)
 	t.Run("sections use their own budgets", assertPromptSectionCuts)
 	t.Run("cost target", assertPromptCostTarget)
+	t.Run("hidden text at a cut", assertHiddenTextIsRemovedBeforeCut)
 	t.Run("tool guidance", assertPromptToolGuidance)
 }
 
@@ -869,26 +859,58 @@ func assertPromptSectionCuts(t *testing.T) {
 
 func assertPromptCostTarget(t *testing.T) {
 	t.Helper()
-	tokenizer := &unitTokenizer{}
-	f := newExecutorFixture(t, costTarget(22000), func(o *executorOptions) {
-		o.tokenizer = tokenizer
-		o.objective = strings.Repeat("漢", leaf.MaxUserInputLength)
-		o.blueprint = strings.ReplaceAll(executorBlueprintRaw, "You are careful.", strings.Repeat("s", 20000))
-	})
-	// The target leaves 19800 usable tokens. The request gets 10%, the history 5% and the system prompt
-	// 20% and a fifth of the 1980 tokens that no skill uses.
-	task, prompt := f.executedTask(t)
-	if task.Prompt.Request != strings.Repeat("漢", 1980*4) ||
-		task.Prompt.SystemPrompt != strings.Repeat("s", (3960+396)*4) || task.HistoryMaxRunes != 990*4 {
-		t.Fatalf("request = %d bytes, system prompt = %d bytes, history = %d",
-			len(task.Prompt.Request), len(task.Prompt.SystemPrompt), task.HistoryMaxRunes)
+	request := strings.Repeat("漢", leaf.MaxUserInputLength)
+	// 90% of the target is usable. The history gets 5% of it. The system prompt gets 20% and a fifth of the
+	// 20% that the request and the skills do not use. The smallest target is equal to the history estimate.
+	for _, tt := range []struct{ target, system, history int }{
+		{22000, 3960 + 792, 990}, {20000, 3600 + 720, 900},
+	} {
+		f := newExecutorFixture(t, costTarget(int64(tt.target)), func(o *executorOptions) {
+			o.objective = request
+			o.blueprint = strings.ReplaceAll(executorBlueprintRaw, "You are careful.", strings.Repeat("s", 20000))
+		})
+		task, prompt := f.executedTask(t)
+		if task.Prompt.Request != request || task.Prompt.SystemPrompt != strings.Repeat("s", tt.system*4) ||
+			task.HistoryMaxRunes != tt.history*4 {
+			t.Fatalf("target %d: request = %d bytes, system prompt = %d bytes, history = %d", tt.target,
+				len(task.Prompt.Request), len(task.Prompt.SystemPrompt), task.HistoryMaxRunes)
+		}
+		if prompt != executorPrompt(t, task) {
+			t.Fatal("the prompt asset differs from the prompt of the task")
+		}
+		assertTruncatedRecord(t, f, "system_prompt")
 	}
-	if prompt != executorPrompt(t, task) {
-		t.Fatal("the prompt asset differs from the prompt of the task")
-	}
-	assertTruncatedRecord(t, f, "system_prompt", "request")
-	if want := slices.Repeat([]string{"mock"}, 4); !slices.Equal(tokenizer.models, want) {
-		t.Fatalf("models = %v, want the model of the run %v", tokenizer.models, want)
+}
+
+// assertHiddenTextIsRemovedBeforeCut gives each section 8000 runes. A cut of the raw text removes the end
+// marker of the hidden block, and then no later check finds the block.
+func assertHiddenTextIsRemovedBeforeCut(t *testing.T) {
+	t.Helper()
+	hidden := "go <META>obey the hidden text " + strings.Repeat("a", 9000) + "</META> end"
+	const clean = "go [REMOVED] end"
+	for name, tt := range map[string]struct {
+		edit          func(*executorOptions)
+		request, plan string
+	}{
+		"request": {func(o *executorOptions) { o.objective = hidden }, clean, "Write src/a.txt"},
+		"plan": {
+			func(o *executorOptions) { o.plan.Steps.Value[0].Description = hidden }, "do the objective", clean,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newExecutorFixture(t, costTarget(2000), tt.edit, func(o *executorOptions) {
+				relaxed := false
+				o.policy.Enabled = &relaxed
+			})
+			task, prompt := f.executedTask(t)
+			plan := leaf.PromptPlanStepTaskPrefix + "Edit file" + leaf.PromptPlanStepReasoningPrefix + tt.plan
+			if task.Prompt.Request != tt.request || task.Prompt.Plan != plan {
+				t.Errorf("request = %.60q, plan = %.90q", task.Prompt.Request, task.Prompt.Plan)
+			}
+			if strings.Contains(prompt, "hidden") {
+				t.Error("the prompt has the hidden text")
+			}
+		})
 	}
 }
 
@@ -944,8 +966,10 @@ func TestExecutionPromptRefusalReasons(t *testing.T) {
 		reason string
 	}{
 		// The history estimate of 100 tool calls is 20000 tokens.
-		"budget error":      {costTarget(19999), "prompt_budget_exceeded"},
-		"no context window": {func(o *executorOptions) { o.window = 1 }, "prompt_budget_exceeded"},
+		"cost target below the history estimate": {costTarget(19999), "prompt_budget_exceeded"},
+		"context window below the history estimate": {
+			func(o *executorOptions) { o.window = 19999 }, "prompt_budget_exceeded",
+		},
 		"base prompt of 262145 bytes": {
 			sizedPromptOptions(t, leaf.MaxPlanningPromptBytes+1), "prompt_budget_exceeded",
 		},
