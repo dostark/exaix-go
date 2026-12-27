@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -125,6 +126,8 @@ type execScenarioFixture struct {
 	format    l0.GitObjectFormat
 	server    *compatibleRoundServer
 	env       []string // the daemon environment, or nil for the environment of the test
+	// attemptRoot holds the attempt directories of a test that sets TMPDIR in env.
+	attemptRoot string
 }
 
 func newExecScenarioFixture(
@@ -168,6 +171,8 @@ type execFullScenarioOptions struct {
 	otherRepo string
 	// config is added to the end of the daemon configuration.
 	config string
+	// image is a digest-pinned image for the Podman of the host. When it is empty, the fake Podman runs.
+	image string
 }
 
 // newExecFullScenarioFixture creates a workspace and Git fixture for request-to-plan-to-execution scenarios.
@@ -191,9 +196,14 @@ func newExecFullScenarioFixture(t *testing.T, opts execFullScenarioOptions) *exe
 
 	repo := initExecScenarioGitRepoFormat(t, opts.format)
 	head := testGitOutput(t, repo, "rev-parse", "HEAD")
-	binary, binDir := installFakeExecutePodman(t, "")
+	var binary string
+	if opts.image == "" {
+		binary, _ = installFakeExecutePodman(t, "")
+	} else {
+		binary = buildBinary(t)
+	}
 	root := initExecFullScenarioWorkspace(t)
-	body := execScenarioConfig(httpSrv.URL, repo, execScenarioImage)
+	body := execScenarioConfig(httpSrv.URL, repo, cmp.Or(opts.image, execScenarioImage))
 	if opts.otherRepo != "" {
 		body += fmt.Sprintf("[[portals]]\nalias = %q\ntarget_path = %q\n", restartOtherAlias, opts.otherRepo)
 	}
@@ -201,7 +211,7 @@ func newExecFullScenarioFixture(t *testing.T, opts execFullScenarioOptions) *exe
 	configPath := writeDaemonConfig(t, root, body)
 	startup := openExecScenarioStartup(t, root, configPath)
 	return &execScenarioFixture{
-		binary: binary, binDir: binDir, root: root, repo: repo, head: head,
+		binary: binary, binDir: filepath.Dir(binary), root: root, repo: repo, head: head,
 		config: configPath, body: body, journal: filepath.Join(root, planTestRuntime, "journal.db"),
 		startup: startup, requestID: execScenarioRequestID, format: opts.format, server: server,
 		env: scenarioDaemonEnv(),
@@ -936,11 +946,7 @@ func TestExecutionParksOnChangedSkill(t *testing.T) {
 		if len(bodies) != 3 {
 			t.Fatalf("provider calls = %d, want the plan and two turns", len(bodies))
 		}
-		for index, body := range bodies {
-			if !strings.Contains(body, "### REQUIRED SKILLS") || !strings.Contains(body, "Keep the public API.") {
-				t.Fatalf("provider call %d has no critical skill: %s", index, body)
-			}
-		}
+		assertCriticalSkill(t, bodies, "Keep the public API.")
 	})
 	t.Run("changed skill", func(t *testing.T) {
 		t.Parallel()
@@ -954,6 +960,16 @@ func TestExecutionParksOnChangedSkill(t *testing.T) {
 		scenarioAssertParkedWith(t, f, f.runRows(t), "skill_load_failed")
 		assertNoWorkAfterPark(t, f, prevRowID)
 	})
+}
+
+// assertCriticalSkill requires the text of the critical skill in each provider request.
+func assertCriticalSkill(t *testing.T, bodies []string, text string) {
+	t.Helper()
+	for index, body := range bodies {
+		if !strings.Contains(body, "### REQUIRED SKILLS") || !strings.Contains(body, text) {
+			t.Fatalf("provider call %d has no critical skill: %s", index, body)
+		}
+	}
 }
 
 func assertNoWorkAfterPark(t *testing.T, f *execScenarioFixture, prevRowID int64) {
@@ -1081,13 +1097,19 @@ func newSkillScenario(t *testing.T, before func(int, *http.Request) bool) *execS
 		turns:    []string{scenarioWriteTurn("src/a.txt", "step one"), scenarioCompleteTurn()},
 		before:   before,
 	})
+	f.addDefaultSkill(t, "Keep the public API.")
+	return f
+}
+
+// addDefaultSkill gives the Blueprint one critical default skill.
+func (f *execScenarioFixture) addDefaultSkill(t *testing.T, body string) {
+	t.Helper()
 	blueprint := strings.Replace(execScenarioBlueprint, "---\n\n", "default_skills: [api-rules]\n---\n\n", 1)
 	path := filepath.Join(f.root, "Blueprints", "Agents", "coder.md")
 	if err := os.WriteFile(path, []byte(blueprint), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f.writeScenarioSkill(t, "Keep the public API.")
-	return f
+	f.writeScenarioSkill(t, body)
 }
 
 func (f *execScenarioFixture) writeScenarioSkill(t *testing.T, body string) {
@@ -1887,7 +1909,7 @@ func assertScenarioStepStarts(
 
 func assertScenarioCommitChain(
 	t *testing.T, f *execScenarioFixture, rows []daemonActivityRow, started []scenarioStartedRow,
-	approvalTime time.Time,
+	specs []scenarioCommitLog, approvalTime time.Time,
 ) []scenarioCommitRow {
 	t.Helper()
 	commits := scenarioCommitRows(t, rows)
@@ -1903,7 +1925,6 @@ func assertScenarioCommitChain(
 	if started[1].BaseCommit != commits[0].Commit {
 		t.Fatalf("step 2 base_commit = %s, want step 1 commit %s", started[1].BaseCommit, commits[0].Commit)
 	}
-	specs := scenarioCommitLogs()
 	assertScenarioCommit(t, f, commits[0], specs[0], f.head, approvalTime)
 	assertScenarioCommit(t, f, commits[1], specs[1], commits[0].Commit, approvalTime)
 	factoryRef := "refs/heads/factory/" + string(execScenarioRunID)
@@ -1925,11 +1946,12 @@ func assertScenarioCommitChain(
 
 func assertScenarioTwoStepRows(
 	t *testing.T, f *execScenarioFixture, rows []daemonActivityRow, approval daemon.PlanResult,
+	specs []scenarioCommitLog,
 ) {
 	t.Helper()
 	approvalTime := scenarioAssertExecutionState(t, f, rows, approval)
 	started := assertScenarioStepStarts(t, f, rows)
-	commits := assertScenarioCommitChain(t, f, rows, started, approvalTime)
+	commits := assertScenarioCommitChain(t, f, rows, started, specs, approvalTime)
 	assertScenarioEffectRows(t, f, rows, commits, approvalTime)
 	scenarioAssertParked(t, f, rows)
 	securityRows := scenarioRowsOfAction(rows, l1.JournalActionSecurityEvaluated)
@@ -1982,6 +2004,35 @@ func emitScenarioReceipt(t *testing.T, f *execScenarioFixture, rows []daemonActi
 	t.Logf("execution scenario receipt: %s", raw)
 }
 
+// approveTwoSteps submits a request, shows and approves its two-step plan, and waits until the run parks.
+func (f *execScenarioFixture) approveTwoSteps(t *testing.T, approvalID string) daemon.PlanResult {
+	t.Helper()
+	f.createRequest(t, "Update two scoped files.")
+	f.waitEvent(t, daemon.EventRequestPlanned, 0)
+	shown := f.showPlan(t)
+	if shown.State != leaf.RunStateAwaitingPlanApproval || shown.PlanDigest == "" {
+		t.Fatalf("plan show before approval = %+v", shown)
+	}
+	f.digest = shown.PlanDigest
+	approved := f.approveWith(t, approvalID, f.digest)
+	if approved.Outcome != "approved" || approved.ApprovalGrantID == "" {
+		t.Fatalf("plan approve = %+v", approved)
+	}
+	f.waitEvent(t, daemon.EventPlanApproved, 0)
+	f.waitEvent(t, "git.commit.created", 0)
+	commits := scenarioCommitRows(t, f.runRows(t))
+	if len(commits) < 1 || commits[0].Step != 1 {
+		t.Fatalf("first commit rows = %+v", commits)
+	}
+	f.waitEvent(t, "git.commit.created", commits[0].RowID)
+	commits = scenarioCommitRows(t, f.runRows(t))
+	if len(commits) != 2 || commits[1].Step != 2 {
+		t.Fatalf("second commit rows = %+v", commits)
+	}
+	f.waitEvent(t, string(schemas.FactoryEventRunStateChanged), commits[1].RowID)
+	return approved
+}
+
 func runExecScenarioTwoStep(t *testing.T, format l0.GitObjectFormat) {
 	t.Helper()
 	planJSON := execScenarioTwoStepPlanJSON(t)
@@ -2001,33 +2052,11 @@ func runExecScenarioTwoStep(t *testing.T, format l0.GitObjectFormat) {
 		}
 	}()
 	f.activatePortal(t)
-	f.createRequest(t, "Update two scoped files.")
-	f.waitEvent(t, daemon.EventRequestPlanned, 0)
-	shown := f.showPlan(t)
-	if shown.State != leaf.RunStateAwaitingPlanApproval || shown.PlanDigest == "" {
-		t.Fatalf("plan show before approval = %+v", shown)
-	}
-	f.digest = shown.PlanDigest
-	approved := f.approveWith(t, "approve-two-step-1", f.digest)
-	if approved.Outcome != "approved" || approved.ApprovalGrantID == "" {
-		t.Fatalf("plan approve = %+v", approved)
-	}
-	f.waitEvent(t, daemon.EventPlanApproved, 0)
-	f.waitEvent(t, "git.commit.created", 0)
-	commits := scenarioCommitRows(t, f.runRows(t))
-	if len(commits) < 1 || commits[0].Step != 1 {
-		t.Fatalf("first commit rows = %+v", commits)
-	}
-	f.waitEvent(t, "git.commit.created", commits[0].RowID)
-	commits = scenarioCommitRows(t, f.runRows(t))
-	if len(commits) != 2 || commits[1].Step != 2 {
-		t.Fatalf("second commit rows = %+v", commits)
-	}
-	f.waitEvent(t, string(schemas.FactoryEventRunStateChanged), commits[1].RowID)
+	approved := f.approveTwoSteps(t, "approve-two-step-1")
 	d.stop()
 	stopped = true
 	rows := f.runRows(t)
-	assertScenarioTwoStepRows(t, f, rows, approved)
+	assertScenarioTwoStepRows(t, f, rows, approved, scenarioCommitLogs())
 	if deliver := scenarioLogRecords(d.logs.String(), daemon.RecordExecutionRunStarted); len(deliver) != 1 ||
 		deliver[0]["run_id"] != string(execScenarioRunID) ||
 		deliver[0]["request_id"] != string(f.requestID) ||
