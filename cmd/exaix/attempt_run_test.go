@@ -852,7 +852,7 @@ func attemptKeptLine(stdout string) string {
 }
 
 // keptDirPlaceholder stands for the Kept: path in the documented recovery commands.
-const keptDirPlaceholder = "<kept_dir>"
+const keptDirPlaceholder = "'<kept_dir>'"
 
 // documentedRecoveryCommands are the quarantine recovery commands of docs/attempt-isolation.md.
 func documentedRecoveryCommands() []string {
@@ -874,8 +874,15 @@ func documentedStaticBuild(program string) string {
 	return "CGO_ENABLED=0 go build -o " + program + " ./cmd/exaix"
 }
 
-// orphanAttemptDirs selects the attempt directories in the system temporary directory.
-const orphanAttemptDirs = `find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*'`
+const (
+	daemonTempPlaceholder = "<daemon-tmpdir>"
+	keptNamePlaceholder   = "<kept-name>"
+	// The export selects the temporary directory for the cleanup commands.
+	documentedTempDirExport = `export TMPDIR="$(readlink -e '` + daemonTempPlaceholder + `')"; echo "${TMPDIR:?}"`
+	// The search selects the attempt directories below TMPDIR, except one kept name.
+	orphanAttemptDirs = `find "${TMPDIR:?}" -mindepth 1 -maxdepth 1 -type d -name 'exaix-attempt-*' ! -name '` +
+		keptNamePlaceholder + `'`
+)
 
 // documentedOrphanCommands list, unlock and remove the attempt directories that a stopped daemon left.
 func documentedOrphanCommands() []string {
@@ -925,7 +932,13 @@ func TestAttemptRunDocumentedCommands(t *testing.T) {
 		replayQuarantineRecovery(t, quarantinedLine)
 	})
 	t.Run("documented static build", replayStaticBuild)
-	t.Run("documented orphan cleanup", replayOrphanCleanup)
+	t.Run("documented orphan cleanup", func(t *testing.T) {
+		assertOrphanCommandsDocumented(t)
+		for _, parent := range []string{"tmp", "exaix-attempt-parent"} {
+			t.Run(parent, func(t *testing.T) { replayOrphanCleanup(t, parent) })
+		}
+		t.Run("no directory", refuseOrphanCleanupWithoutDirectory)
+	})
 }
 
 // replayStaticBuild runs the documented build line into a temporary directory and checks the result is static.
@@ -943,12 +956,29 @@ func replayStaticBuild(t *testing.T) {
 	}
 }
 
-// replayOrphanCleanup runs the documented cleanup on a temporary directory with one locked orphan.
-func replayOrphanCleanup(t *testing.T) {
-	tmp := t.TempDir()
+// assertOrphanCommandsDocumented checks that the guide holds each cleanup command as one complete line.
+func assertOrphanCommandsDocumented(t *testing.T) {
+	t.Helper()
+	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "attempt-isolation.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range append(documentedOrphanCommands(), documentedTempDirExport) {
+		if !strings.Contains(string(guide), "\n   "+command+"\n") {
+			t.Errorf("the attempt guide lacks the command %q", command)
+		}
+	}
+}
+
+// replayOrphanCleanup runs the documented cleanup below parent with one locked orphan and one kept directory.
+func replayOrphanCleanup(t *testing.T, parent string) {
+	t.Helper()
+	const keptName = "exaix-attempt-2222222222"
+	tmp := filepath.Join(t.TempDir(), parent)
 	orphan := filepath.Join(tmp, "exaix-attempt-1234567890")
+	kept := filepath.Join(tmp, keptName)
 	other := filepath.Join(tmp, "other")
-	for _, dir := range []string{filepath.Join(orphan, "assets"), other} {
+	for _, dir := range []string{filepath.Join(orphan, "assets"), kept, other} {
 		if err := os.MkdirAll(dir, fakeOCIDirMode); err != nil {
 			t.Fatal(err)
 		}
@@ -957,26 +987,47 @@ func replayOrphanCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { removeKeptAttempt(t, orphan) })
-	var listed string
-	for _, command := range documentedOrphanCommands() {
-		run := exec.CommandContext(t.Context(), "sh", "-c", command)
-		run.Env = append(os.Environ(), "TMPDIR="+tmp)
-		out, err := run.CombinedOutput()
+	export := strings.Replace(documentedTempDirExport, daemonTempPlaceholder, tmp, 1)
+	for i, command := range documentedOrphanCommands() {
+		script := export + "\n" + strings.Replace(command, keptNamePlaceholder, keptName, 1)
+		out, err := exec.CommandContext(t.Context(), "sh", "-c", script).CombinedOutput()
 		if err != nil {
-			t.Fatalf("%s: %v\n%s", command, err, out)
+			t.Fatalf("%s: %v\n%s", script, err, out)
 		}
-		if listed == "" {
-			listed = string(out)
+		if want := tmp + "\n" + orphan + "\n"; i == 0 && string(out) != want {
+			t.Fatalf("listed %q, want only the orphan in %q", out, want)
 		}
-	}
-	if listed != orphan+"\n" {
-		t.Fatalf("listed %q, want only the orphan %q", listed, orphan)
 	}
 	if _, err := os.Lstat(orphan); !os.IsNotExist(err) {
 		t.Fatalf("orphan after cleanup: %v", err)
 	}
-	if _, err := os.Stat(other); err != nil {
-		t.Fatalf("other directory after cleanup: %v", err)
+	for _, dir := range []string{kept, other} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("directory to keep after cleanup: %v", err)
+		}
+	}
+}
+
+// refuseOrphanCleanupWithoutDirectory checks that no command searches when TMPDIR names no directory.
+func refuseOrphanCleanupWithoutDirectory(t *testing.T) {
+	const (
+		searched = "searched:"
+		// The function replaces find, so a wrong command cannot reach the host temporary directory.
+		stub = "find() { echo '" + searched + "' \"$@\"; }\n"
+	)
+	missing := filepath.Join(t.TempDir(), "missing")
+	for name, setup := range map[string]string{
+		"unset":             "unset TMPDIR",
+		"empty":             "TMPDIR=",
+		"exported empty":    strings.Replace(documentedTempDirExport, daemonTempPlaceholder, "", 1),
+		"missing directory": strings.Replace(documentedTempDirExport, daemonTempPlaceholder, missing, 1),
+	} {
+		for _, command := range documentedOrphanCommands() {
+			out, err := exec.CommandContext(t.Context(), "sh", "-c", stub+setup+"\n"+command).CombinedOutput()
+			if err == nil || strings.Contains(string(out), searched) {
+				t.Errorf("%s: %s = %v, %q, want an error and no search", name, command, err, out)
+			}
+		}
 	}
 }
 

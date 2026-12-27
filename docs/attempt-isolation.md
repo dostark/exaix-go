@@ -561,8 +561,8 @@ When container removal fails or `inspect` returns a daemon error instead of not-
 A `quarantined` attempt run keeps its attempt directory and prints it on the `Kept: ` line (`kept_dir` in JSON). The daemon has already removed the token file. Treat the content as untrusted. When `staging_unreadable`, `staging_reclaim_failed`, `worker_uid_mapped` or `cleanup_failed` keeps a subordinate-owned tree, reclaim it with trusted Podman before the cleanup commands. For `cleanup_failed`, first [remove the container](#recovering-from-a-lost-backend):
 
 ```text
-podman unshare chown -R -h -P 0:0 <kept_dir>/staging
-podman unshare chown -R -h -P 0:0 <kept_dir>/work
+podman unshare chown -R -h -P 0:0 '<kept_dir>/staging'
+podman unshare chown -R -h -P 0:0 '<kept_dir>/work'
 ```
 
 Only an `execute-step` attempt has `work`. A kept directory has mode `0700`.
@@ -598,14 +598,14 @@ attempt run error: quarantined: staging_violation
 1. List the links in the kept directory without following them. Inspect other files only with tools that do not follow links.
 
    ```bash
-   find <kept_dir> -type l
+   find '<kept_dir>' -type l
    ```
 
 1. Give the owner write access to the directories, then remove the kept directory:
 
    ```bash
-   chmod -R u+rwX <kept_dir>
-   rm -rf <kept_dir>
+   chmod -R u+rwX '<kept_dir>'
+   rm -rf '<kept_dir>'
    ```
 
 1. Verify the journal chain:
@@ -665,24 +665,41 @@ check each result before you continue.
 
 1. Remove the left containers with the [Quarantine recovery](#quarantine-recovery) commands.
 1. Set `TMPDIR` to the resolved temporary directory of the daemon. `<daemon-tmpdir>` is the `TMPDIR`
-   value of the shell or service that started the daemon, or `/tmp` when it had none. The command must
-   print the directory that you expect:
+   value of the shell or service that started the daemon. When the daemon had no `TMPDIR` or an empty
+   one, write `/tmp` explicitly. The command must print the directory that you expect. If it prints an
+   error, stop. Do this step again in each new shell:
 
    ```bash
-   export TMPDIR="$(readlink -e '<daemon-tmpdir>' || echo /nonexistent)"; echo "$TMPDIR"
+   export TMPDIR="$(readlink -e '<daemon-tmpdir>')"; echo "${TMPDIR:?}"
    ```
 
 1. Find the names of the directories that you must keep: each kept directory of a quarantined attempt
-   and of a held change. The name is the last part of the `Kept: ` line of the attempt, or of the
-   `kept_dir` value of the `runs/<run-id>/slots/held-change/<attempt-id>` descriptor. A log record
-   `execution.held_change_failed` means that a held change has no descriptor, so inspect the
-   directories first.
+   and of a held change. The name is the last part of the path in one of these places:
+
+   - For `exactl attempt run`, the `Kept: ` line of the result.
+   - For a held change, the `kept_dir` value in the object that the slot file names.
+     [Recovering a kept attempt directory](#recovering-a-kept-attempt-directory) gives both paths.
+
+   No record names the directory of these plan steps:
+
+   - A step that parked with an `attempt.quarantined` row. The `trace_id` of the row is the run ID.
+   - A held change with the log record `execution.held_change_failed`.
+
+   For such a run, list the directories of its steps:
+
+   ```bash
+   grep -lF '"run_id":"<run-id>"' "${TMPDIR:?}"/exaix-attempt-*/assets/task/step.json
+   ```
+
+   The `step` value in this file gives the step. The worker cannot change the file. Several attempts of
+   one step can match, and no record tells which one is quarantined. Inspect each match before you
+   remove it. When you are not sure, keep it.
 1. List the left attempt directories. Add one `! -name '<kept-name>'` for each name to keep. Without a
    name to keep, omit this part. Exclude by name and not by path, because a path that is written in
    another way does not match:
 
    ```bash
-   find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*' ! -name '<kept-name>'
+   find "${TMPDIR:?}" -mindepth 1 -maxdepth 1 -type d -name 'exaix-attempt-*' ! -name '<kept-name>'
    ```
 
    The list must contain only directories that you want to delete, and no name to keep. If it is
@@ -691,14 +708,14 @@ check each result before you continue.
 1. If a worker user still owns `staging` or `work` in a listed directory, reclaim it:
 
    ```bash
-   podman unshare chown -R -h -P 0:0 <listed-dir>/staging
-   podman unshare chown -R -h -P 0:0 <listed-dir>/work
+   podman unshare chown -R -h -P 0:0 '<listed-dir>/staging'
+   podman unshare chown -R -h -P 0:0 '<listed-dir>/work'
    ```
 
 1. Give the owner write access, then remove the directories. Use the same `! -name` parts as in the
    list command:
 
    ```bash
-   find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*' ! -name '<kept-name>' -exec chmod -R u+rwX {} +
-   find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'exaix-attempt-*' ! -name '<kept-name>' -exec rm -rf {} +
+   find "${TMPDIR:?}" -mindepth 1 -maxdepth 1 -type d -name 'exaix-attempt-*' ! -name '<kept-name>' -exec chmod -R u+rwX {} +
+   find "${TMPDIR:?}" -mindepth 1 -maxdepth 1 -type d -name 'exaix-attempt-*' ! -name '<kept-name>' -exec rm -rf {} +
    ```

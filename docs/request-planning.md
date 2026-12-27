@@ -200,9 +200,15 @@ An approval permits changes of paths. It does not fix the content.
 Review the commits on `refs/heads/factory/<run-id>` before you merge, build or run them. Each step
 makes one commit. In the portal repository, run:
 
-```text
-git log -p <base-branch>..refs/heads/factory/<run-id>
+```bash
+git log -p --text --no-textconv --no-color '<base-branch>..refs/heads/factory/<run-id>' | cat -v
+git log --numstat --format=%h '<base-branch>..refs/heads/factory/<run-id>'
 ```
+
+Committed text can contain terminal control codes that hide other text. `cat -v` shows a control code
+as `^[` or `^M`, and a character that is not ASCII as codes such as `M-CM-)`. `--text` also shows a file
+that Git treats as binary, because of one NUL byte or a `.gitattributes` rule. The second command shows
+`-` in place of the line counts for a binary file. Inspect each binary file separately.
 
 Before you approve a plan that copies a file and deletes its source, check that Git does not ignore
 the destination. An ignored copy is not committed, so the commit has only the deletion. A move to an

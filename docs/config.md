@@ -632,7 +632,7 @@ start then prints only a category, for example `daemon error: custom`, and names
 | Category | Check |
 | --- | --- |
 | `custom` | A rule between two keys, or a retired value, from the list below |
-| `invalid_type` | A fraction in an integer setting, for example `128.5` for `tools.max_result_tokens` |
+| `invalid_type` | A fraction in an integer setting, for example `128.5` for `tools.max_result_tokens`, or `models.<name>.model` for a model that the startup file does not define |
 | `invalid_config` | More than one of these problems |
 | Any other category | One key has a value that its setting does not accept |
 
@@ -647,8 +647,9 @@ The rules that give `custom` for a registered key are:
 
 To find the key:
 
-1. Run `exactl config check-file <path>` on the startup file. It names the path of each problem in that
-   file. It does not read the overrides.
+1. Run `exactl config check-file <path>` on the startup file. It names the path of a problem in that
+   file, but it can report only a part of the problems. Run it again after each repair, until the file
+   is valid. It does not read the overrides.
 1. List the changed keys, newest first. The `target` of each row is the key:
 
    ```sh
