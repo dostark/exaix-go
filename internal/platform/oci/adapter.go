@@ -1,7 +1,6 @@
 package oci
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -36,18 +35,23 @@ const (
 	ociCLIExitImageErr    = 125
 	ociCLIExitMax         = 127
 
-	stagingUnshareArg      = "unshare"
-	stagingHandOverOwner   = "65532:65532"
-	stagingReclaimOwner    = "0:0"
-	stagingFindXDev        = "-xdev"
-	stagingFindMinDepth    = "-mindepth"
-	stagingFindDepthOne    = "1"
-	stagingFindPrintf      = "-printf"
-	stagingFindFormat      = "%U\\0%y\\0%P\\0"
-	stagingHelperChown     = "chown"
-	stagingHelperFind      = "find"
-	stagingOutputFieldSize = 3
-	stagingNamespaceRoot   = 0
+	stagingUnshareArg    = "unshare"
+	stagingHandOverOwner = "65532:65532"
+	stagingReclaimOwner  = "0:0"
+	stagingFindXDev      = "-xdev"
+	stagingFindDepth     = "-depth"
+	stagingFindSame      = "-samefile"
+	stagingFindOr        = "-o"
+	stagingFindUID       = "-uid"
+	stagingFindPrintf    = "-printf"
+	stagingFindQuit      = "-quit"
+	stagingDaemonRecord  = "daemon"
+	stagingEndRecord     = "end"
+	stagingRecordEnd     = "\\0"
+	stagingHelperChown   = "chown"
+	stagingHelperFind    = "find"
+	stagingNamespaceRoot = "0"
+	stagingDirMode       = 0o700
 )
 
 // Adapter translates attempt specs into strict Podman or Docker invocations through ProcessRunFunc.
@@ -295,37 +299,31 @@ func ReclaimWorkArgv(chownPath, workDir string) ([]string, error) {
 }
 
 // InspectStagingOwnershipArgv returns the read-only inspection argv after the trusted Podman executable.
+// The answer is one short record for a tree of any size: "daemon" at the first entry below stagingDir that the
+// namespace root owns, or "end" at stagingDir itself. With -depth, find visits stagingDir after all its entries.
 func InspectStagingOwnershipArgv(findPath, stagingDir string) ([]string, error) {
 	if !cleanAbsPath(stagingDir) || !cleanAbsPath(findPath) {
 		return nil, ErrMountRefused
 	}
 	return []string{
-		stagingUnshareArg, findPath, stagingDir,
-		stagingFindXDev, stagingFindMinDepth, stagingFindDepthOne, stagingFindPrintf, stagingFindFormat,
+		stagingUnshareArg, findPath, stagingDir, stagingFindXDev, stagingFindDepth,
+		stagingFindSame, stagingDir, stagingFindPrintf, stagingEndRecord + stagingRecordEnd, stagingFindOr,
+		stagingFindUID, stagingNamespaceRoot,
+		stagingFindPrintf, stagingDaemonRecord + stagingRecordEnd, stagingFindQuit,
 	}, nil
 }
 
-// ParseStagingOwnershipOutput parses the fixed NUL-delimited find output into host-identity evidence.
+// ParseStagingOwnershipOutput parses the single inspection record. Any other text, also a cut or an empty one,
+// is not a complete inspection.
 func ParseStagingOwnershipOutput(stdout []byte, hostUID uint32) (attempt.StagingOwnershipReport, error) {
-	report := attempt.StagingOwnershipReport{HostUID: hostUID}
-	if len(stdout) == 0 {
-		return report, nil
-	}
-	fields := bytes.Split(stdout, []byte{0})
-	if len(fields) < 1 || len(fields[len(fields)-1]) != 0 || len(fields)%stagingOutputFieldSize != 1 {
+	switch string(stdout) {
+	case stagingEndRecord + "\x00":
+		return attempt.StagingOwnershipReport{HostUID: hostUID}, nil
+	case stagingDaemonRecord + "\x00":
+		return attempt.StagingOwnershipReport{HostUID: hostUID, DaemonOwned: true}, nil
+	default:
 		return attempt.StagingOwnershipReport{}, ErrStagingInspection
 	}
-	for i := 0; i+stagingOutputFieldSize-1 < len(fields)-1; i += stagingOutputFieldSize {
-		uid, err := strconv.ParseUint(string(fields[i]), 10, 32)
-		if err != nil || len(fields[i+1]) != 1 || len(fields[i+2]) == 0 {
-			return attempt.StagingOwnershipReport{}, ErrStagingInspection
-		}
-		report.Entries++
-		if uid == stagingNamespaceRoot {
-			report.DaemonOwned++
-		}
-	}
-	return report, nil
 }
 
 func (a *Adapter) runStagingUnshare(
@@ -367,9 +365,7 @@ func (a *Adapter) HandOverStaging(ctx context.Context, stagingDir string) error 
 
 // ReclaimStaging returns the staging tree to the daemon user through trusted Podman unshare.
 func (a *Adapter) ReclaimStaging(ctx context.Context, stagingDir string) error {
-	return a.runStagingUnshare(ctx, func(chownPath string) ([]string, error) {
-		return ReclaimStagingArgv(chownPath, stagingDir)
-	})
+	return a.reclaimTree(ctx, stagingDir, ReclaimStagingArgv)
 }
 
 // HandOverWork gives the execute-step work tree to the worker container UID through trusted Podman unshare.
@@ -381,9 +377,22 @@ func (a *Adapter) HandOverWork(ctx context.Context, workDir string) error {
 
 // ReclaimWork returns the execute-step work tree to the daemon user through trusted Podman unshare.
 func (a *Adapter) ReclaimWork(ctx context.Context, workDir string) error {
-	return a.runStagingUnshare(ctx, func(chownPath string) ([]string, error) {
-		return ReclaimWorkArgv(chownPath, workDir)
-	})
+	return a.reclaimTree(ctx, workDir, ReclaimWorkArgv)
+}
+
+// reclaimTree takes the tree back and closes its top directory again, because the worker can change that mode.
+func (a *Adapter) reclaimTree(
+	ctx context.Context, dir string, argv func(chownPath, dir string) ([]string, error),
+) error {
+	if err := a.runStagingUnshare(ctx, func(chownPath string) ([]string, error) {
+		return argv(chownPath, dir)
+	}); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, stagingDirMode); err != nil {
+		return errStagingUnshareFailed
+	}
+	return nil
 }
 
 // InspectStagingOwnership reads staging ownership through trusted Podman unshare without a host-side walk.
@@ -424,7 +433,7 @@ func (a *Adapter) inspectOwnership(
 		MaxOutputBytes: MaxProcessOutputBytes,
 		Timeout:        attempt.DefaultCleanupTimeout,
 	})
-	if runErr != nil || raw.ExitCode != 0 {
+	if runErr != nil || raw.ExitCode != 0 || raw.StdoutCut {
 		return attempt.StagingOwnershipReport{}, ErrStagingInspection
 	}
 	hostUID, uidErr := stagingHostUID()

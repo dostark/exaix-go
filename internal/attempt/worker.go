@@ -138,9 +138,9 @@ type WorkerRunSpec struct {
 
 // StagingOwnershipReport is host-identity evidence from trusted podman unshare inspection.
 type StagingOwnershipReport struct {
-	HostUID     uint32
-	Entries     int
-	DaemonOwned int
+	HostUID uint32
+	// DaemonOwned reports at least one entry with the UID of the daemon.
+	DaemonOwned bool
 }
 
 // StagingPolicy bounds the staging tree that a worker leaves behind.

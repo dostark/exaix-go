@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -799,6 +800,25 @@ func TestStepExecutorRefusesInvalidTreeWithoutIgnoredPaths(t *testing.T) {
 		if len(rows) != 1 || decodeRowPayload(t, rows[0])["reason"] != "unsupported_tree_entry" {
 			t.Fatalf("step failed rows = %+v", rows)
 		}
+		f.assertRestartIdle(t)
+	})
+}
+
+// TestFailedReleaseKeepsParkReason refuses a hostile tree whose directory cannot be removed. The run keeps the
+// one park with the reason of the refusal.
+func TestFailedReleaseKeepsParkReason(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFailureFixture(t)
+		base := scopeManifest(t)
+		configureScopeAttempt(t, f.executorFixture, base, base, nil, func(ws *fakeWorkspace) {
+			ws.walkErr = errors.New("unsupported_tree_entry")
+			ws.releaseErr = errReleaseDown
+		})
+		f.start(t.Context(), t)
+		if got := f.h.workspaces.last(t).released; !slices.Equal(got, []bool{false}) {
+			t.Fatalf("releases = %v, want one removal", got)
+		}
+		f.assertParkedOnce(t, "unsupported_tree_entry")
 		f.assertRestartIdle(t)
 	})
 }

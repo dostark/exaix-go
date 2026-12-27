@@ -438,7 +438,7 @@ func CanonicalWorkPath(raw string) (string, bool) {
 		}
 	}
 	parts := strings.Split(raw, "/")
-	if len(parts) > maxTreeDepth {
+	if len(parts) > TreeDepthCap {
 		return "", false
 	}
 	for _, segment := range parts {

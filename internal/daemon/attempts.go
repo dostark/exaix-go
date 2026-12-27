@@ -975,7 +975,7 @@ func (c *AttemptCoordinator) readyStagingOwnership(ctx context.Context, stagingD
 	if ownershipErr != nil {
 		return AttemptReasonStagingUnreadable, false
 	}
-	if ownership.DaemonOwned > 0 {
+	if ownership.DaemonOwned {
 		return AttemptReasonWorkerUIDMapped, false
 	}
 	if reclaimErr := c.seams.Runtime.ReclaimStaging(ctx, stagingDir); reclaimErr != nil {
@@ -990,7 +990,7 @@ func (c *AttemptCoordinator) readyWorkOwnership(ctx context.Context, workDir str
 	if ownershipErr != nil {
 		return AttemptReasonStagingUnreadable, false
 	}
-	if ownership.DaemonOwned > 0 {
+	if ownership.DaemonOwned {
 		return AttemptReasonWorkerUIDMapped, false
 	}
 	if reclaimErr := c.seams.Runtime.ReclaimWork(ctx, workDir); reclaimErr != nil {

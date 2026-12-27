@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -623,5 +625,174 @@ func TestUnpackRefusesHostileEntries(t *testing.T) {
 				t.Fatalf("hostile entry left %d entries, %v", len(entries), err)
 			}
 		})
+	}
+}
+
+// growWorkChain creates depth nested directories below dir and returns a handle on the deepest one.
+func growWorkChain(t *testing.T, dir, name string, depth int) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	treeNoError(t, err)
+	for range depth {
+		treeNoError(t, root.Mkdir(name, stagingDirMode))
+		child, openErr := root.OpenRoot(name)
+		_ = root.Close()
+		treeNoError(t, openErr)
+		root = child
+	}
+	return root
+}
+
+// TestFixWalkRefusesDeepPathBeforeDescent plants a FIFO below the limit. A walk that descends refuses the FIFO,
+// and a walk that stops at the limit refuses the path.
+func TestFixWalkRefusesDeepPathBeforeDescent(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		dirName string
+		depth   int
+	}{
+		"depth":      {"d", l0.TreeDepthCap + 1},
+		"path bytes": {strings.Repeat("n", 250), l0.TreePathBytesCap/250 + 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := walkResolvedTempDir(t)
+			deepest := growWorkChain(t, dir, tc.dirName, tc.depth)
+			plantFIFO(t, deepest)
+			_, err := WalkWorkTree(t.Context(), walkOpenRoot(t, dir), l0.GitObjectFormatSHA1)
+			if !errors.Is(err, ErrUnsupportedTreeEntry) {
+				t.Fatalf("walk error = %v, want ErrUnsupportedTreeEntry before the FIFO", err)
+			}
+		})
+	}
+}
+
+func plantFIFO(t *testing.T, dir *os.Root) {
+	t.Helper()
+	handle, err := dir.Open(".")
+	treeNoError(t, err)
+	treeNoError(t, dir.Close())
+	defer func() { _ = handle.Close() }()
+	treeNoError(t, syscall.Mknodat(int(handle.Fd()), "pipe", syscall.S_IFIFO|0o600, 0))
+}
+
+// TestFixWalkBoundsListsAndPaths starts one step below each limit of the complete tree. The FIFO is the first
+// entry, so the refusal shows that the limit comes before the entry.
+func TestFixWalkBoundsListsAndPaths(t *testing.T) {
+	t.Parallel()
+	dir := walkResolvedTempDir(t)
+	treeNoError(t, syscall.Mkfifo(filepath.Join(dir, "a1"), 0o600))
+	treeNoError(t, syscall.Mkfifo(filepath.Join(dir, "b1"), 0o600))
+	for name, tc := range map[string]struct {
+		state walkWorkState
+		want  error
+	}{
+		"listed entries": {walkWorkState{listed: l0.TreeEntryCap - 1}, ErrTreeEntryLimit},
+		"path bytes":     {walkWorkState{pathBytes: workPathBytesCap - 1}, ErrTreeBytesExceeded},
+		"below both": {
+			walkWorkState{listed: l0.TreeEntryCap - 2, pathBytes: workPathBytesCap - 2}, ErrSpecialFileRefused,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc.state.format = l0.GitObjectFormatSHA1
+			err := walkWorkDirectory(t.Context(), walkOpenRoot(t, dir), "", &tc.state)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("walk error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestFixReleaseBoundsHostileTree checks that a release stops at the depth limit, keeps the directory for the
+// operator and locks it against other users.
+func TestFixReleaseBoundsHostileTree(t *testing.T) {
+	ws := walkWorkspace(t)
+	var logs bytes.Buffer
+	ws.SetLogger(slog.New(slog.NewJSONHandler(&logs, nil)))
+	deepest := growWorkChain(t, ws.WorkDir(), "d", releaseDepthCap+2)
+	defer func() { _ = deepest.Close() }()
+	treeNoError(t, os.Chmod(ws.WorkDir(), 0o777))
+	t.Cleanup(func() { removeKeptWorkspace(t, ws.dir) })
+
+	kept, err := ws.Release(false)
+	if !errors.Is(err, ErrAttemptTreeKept) || kept != ws.dir {
+		t.Fatalf("Release(false) = %q, %v, want the kept directory", kept, err)
+	}
+	if _, err = deepest.Stat("."); err != nil {
+		t.Fatalf("deepest directory: %v", err)
+	}
+	assertLockedAttempt(t, ws.dir)
+	if _, err = os.Lstat(ws.EnvFile()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("token.env: %v, want removed", err)
+	}
+	if got := logs.String(); !strings.Contains(got, RecordAttemptDirectoryKept) ||
+		!strings.Contains(got, walkTestAttemptID) || strings.Contains(got, ws.dir) {
+		t.Fatalf("logs = %q, want the record with the attempt ID and no host path", got)
+	}
+}
+
+func removeKeptWorkspace(t *testing.T, dir string) {
+	t.Helper()
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(path, stagingDirMode)
+		}
+		return nil
+	})
+	if err := os.RemoveAll(dir); err != nil {
+		t.Errorf("remove kept workspace: %v", err)
+	}
+}
+
+func assertLockedAttempt(t *testing.T, dir string) {
+	t.Helper()
+	info, err := os.Lstat(dir)
+	treeNoError(t, err)
+	if info.Mode().Perm() != stagingDirMode {
+		t.Fatalf("attempt root mode = %v, want %v", info.Mode().Perm(), fs.FileMode(stagingDirMode))
+	}
+}
+
+// TestReleaseKeepLocksAttemptRoot covers a kept tree that the daemon could not reclaim: only the attempt root
+// still belongs to the daemon, so its mode keeps other users out.
+func TestReleaseKeepLocksAttemptRoot(t *testing.T) {
+	ws := walkWorkspace(t)
+	kept, err := ws.Release(true)
+	treeNoError(t, err)
+	t.Cleanup(func() { removeKeptWorkspace(t, kept) })
+	assertLockedAttempt(t, kept)
+}
+
+// TestRemoveAttemptTreeStopsAtDeadline checks that a passed deadline stops the removal and keeps the entries.
+func TestRemoveAttemptTreeStopsAtDeadline(t *testing.T) {
+	t.Parallel()
+	dir := walkResolvedTempDir(t)
+	treeNoError(t, os.WriteFile(filepath.Join(dir, "kept"), nil, 0o600))
+	root := walkOpenRoot(t, dir)
+	if err := removeAttemptTree(root, 0, time.Now().Add(-time.Second)); !errors.Is(err, ErrAttemptTreeKept) {
+		t.Fatalf("removal error = %v, want ErrAttemptTreeKept", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "kept")); err != nil {
+		t.Fatalf("file after the deadline: %v", err)
+	}
+	if err := removeAttemptTree(root, 0, time.Now().Add(releaseTimeLimit)); err != nil {
+		t.Fatalf("removal: %v", err)
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Fatalf("entries after the removal = %v, %v", left, err)
+	}
+}
+
+// TestFixStagingWalkBoundsWideDirectory checks that a wide staging directory is not read to its end.
+func TestFixStagingWalkBoundsWideDirectory(t *testing.T) {
+	ws := walkWorkspace(t)
+	for index := range MaxStagingEntries + 50 {
+		treeNoError(t, os.WriteFile(filepath.Join(ws.StagingDir(), fmt.Sprintf("f%d", index)), nil, 0o600))
+	}
+	walk := &stagingWalk{policy: attempt.DefaultStagingPolicy()}
+	treeNoError(t, ws.walkStagingDir(t.Context(), stagingDirName, walk))
+	if walk.listed != MaxStagingEntries+1 || len(walk.entries) != MaxStagingEntries || !walk.overflow {
+		t.Fatalf("listed %d, entries %d, overflow %t", walk.listed, len(walk.entries), walk.overflow)
 	}
 }

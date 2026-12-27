@@ -96,5 +96,8 @@ func (p *Port) run(ctx context.Context, args []string) (oci.RawProcessOutput, er
 		}
 		return raw, errGitOperation
 	}
+	if raw.StdoutCut {
+		return raw, errGitOperation
+	}
 	return raw, nil
 }

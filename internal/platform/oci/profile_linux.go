@@ -105,7 +105,7 @@ func (a *Adapter) probeBackend(ctx context.Context, backend attempt.BackendKind)
 		Timeout:        attempt.DefaultQualifyTimeout,
 	}
 	out, err := a.run(ctx, req)
-	if err != nil || out.ExitCode != 0 || strings.TrimSpace(out.Stdout) == "" {
+	if err != nil || out.ExitCode != 0 || out.StdoutCut || strings.TrimSpace(out.Stdout) == "" {
 		return attempt.ProfileAttestation{}, false
 	}
 	if backend == attempt.BackendPodman {

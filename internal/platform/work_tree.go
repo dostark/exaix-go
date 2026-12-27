@@ -39,6 +39,9 @@ const (
 	workDirEntryMode     = 0o040000
 )
 
+// workPathBytesCap bounds the sum of the path lengths: 671 bytes for each entry of a tree at TreeEntryCap.
+const workPathBytesCap = 32 << 20
+
 // Work tree refusal reasons.
 var (
 	// ErrSpecialFileRefused reports a FIFO, socket, device or unsafe mode bit in a work tree.
@@ -49,7 +52,7 @@ var (
 	ErrUnsupportedTreeEntry = errors.New("unsupported_tree_entry")
 	// ErrTreeEntryLimit reports a work tree over TreeEntryCap entries.
 	ErrTreeEntryLimit = errors.New("tree_entry_limit")
-	// ErrTreeBytesExceeded reports a work tree over TreeBytesCap or a .gitignore content bound.
+	// ErrTreeBytesExceeded reports a work tree over TreeBytesCap, workPathBytesCap or a .gitignore content bound.
 	ErrTreeBytesExceeded = errors.New("tree_bytes_exceeded")
 	// ErrWorkTreeChanged reports a work entry that changed after the walk.
 	ErrWorkTreeChanged = errors.New("work_tree_changed")
@@ -293,6 +296,8 @@ func collectWorkStream(ctx context.Context, stream func(func([]byte) error) erro
 type walkWorkState struct {
 	format       l0.GitObjectFormat
 	entries      []l0.TreeEntry
+	listed       int
+	pathBytes    int
 	totalBytes   int64
 	gitIgnoreSum int64
 }
@@ -319,26 +324,31 @@ func WalkWorkTree(ctx context.Context, root *os.Root, format l0.GitObjectFormat)
 	return manifest, nil
 }
 
+// walkWorkDirectory walks one directory through its own handle, so the cost of an entry does not grow with
+// its depth. It refuses a path over the manifest limits before it opens the path.
 func walkWorkDirectory(ctx context.Context, root *os.Root, dir string, state *walkWorkState) error {
-	items, err := readWorkDir(ctx, root, dir, l0.TreeEntryCap+1-len(state.entries))
+	items, err := readWorkDir(ctx, root, ".", l0.TreeEntryCap+1-state.listed)
 	if err != nil {
 		return err
+	}
+	if state.listed += len(items); state.listed > l0.TreeEntryCap {
+		return ErrTreeEntryLimit
 	}
 	for _, item := range items {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		rel := workRelativePath(dir, item.Name())
+		if err := state.checkPath(rel); err != nil {
+			return err
+		}
 		entry, err := walkWorkEntry(ctx, root, rel, state)
 		if err != nil {
 			return err
 		}
-		if len(state.entries) >= l0.TreeEntryCap {
-			return ErrTreeEntryLimit
-		}
 		state.entries = append(state.entries, entry)
 		if entry.Kind == l0.TreeEntryKindDir {
-			if walkErr := walkWorkDirectory(ctx, root, rel, state); walkErr != nil {
+			if walkErr := walkWorkSubdirectory(ctx, root, rel, state); walkErr != nil {
 				return walkErr
 			}
 		}
@@ -346,19 +356,40 @@ func walkWorkDirectory(ctx context.Context, root *os.Root, dir string, state *wa
 	return nil
 }
 
+// checkPath applies the path limits before the walk opens the entry.
+func (state *walkWorkState) checkPath(rel string) error {
+	if len(rel) > l0.TreePathBytesCap || strings.Count(rel, "/") >= l0.TreeDepthCap {
+		return ErrUnsupportedTreeEntry
+	}
+	if state.pathBytes += len(rel); state.pathBytes > workPathBytesCap {
+		return ErrTreeBytesExceeded
+	}
+	return nil
+}
+
+func walkWorkSubdirectory(ctx context.Context, parent *os.Root, rel string, state *walkWorkState) error {
+	child, err := parent.OpenRoot(filepath.Base(rel))
+	if err != nil {
+		return ErrUnsupportedTreeEntry
+	}
+	defer func() { _ = child.Close() }()
+	return walkWorkDirectory(ctx, child, rel, state)
+}
+
 func readWorkDir(ctx context.Context, root *os.Root, dir string, remaining int) ([]fs.DirEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	name := dir
-	if name == "" {
-		name = "."
-	}
-	handle, err := root.Open(name)
+	return listDirectory(root, dir, max(remaining, 1))
+}
+
+// listDirectory returns at most limit entries of dir in directory order.
+func listDirectory(root *os.Root, dir string, limit int) ([]fs.DirEntry, error) {
+	handle, err := root.Open(dir)
 	if err != nil {
 		return nil, ErrUnsupportedTreeEntry
 	}
-	items, err := handle.ReadDir(max(remaining, 1))
+	items, err := handle.ReadDir(limit)
 	_ = handle.Close()
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, ErrUnsupportedTreeEntry
@@ -393,8 +424,9 @@ func validateWorkEntryMode(info fs.FileInfo) (l0.TreeEntryKind, uint32, error) {
 	}
 }
 
+// walkWorkEntry reads the entry rel through root, the handle of its parent directory.
 func walkWorkEntry(ctx context.Context, root *os.Root, rel string, state *walkWorkState) (l0.TreeEntry, error) {
-	info, err := root.Lstat(rel)
+	info, err := root.Lstat(filepath.Base(rel))
 	if err != nil {
 		return l0.TreeEntry{}, ErrUnsupportedTreeEntry
 	}
@@ -409,7 +441,7 @@ func walkWorkEntry(ctx context.Context, root *os.Root, rel string, state *walkWo
 		if filepath.Base(rel) == workGitModulesName {
 			return l0.TreeEntry{}, ErrUnsupportedTreeEntry
 		}
-		target, readErr := root.Readlink(rel)
+		target, readErr := root.Readlink(filepath.Base(rel))
 		if readErr != nil || int64(len(target)) > l0.TreeBytesCap-state.totalBytes {
 			if readErr != nil {
 				return l0.TreeEntry{}, ErrUnsupportedTreeEntry
@@ -443,7 +475,7 @@ func walkWorkFile(
 	if err := checkWorkFileBounds(size, isGitIgnore, state); err != nil {
 		return l0.TreeEntry{}, err
 	}
-	file, opened, err := openListedRegular(root, rel, info, workTreeOpenFlags)
+	file, opened, err := openListedRegular(root, filepath.Base(rel), info, workTreeOpenFlags)
 	if err != nil {
 		return l0.TreeEntry{}, ErrUnsupportedTreeEntry
 	}

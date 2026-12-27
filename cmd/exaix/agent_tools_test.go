@@ -523,6 +523,7 @@ func TestCoreWriteFileKeepsExecutableBit(t *testing.T) {
 	defer syscall.Umask(previous)
 
 	t.Run("candidate tree", assertCoreWriteKeepsTreeModes)
+	t.Run("new nested directories", assertNewDirectoryModes)
 
 	const special = os.ModeSetuid | os.ModeSetgid | os.ModeSticky
 	cases := []struct {
@@ -553,6 +554,20 @@ func TestCoreWriteFileKeepsExecutableBit(t *testing.T) {
 				t.Fatalf("mode after rewrite = %v, want %v", info.Mode(), tc.want)
 			}
 		})
+	}
+}
+
+func assertNewDirectoryModes(t *testing.T) {
+	root, dir := toolWorkRoot(t)
+	requireToolSuccess(t, runTool(t, root, toolCallObject(t, "write_file", map[string]any{
+		"path": "outer/inner/file.txt", "content": "new",
+	})))
+	for _, name := range []string{"outer", "outer/inner"} {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		requireNoError(t, err)
+		if info.Mode() != os.ModeDir|0o755 {
+			t.Errorf("mode of %s = %v, want %v", name, info.Mode(), os.ModeDir|0o755)
+		}
 	}
 }
 

@@ -42,6 +42,9 @@ type RawProcessOutput struct {
 	ExitCode int
 	Stdout   string
 	Stderr   string
+	// StdoutCut reports that Stdout misses the bytes over the output limit. A caller that reads a complete
+	// answer from Stdout refuses such an output.
+	StdoutCut bool
 }
 
 // ProcessRunFunc runs one approved child process.

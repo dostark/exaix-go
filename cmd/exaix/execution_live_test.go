@@ -59,7 +59,9 @@ func TestLiveApproveExecutesAndCommits(t *testing.T) {
 	t.Logf("live execution receipt: %s", receipt)
 }
 
-// assertLiveStepAttempts checks that each step attempt ran under the worker seccomp profile and left no container.
+// assertLiveStepAttempts checks that each step attempt left no container and that its worker program reported the
+// digest of the shipped seccomp profile. The digest comes from the worker program, so it shows only that both
+// programs hold the same profile. It is no evidence that the kernel applied the profile.
 func assertLiveStepAttempts(t *testing.T, rows []daemonActivityRow) {
 	t.Helper()
 	profiles := map[string]string{}

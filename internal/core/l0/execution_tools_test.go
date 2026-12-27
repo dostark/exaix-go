@@ -669,8 +669,8 @@ func TestCanonicalWorkPathAcceptsSafeAndRejectsUnsafe(t *testing.T) {
 	t.Parallel()
 
 	longSafe := strings.Repeat("a", leaf.MaxPortalPathBytes)
-	depthAtCap := strings.Repeat("d/", maxTreeDepth-1) + "f"
-	depthOverCap := strings.Repeat("d/", maxTreeDepth) + "f"
+	depthAtCap := strings.Repeat("d/", TreeDepthCap-1) + "f"
+	depthOverCap := strings.Repeat("d/", TreeDepthCap) + "f"
 	safe := []string{
 		"a.txt", "dir/sub/file.txt", "a/ b.txt", ".gitignore", "foo/.github/file", "файл.txt", longSafe,
 		depthAtCap,

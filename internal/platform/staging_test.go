@@ -607,7 +607,7 @@ func (r *workOwnershipRunner) Run(_ context.Context, req oci.ProcessRequest) (oc
 		return oci.RawProcessOutput{ExitCode: 1}, nil
 	}
 	if len(req.Args) > 3 && req.Args[0] == "unshare" && req.Args[3] == "-xdev" {
-		return oci.RawProcessOutput{ExitCode: 0, Stdout: "65532\x00f\x00worker.txt\x00"}, nil
+		return oci.RawProcessOutput{ExitCode: 0, Stdout: "end\x00"}, nil
 	}
 	return oci.RawProcessOutput{ExitCode: 0}, nil
 }
@@ -641,15 +641,15 @@ func TestWorkOwnershipInspectionAndReclaim(t *testing.T) {
 
 func assertOwnershipReportRules(t *testing.T) {
 	t.Helper()
-	daemonOwned := attempt.StagingOwnershipReport{HostUID: 1000, Entries: 1, DaemonOwned: 1}
+	daemonOwned := attempt.StagingOwnershipReport{HostUID: 1000, DaemonOwned: true}
 	if platform.WorkOwnershipReclaimable(daemonOwned) {
 		t.Fatal("daemon-owned work report accepted for reclaim")
 	}
-	report, err := oci.ParseStagingOwnershipOutput([]byte("0\x00f\x00daemon-owned\x00"), 1000)
+	report, err := oci.ParseStagingOwnershipOutput([]byte("daemon\x00"), 1000)
 	if err != nil || platform.WorkOwnershipReclaimable(report) {
 		t.Fatalf("daemon-owned report = %+v, %v, want refused", report, err)
 	}
-	workerReport, err := oci.ParseStagingOwnershipOutput([]byte("65532\x00f\x00worker.txt\x00"), 1000)
+	workerReport, err := oci.ParseStagingOwnershipOutput([]byte("end\x00"), 1000)
 	if err != nil || !platform.WorkOwnershipReclaimable(workerReport) {
 		t.Fatalf("worker report = %+v, %v, want reclaimable", workerReport, err)
 	}

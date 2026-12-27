@@ -73,8 +73,9 @@ func (r *ProcessRunner) Run(ctx context.Context, req ProcessRequest) (RawProcess
 
 	runErr := cmd.Run()
 	raw := RawProcessOutput{
-		Stdout: stdoutBuf.String(),
-		Stderr: stderrBuf.String(),
+		Stdout:    stdoutBuf.String(),
+		Stderr:    stderrBuf.String(),
+		StdoutCut: stdoutBuf.wasCut(),
 	}
 	return classifyProcessResult(runCtx, raw, runErr)
 }
@@ -129,20 +130,22 @@ type boundedWriter struct {
 	mu    sync.Mutex
 	buf   bytes.Buffer
 	limit int
+	cut   bool
 }
 
 func (w *boundedWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	remaining := w.limit - w.buf.Len()
-	if remaining > 0 {
-		if len(p) <= remaining {
-			_, _ = w.buf.Write(p)
-		} else {
-			_, _ = w.buf.Write(p[:remaining])
-		}
-	}
+	kept := min(len(p), w.limit-w.buf.Len())
+	_, _ = w.buf.Write(p[:kept])
+	w.cut = w.cut || kept < len(p)
 	return len(p), nil
+}
+
+func (w *boundedWriter) wasCut() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.cut
 }
 
 func (w *boundedWriter) String() string {

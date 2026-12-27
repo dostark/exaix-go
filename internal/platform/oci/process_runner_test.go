@@ -195,3 +195,18 @@ func isProcessTerminated(pid int) bool {
 	}
 	return strings.Contains(string(statusBytes), "State:\tZ")
 }
+
+func TestFixRunnerReportsCutStdout(t *testing.T) {
+	t.Parallel()
+	runner := newShRunner(t)
+	for script, want := range map[string]bool{
+		"printf 1234": false, "printf 12345": true, "printf 1234; sleep 0.1; printf 5": true,
+	} {
+		out, err := runner.Run(t.Context(), oci.ProcessRequest{
+			Executable: "sh", Args: []string{"-c", script}, MaxOutputBytes: 4, Timeout: 5 * time.Second,
+		})
+		if err != nil || out.Stdout != "1234" || out.StdoutCut != want {
+			t.Fatalf("%q = %+v, %v, want 1234 with cut %t", script, out, err, want)
+		}
+	}
+}

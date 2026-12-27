@@ -61,6 +61,10 @@ const (
 	TreeEntryCap = 50_000
 	// TreeBytesCap is the maximum total file bytes in one tree manifest.
 	TreeBytesCap int64 = 1 << 31
+	// TreePathBytesCap is the maximum length of one entry path.
+	TreePathBytesCap = 4096
+	// TreeDepthCap is the maximum number of path components of one entry.
+	TreeDepthCap = 64
 	// GitIgnoreBytesCap is the maximum tracked .gitignore content size.
 	GitIgnoreBytesCap = 256 << 10
 	// GitIgnoreTotalBytesCap is the maximum total tracked .gitignore content bytes.
@@ -71,8 +75,6 @@ const (
 	gitOIDSHA1HexLength   = 40
 	gitOIDSHA256HexLength = 64
 	maxPathComponentBytes = 4096
-	maxTreePathBytes      = 4096
-	maxTreeDepth          = 64
 	maxSymlinkTargetBytes = 4096
 	maxSymlinkHops        = 40
 
@@ -652,11 +654,11 @@ func validateTreePath(path string) error {
 	if path == "" || !utf8.ValidString(path) {
 		return errors.New("tree path must be non-empty UTF-8")
 	}
-	if len(path) > maxTreePathBytes {
-		return fmt.Errorf("tree path exceeds %d bytes", maxTreePathBytes)
+	if len(path) > TreePathBytesCap {
+		return fmt.Errorf("tree path exceeds %d bytes", TreePathBytesCap)
 	}
-	if strings.Count(path, "/")+1 > maxTreeDepth {
-		return fmt.Errorf("tree path %q exceeds depth %d", path, maxTreeDepth)
+	if strings.Count(path, "/")+1 > TreeDepthCap {
+		return fmt.Errorf("tree path %q exceeds depth %d", path, TreeDepthCap)
 	}
 	if err := validateTreePathShape(path); err != nil {
 		return err
@@ -836,11 +838,11 @@ func (r *symlinkResolver) enter(part string, state *symlinkResolveState) error {
 		return fmt.Errorf("symlink %q targets a .git component", state.origin)
 	}
 	state.stack = append(state.stack, part)
-	if len(state.stack) > maxTreeDepth {
-		return fmt.Errorf("symlink %q resolves beyond depth %d", state.origin, maxTreeDepth)
+	if len(state.stack) > TreeDepthCap {
+		return fmt.Errorf("symlink %q resolves beyond depth %d", state.origin, TreeDepthCap)
 	}
 	candidate := strings.Join(state.stack, "/")
-	if len(candidate) > maxTreePathBytes {
+	if len(candidate) > TreePathBytesCap {
 		return fmt.Errorf("symlink %q resolves to an overlong path", state.origin)
 	}
 	if _, ok := r.symlinks[candidate]; !ok {

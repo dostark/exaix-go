@@ -19,12 +19,15 @@ import (
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
 	// RecordStagingQuarantined names the log record of a staging tree that failed inspection.
 	RecordStagingQuarantined = "attempt.staging.quarantined"
+	// RecordAttemptDirectoryKept names the log record of an attempt directory that a release could not remove.
+	RecordAttemptDirectoryKept = "attempt.directory.kept"
 	// MaxStagingEntries bounds the entries that one inspection walks, directories included.
 	MaxStagingEntries = 4 * attempt.DefaultStagingMaxFiles
 
@@ -43,6 +46,11 @@ const (
 
 	artifactEntryScanLimit = 2
 
+	// The deepest tree that a walk accepts is below releaseDepthCap, so only a hostile tree reaches it.
+	releaseDepthCap  = 2 * l0.TreeDepthCap
+	releaseTimeLimit = 5 * time.Second
+	releaseReadBatch = 1024
+
 	fieldAttemptID  = "attempt_id"
 	fieldViolations = "violations"
 )
@@ -52,6 +60,9 @@ var ErrAttemptWorkspace = errors.New("attempt_workspace_invalid")
 
 // ErrStagingUnreadable reports a staging tree that inspection cannot walk. The caller quarantines it.
 var ErrStagingUnreadable = errors.New("staging_unreadable")
+
+// ErrAttemptTreeKept reports an attempt tree over the depth or time limit of a release. The directory stays.
+var ErrAttemptTreeKept = errors.New("attempt_tree_kept")
 
 // AttemptWorkspace owns one per-attempt directory with read-only assets, the env file, the IPC directory and staging.
 type AttemptWorkspace struct {
@@ -371,7 +382,7 @@ func (ws *AttemptWorkspace) RemoveToken() error {
 
 // WorkOwnershipReclaimable reports whether an ownership report found no daemon-owned work entries.
 func WorkOwnershipReclaimable(report attempt.StagingOwnershipReport) bool {
-	return report.DaemonOwned == 0
+	return !report.DaemonOwned
 }
 
 // EnvFile returns the host path of token.env.
@@ -412,49 +423,61 @@ func (ws *AttemptWorkspace) Inspect(
 	return report, nil
 }
 
+type stagingWalk struct {
+	policy   attempt.StagingPolicy
+	entries  []attempt.StagingEntry
+	listed   int
+	overflow bool
+}
+
 func (ws *AttemptWorkspace) walkStaging(
 	ctx context.Context, policy attempt.StagingPolicy,
 ) ([]attempt.StagingEntry, bool, error) {
-	var (
-		entries  []attempt.StagingEntry
-		overflow bool
-	)
-	walkErr := fs.WalkDir(ws.root.FS(), stagingDirName, func(name string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		if name == stagingDirName {
-			return nil
-		}
-		if len(entries) >= MaxStagingEntries {
-			overflow = true
-			return fs.SkipAll
-		}
-		entry, err := ws.stagingEntry(name, policy)
-		if err != nil {
-			return err
-		}
-		entries = append(entries, entry)
-		return skipTooDeep(d, entry, policy)
-	})
-	if walkErr != nil {
+	walk := &stagingWalk{policy: policy}
+	if err := ws.walkStagingDir(ctx, stagingDirName, walk); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, false, ctxErr
 		}
 		return nil, false, ErrStagingUnreadable
 	}
-	return entries, overflow, nil
+	return walk.entries, walk.overflow, nil
 }
 
-// skipTooDeep stops at a directory that is already too deep. The directory itself carries the violation.
-func skipTooDeep(d fs.DirEntry, entry attempt.StagingEntry, policy attempt.StagingPolicy) error {
-	if d.IsDir() && strings.Count(entry.RelPath, "/") >= policy.MaxDepth {
-		return fs.SkipDir
+// walkStagingDir walks one directory in name order. It never lists more than MaxStagingEntries+1 entries of the
+// complete tree, so a wide directory cannot fill the memory of the daemon.
+func (ws *AttemptWorkspace) walkStagingDir(ctx context.Context, dir string, walk *stagingWalk) error {
+	items, err := readWorkDir(ctx, ws.root, dir, MaxStagingEntries+1-walk.listed)
+	if err != nil {
+		return err
+	}
+	walk.listed += len(items)
+	slices.SortFunc(items, func(left, right fs.DirEntry) int { return strings.Compare(left.Name(), right.Name()) })
+	for _, item := range items {
+		if len(walk.entries) >= MaxStagingEntries {
+			walk.overflow = true
+			return nil
+		}
+		if err := ws.walkStagingItem(ctx, path.Join(dir, item.Name()), item.IsDir(), walk); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+func (ws *AttemptWorkspace) walkStagingItem(ctx context.Context, name string, isDir bool, walk *stagingWalk) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	entry, err := ws.stagingEntry(name, walk.policy)
+	if err != nil {
+		return err
+	}
+	walk.entries = append(walk.entries, entry)
+	// A directory that is already too deep carries the violation itself.
+	if !isDir || strings.Count(entry.RelPath, "/") >= walk.policy.MaxDepth {
+		return nil
+	}
+	return ws.walkStagingDir(ctx, name, walk)
 }
 
 func (ws *AttemptWorkspace) stagingEntry(name string, policy attempt.StagingPolicy) (attempt.StagingEntry, error) {
@@ -514,6 +537,7 @@ func openListedRegular(root *os.Root, name string, listed fs.FileInfo, flags int
 }
 
 // Release removes token.env first. With keep it returns the directory for the operator, otherwise it removes the tree.
+// A tree over the depth or time limit stays, and Release returns its directory with the error.
 func (ws *AttemptWorkspace) Release(keep bool) (string, error) {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
@@ -524,28 +548,69 @@ func (ws *AttemptWorkspace) Release(keep bool) (string, error) {
 	if err := ws.root.Remove(tokenEnvName); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		releaseErr = err
 	}
+	// The worker is gone, so no other user needs to pass the attempt root.
+	if err := ws.root.Chmod(".", stagingDirMode); err != nil && !errors.Is(err, fs.ErrNotExist) && releaseErr == nil {
+		releaseErr = err
+	}
+	root := ws.root
+	ws.root = nil
+	defer func() { _ = root.Close() }()
 	if keep {
-		_ = ws.root.Close()
-		ws.root = nil
 		return ws.dir, releaseErr
 	}
-	ws.unlockTree()
-	_ = ws.root.Close()
-	ws.root = nil
-	if err := os.RemoveAll(ws.dir); err != nil && releaseErr == nil {
-		releaseErr = err
+	err := removeAttemptTree(root, 0, time.Now().Add(releaseTimeLimit))
+	if err == nil {
+		err = os.Remove(ws.dir)
+	}
+	if _, statErr := os.Lstat(ws.dir); err != nil && !errors.Is(statErr, fs.ErrNotExist) {
+		ws.logger.Error(RecordAttemptDirectoryKept, fieldAttemptID, ws.attemptID)
+		return ws.dir, err
 	}
 	return "", releaseErr
 }
 
-// unlockTree gives the owner write access to every directory, so read-only or locked directories can be removed.
-func (ws *AttemptWorkspace) unlockTree() {
-	_ = fs.WalkDir(ws.root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			_ = ws.root.Chmod(name, attemptDirMode)
+// removeAttemptTree removes every entry below root through directory handles, so the cost of an entry does not
+// grow with its depth. It stops at the first entry that it cannot remove, at releaseDepthCap and at the deadline.
+func removeAttemptTree(root *os.Root, depth int, deadline time.Time) error {
+	if depth > releaseDepthCap {
+		return ErrAttemptTreeKept
+	}
+	for {
+		items, err := listDirectory(root, ".", releaseReadBatch)
+		if err != nil || len(items) == 0 {
+			return err
 		}
-		return nil
-	})
+		for _, item := range items {
+			if time.Now().After(deadline) {
+				return ErrAttemptTreeKept
+			}
+			if err := removeAttemptEntry(root, item, depth, deadline); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func removeAttemptEntry(root *os.Root, item fs.DirEntry, depth int, deadline time.Time) error {
+	name := item.Name()
+	err := root.Remove(name)
+	if err == nil || !item.IsDir() {
+		return err
+	}
+	// The owner needs access to a read-only or locked directory before its entries can go.
+	if chmodErr := root.Chmod(name, stagingDirMode); chmodErr != nil {
+		return chmodErr
+	}
+	child, err := root.OpenRoot(name)
+	if err != nil {
+		return err
+	}
+	err = removeAttemptTree(child, depth+1, deadline)
+	_ = child.Close()
+	if err != nil {
+		return err
+	}
+	return root.Remove(name)
 }
 
 func attemptExecutableDigest(executable string) (leaf.Digest, error) {

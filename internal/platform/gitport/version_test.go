@@ -1,10 +1,13 @@
 package gitport
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/dostark/exaix-go/internal/platform/oci"
 )
 
 func TestOldGitRefused(t *testing.T) {
@@ -98,5 +101,20 @@ func requireVersionError(t *testing.T, label string, err error) {
 	t.Helper()
 	if !errors.Is(err, ErrGitVersionUnsupported) || err.Error() != "git_version_unsupported" {
 		t.Fatalf("%s = %v, want git_version_unsupported", label, err)
+	}
+}
+
+// TestFixGitRefusesCutOutput gives each caller a valid answer that the runner cut at its limit.
+func TestFixGitRefusesCutOutput(t *testing.T) {
+	t.Parallel()
+	runner := &fakeGitRunner{run: func(context.Context, oci.ProcessRequest) (oci.RawProcessOutput, error) {
+		return oci.RawProcessOutput{Stdout: "git version 2.45.0\n", StdoutCut: true}, nil
+	}}
+	if version, err := ReadVersion(t.Context(), runner); !errors.Is(err, ErrGitVersionUnsupported) {
+		t.Fatalf("ReadVersion = %+v, %v, want ErrGitVersionUnsupported", version, err)
+	}
+	port := &Port{runner: runner, gitDir: "/repo/.git"}
+	if _, err := port.run(t.Context(), []string{"rev-parse"}); !errors.Is(err, errGitOperation) {
+		t.Fatalf("run error = %v, want errGitOperation", err)
 	}
 }

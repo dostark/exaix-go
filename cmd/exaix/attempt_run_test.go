@@ -136,6 +136,7 @@ rm)
 	exit 0 ;;
 unshare)
 	printf '%s\n' "$*" >> "$dir/unshare-runs"
+	case "$*" in *" -printf "*) printf 'end\0' ;; esac
 	exit 0 ;;
 run) ;;
 *)

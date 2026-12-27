@@ -3,10 +3,12 @@ package oci_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -247,7 +249,7 @@ func TestStagingOwnershipArgvAndTrustedChown(t *testing.T) {
 			return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
 		}
 		if len(req.Args) > 3 && req.Args[0] == "unshare" && req.Args[3] == "-xdev" {
-			return oci.RawProcessOutput{ExitCode: 0, Stdout: "0\x00f\x00daemon-owned\x00"}, nil
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: "daemon\x00"}, nil
 		}
 		return oci.RawProcessOutput{ExitCode: 0}, nil
 	}
@@ -283,11 +285,18 @@ func assertStagingArgvs(
 	if inspectErr != nil {
 		t.Fatalf("InspectStagingOwnershipArgv: %v", inspectErr)
 	}
-	wantInspect := []string{"unshare", findPath, staging, "-xdev", "-mindepth", "1", "-printf", "%U\\0%y\\0%P\\0"}
+	wantInspect := wantInspectionArgv(findPath, staging)
 	if !slices.Equal(inspect, wantInspect) {
 		t.Fatalf("inspection argv = %q, want %q", inspect, wantInspect)
 	}
 	return handover, reclaim, inspect
+}
+
+func wantInspectionArgv(findPath, dir string) []string {
+	return []string{
+		"unshare", findPath, dir, "-xdev", "-depth", "-samefile", dir, "-printf", "end\\0",
+		"-o", "-uid", "0", "-printf", "daemon\\0", "-quit",
+	}
 }
 
 func assertStagingArgvRefusals(t *testing.T, chownPath, staging string) {
@@ -303,21 +312,81 @@ func assertStagingArgvRefusals(t *testing.T, chownPath, staging string) {
 
 func assertStagingOwnershipParse(t *testing.T) {
 	t.Helper()
-	report, reportErr := oci.ParseStagingOwnershipOutput(
-		[]byte("0\x00f\x00daemon-owned\x0065532\x00f\x00worker-file\x00"), 1000,
-	)
-	if reportErr != nil || report.HostUID != 1000 || report.Entries != 2 || report.DaemonOwned != 1 {
-		t.Fatalf("parsed ownership report = %+v, %v", report, reportErr)
-	}
-	for name, output := range map[string][]byte{
-		"truncated":          []byte("0\x00f"),
-		"invalid uid":        []byte("not-a-uid\x00f\x00path\x00"),
-		"missing terminator": []byte("0\x00f\x00path"),
-	} {
-		_, parseErr := oci.ParseStagingOwnershipOutput(output, 1000)
-		if !errors.Is(parseErr, oci.ErrStagingInspection) {
-			t.Fatalf("%s parse error = %v, want ErrStagingInspection", name, parseErr)
+	for output, daemonOwned := range map[string]bool{"end\x00": false, "daemon\x00": true} {
+		report, err := oci.ParseStagingOwnershipOutput([]byte(output), 1000)
+		if err != nil || report.HostUID != 1000 || report.DaemonOwned != daemonOwned {
+			t.Fatalf("parsed ownership of %q = %+v, %v", output, report, err)
 		}
+	}
+	for _, output := range []string{"", "e", "end", "daemo", "daemon", "end\x00end\x00", "daemon\x00end\x00"} {
+		_, err := oci.ParseStagingOwnershipOutput([]byte(output), 1000)
+		if !errors.Is(err, oci.ErrStagingInspection) {
+			t.Fatalf("parse error of %q = %v, want ErrStagingInspection", output, err)
+		}
+	}
+}
+
+// TestFixOwnershipInspectionProvesCompleteness runs the inspection command of the argv on a real tree. The
+// answer has the same size for each tree, and a failed or cut inspection is never a complete one.
+func TestFixOwnershipInspectionProvesCompleteness(t *testing.T) {
+	t.Parallel()
+	_, findPath := resolveWorkBinaries(t)
+	dir := resolvedTempDir(t)
+	for index := range 300 {
+		if err := os.MkdirAll(filepath.Join(dir, strconv.Itoa(index), strings.Repeat("n", 200)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	argv, err := oci.InspectStagingOwnershipArgv(findPath, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := oci.NewProcessRunner(oci.ProcessPolicy{Approved: []string{"find"}},
+		map[string]string{"find": findPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspect := func(uid string) attempt.StagingOwnershipReport {
+		args := slices.Clone(argv[2:])
+		args[slices.Index(args, "-uid")+1] = uid
+		out, runErr := runner.Run(t.Context(), oci.ProcessRequest{Executable: "find", Args: args})
+		if runErr != nil || out.ExitCode != 0 {
+			t.Fatalf("find %q = %+v, %v", args, out, runErr)
+		}
+		report, parseErr := oci.ParseStagingOwnershipOutput([]byte(out.Stdout), 1000)
+		if parseErr != nil {
+			t.Fatalf("inspection output %q: %v", out.Stdout, parseErr)
+		}
+		return report
+	}
+	owner := strconv.Itoa(os.Geteuid())
+	if !inspect(owner).DaemonOwned {
+		t.Fatal("inspection missed the entries of the searched UID")
+	}
+	if inspect("4294967000").DaemonOwned {
+		t.Fatal("inspection found entries of an unused UID")
+	}
+}
+
+// TestFixCutOwnershipOutputRefused cuts the output exactly after a complete record.
+func TestFixCutOwnershipOutputRefused(t *testing.T) {
+	t.Parallel()
+	runner := &fakeRunner{runFn: func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
+		if req.Args[0] == "info" {
+			return oci.RawProcessOutput{Stdout: podmanInfoJSON}, nil
+		}
+		return oci.RawProcessOutput{Stdout: "end\x00", StdoutCut: true}, nil
+	}}
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = adapter.Attest(t.Context(), attempt.BackendPodman); err != nil {
+		t.Fatal(err)
+	}
+	_, err = adapter.InspectWorkOwnership(t.Context(), resolvedTempDir(t))
+	if !errors.Is(err, oci.ErrStagingInspection) {
+		t.Fatalf("cut inspection error = %v, want ErrStagingInspection", err)
 	}
 }
 
@@ -335,11 +404,15 @@ func assertStagingAdapterCalls(
 			_, inspectErr := adapter.InspectStagingOwnership(t.Context(), staging)
 			return inspectErr
 		}},
+		{"open mode", func() error { return os.Chmod(staging, 0o777) }},
 		{"reclaim", func() error { return adapter.ReclaimStaging(t.Context(), staging) }},
 	} {
 		if err := check.run(); err != nil {
 			t.Fatalf("%s: %v", check.name, err)
 		}
+	}
+	if info, err := os.Lstat(staging); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("reclaimed staging error = %v, want a directory with mode 0700", err)
 	}
 	if len(runner.calls) != len(wantArgs) {
 		t.Fatalf("unshare calls = %d, want %d", len(runner.calls), len(wantArgs))
@@ -497,8 +570,8 @@ func assertInspectionCallAndReport(
 	if got, want := strconv.FormatUint(uint64(report.HostUID), 10), strconv.Itoa(os.Geteuid()); got != want {
 		t.Fatalf("HostUID = %s, want host euid %s", got, want)
 	}
-	if report.Entries != 3 || report.DaemonOwned != 1 {
-		t.Fatalf("report = %+v, want 3 entries with 1 daemon-owned", report)
+	if !report.DaemonOwned {
+		t.Fatalf("report = %+v, want a daemon-owned entry", report)
 	}
 }
 
@@ -934,9 +1007,7 @@ func TestWorkHandoverReclaimArgv(t *testing.T) {
 		t.Fatal(err)
 	}
 	handover, reclaim := assertWorkArgvs(t, chownPath, work)
-	expectedInspect := []string{
-		"unshare", findPath, work, "-xdev", "-mindepth", "1", "-printf", "%U\\0%y\\0%P\\0",
-	}
+	expectedInspect := wantInspectionArgv(findPath, work)
 	runner := &fakeRunner{}
 	runner.runFn = workRunnerFunc()
 	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
@@ -995,7 +1066,7 @@ func workRunnerFunc() func(context.Context, oci.ProcessRequest) (oci.RawProcessO
 			return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
 		case "unshare":
 			if len(req.Args) > 3 && req.Args[3] == "-xdev" {
-				return oci.RawProcessOutput{ExitCode: 0, Stdout: "65532\x00f\x00worker.txt\x00"}, nil
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: "end\x00"}, nil
 			}
 			return oci.RawProcessOutput{ExitCode: 0}, nil
 		case "rm":
@@ -1012,12 +1083,23 @@ func assertWorkAdapterCalls(ctx context.Context, adapter *oci.Adapter, work stri
 	if err := adapter.HandOverWork(ctx, work); err != nil {
 		return err
 	}
+	// The worker can open its mount to every user.
+	if err := os.Chmod(work, 0o777); err != nil {
+		return err
+	}
 	report, err := adapter.InspectWorkOwnership(ctx, work)
-	if err != nil || report.DaemonOwned != 0 || report.Entries != 1 {
+	if err != nil || report.DaemonOwned {
 		return errors.New("inspect work ownership failed")
 	}
-	if err := adapter.ReclaimWork(ctx, work); err != nil {
+	if reclaimErr := adapter.ReclaimWork(ctx, work); reclaimErr != nil {
+		return reclaimErr
+	}
+	info, err := os.Lstat(work)
+	if err != nil {
 		return err
+	}
+	if info.Mode().Perm() != 0o700 {
+		return fmt.Errorf("reclaimed work mode = %v, want 0700", info.Mode())
 	}
 	return adapter.ReclaimAttempt(ctx, testAttemptID)
 }

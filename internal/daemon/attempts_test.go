@@ -824,7 +824,7 @@ func TestHandOverStagingFailureRefuses(t *testing.T) {
 
 func TestDaemonOwnedStagingQuarantines(t *testing.T) {
 	h := newHarness(t)
-	h.runtime.ownership = attempt.StagingOwnershipReport{HostUID: 1000, Entries: 2, DaemonOwned: 1}
+	h.runtime.ownership = attempt.StagingOwnershipReport{HostUID: 1000, DaemonOwned: true}
 	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
 	if resp.Category != daemon.AttemptCategoryQuarantined ||
 		resp.Reason != daemon.AttemptReasonWorkerUIDMapped || resp.KeptDir != keptDir {
@@ -875,7 +875,7 @@ func TestStagingOwnershipInspectionFailureQuarantines(t *testing.T) {
 func TestStagingOwnershipCheckRequiresRemoval(t *testing.T) {
 	h := newHarness(t)
 	h.runtime.removed = false
-	h.runtime.ownership = attempt.StagingOwnershipReport{HostUID: 1000, Entries: 1, DaemonOwned: 1}
+	h.runtime.ownership = attempt.StagingOwnershipReport{HostUID: 1000, DaemonOwned: true}
 	resp := h.coord.Run(t.Context(), probeRequest(attemptImage))
 	if resp.Category != daemon.AttemptCategoryQuarantined ||
 		resp.Reason != daemon.AttemptReasonCleanupFailed || resp.KeptDir != keptDir {

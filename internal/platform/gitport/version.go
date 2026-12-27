@@ -90,7 +90,7 @@ func ReadVersion(ctx context.Context, runner gitRunner) (Version, error) {
 		MaxOutputBytes: MaxVersionOutputBytes,
 		Timeout:        gitCommandTimeout,
 	})
-	if err != nil || raw.ExitCode != 0 {
+	if err != nil || raw.ExitCode != 0 || raw.StdoutCut {
 		return Version{}, ErrGitVersionUnsupported
 	}
 	return ParseGitVersion(raw.Stdout)
