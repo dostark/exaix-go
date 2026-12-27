@@ -796,3 +796,58 @@ func TestFixStagingWalkBoundsWideDirectory(t *testing.T) {
 		t.Fatalf("listed %d, entries %d, overflow %t", walk.listed, len(walk.entries), walk.overflow)
 	}
 }
+
+// TestFixStagingWalkRefusesInvalidName checks that a name that is not UTF-8 makes the staging tree unreadable.
+func TestFixStagingWalkRefusesInvalidName(t *testing.T) {
+	invalid := string([]byte{'a', 0xff})
+	for name, plant := range map[string]func(path string) error{
+		"file":      func(path string) error { return os.WriteFile(path, nil, 0o600) },
+		"directory": func(path string) error { return os.Mkdir(path, 0o700) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws := walkWorkspace(t)
+			treeNoError(t, plant(filepath.Join(ws.StagingDir(), invalid)))
+			report, err := ws.Inspect(t.Context(), walkProof(t), attempt.DefaultStagingPolicy())
+			if !errors.Is(err, ErrStagingUnreadable) || report.OK {
+				t.Fatalf("Inspect = %+v, %v, want ErrStagingUnreadable", report, err)
+			}
+		})
+	}
+}
+
+// TestFixStagingWalkBoundsNestedLists uses the list budget before the walk reaches the last directories.
+func TestFixStagingWalkBoundsNestedLists(t *testing.T) {
+	ws := walkWorkspace(t)
+	for index := range MaxStagingEntries - 200 {
+		dir := filepath.Join(ws.StagingDir(), fmt.Sprintf("d%d", index))
+		treeNoError(t, os.Mkdir(dir, 0o700))
+		for _, file := range []string{"a", "b"} {
+			treeNoError(t, os.WriteFile(filepath.Join(dir, file), nil, 0o600))
+		}
+	}
+	walk := &stagingWalk{policy: attempt.DefaultStagingPolicy()}
+	treeNoError(t, ws.walkStagingDir(t.Context(), stagingDirName, walk))
+	if walk.listed != MaxStagingEntries+1 || !walk.overflow {
+		t.Fatalf("listed %d, overflow %t, want %d listed entries and an overflow",
+			walk.listed, walk.overflow, MaxStagingEntries+1)
+	}
+}
+
+// TestFixStagingHashStopsAtTotalLimit checks that the inspection hashes no file over the total byte limit and
+// that the violation stays the same.
+func TestFixStagingHashStopsAtTotalLimit(t *testing.T) {
+	ws := walkWorkspace(t)
+	for _, name := range []string{"a", "b", "c"} {
+		treeNoError(t, os.WriteFile(filepath.Join(ws.StagingDir(), name), []byte("1234"), 0o600))
+	}
+	policy := attempt.DefaultStagingPolicy()
+	policy.MaxTotalBytes = 8
+	report, err := ws.Inspect(t.Context(), walkProof(t), policy)
+	treeNoError(t, err)
+	requireSliceEqual(t, "violations", report.Violations, []string{attempt.StagingViolationBudgetExceeded})
+	hashed := make([]bool, 0, len(report.Entries))
+	for _, entry := range report.Entries {
+		hashed = append(hashed, entry.SHA256 != "")
+	}
+	requireSliceEqual(t, "hashed files", hashed, []bool{true, true, false})
+}

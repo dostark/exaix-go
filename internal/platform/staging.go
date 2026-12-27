@@ -47,8 +47,9 @@ const (
 	artifactEntryScanLimit = 2
 
 	// The deepest tree that a walk accepts is below releaseDepthCap, so only a hostile tree reaches it.
-	releaseDepthCap  = 2 * l0.TreeDepthCap
-	releaseTimeLimit = 5 * time.Second
+	releaseDepthCap = 2 * l0.TreeDepthCap
+	// The time limit lets a slow disk remove an ordinary tree of l0.TreeEntryCap entries. It stops a very wide tree.
+	releaseTimeLimit = 30 * time.Second
 	releaseReadBatch = 1024
 
 	fieldAttemptID  = "attempt_id"
@@ -427,6 +428,7 @@ type stagingWalk struct {
 	policy   attempt.StagingPolicy
 	entries  []attempt.StagingEntry
 	listed   int
+	hashed   int64
 	overflow bool
 }
 
@@ -446,7 +448,12 @@ func (ws *AttemptWorkspace) walkStaging(
 // walkStagingDir walks one directory in name order. It never lists more than MaxStagingEntries+1 entries of the
 // complete tree, so a wide directory cannot fill the memory of the daemon.
 func (ws *AttemptWorkspace) walkStagingDir(ctx context.Context, dir string, walk *stagingWalk) error {
-	items, err := readWorkDir(ctx, ws.root, dir, MaxStagingEntries+1-walk.listed)
+	remaining := MaxStagingEntries + 1 - walk.listed
+	if remaining <= 0 {
+		walk.overflow = true
+		return nil
+	}
+	items, err := readWorkDir(ctx, ws.root, dir, remaining)
 	if err != nil {
 		return err
 	}
@@ -468,7 +475,10 @@ func (ws *AttemptWorkspace) walkStagingItem(ctx context.Context, name string, is
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	entry, err := ws.stagingEntry(name, walk.policy)
+	if !utf8.ValidString(name) {
+		return ErrStagingUnreadable
+	}
+	entry, err := ws.stagingEntry(name, walk)
 	if err != nil {
 		return err
 	}
@@ -480,7 +490,9 @@ func (ws *AttemptWorkspace) walkStagingItem(ctx context.Context, name string, is
 	return ws.walkStagingDir(ctx, name, walk)
 }
 
-func (ws *AttemptWorkspace) stagingEntry(name string, policy attempt.StagingPolicy) (attempt.StagingEntry, error) {
+// stagingEntry reads one entry. It hashes no file that brings the hashed bytes over the total limit, because the
+// size alone then gives the violation.
+func (ws *AttemptWorkspace) stagingEntry(name string, walk *stagingWalk) (attempt.StagingEntry, error) {
 	info, err := ws.root.Lstat(name)
 	if err != nil {
 		return attempt.StagingEntry{}, err
@@ -498,10 +510,12 @@ func (ws *AttemptWorkspace) stagingEntry(name string, policy attempt.StagingPoli
 		entry.Kind = attempt.EntryKindSymlink
 	case mode.IsRegular():
 		entry.Kind = attempt.EntryKindRegular
-		if links == 1 && info.Size() <= policy.MaxFileBytes {
-			if entry.SHA256, err = ws.digest(name, info, policy.MaxFileBytes); err != nil {
+		if links == 1 && info.Size() <= walk.policy.MaxFileBytes &&
+			info.Size() <= walk.policy.MaxTotalBytes-walk.hashed {
+			if entry.SHA256, err = ws.digest(name, info, walk.policy.MaxFileBytes); err != nil {
 				return attempt.StagingEntry{}, err
 			}
+			walk.hashed += info.Size()
 		}
 	default:
 		entry.Kind = attempt.EntryKindSpecial

@@ -99,7 +99,10 @@ func assertSeccompHeaderAndArchitectures(t *testing.T, doc seccompDocument) {
 
 func collectAllowedSeccompSyscalls(t *testing.T, doc seccompDocument) (allowed map[string]bool, socketRules int) {
 	t.Helper()
-	forbidden := []string{"ptrace", "bpf", "mount", "keyctl", "unshare"}
+	forbidden := []string{
+		"ptrace", "bpf", "mount", "keyctl", "unshare", "setns", "chroot", "pivot_root",
+		"symlink", "symlinkat", "link", "linkat", "mknod", "mknodat",
+	}
 	allowed = map[string]bool{}
 	for _, rule := range doc.Syscalls {
 		if rule.Action != "SCMP_ACT_ALLOW" {

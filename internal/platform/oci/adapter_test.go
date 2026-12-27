@@ -390,6 +390,24 @@ func TestFixCutOwnershipOutputRefused(t *testing.T) {
 	}
 }
 
+// TestFixCutBackendInfoRefused gives a complete information document that the runner reports as cut.
+func TestFixCutBackendInfoRefused(t *testing.T) {
+	t.Parallel()
+	for _, cut := range []bool{false, true} {
+		runner := &fakeRunner{runFn: func(context.Context, oci.ProcessRequest) (oci.RawProcessOutput, error) {
+			return oci.RawProcessOutput{Stdout: podmanInfoJSON, StdoutCut: cut}, nil
+		}}
+		adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prof, err := adapter.Attest(t.Context(), attempt.BackendPodman)
+		if err != nil || prof.Qualified == cut {
+			t.Fatalf("Attest with cut output %t = %+v, %v", cut, prof, err)
+		}
+	}
+}
+
 func assertStagingAdapterCalls(
 	t *testing.T, runner *fakeRunner, adapter *oci.Adapter, staging string, wantArgs [][]string,
 ) {
