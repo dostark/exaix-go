@@ -322,15 +322,16 @@ func AppendHistory(entries []HistoryEntry, entry HistoryEntry, maxRunes int) []H
 }
 
 // executionHistoryText renders the newest history entries that fit in both bounds. When the last entry alone
-// is over maxRunes, the text keeps the end of that entry.
+// is over a bound, the text keeps the end of that entry.
 func executionHistoryText(entries []HistoryEntry, maxRunes, maxBytes int) string {
 	start := historyStart(entries, maxRunes, maxBytes)
-	if start == len(entries) && start > 0 && maxRunes > 0 {
+	if start == len(entries) && start > 0 {
 		last := entries[start-1]
-		if text := lastRunes(historyLabel(last)+last.Content, maxRunes); len(text) <= maxBytes {
-			return text
+		text := historyLabel(last) + last.Content
+		if maxRunes > 0 {
+			text = lastRunes(text, maxRunes)
 		}
-		return ""
+		return lastBytes(text, maxBytes)
 	}
 	lines := make([]string, 0, len(entries)-start)
 	for _, entry := range entries[start:] {
@@ -369,6 +370,15 @@ func lastRunes(text string, limit int) string {
 		skip--
 	}
 	return ""
+}
+
+// lastBytes returns the end of text that has at most limit bytes and starts at a rune.
+func lastBytes(text string, limit int) string {
+	offset := max(0, len(text)-max(limit, 0))
+	for offset < len(text) && !utf8.RuneStart(text[offset]) {
+		offset++
+	}
+	return text[offset:]
 }
 
 func buildExecutionPromptHead(in PromptInput) string {

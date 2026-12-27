@@ -141,6 +141,7 @@ type Config struct {
 	PortalKnowledge     PortalKnowledgeConfig
 	Tokenizer           TokenizerConfig
 	Execution           ExecutionConfig
+	React               ReactConfig
 }
 
 // DecodeConfig decodes a TOML Exaix configuration file under limits.
@@ -194,7 +195,7 @@ func configKnownKeys() []string {
 		keyFlow, "max_flow_retry_cost_usd", "request_analysis", "rate_limiting", keyGit,
 		keyProviderStrategy, keyPolicySection, keyRouting, keyModelRegistry, keySessionDelegate, keyCliDelegate,
 		keyGuardrail, keyHitl, "providers", "mock", keyUI, keyCostTracking, keyHealth,
-		"portal_knowledge", keyDogfood, "tokenizer", "execution", keyPlanning,
+		"portal_knowledge", keyDogfood, "tokenizer", "execution", keyPlanning, keyReact,
 	}
 }
 
@@ -271,6 +272,7 @@ func defaultConfig() Config {
 		PortalKnowledge:  defaultPortalKnowledgeConfig(),
 		Tokenizer:        defaultTokenizerConfig(),
 		Execution:        defaultExecutionConfig(),
+		React:            defaultReactConfig(),
 	}
 }
 
@@ -325,6 +327,7 @@ func decodeGateConfig(kept map[string]Value, out *Config, base Path, issues []Is
 	)
 	out.Tokenizer, issues = decodeConfigBlock(kept, keyTokenizer, out.Tokenizer, base, issues, decodeTokenizerConfig)
 	out.Execution, issues = decodeConfigBlock(kept, keyExecution, out.Execution, base, issues, decodeExecutionConfig)
+	out.React, issues = decodeConfigBlock(kept, keyReact, out.React, base, issues, decodeReactConfig)
 	return issues
 }
 

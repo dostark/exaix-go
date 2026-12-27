@@ -79,6 +79,21 @@ func TestExecutionTaskStrictDecode(t *testing.T) {
 	assertExecutionTaskSizeLimit(t)
 }
 
+func TestExecutionTaskBounds(t *testing.T) {
+	for chars, valid := range map[int]bool{199: false, 200: true, 4000: true, 100000: true, 100001: false} {
+		task := validExecutionTask()
+		task.ToolResultHistoryMaxChars = chars
+		if _, err := EncodeExecutionTask(task); (err == nil) != valid {
+			t.Errorf("EncodeExecutionTask with %d result characters = %v, want valid %t", chars, err, valid)
+		}
+		decoded, err := DecodeExecutionTask(validTaskRaw(t, task))
+		if (err == nil) != valid || (valid && decoded.ToolResultHistoryMaxChars != chars) {
+			t.Errorf("DecodeExecutionTask with %d result characters = %d, %v, want valid %t",
+				chars, decoded.ToolResultHistoryMaxChars, err, valid)
+		}
+	}
+}
+
 func assertExecutionPromptMembers(t *testing.T, raw []byte) {
 	t.Helper()
 	members := map[string]string{
@@ -214,8 +229,8 @@ func executionTaskMutations() map[string]func(*ExecutionTask) {
 		"nil grep exclude dirs":         func(task *ExecutionTask) { task.GrepExcludeDirs = nil },
 		"empty grep exclude dir":        func(task *ExecutionTask) { task.GrepExcludeDirs = []string{"lib", ""} },
 		"invalid grep exclude dir utf8": func(task *ExecutionTask) { task.GrepExcludeDirs = []string{"bad\xff"} },
-		"history max below fixed":       func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 3999 },
-		"history max above fixed":       func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 4001 },
+		"result chars below minimum":    func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 199 },
+		"result chars above maximum":    func(task *ExecutionTask) { task.ToolResultHistoryMaxChars = 100001 },
 		"history runes negative":        func(task *ExecutionTask) { task.HistoryMaxRunes = -1 },
 		"history runes over":            func(task *ExecutionTask) { task.HistoryMaxRunes = 4000001 },
 		"invalid portal utf8":           func(task *ExecutionTask) { task.Prompt.PortalContext = "bad\xff" },

@@ -1,6 +1,9 @@
 package l1
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 const (
 	goMaxFileBytesDefault = 4 << 20
@@ -23,13 +26,17 @@ func goOnlyConfigSettings() []ConfigDefinition {
 	}}
 }
 
+// goIntegerSettings returns the keys of the generated list whose Go-only section decoder refuses a fraction. A
+// stored fraction would stop each later start of the daemon.
+func goIntegerSettings() []string {
+	return []string{"react.max_tokens", "react.tool_result_history_max_chars"}
+}
+
 //nolint:gochecknoglobals // Immutable admin config registry initialized once.
 var cachedAdminConfigRegistryWithGoOnly = sync.OnceValue(func() *ConfigRegistry {
 	registry := NewConfigRegistry()
-	if err := RegisterAdminConfigSettings(registry); err != nil {
-		panic("admin config settings: " + err.Error())
-	}
-	for _, definition := range goOnlyConfigSettings() {
+	for _, definition := range slices.Concat(adminConfigSettings(), goOnlyConfigSettings()) {
+		definition.Integer = definition.Integer || slices.Contains(goIntegerSettings(), definition.Key)
 		if err := registry.Register(definition); err != nil {
 			panic("admin config settings: " + err.Error())
 		}

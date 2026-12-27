@@ -164,6 +164,8 @@ type execFullScenarioOptions struct {
 	before func(index int, r *http.Request) bool
 	// otherRepo is the repository of a second portal with the alias restartOtherAlias.
 	otherRepo string
+	// config is added to the end of the daemon configuration.
+	config string
 }
 
 // newExecFullScenarioFixture creates a workspace and Git fixture for request-to-plan-to-execution scenarios.
@@ -192,6 +194,7 @@ func newExecFullScenarioFixture(t *testing.T, opts execFullScenarioOptions) *exe
 	if opts.otherRepo != "" {
 		body += fmt.Sprintf("[[portals]]\nalias = %q\ntarget_path = %q\n", restartOtherAlias, opts.otherRepo)
 	}
+	body += opts.config
 	configPath := writeDaemonConfig(t, root, body)
 	startup := openExecScenarioStartup(t, root, configPath)
 	return &execScenarioFixture{
@@ -971,22 +974,109 @@ func assertNoWorkAfterPark(t *testing.T, f *execScenarioFixture, prevRowID int64
 	}
 }
 
+// TestReactConfigReachesProviderRequest runs one step that reads a large file. The captured requests show the
+// [react] values of the built daemon and the cut result line of the built worker.
+func TestReactConfigReachesProviderRequest(t *testing.T) {
+	t.Parallel()
+	const configured = "[react]\ntool_result_history_max_chars = 200\ntemperature = 0.7\nmax_tokens = 1234\n"
+	content := strings.Repeat("0123456789", 500)
+	for name, tt := range map[string]struct {
+		config, override string
+		chars            int
+		want             scenarioRequestOptions
+	}{
+		"default":        {"", "", 4000, scenarioRequestOptions{Temperature: 0.1, MaxTokens: 8192}},
+		"configured":     {configured, "", 200, scenarioRequestOptions{Temperature: 0.7, MaxTokens: 1234}},
+		"admin override": {configured, "0.3", 200, scenarioRequestOptions{Temperature: 0.3, MaxTokens: 1234}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			options, prompts := reactScenarioRequests(t, tt.config, tt.override, content)
+			// The planning request comes first. It does not use [react].
+			if want := []scenarioRequestOptions{{}, tt.want, tt.want, tt.want}; !slices.Equal(options, want) {
+				t.Fatalf("request options = %+v, want %+v", options, want)
+			}
+			line := `Tool read_file result: {"content":"` + content
+			if want := "RESULT: " + line[:tt.chars] + "...\n\n"; !strings.Contains(prompts[2], want) {
+				t.Errorf("the second turn has no result line of %d characters:\n%s", tt.chars, prompts[2])
+			}
+		})
+	}
+}
+
+// reactScenarioRequests runs one step that reads content. It returns the options and the prompt of each provider
+// request. An override of react.temperature goes to the running daemon before the request is planned.
+func reactScenarioRequests(
+	t *testing.T, config, override, content string,
+) (options []scenarioRequestOptions, prompts []string) {
+	t.Helper()
+	const read = "THOUGHT: read the file\n```toml\n[[actions]]\ntool = \"read_file\"\n" +
+		"[actions.params]\npath = \"big.txt\"\n```"
+	f := newExecFullScenarioFixture(t, execFullScenarioOptions{
+		format: l0.GitObjectFormatSHA1, planJSON: scenarioOneStepPlanJSON(t), config: config,
+		turns: []string{read, scenarioWriteTurn("src/a.txt", "step one"), scenarioCompleteTurn()},
+	})
+	f.commitBaseFiles(t, map[string]string{"big.txt": content})
+	d := f.start(t)
+	defer d.stop()
+	if override != "" {
+		set := runExactl(t, f.binary, "config", "set", "react.temperature", override, "--config", f.config)
+		if set.code != exitOK {
+			t.Fatalf("config set = %+v", set)
+		}
+	}
+	f.activatePortal(t)
+	f.approveRun(t, execScenarioRunID, "approve-react", f.planRun(t, execScenarioRunID, execScenarioAlias))
+	f.waitCommittedAndParked(t)
+	for _, body := range f.server.recorded() {
+		option, prompt := scenarioRequest(t, body)
+		options, prompts = append(options, option), append(prompts, prompt)
+	}
+	return options, prompts
+}
+
+type scenarioRequestOptions struct {
+	Temperature float64 `json:"temperature"`
+	MaxTokens   int     `json:"max_completion_tokens"`
+}
+
+// scenarioRequest returns the options and the last message text of one captured provider request.
+func scenarioRequest(t *testing.T, body string) (options scenarioRequestOptions, prompt string) {
+	t.Helper()
+	var request struct {
+		scenarioRequestOptions
+		Messages []struct {
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(body), &request); err != nil || len(request.Messages) == 0 {
+		t.Fatalf("provider request = %v: %s", err, body)
+	}
+	return request.scenarioRequestOptions, request.Messages[len(request.Messages)-1].Content
+}
+
+// scenarioOneStepPlanJSON returns a plan with one step that writes src/a.txt.
+func scenarioOneStepPlanJSON(t *testing.T) string {
+	t.Helper()
+	return scenarioPlanJSON(t, scenarioPlanSpec{
+		Title: execScenarioPlanTitle, Description: "Edit one scoped file.",
+		Steps: []scenarioStepSpec{{
+			Step: 1, Title: execScenarioStep1Name, Description: "Update src/a.txt",
+			Actions: []scenarioPlanAction{{
+				Tool: "write_file", Params: map[string]string{"path": "src/a.txt", "content": "step one"},
+			}},
+		}},
+	})
+}
+
 // newSkillScenario returns a one-step run whose Blueprint has one critical default skill.
 func newSkillScenario(t *testing.T, before func(int, *http.Request) bool) *execScenarioFixture {
 	t.Helper()
 	f := newExecFullScenarioFixture(t, execFullScenarioOptions{
-		format: l0.GitObjectFormatSHA1,
-		planJSON: scenarioPlanJSON(t, scenarioPlanSpec{
-			Title: execScenarioPlanTitle, Description: "Edit one scoped file.",
-			Steps: []scenarioStepSpec{{
-				Step: 1, Title: execScenarioStep1Name, Description: "Update src/a.txt",
-				Actions: []scenarioPlanAction{{
-					Tool: "write_file", Params: map[string]string{"path": "src/a.txt", "content": "step one"},
-				}},
-			}},
-		}),
-		turns:  []string{scenarioWriteTurn("src/a.txt", "step one"), scenarioCompleteTurn()},
-		before: before,
+		format:   l0.GitObjectFormatSHA1,
+		planJSON: scenarioOneStepPlanJSON(t),
+		turns:    []string{scenarioWriteTurn("src/a.txt", "step one"), scenarioCompleteTurn()},
+		before:   before,
 	})
 	blueprint := strings.Replace(execScenarioBlueprint, "---\n\n", "default_skills: [api-rules]\n---\n\n", 1)
 	path := filepath.Join(f.root, "Blueprints", "Agents", "coder.md")

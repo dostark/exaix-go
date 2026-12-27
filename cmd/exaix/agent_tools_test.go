@@ -18,10 +18,13 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/workeripc"
 )
 
 func toolWorkRoot(t *testing.T) (root *os.Root, dir string) {
@@ -860,6 +863,7 @@ func TestExecutionToolsStayInsideWorkerMemory(t *testing.T) {
 	requireNoError(t, os.WriteFile(filepath.Join(dir, "control.bin"), append(control, 'x'), 0o600))
 	requireNoError(t, os.WriteFile(filepath.Join(dir, "lines.txt"), bytes.Repeat([]byte("\n"), 8<<20), 0o600))
 	writeLongPathTree(t, filepath.Join(dir, "long"))
+	requireNoError(t, os.WriteFile(filepath.Join(dir, "wide.txt"), bytes.Repeat([]byte("😀"), 8<<20), 0o600))
 	child := exec.CommandContext(
 		t.Context(), os.Args[0], "-test.run=^TestExecutionToolsStayInsideWorkerMemory$", "-test.v",
 	)
@@ -952,6 +956,7 @@ func runWorkerMemoryChild(t *testing.T, dir string) {
 	})
 	requireNoError(t, err)
 	task.Actions = []attempt.ExecutionAction{{Tool: "write_file", Params: params}}
+	task.ToolResultHistoryMaxChars, task.MaxTokens, task.HistoryMaxRunes = 100000, 100000, 0
 	raw, err := attempt.EncodeExecutionTask(task)
 	requireNoError(t, err)
 	task, err = attempt.DecodeExecutionTask(raw)
@@ -974,10 +979,36 @@ func runWorkerMemoryChild(t *testing.T, dir string) {
 	if ok, failure := loop.executeActions([]l0.ReactAction{{Tool: search.Name, Params: search.Input}}); !ok {
 		t.Fatalf("search_files failed: %+v", failure)
 	}
+	runLargestTurns(t, loop)
 	status, err := os.ReadFile("/proc/self/status")
 	requireNoError(t, err)
 	_, peak, _ := strings.Cut(string(status), "VmHWM:")
 	line, _, _ := strings.Cut(peak, "\n")
 	fmt.Println("VmHWM:" + line)
 	runtime.KeepAlive(task)
+}
+
+// runLargestTurns gives the loop the largest replies that the channel permits. Each reply reads a file of
+// four-byte runes, and the next prompt shows one result line of the largest size.
+func runLargestTurns(t *testing.T, loop *reactLoop) {
+	t.Helper()
+	const action = "\n```toml\n[[actions]]\ntool = \"read_file\"\n[actions.params]\npath = \"wide.txt\"\n```\n"
+	loop.written = map[string]struct{}{}
+	for turn := 1; turn <= 5; turn++ {
+		reply := "THOUGHT: " + strings.Repeat("a", workeripc.MaxExecutionResponseBytes-(4<<10)) + action
+		raw, err := workeripc.EncodeExecutionResponse(l0.ProviderRoundResponse{Model: "m", Content: reply})
+		requireNoError(t, err)
+		round, err := workeripc.DecodeExecutionResponse(raw)
+		requireNoError(t, err)
+		if result, done := loop.handleResponse(turn, round); done {
+			t.Fatalf("turn %d ended the loop: %+v", turn, result)
+		}
+		prompt, err := l0.BuildExecutionPrompt(executionPromptInput(loop.task, loop.history))
+		requireNoError(t, err)
+		if len(prompt) < leaf.MaxPlanningPromptBytes-utf8.UTFMax || !strings.Contains(prompt, "HISTORY:\n😀") {
+			t.Fatalf("prompt %d has %d bytes and no end of the result line", turn, len(prompt))
+		}
+		_, err = workeripc.EncodeExecutionRequest(l0.ProviderRoundRequest{Prompt: prompt, CallIndex: turn})
+		requireNoError(t, err)
+	}
 }

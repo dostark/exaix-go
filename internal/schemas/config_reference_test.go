@@ -24,8 +24,8 @@ func goOnlyLeafPaths() []string {
 	return []string{"tools.maxfilebytes"}
 }
 
-// goOnlyTopLevelSections lists top-level blocks owned by Go security and policy redesigns.
-func goOnlyTopLevelSections() []string { return []string{"policy", "security"} }
+// goOnlyTopLevelSections lists the top-level blocks that the reference decoder does not have.
+func goOnlyTopLevelSections() []string { return []string{"policy", "react", "security"} }
 
 // approvedDivergences lists the reference paths where Go deliberately differs from the pinned decoder. Each
 // entry names its reason. Commit daf49c0 raised the default model size profiles to current model tiers.

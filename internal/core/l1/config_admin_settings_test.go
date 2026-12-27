@@ -244,3 +244,21 @@ func TestGoOnlyAdminSettingsRegistered(t *testing.T) {
 		}
 	}
 }
+
+// TestReactAdminSettingsRefuseFractions keeps `config set` equal to the decoder of [react]. A stored fraction
+// would stop each later start of the daemon.
+func TestReactAdminSettingsRefuseFractions(t *testing.T) {
+	registry := l1.NewAdminConfigRegistryWithGoOnly()
+	for key, valid := range map[string]bool{
+		"react.max_tokens": false, "react.tool_result_history_max_chars": false, "react.temperature": true,
+	} {
+		raw := "500.5"
+		if valid {
+			raw = "0.5"
+		}
+		_, err := registry.Resolve(key, l1.ConfigSources{Overrides: []l1.ConfigOverride{{Key: key, Value: &raw}}})
+		if (err == nil) != valid {
+			t.Errorf("override %s = %s error = %v, want valid %t", key, raw, err, valid)
+		}
+	}
+}

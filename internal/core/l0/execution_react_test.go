@@ -598,9 +598,17 @@ func TestPromptUTF8BudgetsAndHistory(t *testing.T) {
 		!strings.HasSuffix(got, "ccc") {
 		t.Errorf("history of %d bytes does not drop only the oldest entry", len(got))
 	}
-	in.History = []HistoryEntry{{Role: "result", Content: strings.Repeat("a", leaf.MaxPlanningPromptBytes)}}
-	if got := promptHistory(t, in); got != "" {
-		t.Errorf("history of %d bytes stays, want none", len(got))
+	// One entry over the free bytes keeps its end, so that the model sees a part of its last result.
+	for _, limit := range []int{0, 90000} {
+		in.HistoryMaxRunes = limit
+		in.History = []HistoryEntry{
+			{Role: "result", Content: "old"}, {Role: "result", Content: strings.Repeat("漢", 90000) + "end"},
+		}
+		prompt, err := BuildExecutionPrompt(in)
+		if free := leaf.MaxPlanningPromptBytes - len(prompt); err != nil || free < 0 || free >= len("漢") ||
+			!strings.Contains(prompt, "HISTORY:\n漢") || !strings.Contains(prompt, "漢end\n\nINSTRUCTIONS:") {
+			t.Errorf("prompt at %d history runes leaves %d bytes, %v, want the end of the last entry", limit, free, err)
+		}
 	}
 }
 
@@ -655,8 +663,19 @@ func simpleHistoryText(entries []HistoryEntry, maxRunes, maxBytes int) string {
 			lines = []string{string(last[max(0, len(last)-maxRunes):])}
 		}
 	}
+	newest := ""
+	if len(lines) > 0 {
+		newest = lines[len(lines)-1]
+	}
 	dropUntilFit(maxBytes, func(text string) int { return len(text) })
-	return strings.Join(lines, "\n\n")
+	if len(lines) > 0 {
+		return strings.Join(lines, "\n\n")
+	}
+	for len(newest) > max(maxBytes, 0) {
+		_, size := utf8.DecodeRuneInString(newest)
+		newest = newest[size:]
+	}
+	return newest
 }
 
 // TestFixExecutionHistoryMatchesSimpleReference grows random histories as the loop does. The trimmed history

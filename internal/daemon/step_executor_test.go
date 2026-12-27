@@ -234,6 +234,7 @@ type executorOptions struct {
 	step          int
 	maxFileBytes  int
 	grep          schemas.GrepSearchConfig
+	react         schemas.ReactConfig
 	policy        l0.PromptBudgetPolicy
 	window        int64
 	agents        func(*schemas.AgentsConfig)
@@ -299,9 +300,13 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		progress: l1.StepProgress{PendingStep: 1, PendingRound: 1}, step: 1,
 		maxFileBytes: int(attempt.DefaultExecutionMaxFileBytes),
 		grep:         schemas.GrepSearchConfig{MaxResults: 50, ExcludeDirs: schemas.DefaultGrepExcludeDirs()},
-		policy:       l0.PromptBudgetPolicy{Cloud: true, Local: true},
-		window:       daemon.DefaultPlanningContextWindowTokens,
-		catalog:      newSkillCatalog(),
+		react: schemas.ReactConfig{
+			ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax,
+			Temperature:               leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
+		},
+		policy:  l0.PromptBudgetPolicy{Cloud: true, Local: true},
+		window:  daemon.DefaultPlanningContextWindowTokens,
+		catalog: newSkillCatalog(),
 	}
 	for _, edit := range edits {
 		edit(&opts)
@@ -323,6 +328,7 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		snap.Config.Portals = []schemas.PortalPermissions{{Alias: planAlias, TargetPath: executorHostPath}}
 		snap.Config.Tools.MaxFileBytes = opts.maxFileBytes
 		snap.Config.Tools.GrepSearch = opts.grep
+		snap.Config.React = opts.react
 	})
 	factoryRequest := schemas.FactoryRequest{
 		RequestID: planRequestID, Deliverable: leaf.DeliverablePlan, Objective: opts.objective,

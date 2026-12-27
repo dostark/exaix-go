@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -883,6 +884,85 @@ func TestProviderRoundCarriesCoreOptions(t *testing.T) {
 			})
 		}
 	})
+}
+
+// ackTestJournal gives the complete acknowledgment that the provider broker checks.
+type ackTestJournal struct {
+	*executionTestJournal
+}
+
+func (j ackTestJournal) AppendInputs(ctx context.Context, inputs []l1.JournalInput) (l1.JournalAck, error) {
+	ack, err := j.executionTestJournal.AppendInputs(ctx, inputs)
+	ack.LastSequence = int64(len(j.actions()))
+	ack.FirstSequence = ack.LastSequence - int64(len(inputs)) + 1
+	ack.HeadHash = strings.Repeat("a", 64)
+	return ack, err
+}
+
+// countingRoundSender counts the rounds that pass admission and fails each of them.
+type countingRoundSender struct {
+	executionTestSender
+	rounds *int
+}
+
+func (s countingRoundSender) SendRound(
+	ctx context.Context, permit broker.EgressPermit,
+) (ProviderRoundHTTPResult, error) {
+	*s.rounds++
+	return s.executionTestSender.SendRound(ctx, permit)
+}
+
+// newOneRoundHandler returns a handler over a real provider broker that admits one round in a minute.
+func newOneRoundHandler(
+	t *testing.T, journal *executionTestJournal, rounds *int, maxTokens, temperature float64,
+) *attemptHandler {
+	t.Helper()
+	cfg := executionTestProviderConfig(ackTestJournal{journal}, countingRoundSender{rounds: rounds})
+	cfg.Config.AI.MaxTokens, cfg.Config.AI.Temperature = schemas.Set(maxTokens), schemas.Set(temperature)
+	cfg.Config.RateLimiting.Enabled, cfg.Config.RateLimiting.MaxCallsPerMinute = true, 1
+	provider, err := NewProviderBroker(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newExecutionTestHandler(t, journal, provider, 10)
+}
+
+// sendTaskTurn sends one turn with the options of the task, as the worker does.
+func sendTaskTurn(t *testing.T, handler *attemptHandler, index int) error {
+	t.Helper()
+	task, call := handler.run.req.ExecuteStep.Task, executionTestRoundCall()
+	maxTokens := int64(task.MaxTokens)
+	call.CallIndex, call.MaxTokens, call.Temperature = index, &maxTokens, &task.Temperature
+	_, err := handler.ExecutionTurn(t.Context(), call, nil)
+	return err
+}
+
+// TestProviderRoundRefusesOverRouteOptions sends each turn two times with a value over the route limit. Then a
+// value at the limit must still use the only call that the rate limit permits.
+func TestProviderRoundRefusesOverRouteOptions(t *testing.T) {
+	const routeMaxTokens, routeTemperature = 4096, 0.5
+	for name, over := range map[string]func(*attempt.ExecutionTask){
+		"max tokens":  func(task *attempt.ExecutionTask) { task.MaxTokens = routeMaxTokens + 1 },
+		"temperature": func(task *attempt.ExecutionTask) { task.Temperature = routeTemperature + 0.01 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			journal, rounds := &executionTestJournal{}, 0
+			handler := newOneRoundHandler(t, journal, &rounds, routeMaxTokens, routeTemperature)
+			task := &handler.run.req.ExecuteStep.Task
+			task.MaxTokens, task.Temperature = routeMaxTokens, routeTemperature
+			over(task)
+			for _, want := range [][]string{{EventEgressDenied}, {EventEgressDenied, EventEgressDenied}} {
+				assertExecutionProviderReason(t, sendTaskTurn(t, handler, len(want)), leaf.ProviderScopeDenied)
+				if got := journal.actions(); rounds != 0 || !slices.Equal(got, want) {
+					t.Fatalf("the refusal sent %d rounds and wrote %v, want %v", rounds, got, want)
+				}
+			}
+			task.MaxTokens, task.Temperature = routeMaxTokens, routeTemperature
+			if err := sendTaskTurn(t, handler, 3); err == nil || rounds != 1 {
+				t.Fatalf("turn at the route limit = %v after %d rounds, want one round", err, rounds)
+			}
+		})
+	}
 }
 
 type blockingExecutionRuntime struct {

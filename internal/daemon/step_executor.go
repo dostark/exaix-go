@@ -794,7 +794,7 @@ func (s *stepExecutor) buildCoreExecutionTask(
 	if err != nil {
 		return attempt.ExecutionTask{}, "", err
 	}
-	grep := portalToolLimits(snapshot.Config.Tools)
+	grep, react := portalToolLimits(snapshot.Config.Tools), snapshot.Config.React
 	// The configuration permits an empty name. It matches no directory, and the task refuses it.
 	excludeDirs := slices.DeleteFunc(append([]string{}, grep.GrepExcludeDirs...),
 		func(dir string) bool { return dir == "" })
@@ -804,8 +804,8 @@ func (s *stepExecutor) buildCoreExecutionTask(
 		Actions: actions, AllowedTools: allowedTools, MaxIterations: maxIterations,
 		MaxToolCalls: attempt.DefaultExecutionMaxToolCalls, MaxFileBytes: int64(snapshot.Config.Tools.MaxFileBytes),
 		GrepMaxResults: grep.GrepMaxResults, GrepExcludeDirs: excludeDirs,
-		ToolResultHistoryMaxChars: leaf.ReactToolResultHistoryMax, HistoryMaxRunes: historyRunes,
-		Temperature: leaf.ReactDefaultTemperature, MaxTokens: leaf.ReactDefaultMaxTokens,
+		ToolResultHistoryMaxChars: react.ToolResultHistoryMaxChars, HistoryMaxRunes: historyRunes,
+		Temperature: react.Temperature, MaxTokens: react.MaxTokens,
 	}
 	if _, err := attempt.EncodeExecutionTask(task); err != nil {
 		return attempt.ExecutionTask{}, "", err

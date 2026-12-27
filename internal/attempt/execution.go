@@ -58,6 +58,8 @@ const (
 	minExecutionTokens     = 100
 	maxExecutionTokens     = 100000
 	maxExecutionTemp       = 2.0
+	minExecutionResultLine = 200
+	maxExecutionResultLine = 100000
 	maxExecutionHistory    = 4000000
 	maxWorkPathDepth       = 64
 	executionSchemaV1      = 1
@@ -458,7 +460,7 @@ func validateExecutionTaskBounds(task ExecutionTask) error {
 	}
 	if task.MaxToolCalls != DefaultExecutionMaxToolCalls ||
 		task.MaxFileBytes < MinExecutionMaxFileBytes || task.MaxFileBytes > MaxExecutionMaxFileBytes ||
-		task.ToolResultHistoryMaxChars != leaf.ReactToolResultHistoryMax || !validTextLimits(task) {
+		!validTextLimits(task) {
 		return ErrInvalidExecutionTask
 	}
 	if math.IsNaN(task.Temperature) || math.IsInf(task.Temperature, 0) ||
@@ -473,6 +475,8 @@ func validateExecutionTaskBounds(task ExecutionTask) error {
 
 func validTextLimits(task ExecutionTask) bool {
 	return task.GrepMaxResults >= MinExecutionGrepResults && task.GrepMaxResults <= MaxExecutionGrepResults &&
+		task.ToolResultHistoryMaxChars >= minExecutionResultLine &&
+		task.ToolResultHistoryMaxChars <= maxExecutionResultLine &&
 		task.HistoryMaxRunes >= 0 && task.HistoryMaxRunes <= maxExecutionHistory &&
 		task.GrepExcludeDirs != nil &&
 		!slices.ContainsFunc(task.GrepExcludeDirs, func(dir string) bool {
