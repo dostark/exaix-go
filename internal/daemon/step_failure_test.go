@@ -383,18 +383,20 @@ func TestStepSchedulerWaitsForBusyAttemptSlot(t *testing.T) {
 	})
 }
 
-//nolint:gocognit // The table holds every execution error and its park reason.
-func TestStepSchedulerParksExecutionErrors(t *testing.T) {
-	failSlotRead := func(kind string) func(*failureFixture) {
-		return func(f *failureFixture) {
-			f.f.store.failRead = func(name string) error {
-				if strings.Contains(name, "/slots/"+kind+"/") {
-					return kindedError{kind: "store_failed"}
-				}
-				return nil
+// failSlotRead makes each read of a slot of the kind a store error.
+func failSlotRead(kind string) func(*failureFixture) {
+	return func(f *failureFixture) {
+		f.f.store.failRead = func(name string) error {
+			if strings.Contains(name, "/slots/"+kind+"/") {
+				return kindedError{kind: "store_failed"}
 			}
+			return nil
 		}
 	}
+}
+
+// TestStepSchedulerParksExecutionErrors holds every execution error and its park reason.
+func TestStepSchedulerParksExecutionErrors(t *testing.T) {
 	cases := map[string]struct {
 		edit   func(*executorOptions)
 		fault  func(*failureFixture)

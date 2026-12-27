@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -258,5 +259,64 @@ func TestLoadSkillsRefusesUndecodableSidecar(t *testing.T) {
 		Settings: testSkillMatchSettings(),
 	}); err == nil {
 		t.Fatal("an undecodable sidecar was accepted")
+	}
+}
+
+// TestSkillDigestIsEqualForBothLoaders compares the digest of the trigger matcher, of the Blueprint default that
+// the matcher loads and of the pinned loader with the digest of the file.
+func TestSkillDigestIsEqualForBothLoaders(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const sidecar = "critical: true\ntriggers:\n  keywords: [alpha]\n"
+	writeTriggerSkill(t, dir, "keyword-skill", "Keyword skill", sidecar)
+	writeTriggerSkill(t, dir, "default-skill", "Default skill", "")
+	source, err := platform.OpenSkillSource(filepath.Join(dir, "Skills"), attemptSourceTenant, attemptSourceGeneration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	names := []string{"keyword-skill", "default-skill"}
+	requests := map[string]daemon.SkillLoadRequest{
+		"matched": {
+			Defaults: names[1:], Match: l0.SkillMatchRequest{Text: "implement alpha flow"},
+			Settings: testSkillMatchSettings(),
+		},
+		"pinned": {Requested: names},
+	}
+	digests := func() []string {
+		want := make([]string, 0, len(names))
+		for _, name := range names {
+			raw, readErr := os.ReadFile(filepath.Join(dir, "Skills", name, "SKILL.md"))
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			want = append(want, string(daemon.PlanReplyDigest(raw)))
+		}
+		for loader, request := range requests {
+			assertLoadedDigests(t, loader, daemonPlanSkills{source: source}, request, names, want)
+		}
+		return want
+	}
+	before := digests()
+	writeTriggerSkill(t, dir, "keyword-skill", "Keyword Skill", sidecar)
+	if after := digests(); after[0] == before[0] || after[1] != before[1] {
+		t.Fatalf("digests = %q, before the change of one byte %q", after, before)
+	}
+}
+
+func assertLoadedDigests(
+	t *testing.T, name string, loader daemonPlanSkills, request daemon.SkillLoadRequest, names, want []string,
+) {
+	t.Helper()
+	loaded, err := loader.LoadSkills(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(names))
+	for _, match := range loaded.Skills.Matched {
+		got = append(got, match.ContentSha256)
+	}
+	if !slices.Equal(got, want) || !slices.Equal(skillNames(loaded.Skills), names) {
+		t.Fatalf("%s digests = %q of %q, want %q", name, got, skillNames(loaded.Skills), want)
 	}
 }

@@ -33,6 +33,8 @@ type PlanningPromptResult struct {
 	Budget   PromptBudget
 	Included int
 	Dropped  int
+	// Skills holds the skills whose text is in the prompt, critical skills first.
+	Skills []SkillMatch
 }
 
 // AssemblePlanningPrompt orders the trusted prompt sections within the prompt budget.
@@ -62,7 +64,15 @@ func AssemblePlanningPrompt(in PlanningPromptInput) (PlanningPromptResult, error
 	return PlanningPromptResult{
 		Prompt: strings.Join(segments, promptSegmentJoin), Budget: fitted.budget,
 		Included: fitted.included, Dropped: fitted.dropped,
+		Skills: slices.Concat(usedCriticalSkills(in.Skills), ordinaryMatches[:fitted.included]),
 	}, nil
+}
+
+func usedCriticalSkills(context *SkillsContext) []SkillMatch {
+	if context == nil {
+		return nil
+	}
+	return skillsWhere(context.Matched, true)
 }
 
 type fittedPlanningSkills struct {

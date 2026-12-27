@@ -487,7 +487,10 @@ func (l *analysisTagSkillLoader) LoadSkills(
 			Tags: schemas.Set([]string{"implement"}), Keywords: schemas.Absent[[]string](),
 		},
 		Source: schemas.SkillTriggersSourceAuthored,
-		Skill:  l0.SkillMatch{SkillID: "implement-skill", Name: "implement-skill", Content: "Implement it."},
+		Skill: l0.SkillMatch{
+			SkillID: "implement-skill", ContentSha256: skillFixtureSHA,
+			Name: "implement-skill", Content: "Implement it.",
+		},
 	}}
 	result := l0.MatchSkills(catalog, req.Match, req.Settings)
 	var skills *l0.SkillsContext

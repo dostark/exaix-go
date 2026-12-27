@@ -992,7 +992,7 @@ func TestPlanContinuationSuppressesSkills(t *testing.T) {
 	blueprint := "---\ndefault_skills: [default-skill, kept-default]\n---\n\nYou are a planner.\n"
 	skill := func(id string) l0.SkillMatch {
 		return l0.SkillMatch{
-			SkillID: id, Name: id, Description: "Skill " + id,
+			SkillID: id, ContentSha256: skillFixtureSHA, Name: id, Description: "Skill " + id,
 			Content: "PROMPT-MARKER-" + id,
 		}
 	}
@@ -1083,8 +1083,14 @@ func TestPlanContinuationSuppressesMatchedSkillTools(t *testing.T) {
 	loader := &scriptedSkillLoader{results: []daemon.SkillLoadResult{{
 		Skills: &l0.SkillsContext{
 			Matched: []l0.SkillMatch{
-				{SkillID: "suppressed-skill", Name: "suppressed-skill", Description: "S", Content: "S body."},
-				{SkillID: "kept-skill", Name: "kept-skill", Description: "K", Content: "K body."},
+				{
+					SkillID: "suppressed-skill", ContentSha256: skillFixtureSHA,
+					Name: "suppressed-skill", Description: "S", Content: "S body.",
+				},
+				{
+					SkillID: "kept-skill", ContentSha256: skillFixtureSHA,
+					Name: "kept-skill", Description: "K", Content: "K body.",
+				},
 			},
 			TotalAvailable: 2,
 		},

@@ -105,6 +105,11 @@ fi
 exit "$rc"
 `
 
+// emptySkillsSlot is the skills slot of a run that was planned without a skill.
+//
+//nolint:gochecknoglobals // Immutable slot bytes.
+var emptySkillsSlot = []byte(`{"schema_version":1,"skills":[]}`)
+
 type execScenarioFixture struct {
 	binary    string
 	binDir    string
@@ -192,7 +197,8 @@ func newExecFullScenarioFixture(t *testing.T, opts execFullScenarioOptions) *exe
 	return &execScenarioFixture{
 		binary: binary, binDir: binDir, root: root, repo: repo, head: head,
 		config: configPath, body: body, journal: filepath.Join(root, planTestRuntime, "journal.db"),
-		startup: startup, requestID: execScenarioRequestID, format: opts.format, env: scenarioDaemonEnv(),
+		startup: startup, requestID: execScenarioRequestID, format: opts.format, server: server,
+		env: scenarioDaemonEnv(),
 	}
 }
 
@@ -388,6 +394,7 @@ func (f *execScenarioFixture) seedRun(t *testing.T, plan schemas.Plan) {
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotRun, "definition", runRaw)
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotRequest, "ingress", reqRaw)
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotPlan, daemon.PlanSlotItem, planRaw)
+		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotSkills, daemon.SkillsSlotItem, emptySkillsSlot)
 		seedPlanStates(t, newCheckpointedJournal(store, nil), execScenarioRunID, f.digest)
 		seedScenarioPortalBound(t, store, f.repo)
 	})
@@ -904,6 +911,105 @@ func TestExecutionScenarioWithConfigDirectory(t *testing.T) {
 	files["src/a.txt"] = "covered"
 	if want := scenarioExpectedTree(t, f.repo, files); rows[0].Tree != want {
 		t.Fatalf("committed tree = %s, want %s", rows[0].Tree, want)
+	}
+}
+
+// TestExecutionParksOnChangedSkill plans a run with a critical default skill. The built daemon gives the skill to
+// the worker. When the file changes after the approval, the daemon parks the run and changes no Git ref.
+func TestExecutionParksOnChangedSkill(t *testing.T) {
+	t.Parallel()
+	t.Run("equal skill", func(t *testing.T) {
+		t.Parallel()
+		f := newSkillScenario(t, nil)
+		d := f.start(t)
+		defer d.stop()
+		f.activatePortal(t)
+		f.approveRun(t, execScenarioRunID, "approve-skill", f.planRun(t, execScenarioRunID, execScenarioAlias))
+		f.waitCommittedAndParked(t)
+		bodies := f.server.recorded()
+		if len(bodies) != 3 {
+			t.Fatalf("provider calls = %d, want the plan and two turns", len(bodies))
+		}
+		for index, body := range bodies {
+			if !strings.Contains(body, "### REQUIRED SKILLS") || !strings.Contains(body, "Keep the public API.") {
+				t.Fatalf("provider call %d has no critical skill: %s", index, body)
+			}
+		}
+	})
+	t.Run("changed skill", func(t *testing.T) {
+		t.Parallel()
+		before, entered := blockProviderCall(providerCallStepOne)
+		f := newSkillScenario(t, before)
+		f.killInterrupted(t, entered)
+		f.writeScenarioSkill(t, "Drop the public API.")
+		_, prevRowID := f.restartWaiting(t, execScenarioRunID)
+		f.activatePortal(t)
+		f.waitRunParked(t, execScenarioRunID, prevRowID)
+		scenarioAssertParkedWith(t, f, f.runRows(t), "skill_load_failed")
+		assertNoWorkAfterPark(t, f, prevRowID)
+	})
+}
+
+func assertNoWorkAfterPark(t *testing.T, f *execScenarioFixture, prevRowID int64) {
+	t.Helper()
+	rows := scenarioRowsAfter(f.runRows(t), prevRowID)
+	for _, action := range []string{
+		daemon.EventExecutionBaseExported, daemon.EventExecutionStepStarted, daemon.EventGitCommitCreated,
+	} {
+		if found := scenarioRowsOfAction(rows, action); len(found) != 0 {
+			t.Fatalf("the parked run wrote %+v", found)
+		}
+	}
+	if calls := len(f.server.recorded()); calls != 2 {
+		t.Fatalf("provider calls = %d, want only the plan and the interrupted turn", calls)
+	}
+	if head := testGitOutput(t, f.repo, "rev-parse", "HEAD"); head != f.head {
+		t.Fatalf("HEAD = %s, want %s", head, f.head)
+	}
+	if refs := testGitOutput(t, f.repo, "for-each-ref", "refs/heads/factory/"); refs != "" {
+		t.Fatalf("factory refs = %s, want none", refs)
+	}
+}
+
+// newSkillScenario returns a one-step run whose Blueprint has one critical default skill.
+func newSkillScenario(t *testing.T, before func(int, *http.Request) bool) *execScenarioFixture {
+	t.Helper()
+	f := newExecFullScenarioFixture(t, execFullScenarioOptions{
+		format: l0.GitObjectFormatSHA1,
+		planJSON: scenarioPlanJSON(t, scenarioPlanSpec{
+			Title: execScenarioPlanTitle, Description: "Edit one scoped file.",
+			Steps: []scenarioStepSpec{{
+				Step: 1, Title: execScenarioStep1Name, Description: "Update src/a.txt",
+				Actions: []scenarioPlanAction{{
+					Tool: "write_file", Params: map[string]string{"path": "src/a.txt", "content": "step one"},
+				}},
+			}},
+		}),
+		turns:  []string{scenarioWriteTurn("src/a.txt", "step one"), scenarioCompleteTurn()},
+		before: before,
+	})
+	blueprint := strings.Replace(execScenarioBlueprint, "---\n\n", "default_skills: [api-rules]\n---\n\n", 1)
+	path := filepath.Join(f.root, "Blueprints", "Agents", "coder.md")
+	if err := os.WriteFile(path, []byte(blueprint), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.writeScenarioSkill(t, "Keep the public API.")
+	return f
+}
+
+func (f *execScenarioFixture) writeScenarioSkill(t *testing.T, body string) {
+	t.Helper()
+	dir := filepath.Join(f.root, "Blueprints", "Skills", "api-rules")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"SKILL.md":   "---\nname: api-rules\ndescription: API rules\n---\n\n" + body + "\n",
+		"exaix.yaml": "critical: true\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -1601,6 +1707,11 @@ func assertScenarioEffectRows(
 
 func scenarioAssertParked(t *testing.T, f *execScenarioFixture, rows []daemonActivityRow) {
 	t.Helper()
+	scenarioAssertParkedWith(t, f, rows, "verification_unported")
+}
+
+func scenarioAssertParkedWith(t *testing.T, f *execScenarioFixture, rows []daemonActivityRow, reason string) {
+	t.Helper()
 	states, parkedRowID := scenarioRunStateRows(t, rows)
 	wantStates := []leaf.RunState{
 		leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval,
@@ -1639,8 +1750,8 @@ func scenarioAssertParked(t *testing.T, f *execScenarioFixture, rows []daemonAct
 	if err != nil {
 		t.Fatal(err)
 	}
-	if escalation.Kind != leaf.EscalationKindBlocked || escalation.Context != "verification_unported" {
-		t.Fatalf("escalation = %+v, want blocked verification_unported", escalation)
+	if escalation.Kind != leaf.EscalationKindBlocked || escalation.Context != reason {
+		t.Fatalf("escalation = %+v, want blocked %s", escalation, reason)
 	}
 	if daemon.PlanReplyDigest(raw) != event.EscalationDigest.Value {
 		t.Fatalf("escalation digest = %s, want %s", event.EscalationDigest.Value, daemon.PlanReplyDigest(raw))

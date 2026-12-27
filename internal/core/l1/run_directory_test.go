@@ -402,6 +402,33 @@ func TestGrantSlotAccepted(t *testing.T) {
 	}
 }
 
+func TestSkillsSlotAccepted(t *testing.T) {
+	run := newRunDirectory(t, t.TempDir())
+	slot, err := l1.NewRunSlot(l1.RunSlotSkills, "resolved")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := []byte(`{"schema_version":1,"skills":[]}`)
+	for _, want := range []string{l1.RunPublishCreated, l1.RunPublishUnchanged} {
+		if result, publishErr := run.PublishRunContent(t.Context(), slot, first); publishErr != nil ||
+			result.Outcome != want {
+			t.Fatalf("publish = %+v, %v, want %s", result, publishErr, want)
+		}
+	}
+	if _, err = run.PublishRunContent(t.Context(), slot, []byte("{}")); !isRunCategory(err, l1.RunErrorConflict) {
+		t.Fatalf("publish of different content = %v, want a conflict", err)
+	}
+	if _, err = run.ListRunContent(t.Context(), l1.RunSlotSkills); !isRunCategory(err, l1.RunErrorInvalidSlot) {
+		t.Fatalf("list = %v, want invalid_slot", err)
+	}
+	if err = run.RemoveRunContent(t.Context(), slot); !isRunCategory(err, l1.RunErrorInvalidSlot) {
+		t.Fatalf("remove = %v, want invalid_slot", err)
+	}
+	if raw, readErr := run.ReadRunContent(t.Context(), slot); readErr != nil || !bytes.Equal(raw, first) {
+		t.Fatalf("read = %s, %v, want the first bytes", raw, readErr)
+	}
+}
+
 func TestRunDirectoryRemovesAndListsSlots(t *testing.T) {
 	dir := t.TempDir()
 	run := newRunDirectory(t, dir)

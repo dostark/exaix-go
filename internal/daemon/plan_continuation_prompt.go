@@ -22,6 +22,8 @@ type builtPrompt struct {
 	matchedTools [][]string
 	agentRole    string
 	resolved     *resolvedSkills
+	// skills holds the skills whose text is in the prompt.
+	skills []l0.SkillMatch
 }
 
 // resolvedSkills carries the kept skills.resolved payload of one admitted run.
@@ -194,7 +196,7 @@ func (c *PlanContinuation) buildPrompt(
 	return builtPrompt{
 		text: result.Prompt, feedback: feedback, budget: result.Budget,
 		match: loadedSkills.Match, matchedTools: matchedTools,
-		agentRole: agentRole, resolved: resolved,
+		agentRole: agentRole, resolved: resolved, skills: result.Skills,
 	}, ""
 }
 
@@ -278,6 +280,38 @@ func (c *PlanContinuation) publishPlan(
 		return "", err
 	}
 	return published.Digest, nil
+}
+
+// publishSkills stores the skills that shaped the plan. Execution loads the same names and compares them.
+func (c *PlanContinuation) publishSkills(
+	ctx context.Context, admitted AdmittedIngress, skills []l0.SkillMatch,
+) error {
+	encoded, err := l1.EncodeResolvedSkillsState(l1.ResolvedSkillsState{
+		SchemaVersion: l1.ResolvedSkillsSchemaV1, Skills: resolvedSkillEntries(skills),
+	})
+	if err != nil {
+		return err
+	}
+	runDir, err := c.cfg.Runs(admitted.RunID)
+	if err != nil {
+		return err
+	}
+	slot, err := l1.NewRunSlot(l1.RunSlotSkills, SkillsSlotItem)
+	if err != nil {
+		return err
+	}
+	_, err = runDir.PublishRunContent(ctx, slot, encoded)
+	return err
+}
+
+func resolvedSkillEntries(skills []l0.SkillMatch) []l1.ResolvedSkill {
+	entries := make([]l1.ResolvedSkill, 0, len(skills))
+	for _, skill := range skills {
+		entries = append(entries, l1.ResolvedSkill{
+			ID: skill.SkillID, SHA256: skill.ContentSha256, Critical: skill.Critical,
+		})
+	}
+	return entries
 }
 
 func (c *PlanContinuation) commitPlanState(ctx context.Context, admitted AdmittedIngress, digest string) error {

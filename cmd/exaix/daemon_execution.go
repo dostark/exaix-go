@@ -41,6 +41,7 @@ type executionResources struct {
 	Image             string
 	ContextWindow     int64
 	BudgetPolicy      l0.PromptBudgetPolicy
+	Skills            daemon.SkillCatalogReader
 	Clock             func() time.Time
 	NewID             func() (string, error)
 	Logger            *slog.Logger
@@ -94,7 +95,7 @@ func openExecution(res executionResources) (daemonExecution, error) {
 		Git: res.Git, Broker: res.Broker, IgnoreCheck: res.IgnoreCheck,
 		Attempts: res.Attempts, Blueprints: res.Blueprints,
 		Config: res.Config, ProviderSelection: res.ProviderSelection, Image: res.Image,
-		ContextWindow: res.ContextWindow, BudgetPolicy: res.BudgetPolicy,
+		ContextWindow: res.ContextWindow, BudgetPolicy: res.BudgetPolicy, Skills: res.Skills,
 	})
 	if err != nil {
 		return daemonExecution{}, err

@@ -230,8 +230,8 @@ func (h *executionWiringHarness) resources() executionResources {
 		ActivePortals: h.portals,
 		Lease:         wiringLease{}, Attempts: h.coord, Runtime: h.reclaim,
 		ProviderSelection: l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock", ID: "mock"},
-		ContextWindow:     daemon.DefaultPlanningContextWindowTokens,
-		Image:             wiringWorkerImage, Clock: time.Now, NewID: newUUIDv4,
+		ContextWindow:     daemon.DefaultPlanningContextWindowTokens, Skills: daemonPlanSkills{},
+		Image: wiringWorkerImage, Clock: time.Now, NewID: newUUIDv4,
 		Logger: slog.New(slog.DiscardHandler),
 	}
 }
@@ -252,6 +252,7 @@ func (h *executionWiringHarness) seedApprovedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	publishPlanSlot(t, h.runs, l1.RunSlotRequest, "ingress", reqBytes)
+	publishPlanSlot(t, h.runs, l1.RunSlotSkills, daemon.SkillsSlotItem, emptySkillsSlot)
 	files, err := openPlanningFiles(h.setup.root, h.setup.startup)
 	if err != nil {
 		t.Fatal(err)

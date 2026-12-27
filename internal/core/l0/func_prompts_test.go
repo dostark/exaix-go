@@ -1,6 +1,11 @@
 package l0
 
-import "testing"
+import (
+	"reflect"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
 
 type splitCase struct {
 	Body  string `json:"body"`
@@ -88,6 +93,58 @@ func TestEstimateTokensMatchesTheReferenceCounter(t *testing.T) {
 	for _, tc := range loadPrompts(t).TokenCounts {
 		if got := EstimateTokens(tc.Text); got != tc.Tokens {
 			t.Errorf("EstimateTokens(%q): got %d, want %d", tc.Text, got, tc.Tokens)
+		}
+	}
+}
+
+func TestFitExecutionSkills(t *testing.T) {
+	skill := func(name string, size int, critical bool) SkillMatch {
+		return SkillMatch{
+			SkillID: name + "-id", Name: name, Description: "d", Content: strings.Repeat("漢", size), Critical: critical,
+		}
+	}
+	entry := func(name string, size int) string {
+		return "#### " + name + "\nd\n\n**Instructions:**\n" + strings.Repeat("漢", size)
+	}
+	const (
+		critical = "### REQUIRED SKILLS & CONTRACT\n" +
+			"The following procedures are MANDATORY and must be applied in full:\n\n"
+		ordinary = "### APPLICABLE SKILLS & PROCEDURES\n" +
+			"The following specialized procedures should be applied to this task:\n\n"
+	)
+	skills := []SkillMatch{
+		skill("small", 1, false), skill("rule", 10, true), skill("large", 500, false), skill("last", 2, false),
+	}
+	all := critical + entry("rule", 10) + "\n\n" + ordinary +
+		entry("small", 1) + "\n\n" + entry("large", 500) + "\n\n" + entry("last", 2)
+	withoutLarge := critical + entry("rule", 10) + "\n\n" + ordinary +
+		entry("small", 1) + "\n\n" + entry("last", 2)
+	withoutLast := critical + entry("rule", 10) + "\n\n" + ordinary +
+		entry("small", 1) + "\n\n" + entry("large", 500)
+	rule, size := critical+entry("rule", 10), utf8.RuneCountInString
+	for name, tc := range map[string]struct {
+		skills []SkillMatch
+		limit  int
+		want   ExecutionSkillsText
+	}{
+		"no skills":       {nil, 100, ExecutionSkillsText{}},
+		"no bound":        {skills, 0, ExecutionSkillsText{Text: all}},
+		"all fit exactly": {skills, size(all), ExecutionSkillsText{Text: all}},
+		"one rune missing": {
+			skills, size(all) - 1, ExecutionSkillsText{Text: withoutLast, Dropped: []string{"last-id"}},
+		},
+		"a later small skill is kept": {
+			skills, size(withoutLarge), ExecutionSkillsText{Text: withoutLarge, Dropped: []string{"large-id"}},
+		},
+		"only the critical skill fits": {
+			skills, size(rule), ExecutionSkillsText{Text: rule, Dropped: []string{"small-id", "large-id", "last-id"}},
+		},
+		"the critical skill does not fit": {
+			skills[1:2], size(rule) - 1, ExecutionSkillsText{CriticalDropped: true},
+		},
+	} {
+		if got := FitExecutionSkills(tc.skills, tc.limit); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %+v, want %+v", name, got, tc.want)
 		}
 	}
 }

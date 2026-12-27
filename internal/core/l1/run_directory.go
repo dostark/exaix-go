@@ -33,6 +33,8 @@ const (
 	RunSlotHeldChange = "held-change"
 	// RunSlotEffect holds one round-scoped effect intent of one run.
 	RunSlotEffect = "effect"
+	// RunSlotSkills holds the skills that planning used in one run.
+	RunSlotSkills = "skills"
 
 	// MaxRunContentBytes is the largest content that one slot accepts.
 	MaxRunContentBytes = 4 << 20
@@ -125,7 +127,7 @@ func NewRunSlot(kind, item string) (RunSlot, error) {
 	}
 	switch kind {
 	case RunSlotPlan, RunSlotSummary, RunSlotEvidence, RunSlotEscalation, RunSlotSpecification,
-		RunSlotRequest, RunSlotRun, RunSlotEffect:
+		RunSlotRequest, RunSlotRun, RunSlotEffect, RunSlotSkills:
 	default:
 		return RunSlot{}, &RunDirectoryError{Category: RunErrorInvalidSlot}
 	}

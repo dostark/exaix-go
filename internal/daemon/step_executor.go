@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/broker"
@@ -29,6 +30,8 @@ const (
 	RecordExecutionStepProgressFailed = "execution.step.progress_failed"
 	// RecordExecutionPromptTruncated is the log record of the prompt sections that their budget cut.
 	RecordExecutionPromptTruncated = "execution.prompt.truncated"
+	// RecordExecutionSkillsDropped is the log record of the ordinary skills that did not fit in the prompt.
+	RecordExecutionSkillsDropped = "execution.skills.dropped"
 )
 
 const (
@@ -47,6 +50,11 @@ const (
 
 // ErrExecutionConfig reports a persisted execution configuration that has no valid core task.
 var ErrExecutionConfig = errors.New("execution_config_invalid")
+
+var (
+	errExecutionSkillsChanged  = errors.New("the skills are not the skills of the plan")
+	errExecutionSkillsTooLarge = errors.New("a critical skill does not fit in the prompt")
+)
 
 // PortalGitResolver returns the trusted Git port of one active portal binding.
 type PortalGitResolver interface {
@@ -154,6 +162,7 @@ type StepExecutorConfig struct {
 	Image             string
 	ContextWindow     int64
 	BudgetPolicy      l0.PromptBudgetPolicy
+	Skills            SkillCatalogReader
 }
 
 type stepExecutor struct {
@@ -180,7 +189,7 @@ func hasExecutionDependencies(cfg StepExecutorConfig) bool {
 	return cfg.valid(false) && cfg.Progress != nil && cfg.Approvals != nil &&
 		cfg.Submissions != nil && cfg.Portals != nil && cfg.Lease != nil &&
 		cfg.Git != nil && cfg.Broker != nil && cfg.IgnoreCheck != nil && cfg.Attempts != nil &&
-		cfg.Blueprints != nil && cfg.Config != nil && cfg.ContextWindow > 0
+		cfg.Blueprints != nil && cfg.Config != nil && cfg.ContextWindow > 0 && cfg.Skills != nil
 }
 
 type executionBinding struct {
@@ -191,6 +200,7 @@ type executionBinding struct {
 	blueprint l1.LoadedBlueprint
 	objective string
 	alias     string
+	skills    []l0.SkillMatch
 }
 
 type executionBindingError struct{ reason string }
@@ -245,6 +255,13 @@ func (s *stepExecutor) ExecuteStep(
 			}
 		}
 		return StepOutcome{}, s.park(ctx, runID, parkReason, grant)
+	}
+	runCtx.binding.skills, err = s.loadPlanSkills(ctx, runID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return StepOutcome{}, ctx.Err()
+		}
+		return StepOutcome{}, s.park(ctx, runID, reasonSkillLoadFailed, grant)
 	}
 	task, prompt, err := s.buildCoreExecutionTask(
 		runCtx.binding, runCtx.snapshot, runCtx.portalRef.Alias, runID, step,
@@ -559,6 +576,39 @@ func grantHasCoreScope(grant schemas.ApprovalGrant, run schemas.Run, runID leaf.
 		grant.OperationID == leaf.OperationID(planGrantOperationPrefix+string(runID))
 }
 
+// loadPlanSkills returns the skills that planning used. The names, the file digests and the critical flags must
+// be equal to the skills slot. The returned text comes from the same read as the compared digest.
+func (s *stepExecutor) loadPlanSkills(ctx context.Context, runID leaf.RunID) ([]l0.SkillMatch, error) {
+	directory, err := s.cfg.Runs(runID)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := readPlanningSlot(ctx, directory, l1.RunSlotSkills, SkillsSlotItem)
+	if err != nil {
+		return nil, err
+	}
+	planned, err := l1.DecodeResolvedSkillsState(raw)
+	if err != nil {
+		return nil, err
+	}
+	// A load without names selects skills by their triggers.
+	if len(planned.Skills) == 0 {
+		return nil, nil
+	}
+	names := make([]string, 0, len(planned.Skills))
+	for _, skill := range planned.Skills {
+		names = append(names, skill.ID)
+	}
+	loaded, err := s.cfg.Skills.LoadSkills(ctx, SkillLoadRequest{Requested: names})
+	if err != nil {
+		return nil, err
+	}
+	if loaded.Skills == nil || !slices.Equal(resolvedSkillEntries(loaded.Skills.Matched), planned.Skills) {
+		return nil, errExecutionSkillsChanged
+	}
+	return loaded.Skills.Matched, nil
+}
+
 func (s *stepExecutor) loadObjective(
 	ctx context.Context, directory *l1.RunDirectory, run schemas.Run,
 ) (string, error) {
@@ -647,7 +697,7 @@ func executionTaskRefusal(err error) string {
 	prompt, isPrompt := errors.AsType[*l0.ExecutionPromptError](err)
 	_, overWindow := errors.AsType[*l0.ContextBudgetExceededError](err)
 	switch {
-	case overWindow, errors.Is(err, l0.ErrInvalidPromptBudgetInput),
+	case overWindow, errors.Is(err, l0.ErrInvalidPromptBudgetInput), errors.Is(err, errExecutionSkillsTooLarge),
 		isPrompt && prompt.Reason == l0.ExecutionPromptTooLarge:
 		return reasonPromptBudgetExceeded
 	case errors.Is(err, attempt.ErrExecutionTaskTooLarge):
@@ -718,14 +768,27 @@ func (s *stepExecutor) budgetedPrompt(
 			PortalAlias: alias, PortalRoot: executionPortalRoot,
 		}),
 	}
-	// The estimate has only the history. The other sections are cut to their budgets, so their full size must
-	// not refuse the step. An enforced policy gives a request without an estimate no budget and no cut.
+	// The estimate has only the history and the skills. The other sections are cut to their budgets, so their
+	// full size must not refuse the step. An enforced policy gives a request without an estimate no budget and
+	// no cut.
 	budget, err := l0.AllocatePromptBudget(l0.PromptBudgetInput{
 		Model: binding.run.Agent.Model, ContextWindowTokens: s.cfg.ContextWindow, Policy: s.cfg.BudgetPolicy,
-		Hints: l0.PromptUsageHints{LoopHistory: attempt.DefaultExecutionMaxToolCalls * executionToolCallTokens},
+		Hints: l0.PromptUsageHints{
+			LoopHistory: attempt.DefaultExecutionMaxToolCalls * executionToolCallTokens,
+			Skills:      skillsTokens(l0.FitExecutionSkills(binding.skills, 0).Text),
+		},
 	})
 	if err != nil {
 		return attempt.ExecutionPrompt{}, 0, err
+	}
+	skills := l0.FitExecutionSkills(binding.skills, budgetRunes(budget.Sections.Skills))
+	if skills.CriticalDropped {
+		return attempt.ExecutionPrompt{}, 0, errExecutionSkillsTooLarge
+	}
+	prompt.Skills = skills.Text
+	if len(skills.Dropped) > 0 {
+		s.cfg.Logger.Warn(RecordExecutionSkillsDropped,
+			fieldRunID, string(runID), fieldStep, step, fieldDropped, skills.Dropped)
 	}
 	cut := cutExecutionPrompt(&prompt, budget.Sections)
 	historyRunes := budgetRunes(budget.Sections.LoopHistory)
@@ -745,6 +808,12 @@ func (s *stepExecutor) budgetedPrompt(
 			fieldRunID, string(runID), fieldStep, step, fieldSections, cut)
 	}
 	return prompt, historyRunes, nil
+}
+
+// skillsTokens estimates four runes for each token and rounds up.
+func skillsTokens(text string) int64 {
+	return (int64(utf8.RuneCountInString(text)) + leaf.TokenEstimationCharsPerToken - 1) /
+		leaf.TokenEstimationCharsPerToken
 }
 
 func budgetRunes(tokens int64) int { return int(tokens * leaf.TokenEstimationCharsPerToken) }

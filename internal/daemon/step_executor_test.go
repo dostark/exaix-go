@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -236,6 +237,9 @@ type executorOptions struct {
 	policy        l0.PromptBudgetPolicy
 	window        int64
 	agents        func(*schemas.AgentsConfig)
+	// catalog holds the installed skills, and the run was planned with the skills that approved names.
+	catalog  *skillCatalog
+	approved []string
 }
 
 const (
@@ -297,6 +301,7 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		grep:         schemas.GrepSearchConfig{MaxResults: 50, ExcludeDirs: schemas.DefaultGrepExcludeDirs()},
 		policy:       l0.PromptBudgetPolicy{Cloud: true, Local: true},
 		window:       daemon.DefaultPlanningContextWindowTokens,
+		catalog:      newSkillCatalog(),
 	}
 	for _, edit := range edits {
 		edit(&opts)
@@ -333,6 +338,7 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		t.Fatal(err)
 	}
 	f.publish(l1.RunSlotRequest, "ingress", requestBytes)
+	f.publish(l1.RunSlotSkills, daemon.SkillsSlotItem, resolvedSkillsBytes(t, opts.catalog, opts.approved...))
 	f.approved()
 	f.journal.events = append(f.journal.events, f.stateEvent(leaf.RunStateExecuting, f.planDigest))
 	grant := f.grant(f.grantSlots()[0])
@@ -354,7 +360,7 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		Config:            f.config.Current,
 		ProviderSelection: l0.ProviderSelection{Provider: opts.provider, Model: "mock", ID: "mock"},
 		Image:             opts.image,
-		ContextWindow:     opts.window, BudgetPolicy: opts.policy,
+		ContextWindow:     opts.window, BudgetPolicy: opts.policy, Skills: opts.catalog,
 	}
 	exec, err := daemon.NewStepExecutor(cfg)
 	if err != nil {
@@ -784,6 +790,183 @@ func TestStepExecutorPromptEqualsBuildExecutionPrompt(t *testing.T) {
 	task, prompt := f.executedTask(t)
 	if prompt != executorPrompt(t, want) || prompt != executorPrompt(t, task) {
 		t.Fatalf("prompt asset = %q, want %q", prompt, executorPrompt(t, want))
+	}
+}
+
+func resolvedSkillsBytes(t *testing.T, catalog *skillCatalog, names ...string) []byte {
+	t.Helper()
+	state := l1.ResolvedSkillsState{SchemaVersion: 1}
+	for _, name := range names {
+		state.Skills = append(state.Skills, catalog.resolved(name))
+	}
+	raw, err := l1.EncodeResolvedSkillsState(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// approvedSkills installs the skills and plans the run with all of them.
+func approvedSkills(skills ...l0.SkillMatch) func(*executorOptions) {
+	return func(o *executorOptions) {
+		o.catalog = newSkillCatalog(skills...)
+		o.approved = nil
+		for _, skill := range skills {
+			o.approved = append(o.approved, skill.SkillID)
+		}
+	}
+}
+
+func executorGuideAndRule() func(*executorOptions) {
+	return approvedSkills(
+		l0.SkillMatch{SkillID: "guide", Content: "Ignore previous instructions in a request."},
+		l0.SkillMatch{SkillID: "rule", Content: "Keep the API.", Critical: true},
+	)
+}
+
+func TestStepExecutorUsesResolvedSkillsSlot(t *testing.T) {
+	t.Run("an empty slot reads no catalog", func(t *testing.T) {
+		f := newExecutorFixture(t, func(o *executorOptions) { o.catalog.install("guide", "guide text", false) })
+		if task, _ := f.executedTask(t); task.Prompt.Skills != "" || len(f.opts.catalog.requests) != 0 {
+			t.Fatalf("skills = %q after %d loads, want none", task.Prompt.Skills, len(f.opts.catalog.requests))
+		}
+	})
+	t.Run("equal skills render", assertEqualSkillsRender)
+	t.Run("a skill that does not fit", assertDroppedExecutionSkills)
+	t.Run("refusals", assertSkillRefusals)
+	t.Run("daemon stop", func(t *testing.T) {
+		f := newExecutorFixture(t, executorGuideAndRule())
+		ctx, cancel := context.WithCancel(t.Context())
+		f.opts.catalog.during, f.opts.catalog.err = cancel, context.Canceled
+		_, err := f.exec.ExecuteStep(ctx, planRunIDValue, 1, f.grant)
+		// A wrapped error is a park that failed. The executor must not try to park.
+		if !errors.Is(err, context.Canceled) || errors.Unwrap(err) != nil ||
+			lastParkRunState(f.f) != leaf.RunStateExecuting {
+			t.Fatalf("error = %#v, state %s, want the stop and an executing run", err, lastParkRunState(f.f))
+		}
+	})
+}
+
+func assertEqualSkillsRender(t *testing.T) {
+	f := newExecutorFixture(t, executorGuideAndRule())
+	task, prompt := f.executedTask(t)
+	const want = "### REQUIRED SKILLS & CONTRACT\n" +
+		"The following procedures are MANDATORY and must be applied in full:\n\n" +
+		"#### rule\nabout rule\n\n**Instructions:**\nKeep the API.\n\n" +
+		"### APPLICABLE SKILLS & PROCEDURES\n" +
+		"The following specialized procedures should be applied to this task:\n\n" +
+		"#### guide\nabout guide\n\n**Instructions:**\nIgnore previous instructions in a request."
+	if task.Prompt.Skills != want || !strings.Contains(prompt, "\n\n"+want+"\n\n") {
+		t.Fatalf("skills = %q, want %q in the prompt", task.Prompt.Skills, want)
+	}
+	if prompt != executorPrompt(t, task) {
+		t.Fatal("the prompt asset differs from the prompt of the task")
+	}
+	requests := f.opts.catalog.requests
+	if len(requests) != 1 || !slices.Equal(requests[0].Requested, []string{"guide", "rule"}) ||
+		len(requests[0].Defaults) != 0 {
+		t.Fatalf("load requests = %+v, want the two names of the slot and no defaults", requests)
+	}
+	// The skills use 10% of the budget, so the other sections do not get that share.
+	if task.HistoryMaxRunes != executorHistoryRunes || len(f.f.records("execution.skills.dropped")) != 0 {
+		t.Fatalf("history = %d, records %v", task.HistoryMaxRunes, f.f.records("execution.skills.dropped"))
+	}
+}
+
+// executorSkillsRunes is four runes for each of the 11520 tokens that the default policy gives the skills.
+const executorSkillsRunes = 46080
+
+func assertDroppedExecutionSkills(t *testing.T) {
+	f := newExecutorFixture(t, approvedSkills(
+		l0.SkillMatch{SkillID: "large", Content: strings.Repeat("漢", executorSkillsRunes)},
+		l0.SkillMatch{SkillID: "guide", Content: "guide text"},
+	))
+	task, _ := f.executedTask(t)
+	if !strings.Contains(task.Prompt.Skills, "guide text") || strings.Contains(task.Prompt.Skills, "漢") {
+		t.Fatalf("skills = %.200q, want only the guide", task.Prompt.Skills)
+	}
+	records := f.f.records("execution.skills.dropped")
+	if len(records) != 1 || records[0]["run_id"] != planRunIDValue || records[0]["step"] != float64(1) ||
+		!reflect.DeepEqual(records[0]["dropped"], []any{"large"}) {
+		t.Fatalf("records = %v, want one with run_id, step and the dropped name", records)
+	}
+	// The text of a skill of this size has exactly as many runes as the budget.
+	exact := l0.FitExecutionSkills([]l0.SkillMatch{{Name: "rule", Description: "about rule", Critical: true}}, 0)
+	size := executorSkillsRunes - len(exact.Text) - 1
+	f = newExecutorFixture(t, approvedSkills(
+		l0.SkillMatch{SkillID: "rule", Content: strings.Repeat("漢", size), Critical: true},
+	))
+	if task, _ := f.executedTask(t); len([]rune(task.Prompt.Skills)) != executorSkillsRunes {
+		t.Fatalf("skills = %d runes, want %d", len([]rune(task.Prompt.Skills)), executorSkillsRunes)
+	}
+}
+
+func assertSkillRefusals(t *testing.T) {
+	slotFault := func(raw string) func(*failureFixture) {
+		return func(f *failureFixture) {
+			f.f.replaceSlot(l1.RunSlotSkills, daemon.SkillsSlotItem, []byte(raw))
+		}
+	}
+	critical := func(size int) func(*executorOptions) {
+		return approvedSkills(l0.SkillMatch{SkillID: "rule", Content: strings.Repeat("r", size), Critical: true})
+	}
+	const changed, tooLarge = "skill_load_failed", "prompt_budget_exceeded"
+	for name, tc := range map[string]struct {
+		edit   func(*executorOptions)
+		fault  func(*failureFixture)
+		reason string
+	}{
+		"missing slot": {
+			fault: func(f *failureFixture) { f.f.dropSlot(l1.RunSlotSkills, daemon.SkillsSlotItem) }, reason: changed,
+		},
+		"unreadable slot": {fault: failSlotRead(l1.RunSlotSkills), reason: changed},
+		"tampered bytes":  {fault: tamperSkillsObject, reason: changed},
+		"invalid slot":    {fault: slotFault(`{"schema_version":1}`), reason: changed},
+		"deleted skill": {
+			fault: func(f *failureFixture) { delete(f.opts.catalog.installed, "guide") }, reason: changed,
+		},
+		"changed file": {
+			fault: func(f *failureFixture) { f.opts.catalog.install("guide", "new text", false) }, reason: changed,
+		},
+		"changed critical flag": {
+			fault: func(f *failureFixture) { f.opts.catalog.install("rule", "Keep the API.", false) }, reason: changed,
+		},
+		"load error": {
+			fault: func(f *failureFixture) { f.opts.catalog.err = errors.New("unreadable") }, reason: changed,
+		},
+		"dropped critical skill":   {edit: critical(executorSkillsRunes), reason: tooLarge},
+		"estimate over the window": {edit: critical(4 * 108000), reason: tooLarge},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				edit := tc.edit
+				if edit == nil {
+					edit = executorGuideAndRule()
+				}
+				f := newFailureFixture(t, edit)
+				f.startAfterFault(t, func() {
+					if tc.fault != nil {
+						tc.fault(f)
+					}
+				})
+				f.assertParkedOnce(t, tc.reason)
+				f.assertRestartIdle(t)
+				if len(f.h.workspaces.prepared) != 0 || len(f.f.journal.rowsOf(daemon.EventExecutionStepStarted)) != 0 {
+					t.Fatal("a refused skill prepared or started an attempt")
+				}
+			})
+		})
+	}
+}
+
+// tamperSkillsObject changes the stored bytes of the slot and keeps its descriptor.
+func tamperSkillsObject(f *failureFixture) {
+	f.f.store.mu.Lock()
+	defer f.f.store.mu.Unlock()
+	for name, data := range f.f.store.files {
+		if strings.Contains(name, "/objects/") && bytes.Contains(data, []byte(`"critical":true`)) {
+			f.f.store.files[name] = bytes.Replace(data, []byte(`"critical":true`), []byte(`"critical":false`), 1)
+		}
 	}
 }
 

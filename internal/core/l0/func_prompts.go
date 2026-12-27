@@ -183,3 +183,41 @@ func RenderCriticalSkillsSection(context *SkillsContext) string {
 		true,
 	))
 }
+
+// ExecutionSkillsText is the skills section of an execution prompt.
+type ExecutionSkillsText struct {
+	Text string
+	// Dropped holds the IDs of the ordinary skills that did not fit.
+	Dropped []string
+	// CriticalDropped is true when a critical skill did not fit. The text then has no valid use.
+	CriticalDropped bool
+}
+
+// FitExecutionSkills renders the critical skills and then the ordinary skills in at most maxRunes runes. It
+// keeps or drops each skill as a whole, and it keeps a later skill that still fits. Zero sets no bound.
+func FitExecutionSkills(skills []SkillMatch, maxRunes int) ExecutionSkillsText {
+	var fitted ExecutionSkillsText
+	var kept []SkillMatch
+	for _, skill := range slices.Concat(skillsWhere(skills, true), skillsWhere(skills, false)) {
+		next := append(slices.Clip(kept), skill)
+		text := executionSkillsText(next)
+		switch {
+		case maxRunes == 0 || utf8.RuneCountInString(text) <= maxRunes:
+			kept, fitted.Text = next, text
+		case skill.Critical:
+			fitted.CriticalDropped = true
+		default:
+			fitted.Dropped = append(fitted.Dropped, skill.SkillID)
+		}
+	}
+	return fitted
+}
+
+func executionSkillsText(skills []SkillMatch) string {
+	context := skillsContext(skills)
+	critical, ordinary := RenderCriticalSkillsSection(context), RenderSkillsSection(context, false)
+	if critical != "" && ordinary != "" {
+		return critical + promptSegmentJoin + ordinary
+	}
+	return critical + ordinary
+}

@@ -982,7 +982,8 @@ func TestOfferNarrowsByMatchedSkillTools(t *testing.T) {
 	attempts := &specRecordingAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
 	loader := productionMatcherSkills{
 		loadedSkill: l0.SkillMatch{
-			SkillID: "narrow-skill", Name: "narrow-skill", Description: "Narrows tools", Content: "Use narrow tools.",
+			SkillID: "narrow-skill", ContentSha256: skillFixtureSHA,
+			Name: "narrow-skill", Description: "Narrows tools", Content: "Use narrow tools.",
 		},
 		tools: []string{"list_directory", "search_text"},
 	}

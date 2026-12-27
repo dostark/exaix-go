@@ -18,6 +18,8 @@ const (
 	DefaultPlanningContextWindowTokens int64 = 128000
 	// PlanSlotItem names the single stored plan of one run.
 	PlanSlotItem = "plan-v1"
+	// SkillsSlotItem names the single stored list of the skills that one run was planned with.
+	SkillsSlotItem = "resolved"
 	// RecordRunGateSkipped is the log record of one skipped config gate.
 	RecordRunGateSkipped = "run.gate_skipped"
 	// RecordPlanViewWritten is the log record of one rendered plan view.
@@ -197,6 +199,9 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	c.append(ctx, EventPlanValidationSuccess, admitted, map[string]any{})
 	digest, err := c.publishPlan(ctx, admitted, plan)
 	if err != nil {
+		return err
+	}
+	if err := c.publishSkills(ctx, admitted, prep.prompt.skills); err != nil {
 		return err
 	}
 	c.append(ctx, EventPlanParsed, admitted, map[string]any{fieldPlanDigest: digest})
