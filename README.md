@@ -103,23 +103,25 @@ unstaged edits. Stage or revert them first.
 
 ## Core step execution
 
-An approved plan runs through one `execute-step` attempt per step in a serial scheduler. The
-current core slice offers five tools: `read_file`, `write_file`, `list_directory`,
-`create_directory` and `delete_file`. The worker runs a text-mode ReAct loop with fixed
-defaults and applies approved write calls inside a read-write `/work` mount. The daemon
-exports the bound base tree into `/work` through trusted Git plumbing, checks the step scope,
-checks ignored output, sensitive paths and HITL coverage, and creates one exact commit on
-`refs/heads/factory/<run-id>` through the portal broker. Durable effect intent, receipt,
-outcome and reconciliation bind the commit. After the last step commits, the run parks with
-reason `verification_unported`.
+An approved plan runs through one `execute-step` attempt per step in a serial scheduler. A step has
+ten file tools that read, search, write, move, copy, patch and delete inside a read-write `/work`
+mount. Each write must equal an approved action of the plan. The daemon exports the bound base tree
+into `/work`, checks the step scope, the ignored output and the sensitive paths, and creates one
+exact commit on `refs/heads/factory/<run-id>` through the portal broker. A durable effect record binds
+the commit. After the last step commits, the run parks with reason `verification_unported`.
 
-The current core slice does not include the remaining tools (`search_files`, `search_text`,
-`move_file`, `copy_file` and `patch_file`), configurable `react.*` inputs, configurable
-`max_tool_calls`, prompt budgets, ACI guidance, native tools, conformance publication or replay,
-or live rootless Podman behavior. A plan that names a deferred execution tool is refused at handoff
-with `unsupported_execution_tool`. See [Factory model](docs/factory-model.md#core-step-execution),
-[Attempt isolation](docs/attempt-isolation.md#step-execution-task) and
-[Portal broker](docs/portal-broker.md#trusted-git-export-and-commit).
+- [Step execution settings](docs/config.md#core-step-execution-settings): `[react]`, file and search
+  limits, the cost target and native tool calls.
+- [Attempt isolation](docs/attempt-isolation.md#step-execution-task): the tools, the prompt budget, the
+  container and the recovery of a kept directory.
+- [Park reasons and log records](docs/daemon.md#execution-lifecycle-and-recovery): what stopped a run and
+  what to do.
+- [Factory model](docs/factory-model.md#core-step-execution) and
+  [Portal broker](docs/portal-broker.md#trusted-git-export-and-commit): the scope and commit rules.
+
+Known limits: a step runs no shell command, and a parked run does not resume. Real container isolation
+of a step is proven only by a receipt of the [live test](docs/tooling.md#attempt-runs) on your host. A
+skipped test is no proof.
 
 ## Gates
 
@@ -176,10 +178,9 @@ explains how a held request differs from a parked run.
 `exactl plan show` prints the digest of a stored plan, and `exactl plan approve` approves exactly
 that digest. An approval records the decision and publishes the approved view. After the
 approval commits, the daemon runs the approved-run handoff. When the execution image and worker
-runtime are configured, the handoff validates the stored plan against the five core execution
-tools and moves the run from `awaiting_plan_approval` to `executing` once. A plan that names a
-deferred execution tool is refused at handoff with `unsupported_execution_tool`, leaves the run
-in `awaiting_plan_approval` and starts no attempt. Without an execution image, the run stays in
+runtime are configured, the handoff validates the stored plan and moves the run from
+`awaiting_plan_approval` to `executing` once. A plan with another tool is refused with
+`unsupported_execution_tool`, and a plan with an unsafe write with `invalid_write_action`. Without an execution image, the run stays in
 `awaiting_plan_approval`. Only a run with a portal can be approved.
 
 ```bash

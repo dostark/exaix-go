@@ -36,7 +36,7 @@ The worker never sees `daemon.sock` or `journal.db`. Its only path back to the d
 - `attempt.run` on `daemon.sock` starts one attempt. The daemon attests the backend, qualifies the image, stages the Blueprint and skills read-only, opens the worker socket and journals each step under one trace ID.
 - `portal.grant.issue` on `daemon.sock` issues a portal grant. A portal file read needs a live grant for that portal. The portal broker in the daemon resolves the path. The controller never opens portal files itself.
 - `provider_complete` on `worker.sock` asks for one model completion. The daemon checks the task and prompt, resolves the route from its boot route plan, authorizes the destination, journals the permit, reads the key and sends the request; it may fall back to the next chain route when the call is not restricted. The [provider egress guide](provider-egress.md) gives the details. When the mock provider is selected, the daemon answers the request itself: it reads no key, opens no provider connection and writes no permit. The [mock provider guide](mock-provider.md) gives the details.
-- `execution_complete` on `worker.sock` asks for one text-mode ReAct model turn of an `execute-step` attempt. The request carries the prompt, call index, `max_tokens`, `temperature` and bounded parse errors, at most 2 MiB. The daemon verifies the attempt token, task and round overrides, journals each reported parse error as `agent.react_action_parse_failed`, and admits one provider round with no tool definitions and no native conversation. The response carries the model text and is at most 1 MiB. The daemon records no provider turn for a refused request.
+- `execution_complete` on `worker.sock` asks for one ReAct model turn of an `execute-step` attempt. The request carries the prompt, call index, `max_tokens`, `temperature`, bounded parse errors and, in native mode, the tool results, at most 2 MiB. The daemon verifies the attempt token, task and round overrides, journals each reported parse error as `agent.react_action_parse_failed`, and admits one provider round. In text mode the round has no tool definitions. In [native mode](attempt-isolation.md#native-tool-turns) the daemon adds the tool definitions and the conversation, and accepts results only for the open call IDs. The response is at most 1 MiB. The daemon records no provider turn for a refused request.
 - Planning tool rounds stay inside the daemon and the broker. The daemon holds the planning conversation, appends each round's tool rows and `llm.call.started` in one acknowledged batch, and asks the broker to execute the confined read calls under the run-bound grant, one activation lease and one acknowledged permit per round. The broker's scoped root opens only regular files inside the activated portal, refuses symlinks, files with a link count above one, special files and mount crossings, and returns portal-relative results. The planner worker never sees a tool call or a tool result. Engaged rounds are admitted as `restricted`; a remote round also needs a destination ceiling that allows `restricted`.
 - `config.reload` on `daemon.sock` re-reads the startup config file. The daemon journals `config.reload.applied` with `previous_generation` and `generation`, or `config.reload.failed` with a bounded `reason` while keeping the last good config. `SIGHUP` triggers the same reload. `[tools]` policy changes apply from the next planning round; `[planning]` and `[request_analysis]` changes apply from the next run.
 - `plan.show` and `plan.approve` on `daemon.sock` read a stored plan and record its approval. Only the daemon owner can call them. After the approval transaction commits, the daemon runs the approved-run handoff and notifies the execution scheduler.
@@ -111,11 +111,11 @@ removal can leave both entries. The view is never authority. `plan show` folds t
 validates the stored approval against the stored grant slot and the current configuration
 generation, policy revision and validation digest.
 
-The handoff validates the committed approval row, grant slot, plan digest and core five-tool plan
-offer, then appends one `awaiting_plan_approval → executing` transition in one journal transaction.
+The handoff validates the committed approval row, grant slot, plan digest, action tools and write
+actions, then appends one `awaiting_plan_approval → executing` transition in one journal transaction.
 When the daemon has no execution image or worker runtime, the run stays in `awaiting_plan_approval`.
-A plan that names a deferred execution tool is refused with `unsupported_execution_tool`, leaves the
-run in `awaiting_plan_approval`, and starts no attempt. Startup and approval replay recover a
+A plan with another tool or an unsafe write is refused, leaves the run in `awaiting_plan_approval`,
+and starts no attempt. Startup and approval replay recover a
 committed approval that has no execution transition. Approval and handoff make no network call and
 start no worker container; the [request planning guide](request-planning.md#show-and-approve-a-plan)
 gives the commands, and the [Factory model](factory-model.md#plan-approval-records) gives the records.
@@ -127,9 +127,9 @@ one plan step at a time. The handoff is idempotent and notifies the scheduler. T
 recovers approved runs without a transition, reclaims stale attempts, reconciles pending effects and
 parks held or quarantined attempts once. The worker receives the step task and a read-write `/work`
 mount. The executor, not the worker, resolves the base commit through the portal Git port and
-exports the base tree into `/work` through the broker. The worker runs the core text-mode ReAct
-loop with the five-tool offer `read_file`, `write_file`, `list_directory`, `create_directory` and
-`delete_file`, and stages a strict `step_result.json`.
+exports the base tree into `/work` through the broker. It also loads the skills of the plan and fits
+the prompt to its budget. The worker runs the ReAct loop with the
+[ten file tools](factory-model.md#core-step-execution) and stages a strict `step_result.json`.
 
 After the worker exits and the container is removed, the daemon reclaims staging and `/work`, walks
 `/work` with `Lstat`, hashes the candidate tree, diffs it against the exported base and applies the

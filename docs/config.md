@@ -383,24 +383,80 @@ setting, and the registered tier when it sets one.
 
 ### Core step execution settings
 
-The core step execution slice reads these existing `[agents]` settings. It registers no new
-configuration section or key. The slice is constructed when `[planning] image` names a
-digest-pinned worker image and the worker runtime is available. Step execution supports the `mock` and
-`openai-chat` providers. With another primary provider, such as `openrouter`, the daemon starts and
-plans, logs `daemon.execution.unavailable` with the provider and runs no approved step. An execution
-round carries portal content, so it never falls back to another route.
+Step execution runs when `[planning] image` names a digest-pinned worker image and the worker
+runtime is available. It supports the `mock` and `openai-chat` providers. With another primary
+provider, such as `openrouter`, the daemon starts and plans, logs `daemon.execution.unavailable`
+with the provider and runs no approved step. An execution round carries portal content, so it never
+falls back to another route.
 
-| Key | Default | Bounds | Effect in core step execution |
+A changed value applies to the next step attempt after a [reload](#durable-overrides). `[ai]`,
+`[budget]` and `[budget_enforcement]` need a daemon restart.
+
+| Key | Default | Bounds | Effect in step execution |
 | --- | --- | --- | --- |
-| `agents.max_iterations` | `10` | `1` to `100` | Maximum text ReAct loop iterations for one step. The value must be a whole number; a fractional value is refused with `execution_config_invalid` before the step runs. |
-| `agents.timeout_sec` | `60` | `1` to `300` | Attempt timeout in seconds, rounded to milliseconds. A value whose rounded duration is outside the attempt timeout bounds (`5 s` to `600 s`) parks the run with `attempt_timeout` before an attempt starts. |
+| `agents.max_iterations` | `10` | `1` to `100` | Maximum model turns of one step. A fractional value parks the run with `execution_config_invalid` before the step runs. |
+| `agents.timeout_sec` | `60` | `1` to `300` | Attempt timeout in seconds. A value below `5` parks the run with `attempt_timeout` before an attempt starts. |
+| `agents.inject_aci_docs` | `false` | boolean | Adds guidance for each file tool to the prompt. |
+| `agents.aci_doc_prompt_max_chars` | `12000` | `1000` to `50000` | Maximum characters of that guidance. Guidance for one tool that does not fit is left out whole. |
+| `react.temperature` | `0.1` | `0` to `2` | Temperature of each model turn. |
+| `react.max_tokens` | `8192` | `100` to `100000`, integer | Maximum response tokens of each model turn. |
+| `react.tool_result_history_max_chars` | `4000` | `200` to `100000`, integer | Maximum characters of one tool result in the prompt history of text mode. A longer result keeps its start and ends with `...`. |
+| `tools.max_file_bytes` | `4194304` | `1024` to `33554432`, integer | Maximum file size for `read_file`, `write_file`, `patch_file` and `copy_file`. `search_text` skips a larger file. `move_file` has no size limit. |
+| `tools.grep_search.max_results` | `50` | `1` to `200` in execution | Maximum matches of one `search_text` call. A value outside the bounds uses `50`. |
+| `tools.grep_search.exclude_dirs` | `[".git", "node_modules", "dist", "coverage"]` | list of names | Directories that `search_text` does not search. An empty list excludes nothing. |
+| `budget.cost_target_tokens_per_request` | none | `5043` or more | Lowers the prompt budget below the context window of 128000 tokens. See [prompt budgets](attempt-isolation.md#prompt-budgets-and-skills). |
 
-The execution task uses fixed core values that are not configurable: `max_tool_calls = 100`,
-`max_file_bytes = 8 MiB`, `temperature = 0.1`, `max_tokens = 8192` and
-`tool_result_history_max_chars = 4000`. There is no `[react]` section, no configurable
-`max_tool_calls`, no `tools.max_file_bytes` setting, no prompt section or history token budget,
-no ACI rendering or `[agents].inject_aci_docs` consumption in the core execution loop, and no
-native-tools branch. The fixed file byte bound matches the existing read-tool default.
+The limit of 100 tool calls for one step is fixed.
+
+```toml
+[react]
+temperature = 0.2
+max_tokens = 4096
+tool_result_history_max_chars = 8000
+
+[tools]
+max_file_bytes = 8388608
+
+[tools.grep_search]
+max_results = 100
+```
+
+- `[react]` refuses an unknown key.
+- Keep `react.max_tokens` and `react.temperature` at or below `[ai].max_tokens` and
+  `[ai].temperature`. A higher value stops the first model turn with `scope_denied`.
+- The complete history also has a bound from the prompt budget, 23040 characters by default. The
+  oldest entries go first. When the newest entry alone is over this bound, it keeps only its end.
+- Set the `[agents]` keys in the startup file. The registry has `agent.max_iterations`,
+  `agent.inject_aci_docs` and `agent.aci_doc_prompt_max_chars`, but `config set` of these keys does
+  not change step execution.
+- One reply to the worker has at most 1 MiB. A larger model reply gives the worker
+  `response_too_large`, and the run parks with `attempt_failed`. The provider call is already paid.
+  Divide the step or decrease `react.max_tokens`. A higher `max_response_bytes` does not help.
+
+#### Native tool settings
+
+By default the model writes its tool calls as text. To use the tool calls of the provider:
+
+```toml
+[execution]
+native_tools_enabled = true
+
+[tools]
+max_calls_per_turn = 4
+```
+
+This setting works with the `mock` and `openai-chat` providers. Set it in the startup file, because
+`config set` does not know this key. [Native tool turns](attempt-isolation.md#native-tool-turns)
+explains the behavior. These settings limit a native turn:
+
+| Key | Default | Bounds | Effect |
+| --- | --- | --- | --- |
+| `tools.parallel_calls` | `auto` | `auto`, `off` | `off` runs one call for each turn. |
+| `tools.max_calls_per_turn` | `4` | `1` to `20` | Calls that run in one turn. The other calls of the reply are skipped, and the model gets an error for each. |
+| `tools.max_response_calls` | `64` | `1` to `128` | Calls in one reply. A reply with more is refused. |
+| `tools.max_call_argument_bytes` | `65536` | `1024` to `1048576` | Size of the arguments of one call. The size counts JSON text without HTML escapes, also in planning. |
+| `tools.max_round_replay_bytes` | `1048576` | `16384` to `16777216` | Size of one completed round with its results. |
+| `tools.max_result_tokens` | `2048` | `128` to `16384` | Tokens of one tool result. A longer result is cut and ends with ` [truncated]`. |
 
 ### Guardrail timeout
 
@@ -434,7 +490,7 @@ Both query commands read `<root>/.exa/config.db`. The workspace root comes from 
 selected startup file. The store location is fixed even when `[paths].runtime` names
 another directory.
 
-`config get` resolves any key registered in `l1.NewAdminConfigRegistry`, which holds the
+`config get` resolves any key registered in `l1.NewAdminConfigRegistryWithGoOnly`, which holds the
 kept `configurable()` settings, including a concrete key matched by a pattern definition
 such as `paths.*` or `models.*.model`. It reads the last row for the key. An absent store, no
 matching row or an unset row gives the registered default. The text output prints a number
@@ -455,13 +511,18 @@ empty text as 0), then `true` or `false`, and otherwise as text. A JSON string l
 JSON array text. A stored override takes precedence over the startup file for its key. The
 startup loaders and `config reload` read the latest row per key, skip unset rows and keys
 without a registry definition, and overlay the remaining values at their dotted key paths. An
-invalid registered value fails the load with its registry category. The config generation
+invalid registered value fails the load with its registry category; see
+[Repair a refused override](#repair-a-refused-override). The config generation
 covers the TOML bytes and the sorted applied override lines. A missing `config.db` means no
 overrides, and no watcher reads the database.
 
 Override command examples:
 
 ```sh
+exactl config get react.max_tokens
+exactl config set react.max_tokens 4096
+exactl config unset react.max_tokens
+exactl config set tools.max_file_bytes 8388608
 exactl config set guardrail.screen_timeout_ms 2500
 exactl config history guardrail.screen_timeout_ms
 exactl config lock add guardrail.screen_timeout_ms --reason managed
@@ -545,6 +606,25 @@ defines these refusal kinds: `not_found`, `not_regular`, `symlink`, `open_failed
 and `path_blocked`. The CLI prints `config store error: <kind>` for most kinds, `config key
 not found` for `unknown_key` and `history_not_found`, and `config value error: <category>`
 for `invalid_value`.
+
+### Repair a refused override
+
+`config set` refuses a value that is not valid, for example `100.5` for `react.max_tokens`. A value
+that is already in `config.db` can still be refused at the start, for example after an upgrade. The
+daemon then does not start. Its standard error names each refused key, without the value:
+
+```text
+daemon error: not_a_number
+invalid config value for react.max_tokens: not_a_number
+invalid config value for tools.max_file_bytes: out_of_range
+```
+
+Remove each named override, then start the daemon again:
+
+```sh
+exactl config unset react.max_tokens
+exactl config unset tools.max_file_bytes
+```
 
 ## Startup records
 

@@ -54,7 +54,7 @@ organized by file, one file per domain.
 | `func_*.go`, `portal_knowledge_*.go`, `parsing.go` | Prompt and skill rendering, flow transforms, JSON repair, redaction, the code response parser, portal knowledge scoring and the request frontmatter parser. |
 | `cost.go`, `capabilities.go`, `request.go`, `retry.go`, `observability.go`, `prompt_budget.go` | Cost arithmetic, edition tier eligibility, request types, the retry delay, the milestone projection and the prompt section budgets. |
 | `run_state.go`, `decision.go`, `policy.go`, `effect.go`, `evidence.go`, `escalation.go`, `dispatch.go` | The [Factory rules](factory-model.md#factory-rules). |
-| `execution_tree.go`, `execution_scope.go`, `execution_ignore.go`, `git_config.go`, `execution_tools.go`, `execution_react.go` | The Git tree, OID and digest rules, step scope and sensitive-path rules, the selection of new paths for the tracked `.gitignore` check, repository config refusal, the five core execution tools and the core text ReAct parser and prompt rules. |
+| `execution_tree.go`, `execution_scope.go`, `execution_ignore.go`, `git_config.go`, `execution_tools.go`, `execution_write.go`, `execution_aci.go`, `execution_react.go`, `execution_native.go` | The Git tree, OID and digest rules, step scope and sensitive-path rules, the selection of new paths for the tracked `.gitignore` check, repository config refusal, the ten execution tools with their write identity and guidance, the text ReAct parser and prompt rules, and the rules of native tool rounds. |
 
 - **Facts come in as arguments.** A function reads no clock, file, environment variable or random
   source. The caller passes the journal events, the identifiers, the time and the random values.

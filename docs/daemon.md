@@ -279,7 +279,7 @@ A success reply carries one `plan` object with the
 [result fields](request-planning.md#result-fields). A refusal carries `reason`, and a wrong run
 state also carries `message`. The reasons are `bad_request`, `not_found`, `unauthorized`,
 `STATE_CONFLICT`, `plan_digest_stale`, `unsupported_repository`, `approval_binding_missing`,
-`unsupported_execution_plan`, `unsupported_execution_tool`, `store_error`, `not_ready`, `stopping`
+`unsupported_execution_plan`, `unsupported_execution_tool`, `invalid_write_action`, `store_error`, `not_ready`, `stopping`
 and `busy`. [Plan refusals](request-planning.md#plan-refusals) explains each one.
 
 `plan.approve` is idempotent by `request_id`. The daemon first looks for the committed approval of
@@ -294,11 +294,12 @@ grant slot and the current configuration generation, policy revision and validat
 
 After the approval transaction commits, the daemon runs the approved-run handoff independently of
 view publication. The handoff validates the committed approval row, the v2 grant slot, the plan
-digest, the run request IDs and the core five-tool plan offer. A valid plan with a configured
+digest, the run request IDs, the action tools and the write actions. A valid plan with a configured
 execution image and worker runtime gets one `AwaitingPlanApproval → Executing` transition and is
 queued in the serial scheduler. A replayed approval or startup reconciliation accepts an already
-`Executing` run as a no-op. A plan that names a deferred execution tool is refused with
-`unsupported_execution_tool` and leaves the run in `awaiting_plan_approval` with no attempt. A
+`Executing` run as a no-op. A plan with another tool is refused with
+`unsupported_execution_tool`, and a plan with an unsafe write is refused with `invalid_write_action`.
+Both leave the run in `awaiting_plan_approval` with no attempt. A
 handoff refusal or failure logs `execution.handoff.failed` with `run_id` and `reason`, keeps the
 approval, and leaves the run recoverable. The approval itself adds no `factory.run.state_changed`
 row; the handoff appends the transition row in its own transaction. Startup also retries an
@@ -340,10 +341,21 @@ An execution error parks the run once. The `run.parked` record and the escalatio
 | `execution_config_invalid` | The configuration gives no valid step task, for example a fractional `max_iterations` |
 | The refusal reason of the attempt, for example `backend_unqualified` or `worker_isolation_unavailable` | The daemon could not prepare the attempt |
 | `unsupported_tree_entry` | The work tree without its ignored paths is not a valid tree |
+| `invalid_write_action` | A write action of the stored plan has a missing, unsafe or ambiguous path, or an `overwrite` that is not a boolean. Submit the request again |
+| `move_destination_ignored` | Git ignores the destination of an approved move, so a commit would lose the file. The step makes no commit. Change the destination or the tracked `.gitignore`, then submit the request again |
+| `prompt_budget_exceeded` | The step does not fit the prompt budget. [Prompt budgets](attempt-isolation.md#prompt-budgets-and-skills) gives the limits and the repair |
+| `execution_task_too_large` | The encoded step task is over 2 MiB. Divide the step or shorten its actions, then submit the request again |
+| `skill_load_failed` | The skills of the plan are missing, changed or not readable. The record `execution.skills.refused` gives the [cause](#causes-of-a-skill-refusal) |
+| `attempt_timeout`, `attempt_cancelled` | The attempt ran out of time or was cancelled, or `agents.timeout_sec` is outside the attempt bounds |
+| The provider refusal, for example `context_budget_exceeded`, `response_invalid` or `scope_denied` | The provider path refused a model turn. The [refusal reasons](provider-egress.md#refusal-reasons) give the action |
 | `effect_failed` | Reconciliation found that the Git ref did not move |
 | `effect_reconciliation_required` | The state of a Git effect cannot be read or settled, or its slot cannot be removed |
 | `approval_binding_missing` | The approval, the stored plan or the portal binding of the run is missing, damaged or no longer valid |
 | `attempt_failed` | Any other execution error |
+
+A copy to a path that Git ignores does not park the run. The step commits its other changes. When the
+plan also deletes the source of that copy, the commit has only the deletion. Before you approve such a
+plan, check that Git does not ignore the destination.
 
 After a commit error the scheduler settles the Git effect before it parks. When the ref already
 moved, it records the one commit and continues with the next step. A stop leaves the run in
@@ -477,6 +489,11 @@ These structured `slog` records report execution without host paths, content, to
 | `execution.step.commit_failed` | warn | `run_id`, `step`, `reason` |
 | `execution.park_failed` | warn | `run_id`, `reason` |
 | `execution.scope_refused` | warn | `run_id`, `step`, `reason`, `path_count` |
+| `execution.prompt.truncated` | warn | `run_id`, `step`, `sections` |
+| `execution.skills.dropped` | warn | `run_id`, `step`, `dropped` |
+| `execution.skills.refused` | warn | `run_id`, `step`, `cause`, `skills` (at most 16 names), `skill_count` |
+| `execution.native.refused` | warn | `attempt_id`, `run_id`, `step`, `call_index`, `cause` |
+| `attempt.directory.kept` | error | `attempt_id` |
 | `execution.held_change_failed` | warn | `run_id`, `step`, `attempt_id`, `reason` |
 | `execution.effect_slot_cleanup_failed` | warn | `run_id`, `item`, `reason` |
 | `execution.step.progress_failed` | warn | `run_id`, `step`, `reason` |
@@ -486,6 +503,36 @@ These structured `slog` records report execution without host paths, content, to
 `invalid_kept_dir`, `invalid_manifest`, `invalid_changed_path`, `changed_paths_limit`,
 `descriptor_encode_failed`, `descriptor_publish_failed` and `held_change_missing`. The journal rows
 of execution, scope, HITL and effects are in the [Factory model](factory-model.md#core-step-execution).
+
+`execution.prompt.truncated` and `execution.skills.dropped` do not stop the step. The names in
+`sections` are `system_prompt`, `request`, `plan`, `portal_context` and `tool_guidance`. For
+`attempt.directory.kept`, see
+[Directories that the daemon could not remove](attempt-isolation.md#directories-that-the-daemon-could-not-remove).
+
+### Causes of a skill refusal
+
+A parked run does not resume. After the repair, submit the request again with a new trace ID.
+
+| Cause | Meaning | Action before you submit again |
+| --- | --- | --- |
+| `slot_missing` | The run has no stored skills. An older version planned it | None |
+| `slot_unreadable` | The stored skills are damaged or cannot be read | Check the storage of the runtime directory |
+| `skill_changed` | A skill is changed or deleted since the plan | Review the skill |
+| `skill_unreadable` | The files of a skill do not load | Repair the skill files |
+
+After an upgrade from a version that stored no skills, each approved run that did not finish parks
+with `slot_missing`.
+
+### Causes of a native refusal
+
+The daemon refuses a model reply before a tool runs. It logs each cause one time for each attempt.
+
+| Cause | Action |
+| --- | --- |
+| `too_many_calls` | Increase `tools.max_response_calls` |
+| `arguments_too_large` | Increase `tools.max_call_argument_bytes`, or divide the step |
+| `round_too_large` | Increase `tools.max_round_replay_bytes`, or divide the step |
+| `invalid_call` | No setting applies. The reply has a malformed or repeated call. Run the request again or use another model |
 
 ## Exit statuses
 
@@ -520,7 +567,7 @@ of execution, scope, HITL and effects are in the [Factory model](factory-model.m
 | `busy` | All 8 concurrent control connection slots are occupied. |
 | `unavailable` | Control socket accepted a connection but did not answer within the operation deadline (exit `5`). |
 | `stop_timeout` | Accepted `stop` did not release the workspace within 10 s (exit `124`). |
-| `drain_timeout` | Background watcher or request controller did not stop within the 10 s drain limit; `daemon.stopped` is omitted. |
+| `drain_timeout` | Background watcher, request controller or execution scheduler did not stop within its drain limit; `daemon.stopped` is omitted. A long cleanup of an attempt directory can cause this. |
 
 If `journal.db` rejects appends during teardown, the daemon emits a bounded
 `daemon.audit.degraded` error record to `stderr`, unlinks `daemon.sock`, and releases

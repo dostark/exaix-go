@@ -267,7 +267,7 @@ exactl config get guardrail.screen_timeout_ms --config ./exa.config.toml -o json
 exactl config get planning.max_tool_rounds --config settings/exa.config.toml
 ```
 
-The command resolves the key in `l1.NewAdminConfigRegistry`, which holds the kept
+The command resolves the key in `l1.NewAdminConfigRegistryWithGoOnly`, which holds the kept
 `configurable()` settings, and reads the latest override from `<root>/.exa/config.db`. A
 pattern key uses `*` for one dotted segment: `paths.*` matches `paths.<name>` and
 `models.*.model` matches `models.<name>.model`; `config get` resolves a concrete key through
@@ -322,7 +322,7 @@ exactl config unset guardrail.screen_timeout_ms --config settings/exa.config.tom
 The value is parsed as JSON first, then with the kept JavaScript Number grammar
 (`Infinity`, `0x`, `0b`, `0o`, decimal and exponent forms, and empty text as 0), then
 `true` or `false`, and otherwise as text. A JSON string list stores as JSON array text.
-Both commands validate the value against `l1.NewAdminConfigRegistry` inside one
+Both commands validate the value against `l1.NewAdminConfigRegistryWithGoOnly` inside one
 transaction and store swap class `hot`, even for a restart-only definition; a rollback
 stores the target row's swap class. A stored override takes precedence over the startup
 file. The daemon startup and `config reload` read the latest row per key, skip unset rows
@@ -471,9 +471,8 @@ The run ID comes first. Each option takes a separate value or an equals sign and
 `-o` and `--output` select `text`, the default, or `json`. An invalid run ID, digest, request ID or
 option prints the usage line. Without `--request-id`, `exactl` generates a UUIDv4 and prints
 nothing about it; a lost reply uses `plan show`. The approval leaves the run in
-`awaiting_plan_approval` until the daemon's approved-run handoff moves a core five-tool plan to
-`executing`; a deferred execution tool stays in `awaiting_plan_approval` with
-`unsupported_execution_tool`.
+`awaiting_plan_approval` until the daemon's approved-run handoff moves the run to
+`executing`.
 [Request planning](request-planning.md#show-and-approve-a-plan) lists the output fields and
 refusals.
 
@@ -840,6 +839,31 @@ The mock provider and the daily cap have two live tests with the same gate. Neit
 ```bash
 EXA_LIVE_OCI_IMAGE=alpine@sha256:<64 hex> go test -count=1 -run 'TestLive(MockStrategiesInAttempt|DailyCapAcrossRestart)' ./cmd/exaix/
 ```
+
+`TestLiveApproveExecutesAndCommits` runs the approve-to-commit flow with real containers. It starts the
+built daemon, approves a plan, checks the exact commits and checks that an out-of-scope change makes no
+commit:
+
+```bash
+EXA_LIVE_OCI_IMAGE=<ref@sha256:64 hex> go test -count=1 -v -run TestLiveApproveExecutesAndCommits ./cmd/exaix/
+```
+
+It skips with one of these exact reasons:
+
+| Skip reason | Repair |
+| --- | --- |
+| `live_oci_unavailable: EXA_LIVE_OCI_IMAGE unset` | Set the variable to a digest-pinned image |
+| `live_oci_unavailable: rootless_podman_unavailable` | Install rootless Podman and run the test as an ordinary user |
+| `live_oci_unavailable: image_unavailable` | Pull the image before the test |
+
+A skipped run proves nothing about real container isolation, and the test logs `this run does not prove
+real rootless Podman isolation`. The other tests of step execution use a fake `podman`, so they prove
+nothing about it either. A passed run prints one `live execution receipt:` line with the image, the
+program digest, the commits and the attempt IDs. Keep this line as the evidence.
+
+The host needs the [user runtime directory and the cgroup delegation](attempt-isolation.md#supported-profiles)
+of a worker run. The test does not skip without cgroup delegation. The container does not start, and
+the test fails.
 
 The two Secret Service tests need `gnome-keyring-daemon`, `secret-tool` and `gdbus`. Each one starts a disposable keyring under a private session bus:
 

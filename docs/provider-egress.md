@@ -511,13 +511,13 @@ guide](config.md#completion-rate-limits) gives the reservation, cap and duplicat
 
 ## Tool rounds
 
-Planning tool rounds replay in one of two provider modes. The mock route supports grouped-round
+Planning tool rounds and [native step turns](attempt-isolation.md#native-tool-turns) replay in one of two provider modes. The mock route supports grouped-round
 replay (`priorRound`): the next request carries the latest completed round's assistant message
 and its tool results. The `openai-chat` and `openrouter` routes support native conversation
 (`nativeConversation`): the initial prompt stays immutable, completed turns or rounds replay as
 assistant and tool messages, and control text travels in `roundInstruction`.
 
-The `openai-chat` request adds `tools`, `tool_choice` (`auto` or `none`), and
+The `openai-chat` request adds `tools`, `tool_choice` (`auto` or `none`; a step always uses `auto`), and
 `parallel_tool_calls: false` when parallel calls are disabled. The `deepseek` profile omits
 `parallel_tool_calls`. An `openai` profile with tools, or a reasoning model with tools, sends
 `reasoning_effort: "none"`. The assistant message replays its content, reasoning content,
@@ -787,7 +787,7 @@ A refusal exits 1 and prints the reason in the result.
 | `purpose_not_allowed` | The entry does not list `generation`. | Add `generation` to `purposes`. |
 | `classification_exceeds_destination` | The attempt data class is above `max_classification`. | Raise `max_classification` only if the destination may receive that data. |
 | `portal_binding_stale` | A planning tool round stopped because the run-bound portal binding was stale or revoked. | Submit the portal request again with a new trace ID. |
-| `context_budget_exceeded` | A planning tool round exceeded its prompt budget. | Reduce the prompt or skill content, or raise the budget. |
+| `context_budget_exceeded` | A planning tool round or a native step turn exceeded its prompt budget. | Reduce the prompt or skill content, or raise the budget. For a step, see [native tool turns](attempt-isolation.md#native-tool-turns). |
 | `payload_too_large` | The request body is larger than `max_payload_bytes`. | Use a shorter prompt or raise the cap. |
 | `profile_unsupported` | The profile is not `local-test`, `deepseek` or `openai`. | Use a supported profile. |
 | `profile_mismatch` | The model, endpoint, headers or key variable do not match the profile. | Remove the overrides, or use the profile's own values. |
@@ -795,8 +795,8 @@ A refusal exits 1 and prints the reason in the result.
 | `credential_unavailable` | The key is not valid, or the Secret Service is locked, absent or slow. | Check the key format, unlock the collection or set the variable. |
 | `address_not_allowed` | The connection setup was refused before the send. The host name was not found or its lookup failed without a timeout, the host resolved to a private, special or mixed address, or the TLS certificate failed verification. | For a name or address problem, check the DNS of the daemon host for the provider host. For a certificate failure, check the system clock, the system CA certificates and any proxy that intercepts TLS. |
 | `redirect_refused` | The provider answered with a redirect. | Use the final endpoint in the configuration. |
-| `response_too_large` | The response is larger than the response limit. | Lower `ai.max_tokens` or raise `max_response_bytes`. |
-| `response_invalid` | The response does not parse, holds an error envelope or the key, has a model mismatch, or exceeds a completion limit. | Check the endpoint and the model output size. |
+| `response_too_large` | The response is larger than the response limit. | Lower `ai.max_tokens` or raise `max_response_bytes`. A step reply over 1 MiB has [another action](config.md#core-step-execution-settings). |
+| `response_invalid` | The response does not parse, holds an error envelope or the key, has a model mismatch, or exceeds a completion limit. | Check the endpoint and the model output size. For a native step turn, find the [cause in the log](daemon.md#causes-of-a-native-refusal). |
 | `provider_error` | The provider answered with an HTTP `4xx` status or a `408`, or every attempt got `429` or no connection. | Check the network, the key, the provider account and its rate limit. |
 | `content_restricted_to_route` | The call carries tool-round or portal content and must not change route. | Retry only on the same route. |
 | `fallback_policy_downgrade` | A fallback hop would lower the data classification ceiling. | Raise the hop destination ceiling or use a matching route. |
@@ -818,7 +818,7 @@ A refusal exits 1 and prints the reason in the result.
 | `destination_budget_exceeded` | The estimate is larger than the destination's remaining local-day paid budget. | Reduce the output limit, wait for the next local day, or raise the destination `max_cost_per_day`. |
 | `pricing_unavailable` | The daemon cannot price the estimate or determine the cost of a paid call today. | Check the model and the day's provider activity. |
 | `audit_unavailable` | The journal did not acknowledge a provider row, or the daemon could not read the day's paid calls. | Run `exactl log verify` and check the disk. |
-| `scope_denied` | The worker asked outside its task, with a different prompt or call site, or a second time. | Use `--task complete` and one prompt file. |
+| `scope_denied` | The worker asked outside its task, with a different prompt or call site, or a second time. In a step, `[react]` can also be over an `[ai]` limit. | Use `--task complete` and one prompt file. For a step, lower `react.max_tokens` and `react.temperature` to the `[ai]` values. |
 | `busy` | The worker socket was handling another request. | Send one request at a time. |
 | `cancelled` | The attempt ended or the worker disconnected during the call. | Run the attempt again. |
 | `outcome_unknown` | The request was written, but no valid reply arrived. | Check the provider account before you run it again. |

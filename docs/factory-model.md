@@ -202,7 +202,7 @@ The `internal/core/l1` package wraps `l0` rules and `schemas` decoders with scop
 
 `l1.RunDirectory` publishes immutable content under one run identity:
 
-- **Namespace:** objects live at `runs/<run>/objects/<digest>`; slot descriptors live at `runs/<run>/slots/<kind>/<item>` (`kind` is closed: `request`, `run`, `plan`, `summary`, `evidence`, `escalation`, `specification`, `grant`, `held-change` or `effect`) and are written last so readers see either absent or complete verified content. A specification slot uses the full lowercase content digest as its item, so each revision stays readable. A grant slot item is `grant-<uuid>`. A `held-change` slot uses the attempt ID as its item and carries one canonical `HeldChangeDescriptor`. An `effect` slot uses the round-scoped effect ID as its item and carries canonical `EncodeEffectIntent` bytes. Only `grant`, `held-change` and `effect` slot descriptors can be listed and removed, and a removal keeps the object.
+- **Namespace:** objects live at `runs/<run>/objects/<digest>`; slot descriptors live at `runs/<run>/slots/<kind>/<item>` (`kind` is closed: `request`, `run`, `plan`, `summary`, `evidence`, `escalation`, `specification`, `grant`, `held-change`, `effect` or `skills`) and are written last so readers see either absent or complete verified content. A specification slot uses the full lowercase content digest as its item, so each revision stays readable. A grant slot item is `grant-<uuid>`. A `held-change` slot uses the attempt ID as its item and carries one canonical `HeldChangeDescriptor`. An `effect` slot uses the round-scoped effect ID as its item and carries canonical `EncodeEffectIntent` bytes. The `skills` slot has the one item `resolved` with the names, digests and critical flags of the skills that planning used. Only `grant`, `held-change` and `effect` slot descriptors can be listed and removed, and a removal keeps the object.
 - `ParkForEscalation` publishes the decoded escalation at its run-scoped escalation ID before returning the park event. A retry with different bytes fails. The park and terminal rows keep the run content digest and carry the escalation content digest separately.
 - **Idempotency & integrity:** equal bytes return `unchanged`; differing bytes for an occupied slot return `conflict` (preserving both); missing/mismatched objects return `corrupt`; payloads over `MaxRunContentBytes` fail before write. Slot visibility is not journal release.
 
@@ -294,10 +294,10 @@ on conflict. A missing or oversized enrichment leaves the prompt without an enri
 `exactl plan approve` records one human approval of one stored plan. A run has at most one
 approval. After the approval transaction commits, the daemon runs the approved-run handoff
 independently of view publication. With a configured execution image and worker runtime, the
-handoff validates the committed approval, grant slot, plan digest and core five-tool plan offer,
-then moves the run from `awaiting_plan_approval` to `executing` once. A plan naming a deferred
-execution tool is refused with `unsupported_execution_tool`, leaves the run in
-`awaiting_plan_approval` and starts no attempt. Without an execution image or worker runtime, the
+handoff validates the committed approval, grant slot, plan digest, action tools and write actions,
+then moves the run from `awaiting_plan_approval` to `executing` once. A plan with another tool is
+refused with `unsupported_execution_tool`, and a plan with an unsafe write with
+`invalid_write_action`. Both leave the run in `awaiting_plan_approval` and start no attempt. Without an execution image or worker runtime, the
 run stays in `awaiting_plan_approval`.
 
 The daemon first publishes the grant as the run slot `grant/grant-<uuid>`. One write transaction
@@ -394,28 +394,35 @@ The replay request ID and the request ID of the run are different values.
 
 An approved core plan runs one `execute-step` attempt for each step, in order, with one serial
 worker in the daemon. The run moves from `awaiting_plan_approval` to `executing` through one handoff
-transaction, and parks with `verification_unported` after the last step commits. The current core
-slice offers exactly five execution tools, in this order:
+transaction, and parks with `verification_unported` after the last step commits. A step
+has ten tools, in this order:
 
 | Tool | Required parameters | Optional parameters | Side-effect scope |
 | --- | --- | --- | --- |
 | `read_file` | `path` | none | `NONE` |
 | `write_file` | `path`, `content` | none | `PORTAL` |
 | `list_directory` | none | `path` (defaults to the workspace root) | `NONE` |
+| `search_files` | `pattern` | `path` (defaults to the workspace root) | `NONE` |
 | `create_directory` | `path` | none | `PORTAL` |
+| `search_text` | `pattern` | `path` (defaults to the workspace root), `case_sensitive` (default `true`) | `NONE` |
+| `move_file` | `from`, `to` | `overwrite` (default `false`) | `PORTAL` |
+| `copy_file` | `source`, `destination` | `overwrite` (default `false`) | `PORTAL` |
 | `delete_file` | `path` | none | `PORTAL` |
+| `patch_file` | `path`, `search`, `replace` | none | `PORTAL` |
 
-Tool names and the parameter aliases `file_path`/`filePath` and `file` for `path`, and `body`/
-`content_text`/`file_content` for `content`, canonicalize before validation and execution. A plan
-or a worker call that names any other execution tool is refused with `unsupported_execution_tool`.
-In particular, the deferred tools `search_files`, `search_text`, `move_file`, `copy_file` and
-`patch_file` are not part of this core slice. The plan approval command can accept those five names
-through the plan-gate check, but the approved-run handoff refuses them with
-`unsupported_execution_tool`, leaves the run in `awaiting_plan_approval`, creates no attempt and
-records no effect. The other ten legacy execution names are refused earlier by plan approval. The
-remaining tools, configurable `react.*` inputs, configurable `max_tool_calls`, prompt budgets, ACI
-guidance, native tools, conformance publication or replay, and live rootless Podman behavior are
-not part of this core slice.
+Tool names and parameter aliases, for example `file_path` for `path`, canonicalize before validation
+and execution. A write call that gives one parameter through two aliases is refused. An `overwrite`
+that is not a boolean is refused, and `null` counts as not set. A plan that names any other tool is
+refused with `unsupported_execution_tool`. Shell commands, package fetches and network calls are not
+execution tools.
+
+These rules are deliberate:
+
+- A search or another read action in a plan permits no write.
+- A copy permits only its destination, and a move permits only its two paths.
+- A move to an ignored destination parks the run, because its commit would lose the file.
+- A step uses exactly the skills of its plan. A changed skill parks the run.
+- The daemon, not the worker, holds the tool definitions and the conversation of a native turn.
 
 ### Approved-run handoff
 
@@ -425,7 +432,7 @@ definition, the stored plan, the v2 grant slot and the run request IDs. It requi
 outcome `approved`, a non-empty matching `base_revision` and policy revision, a plan digest equal to
 the stored plan digest, and a grant that matches every approval field, the run repository ID and
 the `plan.approve:<run-id>` operation ID. It then validates the plan steps and every action tool
-against the five-tool offer.
+against the ten tools, and every write action against the path rules.
 
 In one journal write transaction the handoff re-reads the run events and folds the run state. An
 already `executing` run is an idempotent no-op. Otherwise the run must be `awaiting_plan_approval`
@@ -528,10 +535,10 @@ reserves an attempt.
 The executor reserves the single attempt slot and prepares the `execute-step` workspace before it
 exports the base tree. When another attempt holds the slot, it waits until the slot is free or the
 daemon stops. It builds the strict `ExecutionTask` and prompt from the step, Blueprint and
-request objective, sets the five core tools in `AllowedTools`, and uses the existing
-`[agents].max_iterations` and `[agents].timeout_sec` inputs with the fixed task values `temperature
-= 0.1`, `max_tokens = 8192`, `max_tool_calls = 100`, `max_file_bytes = 8 MiB` and
-`tool_result_history_max_chars = 4000`. A timeout outside the attempt bounds parks `attempt_timeout`
+request objective, sets the ten tools in `AllowedTools`, and takes the limits from the
+[step execution settings](config.md#core-step-execution-settings). It loads the skills of the plan and
+compares them with the `skills` slot, then fits the prompt to its
+[budget](attempt-isolation.md#prompt-budgets-and-skills). A timeout outside the attempt bounds parks `attempt_timeout`
 before launch. It exports the base tree through the broker into the workspace `/work` directory,
 journals `execution.base.exported` with `run_id`, `step`, `round`, `commit`, `object_format`,
 `entries` and `bytes`, journals `execution.step.started` with `attempt_id` and `base_commit`, then
@@ -556,37 +563,39 @@ branch.
 
 The core parser accepts `THOUGHT: ` text up to the first ```` ```toml ```` block, `STATUS: COMPLETE`,
 every fenced `toml` action block and absent or null `params` as `{}`. An action must be an object
-with a string `tool` from the five-tool offer, optional object `params` and optional string
+with a string `tool` from the ten tools, optional object `params` and optional string
 `description`. Valid actions in one block still execute when another action or block fails. The
 bounded parse error texts are `invalid TOML action block`, `ReAct action is not an object`, `tool
-must be one of read_file, write_file, list_directory, create_directory, delete_file`, `ReAct action
+must be one of <the ten names>`, `ReAct action
 params must be an object` and `ReAct action description must be a string`; multiple issues in one
-action join with `"; "`. A model reply with no valid actions fails the step with
+action join with `"; "`. A reply with more than 10,000 structure marks in its action blocks also gives
+`invalid TOML action block`. A model reply with no valid actions fails the step with
 `No actions generated in ReAct iteration`. The loop fails at the iteration bound with `Reached
 maximum iterations (<n>) without completing task` and over the tool-call bound with `Exceeded
 maximum tool calls (<n>)`.
 
 The core execution prompt has fixed sections in this order: optional system prompt; `AGENT ROLE`
-and `CAPABILITIES`; `CONTEXT` with portal, trace ID, sanitized request and sanitized plan step;
-optional `HISTORY`; four numbered instructions; `AVAILABLE TOOLS` with the five names; tool selection
-guidelines; and the format specification with a `toml` action example and the completion/summary
+and `CAPABILITIES`; `CONTEXT` with portal, trace ID, portal context, optional skills, sanitized request and sanitized plan
+step; optional `HISTORY`; four numbered instructions; `AVAILABLE TOOLS` with the ten names; optional
+`ACI TOOL GUIDANCE`; tool selection guidelines; and the format specification with a `toml` action example and the completion/summary
 lines. The prompt is valid UTF-8 and at most `leaf.MaxPlanningPromptBytes` (256 KiB); a larger
 prompt refuses with `execution prompt exceeds maximum bytes`. User input is sanitized by replacing
 injection headings and phrases with `[REMOVED]`, replacing code fences with `~~~`, and capping to
 `leaf.MaxUserInputLength` runes; invalid UTF-8 is refused. History roles use `THOUGHT:`, `ACTION:
 CALLING TOOL: <tool>(<params>)` and `RESULT: Tool <tool> result: <text>` joined by a blank line. A
-tool result history line is capped to 4000 runes and ends with `...` when truncated. The loop
-offers no native tools, no tool definitions, no prompt section or history budgets, no ACI guidance
-and no configurable `react.*` inputs.
+tool result history line is capped to `react.tool_result_history_max_chars` runes and ends with `...`
+when truncated. The history keeps its newest entries inside the history budget. These rules apply to
+text mode. [Native tool turns](attempt-isolation.md#native-tool-turns) use the provider tool calls.
 
 ### Scope, ignored output, sensitive paths and HITL
 
-`StepScopeOf` derives the step's exact action paths from the canonical `path` parameter and widens
-only the parent directories of non-root action paths. A root action path widens only that file. A
-move or copy action is refused as `unsupported_execution_tool`. `CheckStepScope` classifies each
+`StepScopeOf` derives the step's exact paths from its write actions. `write_file`,
+`create_directory`, `delete_file` and `patch_file` give their path and widen its parent directory for
+new files; a path in the root widens nothing. `move_file` gives its two exact paths, and `copy_file`
+gives only its destination. A read action gives no path. `CheckStepScope` classifies each
 tree change as outside, sensitive, lockfile, new symlink or executable-bit change:
 
-- An exact action path, or a new file under a widened parent directory of a non-root action path,
+- An exact path, or a new file under a widened parent directory of a non-root action path,
   is in scope. Any other change is `out_of_scope_change`.
 - An execution-bearing path (`sensitive_path_change` class `sensitive_path`) is `.github/workflows/**`,
   `.gitlab-ci.yml`, `.gitattributes`, `.gitignore`, `.gitmodules`, `.vscode/`, `.idea/`,
@@ -600,7 +609,9 @@ tree change as outside, sensitive, lockfile, new symlink or executable-bit chang
 
 New paths ignored by the base tree's tracked `.gitignore` files are dropped from the diff and
 counted. They are also left out of the candidate tree that the effect intent and the commit use, so
-ignored output is never committed. A held change keeps the full work tree. Git decides: `gitport.IgnoreChecker` writes only the tracked `.gitignore` files into a
+ignored output is never committed. When a dropped path is the destination of an approved move, the step
+fails and the run parks with `move_destination_ignored`. An ignored copy destination is only dropped, so
+an approved deletion of its source is committed alone. A held change keeps the full work tree. Git decides: `gitport.IgnoreChecker` writes only the tracked `.gitignore` files into a
 fresh scratch repository with no templates, no host ignore files and the hardened Git environment,
 asks `git check-ignore --no-index` once for every new path, and removes the scratch directory.
 Directories are queried with a trailing slash. Each path is sent with a `./` prefix, so a name that
@@ -611,12 +622,12 @@ manifest, invalid UTF-8 `.gitignore` content or a failed Git call, and never ask
 256 KiB per file and 1 MiB total tracked `.gitignore` content, and each Git call has a 30 second
 timeout.
 
-HITL for the core slice covers the three write-class tools `write_file`, `create_directory` and
-`delete_file`. A call whose canonical tool and path pair is not named by a matching approved action
-is refused in the worker with `Tool '<tool>' call denied: confirmation_required`, touches no file,
-is reported in bounded `WorkerReport.RefusedCalls` and is journaled as `hitl.write_refused` with
-`run_id`, `step`, canonical `tool` and canonical relative `path`. `read_file` and `list_directory`
-are read-class and are not HITL-gated. There is no interactive confirmation. The worker refusal is
+HITL covers the six tools with the scope `PORTAL`. A call must equal one approved action of the step in
+its tool, target path, source path and `overwrite` value. The worker refuses
+any other call with `Tool '<tool>' call denied: confirmation_required` and touches no file.
+The call is reported in bounded `WorkerReport.RefusedCalls` and is journaled as `hitl.write_refused` with
+`run_id`, `step`, canonical `tool` and canonical relative target `path`. The four tools
+with the scope `NONE` are not HITL-gated. There is no interactive confirmation. The worker refusal is
 early; the final tree scope check runs again in `CommitAcceptedStep` before any effect intent. The
 daemon journals `hitl.covered_by_plan` once per step with sorted unique covered tool names and the
 refused count. An outside change quarantines the attempt with `out_of_scope_change`.
@@ -724,7 +735,9 @@ event when non-nil, else `result.Security` when non-nil, else none. The selectio
 The escalation kind is `approval_required` for `approval_binding_missing`, `outcome_unknown` for
 `effect_reconciliation_required`, and `blocked` for every other park reason (`effect_failed`,
 `out_of_scope_change`, `verification_unported`, `export_failed`, `attempt_failed`,
-`attempt_timeout`, `attempt_cancelled` and the bounded attempt quarantine reasons).
+`attempt_timeout`, `attempt_cancelled`, `move_destination_ignored`, `invalid_write_action`,
+`prompt_budget_exceeded`, `execution_task_too_large`, `skill_load_failed`, the provider refusals and
+the bounded attempt quarantine reasons).
 
 The security row count is exact per park reason:
 

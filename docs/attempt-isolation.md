@@ -25,6 +25,17 @@ reclaims the tree with trusted `podman unshare chown -R -h -P 0:0 <staging>`, an
 runs the ordinary staging inspection as the daemon user. No other backend gives this
 subordinate UID mapping, so the daemon refuses worker runs on every other profile.
 
+The daemon user also needs these two items for a worker run. `attempt qualify` does not report them:
+
+- **A user runtime directory.** Rootless Podman uses `XDG_RUNTIME_DIR`, usually `/run/user/<uid>`.
+  The daemon passes `XDG_RUNTIME_DIR` and `HOME` from its own environment to Podman.
+- **Cgroup delegation** of the `memory`, `cpu` and `pids` controllers. Without it, Podman cannot
+  apply the resource limits and the container does not start. Check the delegated controllers:
+
+  ```bash
+  cat "/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers"
+  ```
+
 Worker containers also load the embedded Exaix seccomp allowlist through
 `--security-opt=seccomp=<attempt>/seccomp.json`. Qualification containers keep the runtime
 default seccomp profile because they run image tools.
@@ -275,6 +286,17 @@ non-execute task and refuses an execute-step attempt without it.
 
 The worker never sees the workspace, the runtime directory, `daemon.sock`, `journal.db`, the OCI runtime socket or the host environment. Each attempt directory is a fresh `exaix-attempt-*` directory in the system temporary directory, owned by the daemon user with mode `0711`. Its `ipc` directory has mode `0711`, asset directories have mode `0555`, asset files have mode `0444`, `staging` and `work` have mode `0700`, `seccomp.json` has mode `0444`, and `token.env` has mode `0600`.
 
+During a run, the worker owns `/work` and `/staging` and can change their mode. Another local user
+can then read the repository copy through the attempt root. Use a dedicated host, or give the daemon
+a private `TMPDIR`, to close this window. After the container is removed, the daemon sets the attempt
+root, `staging` and `work` to mode `0700`. A crash of the daemon skips this step: the attempt root
+keeps mode `0711` and `work` can stay open, up to mode `0777`, until you
+[remove the directory](#cleaning-up-after-a-daemon-crash).
+
+The worker program is the executable file of the daemon, so the image holds no Exaix program. The
+daemon and the worker must have the same version. Stop the daemon before you replace the file, then
+start it again.
+
 ### Worker channel
 
 Each attempt has its own Unix socket, `worker.sock`, with mode `0666` in its own `ipc`
@@ -311,7 +333,8 @@ following links. It accepts regular files and directories only: at most 256 file
 file, 16 MiB in total and 8 path segments. A link, a special file, a hard link or a limit that
 is passed quarantines the attempt with `staging_violation`. A clean attempt reports the file
 count and byte total in `staged_files` and `staged_bytes`, and the daemon then removes the
-attempt directory.
+attempt directory. When the removal stops, the directory stays; see
+[Directories that the daemon could not remove](#directories-that-the-daemon-could-not-remove).
 
 ### Mount and network captures
 
@@ -328,7 +351,9 @@ Every worker container loads the embedded `../internal/platform/seccomp_worker.j
 `<attempt>/seccomp.json`, written with mode `0444` for the attempt and removed with its
 directory. The profile is an allowlist for `SCMP_ARCH_X86_64` and `SCMP_ARCH_AARCH64` with
 `defaultAction: SCMP_ACT_ERRNO` and `defaultErrnoRet: 1` (`EPERM`). It allows the syscalls
-that the static Go worker and container init need. It also allows the three `landlock_*`
+that the static Go worker and container init need. The file tools of a step need two of them:
+`mkdirat` creates a directory, and `fchmod` sets the mode of a new file or directory through its open
+handle. A profile without them stops each write. It also allows the three `landlock_*`
 syscalls, which Exaix does not call. It allows `socket` only
 when the domain argument is `AF_UNIX`; it does not allow `AF_INET`, `ptrace`, `bpf`,
 `mount`, `keyctl` or `unshare`. Qualification containers keep the runtime default profile.
@@ -361,62 +386,92 @@ The environment check also covers the image. An image that sets other environmen
 `execute-step` is a daemon-scheduled worker task for one approved plan step. It is not an
 `exactl attempt run --task` option. The worker runs `exaix agent execute-step` inside the
 container. The daemon stages exactly two read-only assets under `/assets/task/`: a strict
-`ExecutionTask` in `step.json` of at most 256 KiB, and the rendered prompt in `prompt.txt` of at
-most `leaf.MaxPlanningPromptBytes`. The task carries the run and request IDs, step number, title,
-prompt inputs, the approved actions, the five offered tool names, the iteration bound, and fixed
-core values:
+`ExecutionTask` in `step.json` of at most 2 MiB, and the rendered prompt in `prompt.txt` of at
+most 256 KiB. The task carries the run and request IDs, the step, the prompt sections, the approved
+actions, the offered tool names and the limits from
+[Core step execution settings](config.md#core-step-execution-settings).
 
-| Field | Value |
-| --- | --- |
-| `max_iterations` | `[agents].max_iterations` (default `10`, whole number from `1` to `100`) |
-| `timeout` | `[agents].timeout_sec`, rounded to milliseconds within the attempt timeout bounds `5 s` to `600 s` |
-| `max_tool_calls` | `100` |
-| `max_file_bytes` | `8 MiB` |
-| `tool_result_history_max_chars` | `4000` |
-| `temperature` | `0.1` |
-| `max_tokens` | `8192` |
+Each turn sends one authenticated `execution_complete` request. The daemon admits the round through
+the provider egress path. In text mode, the default, the model writes `toml` action blocks; the
+[Factory model](factory-model.md#text-mode-react-core-rules) gives the grammar and the error texts. The daemon
+journals each parse error as `agent.react_action_parse_failed`. A provider refusal, a malformed
+reply, a channel failure, a timeout or a cancellation fails the attempt with a bounded reason.
 
-The worker verifies the asset digests, reads the task and prompt through the read-only assets
-root, and opens `/work` through `os.Root`. The five offered tools are, in offer order,
-`read_file`, `write_file`, `list_directory`, `create_directory` and `delete_file`. Every path is
-canonical and relative to `/work`; absolute paths, `\`, NUL, `.`, `..`, `.git`-like components,
-symlink escapes, over-cap content and paths over the platform path bound are refused. `read_file`
-returns bounded text content as `data.content`; `list_directory` returns sorted
-`data.entries` objects `{name, isDirectory}`; `write_file`, `create_directory` and `delete_file`
-return `data.path` on success. Write tools use a temporary file in the destination directory or
-explicit directory creation and never follow a symlink. `write_file` gives a new file mode `0644`.
-When it replaces a file that has any executable bit, the new content gets mode `0755`; otherwise it
-gets `0644`. It never keeps a setuid, setgid or sticky bit. The fixed `8 MiB` file bound applies to
-`write_file`. A call to a tool outside the offer returns `Tool '<tool>' is not offered in
-execute-step`. Path refusals use `Access denied: path is outside the allowed directories` or
-`Access denied: Path traversal detected`.
+### File tools of a step
 
-`write_file`, `create_directory` and `delete_file` are write-class. The worker refuses a write
-call whose canonical tool and path pair is not named by an approved task action with
-`Tool '<tool>' call denied: confirmation_required`, touches no file, and records the bounded
-refused call in `WorkerReport.RefusedCalls` (at most 16 entries, path at most 512 bytes).
-`read_file` and `list_directory` are read-class and are not gated this way. There is no
-interactive confirmation. The daemon's final scope check remains authoritative.
+The worker offers ten tools and opens `/work` through `os.Root`. The
+[tool table](factory-model.md#core-step-execution) lists their parameters. Every path is canonical
+and relative to `/work`. Absolute paths, `\`, NUL, `.`, `..`, `.git`-like components and symlink
+escapes are refused with `Access denied: path is outside the allowed directories` or `Access denied:
+Path traversal detected`. The two search tools and `list_directory` also accept `.`, the default.
 
-The worker runs a text-mode ReAct loop with no native tools, no tool definitions, no prompt
-section or history budgets, no ACI guidance and no configurable `react.*` inputs. Each turn sends
-an authenticated `execution_complete` request with the prompt, call index, `max_tokens`,
-`temperature` and any pending parse errors. The daemon admits the round through the provider
-egress path, journals each parse error as `agent.react_action_parse_failed`, and returns the
-model text. The loop parses `THOUGHT: `, fenced `toml` action blocks, absent or null `params`
-as `{}`, `STATUS: COMPLETE`, and validates each action against the five tools. Parse errors are
-`invalid TOML action block`, `ReAct action is not an object`, `tool must be one of read_file,
-write_file, list_directory, create_directory, delete_file`, `ReAct action params must be an
-object` and `ReAct action description must be a string`. Valid actions in another block still
-run. History entries use `THOUGHT:`, `ACTION: CALLING TOOL: <tool>(<params>)` and `RESULT: Tool
-<tool> result: <text>`, joined by blank lines. The cap is 4000 runes plus `...`.
+- `read_file` returns `data.content`, and `list_directory` returns sorted `data.entries` objects
+  `{name, isDirectory}`. The worker cuts the content of one read to 1 MiB.
+- `search_files` returns `data.files`. `search_text` returns `{file, line, content}` objects, skips a
+  file over 8 MiB or over `tools.max_file_bytes`, and cuts a line to 4096 characters. Both obey the
+  pattern and walk limits of [search in planning](request-planning.md#planning-read-tools).
+- `write_file` gives a new file mode `0644`. When it replaces a file with an executable bit, the new
+  content gets mode `0755`. It never keeps a setuid, setgid or sticky bit.
+- `patch_file` replaces text that occurs exactly once. Text that is absent or occurs more than once
+  gives an error and changes nothing.
+- `move_file` and `copy_file` work on one file, not on a directory. An existing destination gives
+  `Destination file '<path>' already exists (overwrite=false)`. `overwrite` accepts only a boolean.
+- A file over the size limit gives `File: <path> too large`.
 
-A reply with no valid actions fails the step with `No actions generated in ReAct iteration`.
-The loop fails at the iteration bound with `Reached maximum iterations (<n>) without completing
-task` and over the tool-call bound with `Exceeded maximum tool calls (<n>)`. A completed turn
-sets `STATUS: COMPLETE`; the step result is the final model content. Other starts such as one
-malformed turn do not stop a later valid turn. A provider refusal, malformed reply, IPC failure,
-worker timeout or cancellation fails the attempt with the bounded reason.
+The six write tools need an approval in the plan. The tool, the target path, and for a move or copy
+also the source path and the `overwrite` value, must equal one approved action of the step.
+Otherwise the worker refuses the call with `Tool '<tool>' call denied: confirmation_required` and
+touches no file. It reports at most 16 refused calls. The four read tools need no approval. There is
+no interactive confirmation. The daemon checks the [step scope](factory-model.md#scope-ignored-output-sensitive-paths-and-hitl)
+again after the attempt, and that check decides.
+
+### Prompt budgets and skills
+
+The prompt budget is the context window of 128000 tokens, or `budget.cost_target_tokens_per_request`
+when that is lower. The daemon fits each step prompt in this order:
+
+1. It estimates 20000 tokens for the history plus the size of the skills. When this estimate is over
+   the budget, the run parks with `prompt_budget_exceeded`. The smallest usable cost target is
+   thus about 20000 tokens plus the size of the skills.
+1. It drops ordinary skills that do not fit, each one whole, and logs `execution.skills.dropped`. It
+   never drops a critical skill. A critical skill that does not fit parks the run with
+   `prompt_budget_exceeded`. The skills share is about 9% of the budget.
+1. It cuts each other section that is over its share and logs `execution.prompt.truncated` with the
+   section names. With the default budget, only a system prompt over about 110000 characters is cut.
+1. A prompt that is still over 262144 bytes parks the run with `prompt_budget_exceeded`.
+
+To repair `prompt_budget_exceeded`, increase the cost target, or shorten the Blueprint, the critical
+skills or the request. Then submit the request again.
+
+A step uses the same skills as its plan. Planning stores the name, the digest and the critical flag
+of each skill, and the daemon compares them before each step. A skill that changed, or a plan from
+a version that stored no skills, parks the run with `skill_load_failed`. The
+[execution log records](daemon.md#execution-log-records) list the causes and the repair of each one.
+
+### Native tool turns
+
+With [`[execution] native_tools_enabled = true`](config.md#native-tool-settings), the model uses the
+tool calls of the `openai-chat` or `mock` provider. Other providers run no steps. The daemon holds the
+tool definitions and the conversation. The worker sends only the prompt and one result for each open
+call ID, so it cannot add a tool or a message.
+
+- A call over `tools.max_calls_per_turn` does not run. The model gets `tool call limit reached for
+  this round; call skipped`.
+- The worker cuts one result to 64 KiB. The daemon then cuts it to `tools.max_result_tokens`.
+- A reply without tool calls completes the step.
+- A reply that `openai-chat` cut at its token limit fails the attempt with `response_invalid`. The
+  call is already paid. Text mode has the same rule. Increase `react.max_tokens`, at most to `[ai].max_tokens`, or divide the step.
+- A reply over a call, argument or round limit fails the attempt with `response_invalid`. The record
+  [`execution.native.refused`](daemon.md#execution-log-records) names the limit.
+- `context_budget_exceeded` means that the conversation is over the prompt budget, 108800 tokens by
+  default. Before it counts tokens, the daemon refuses messages of more than 16 bytes for each token
+  of that limit, 1740800 bytes by default. Text with long runs of one character can reach this limit
+  first. Divide the step, or decrease `tools.max_result_tokens` or `tools.max_calls_per_turn`.
+- One request line of the worker has at most 2 MiB. Many large results in one turn can pass this
+  limit and give the worker `execution_frame_invalid`; the run parks with `attempt_failed`.
+  Decrease `tools.max_calls_per_turn`.
+
+### Step results and quarantine
 
 Before the attempt finishes, the raw `/work` tree is not trusted. After verified container removal
 the daemon inspects `/work` ownership through trusted `podman unshare find`, rejects daemon-owned
@@ -433,6 +488,16 @@ daemon records `step_result.json` as the only accepted staged
 artifact at most 256 KiB and verifies its digest against the worker report. A missing, changed or
 unexpected result quarantines the attempt with `step_result_mismatch`; an asset mismatch uses
 `asset_mismatch`. The worker token is removed before the attempt finishes.
+
+The walk of `/work` has these limits:
+
+| Limit | Value | Reason when it is passed |
+| --- | --- | --- |
+| Directory levels | 64 | `unsupported_tree_entry` |
+| One path | 4096 bytes | `unsupported_tree_entry` |
+| Entries | 50,000 | `tree_entry_limit` |
+| Text of all paths | 32 MiB | `tree_bytes_exceeded` |
+| Content of all files | 2 GiB | `tree_bytes_exceeded` |
 
 On attempt end the `execute-step` judge removes `token.env` with `RemoveToken` before it journals
 `attempt.finished`. On quarantine it removes the token before it journals `attempt.quarantined`.
@@ -479,7 +544,10 @@ A `quarantined` attempt run keeps its attempt directory and prints it on the `Ke
 
 ```text
 podman unshare chown -R -h -P 0:0 <kept_dir>/staging
+podman unshare chown -R -h -P 0:0 <kept_dir>/work
 ```
+
+Only an `execute-step` attempt has `work`. A kept directory has mode `0700`.
 
 ```text
 $ exactl attempt run --image alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
@@ -528,6 +596,21 @@ attempt run error: quarantined: staging_violation
    exactl log verify --db ./.exa/journal.db
    ```
 
+### Directories that the daemon could not remove
+
+The error record `attempt.directory.kept` with an `attempt_id` means that a finished attempt left its
+directory. The result of the attempt or the park reason of the run does not change. The daemon stops a removal
+after 30 seconds, at 128 directory levels, or at the first entry that it cannot remove. Causes are:
+
+- A worker made a very deep or very large tree.
+- An ordinary repository of many files is on a slow disk.
+- An entry belongs to another user.
+
+The record has no path, and a restart does not remove the directory. Follow
+[Cleaning up after a daemon crash](#cleaning-up-after-a-daemon-crash) to find and remove it. A daemon
+stop during a long cleanup can return `drain_timeout`; the record can then be absent, so also look
+for left directories after that reason.
+
 ### Recovering from a lost backend
 
 The daemon attests the backend before each attempt. When `podman` does not answer, the attempt is refused with `unsupported_profile` and no container starts, and `daemon status` shows `worker_isolation=unavailable`. The daemon admits attempts again when the backend answers, without a restart. Status shows `enabled` again after the next attempt attests the backend.
@@ -549,7 +632,7 @@ attempt run error: quarantined: cleanup_failed
 
 ### Cleaning up after a daemon crash
 
-A daemon that stops normally removes every attempt directory that it does not keep. When a removal fails, the daemon logs `attempt.release.failed` with the attempt and trace IDs. A daemon that crashed or was killed during an attempt can leave an `exaix-attempt-*` directory in the system temporary directory, and a container. The next start removes the container of a stale execute-step attempt, except when the [grant or effect slot of the run is damaged](daemon.md#runs-that-wait-for-a-portal). It never removes a directory. The directory of an execute-step attempt can hold a full copy of the repository files in `work`, so remove it when you do not need it.
+A daemon that stops normally removes every attempt directory that it does not keep. When a removal fails, the daemon logs `attempt.release.failed` with the attempt and trace IDs. A daemon that crashed or was killed during an attempt can leave an `exaix-attempt-*` directory in the system temporary directory, and a container. The next start removes the container of a stale execute-step attempt, except when the [grant or effect slot of the run is damaged](daemon.md#runs-that-wait-for-a-portal). It never removes a directory. The left directory keeps [open modes](#sandboxed-worker-mode) until you remove it. The directory of an execute-step attempt can hold a full copy of the repository files in `work`, so remove it when you do not need it.
 
 1. Confirm that no daemon runs: `exactl daemon status` prints `Status: Stopped`. A running daemon owns the attempt directories that exist.
 1. Remove the left containers with the [Quarantine recovery](#quarantine-recovery) commands.

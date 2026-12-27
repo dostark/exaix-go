@@ -68,8 +68,7 @@ After a successful run, review the plan in `Workspace/Plans/`. The request-to-pl
 ends at `AwaitingPlanApproval`. Moving the Markdown file cannot approve the run or start execution.
 To record an approval, [show and approve the plan](#show-and-approve-a-plan). After the approval
 commits, the daemon runs the approved-run handoff. With an execution image and worker runtime, the
-handoff moves a core five-tool plan from `awaiting_plan_approval` to `executing`; a plan that names
-a deferred execution tool is refused at handoff with `unsupported_execution_tool`.
+handoff moves the run from `awaiting_plan_approval` to `executing`.
 
 A watched file must carry a UUID `trace_id`. The daemon uses its lowercase form as the run ID and refuses any other value with `frontmatter_invalid`. A `flow` key of any type is refused with `flow_unsupported`.
 
@@ -80,11 +79,9 @@ The daemon reads the request once, hashes it, and publishes write-once `request`
 `exactl plan show` prints the stored plan digest and binding of one run. `exactl plan approve`
 records the approval of that exact plan and publishes the [approved view](#approved-plan-view).
 After the approval transaction commits, the daemon runs the approved-run handoff independently of
-view publication. When the execution image and worker runtime are configured, the handoff moves a
-plan whose actions use only the five core execution tools from `awaiting_plan_approval` to
-`executing` once and notifies the serial step scheduler. A plan that names a deferred execution
-tool is refused at handoff with `unsupported_execution_tool`; the run stays in
-`awaiting_plan_approval`, no attempt starts and no effect is recorded. Without an execution image
+view publication. When the execution image and worker runtime are configured, the handoff moves the
+run from `awaiting_plan_approval` to `executing` once and notifies the serial step scheduler. The
+handoff checks the tools and the write actions of the plan again. Without an execution image
 or worker runtime, the run stays in `awaiting_plan_approval`.
 
 The run ID is the `trace_id` of the request file in lowercase. Both commands need a running daemon
@@ -176,12 +173,22 @@ delete_file
 patch_file
 ```
 
-The approval gate accepts these ten names. The core execution offer is the five tools
-`read_file`, `write_file`, `list_directory`, `create_directory` and `delete_file`. A plan that names
-any of the five deferred tools `search_files`, `search_text`, `move_file`, `copy_file` or
-`patch_file` is approved by `plan.approve`, then refused at the approved-run handoff with
-`unsupported_execution_tool`; it leaves the run in `awaiting_plan_approval` and starts no attempt.
-Only the five core tools execute in the current slice.
+Execution runs the same ten tools. An action with another tool is refused with
+`unsupported_execution_tool`.
+
+- Each write action has literal, safe paths. The write tools are `write_file`, `create_directory`,
+  `move_file`, `copy_file`, `delete_file` and `patch_file`. A path is relative to the portal root and
+  has no `.`, `..` or `.git` component. A missing path, two aliases for one parameter, a write to `.`
+  or an `overwrite` that is not a boolean is refused with `invalid_write_action`.
+
+An approval permits exactly the writes of the plan. A step can also create new files in the parent
+directory of a written, created, deleted or patched path, but not in the portal root. A move permits
+its two paths, and a copy permits only its destination. A read action permits no write. The
+[scope rules](factory-model.md#scope-ignored-output-sensitive-paths-and-hitl) give the details.
+
+Before you approve a plan that copies a file and deletes its source, check that Git does not ignore
+the destination. An ignored copy is not committed, so the commit has only the deletion. A move to an
+ignored destination makes no commit and parks the run with `move_destination_ignored`.
 
 ### Identifier and alias rules
 
@@ -209,7 +216,8 @@ where the status is `pending`, `approved`, `completed` or `failed`, and exits `4
 | `unsupported_repository` | 4 | Approval of a `workspace` run or a malformed repository ID |
 | `approval_binding_missing` | 4 | The run, plan, submission, portal permission, grant or approval record is missing, malformed or different |
 | `unsupported_execution_plan` | 4 | The plan has no step |
-| `unsupported_execution_tool` | 4 | An action names a tool outside the list above, or the handoff refuses a deferred execution tool and logs it with reason `unsupported_execution_tool` |
+| `unsupported_execution_tool` | 4 | An action names a tool outside the list above |
+| `invalid_write_action` | 4 | A write action has a missing, unsafe or ambiguous path, or an `overwrite` that is not a boolean. Submit the request again to get a new plan |
 | `store_error` | 4 | The journal or the run directory failed |
 | `not_ready` | 4 | The daemon is not ready |
 | `stopping` | 4 | The daemon is stopping |
@@ -399,13 +407,15 @@ image = "registry.example/planner@sha256:111111111111111111111111111111111111111
 
 A local request is planned with `internal` classification. A bound portal request lists names through the broker and is planned as `restricted`; an `internal`-only destination refuses it with `classification_exceeds_destination`.
 
-The daemon parks a request with a missing or stale portal binding before it starts a planning attempt, and before each validation retry. A grant lives five minutes from submit and does not survive a daemon restart, so a portal request that waits in a backlog or across a restart parks with `portal_binding_stale`. A parked run is not resumed in this release: submit the request again with a new `--trace-id`. The planning flow ends at `awaiting_plan_approval`; `exactl plan approve` records approval through `plan.approve`, and the approved-run handoff moves a core five-tool plan to `executing` when the execution image and worker runtime are configured. A deferred execution tool is refused at handoff with `unsupported_execution_tool`.
+The daemon parks a request with a missing or stale portal binding before it starts a planning attempt, and before each validation retry. A grant lives five minutes from submit and does not survive a daemon restart, so a portal request that waits in a backlog or across a restart parks with `portal_binding_stale`. A parked run is not resumed in this release: submit the request again with a new `--trace-id`. The planning flow ends at `awaiting_plan_approval`; `exactl plan approve` records approval through `plan.approve`, and the approved-run handoff moves the run to `executing` when the execution image and worker runtime are configured.
 
 A request pins skills with `skills:` as a YAML list, one name, a comma-separated string or a JSON-array string. Pins come before the Blueprint `default_skills`, and each name appears once. A skill is critical when its optional `exaix.yaml` sidecar sets `critical: true`. Critical skills are rendered first, in full, and the budget never drops them. A sidecar that does not decode fails the load.
 
 When a request pins no skill, the daemon runs the trigger matcher over the active skill catalog. It scores request keywords extracted from the body (lowercase ASCII words of at least 3 characters with common stop words removed), the request body text at half keyword weight, frontmatter `tags`, the task type and referenced files from the request analysis, and the skill's `keywords`, `task_types`, `file_patterns` and `tags` triggers from its `exaix.yaml` sidecar. Keyword triggers saturate at `keyword_match_saturation` matches (default 2), and `match_threshold` (default 0.3) is the minimum confidence. Matches sort by descending confidence; ties keep catalog order, `max_per_request` (default 5) caps the result, and a match whose rendered block exceeds `context_budget_chars` is skipped. A skill whose sidecar authors no triggers gets description-fallback keywords from its name and description words of at least `fallback_min_word_chars` (default 4) characters, with stop words and repeats removed, up to `fallback_max_keywords` (default 32); the source is `description`. An explicit empty `triggers: {}` authors no triggers and never matches. A pinned skill disables the matcher for that request. Each matcher run journals `skills.match_completed` with the matched ids, confidence and trigger source by name, totals, the cap and whether the budget skipped a match. For example, a skill named `changelog-writer` described as "Compose changelog entries from merged commits" with no triggers gets fallback keywords `changelog`, `merged` and `commits` and matches a body that asks to draft the changelog for the merged commits with confidence 1.0 and source `description`; the same skill with an authored empty `triggers: {}` matches nothing for the same request.
 
 After prompt assembly, each admitted run journals one `skills.resolved` row with `agent_role`, `skill_ids`, `skill_count`, `pinned_skill_ids`, `matched_skill_ids`, `default_skill_ids` and `suppressed_skill_ids`. The default list begins with the Blueprint `output_contract` skill (`response-contract` for `plan`, `response-contract-code-analysis` for `analysis`, `response-contract-security-analysis` for `security`, `response-contract-qa` for `qa`, `response-contract-performance` for `performance`, `response-contract-judge` for `verdict`) followed by `default_skills`; duplicate ids are removed. `skill_ids` merges pinned, matched and default ids in that order without duplicates. The loader skips a pinned skill whose skill file is missing; an invalid name, an undecodable skill file or an undecodable sidecar still fails the run. `EXA_EVAL_SUPPRESS_SKILLS` is a comma-separated list of skill ids read once at daemon start; each entry is trimmed and empty entries are dropped. The daemon removes those ids from the final pinned, matched and default set, including pinned and default ids, before prompt assembly, and journals the ids that were present in merge order as `suppressed_skill_ids`. An id that is not in the merged set is not listed. When the variable is unset, `suppressed_skill_ids` stays empty and the resolved set is unchanged. `TestLivePlanningToolsSkillSuppression` exercises this daemon-start input in a real OCI attempt, and the `skill-suppression-ablation` Go scenario asserts the resulting `skills.resolved` ids.
+
+Planning stores the skills of the plan in the run slot `skills/resolved`: the name, the SHA-256 of `SKILL.md` and the critical flag of each one. The slot holds at most 256 skills, and a skill name has at most 128 bytes. A plan over a limit fails with `skill_load_failed`. Each execution step uses the same skills and compares them with the slot. When you change or delete a skill after planning, the run parks with `skill_load_failed`. Review the skill and submit the request again. The [causes of a skill refusal](daemon.md#causes-of-a-skill-refusal) list the other cases.
 
 The planning prompt is sized with the resolved `[budget_enforcement]` policy, or the `[budget]` cost target, and the o200k tokenizer. Enforcement is on by default. When the prompt exceeds the budget, ordinary skills are dropped first, and the daemon logs `run.prompt_budget` with the included and dropped counts. A prompt that cannot fit fails the run with `prompt_budget_exceeded`. A portal listing is framed by the `Portal Context (SYSTEM CONTROLLED)` block, which names the portal as `portal/<alias>` and never by its host path. A validation retry repeats the task with the rejected reply. When budget enforcement is on, a retry prompt must fit the same token total as the first prompt, and every retry prompt must fit 256 KiB. A rejected reply that would exceed either limit is cut and marked `[rejected reply truncated]`.
 
@@ -755,13 +765,16 @@ Planning rounds offer four read-only tools over the request portal: `read_file`,
   One walk visits at most 20,000 entries and descends at most 32 directories. A result that exceeds
   `tools.max_round_replay_bytes` or the broker result cap is truncated to fit.
 - `search_text` takes `pattern` and `path`, plus an optional `case_sensitive` flag (default
-  `true`). The pattern is Go RE2; an invalid pattern is refused with `invalid search pattern`.
+  `true`). The pattern is Go RE2.
   Directories in `tools.grep_search.exclude_dirs` are skipped, a file that contains a NUL byte is
   skipped, and each file scan reads at most 8 MiB. The result is a JSON array of
   `{ "file", "line", "content" }` objects in sorted file and line order, up to
   `tools.grep_search.max_results` matches and the broker result cap. The `file` is portal-relative
   and the content is trimmed. A search call has the five second call deadline and returns
   `deadline_exceeded` when it expires.
+
+The pattern of both search tools has at most 512 bytes. A longer or invalid pattern is refused with
+`invalid search pattern`. The same limit applies in step execution.
 
 Paths are relative to the portal root. A path may start with `@<alias>/` for the request portal; the prefix is removed before the broker runs the call. Another alias, an absolute path and a `..` segment are refused before any broker read with `Access denied: path is outside the request portal`. An absolute search pattern or a `..` path segment is refused with `Access denied: path is outside allowed roots`.
 
