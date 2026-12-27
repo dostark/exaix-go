@@ -1462,6 +1462,74 @@ func TestUnnamedWriteCallNeedsConfirmation(t *testing.T) {
 	}
 }
 
+// assertLongAnswerKept checks that one valid result and one report leave the worker, with the cut answer.
+func assertLongAnswerKept(t *testing.T, fixture *execTestFixture, run execTestRunResult, reply string) {
+	t.Helper()
+	if run.code != exitOK || !run.hasResult || run.result.Outcome != execOutcomeCompleted {
+		t.Fatalf("code = %d, hasResult = %v, outcome = %q, stderr = %q",
+			run.code, run.hasResult, run.result.Outcome, fixture.stderr.String())
+	}
+	if want := string([]rune(reply)[:4096]); run.result.Answer != want {
+		t.Fatalf("answer has %d runes, want the first 4096 of the reply", utf8.RuneCountInString(run.result.Answer))
+	}
+	raw, err := os.ReadFile(filepath.Join(fixture.staging, attempt.StepResultFilename))
+	if err != nil || !utf8.Valid(raw) || len(raw) > 32<<10 {
+		t.Fatalf("result has %d bytes, %v, want valid UTF-8 in 32 KiB", len(raw), err)
+	}
+	if reports := fixture.handler.reportsSnapshot(); len(reports) != 1 ||
+		string(reports[0].StepResultSHA256) != execTestDigest(raw) {
+		t.Fatalf("reports = %+v, want one with the digest of the result", reports)
+	}
+}
+
+func TestLongFinalAnswerKeepsStepResult(t *testing.T) {
+	refused := "THOUGHT: outside\n```toml\n[[actions]]\ntool = \"write_file\"\n[actions.params]\n" +
+		"path = \"outside.txt\"\ncontent = \"no\"\n```"
+	write := "THOUGHT: done\n```toml\n[[actions]]\ntool = \"write_file\"\n[actions.params]\n" +
+		"path = \"src/a.txt\"\ncontent = \"hello\"\n```\nSTATUS: COMPLETE\n"
+	for name, reply := range map[string]string{
+		"270 KiB":                      write + strings.Repeat("x", 270<<10),
+		"50 KiB of control characters": write + strings.Repeat("\x01", 50<<10),
+		"cut in multi-byte text":       write + strings.Repeat("a\U0001F600", 40<<10),
+	} {
+		t.Run(name, func(t *testing.T) {
+			handler := &execTestHandler{replies: []string{refused, reply}}
+			fixture := newExecTestFixture(t, execTestTaskFiles(t, execTestTask()), handler)
+			run := fixture.run()
+			assertLongAnswerKept(t, fixture, run, reply)
+			if run.result.Iterations != 2 || run.result.ToolCalls != 2 ||
+				!slices.Equal(run.result.Files, []string{"src/a.txt"}) {
+				t.Fatalf("result = %+v", run.result)
+			}
+			if want := []attempt.RefusedCall{{Tool: "write_file", Path: "outside.txt"}}; !slices.Equal(
+				run.report.RefusedCalls, want) {
+				t.Fatalf("refused calls = %+v, want %+v", run.report.RefusedCalls, want)
+			}
+			requireFileContent(t, fixture.work, "src/a.txt", "hello")
+		})
+	}
+	t.Run("longest files list", assertLargestStepResultFits)
+}
+
+// assertLargestStepResultFits encodes a result with the most files, the longest paths and a costly answer.
+func assertLargestStepResultFits(t *testing.T) {
+	t.Helper()
+	loop := &reactLoop{written: map[string]struct{}{}}
+	for index := range attempt.DefaultExecutionMaxToolCalls {
+		name := fmt.Sprintf("%03d", index)
+		loop.written[name+strings.Repeat(`"`, leaf.MaxPortalPathBytes-len(name))] = struct{}{}
+	}
+	result := loop.finish(execOutcomeCompleted, strings.Repeat("\x01", 270<<10))
+	raw, err := attempt.EncodeStepResult(result)
+	if err != nil {
+		t.Fatalf("EncodeStepResult: %v", err)
+	}
+	decoded, err := attempt.DecodeStepResult(raw)
+	if err != nil || len(decoded.Files) != attempt.DefaultExecutionMaxToolCalls {
+		t.Fatalf("decoded files = %d, %v", len(decoded.Files), err)
+	}
+}
+
 func TestPlanActionMatchUsesCanonicalParams(t *testing.T) {
 	task := execTestTask()
 	task.MaxIterations = 5

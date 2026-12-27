@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -754,10 +755,10 @@ func TestStepExecutorBaseExportAndManifest(t *testing.T) {
 	if outcome.AttemptID == "" || outcome.Round != 1 || outcome.Workspace == nil || !outcome.Proof.Valid() {
 		t.Fatalf("outcome identity = %+v", outcome)
 	}
-	if outcome.Result.Outcome != "completed" || outcome.Iterations != 2 || outcome.ToolCalls != 3 ||
-		!reflect.DeepEqual(outcome.RefusedCalls, report.RefusedCalls) {
+	if outcome.Result.Outcome != "completed" || outcome.Result.Iterations != 2 || outcome.Result.ToolCalls != 3 {
 		t.Fatalf("outcome result = %+v", outcome)
 	}
+	assertRefusedWriteRows(t, f, report.RefusedCalls)
 	if len(sink.entries) != 1 || sink.entries[0] != "src/a.txt" {
 		t.Fatalf("sink entries = %v", sink.entries)
 	}
@@ -1809,6 +1810,178 @@ func TestStepExecutorFinishQuarantined(t *testing.T) {
 	})
 }
 
+// assertRefusedWriteRows checks that the journal has one row for each refused call, in the same order.
+func assertRefusedWriteRows(t *testing.T, f *executorFixture, want []attempt.RefusedCall) {
+	t.Helper()
+	got := []attempt.RefusedCall{}
+	for _, row := range f.h.journal.rows {
+		if row.ActionType != daemon.EventHitlWriteRefused {
+			continue
+		}
+		payload := decodeRowPayload(t, row)
+		tool, _ := payload["tool"].(string)
+		path, _ := payload["path"].(string)
+		got = append(got, attempt.RefusedCall{Tool: tool, Path: path})
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("refused write rows = %+v, want %+v", got, want)
+	}
+}
+
+// quarantineSetups gives each reason that quarantines a step, with the change of the fixture that causes it.
+func quarantineSetups() map[string]func(*testing.T, *executorFixture) {
+	return map[string]func(*testing.T, *executorFixture){
+		daemon.AttemptReasonCleanupFailed: func(_ *testing.T, f *executorFixture) { f.h.runtime.removed = false },
+		daemon.AttemptReasonWorkerUIDMapped: func(_ *testing.T, f *executorFixture) {
+			f.h.runtime.workOwnership = attempt.StagingOwnershipReport{HostUID: 1000, DaemonOwned: true}
+		},
+		daemon.AttemptReasonStagingUnreadable: func(_ *testing.T, f *executorFixture) {
+			f.h.runtime.ownershipErr = errors.New("ownership unreadable")
+		},
+		daemon.AttemptReasonStagingReclaimFailed: func(_ *testing.T, f *executorFixture) {
+			f.h.runtime.workReclaimErr = errors.New("reclaim denied")
+		},
+		daemon.AttemptReasonStagingViolation: func(_ *testing.T, f *executorFixture) {
+			f.h.workspaces.report = attempt.StagingReport{Quarantined: true, Violations: []string{"link"}}
+		},
+		daemon.AttemptReasonAssetMismatch: func(_ *testing.T, f *executorFixture) {
+			f.h.channels.script = reportScript(&attempt.WorkerReport{StepResultSHA256: execResultHex})
+		},
+		daemon.AttemptReasonStepResultMismatch: func(_ *testing.T, f *executorFixture) {
+			f.h.workspaces.report = attempt.StagingReport{OK: true}
+		},
+		"out_of_scope_change": func(t *testing.T, f *executorFixture) {
+			t.Helper()
+			configureScopeAttempt(t, f, scopeManifest(t), scopeManifest(t,
+				scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "outside/extra.txt", 0o100644, "x"),
+			), []string{}, nil)
+		},
+	}
+}
+
+// useRealKeptDir gives the next workspace an existing directory to keep and returns its path.
+func useRealKeptDir(t *testing.T, f *executorFixture) string {
+	t.Helper()
+	dir := t.TempDir()
+	configured := f.h.workspaces.setup
+	f.h.workspaces.setup = func(ws *fakeWorkspace) {
+		configured(ws)
+		ws.keptDir = dir
+	}
+	return dir
+}
+
+// assertKeptDirectoryRecord checks the one record of a kept directory, with all its fields and no host path.
+func assertKeptDirectoryRecord(t *testing.T, f *executorFixture, attemptID, dir string) {
+	t.Helper()
+	records := f.f.records(daemon.RecordExecutionAttemptQuarantined)
+	if len(records) != 1 {
+		t.Fatalf("kept directory records = %+v, want one", records)
+	}
+	delete(records[0], "time")
+	want := map[string]any{
+		"level": "WARN", "msg": "execution.attempt.quarantined", "run_id": planRunIDValue,
+		"step": float64(1), "attempt_id": attemptID, "directory": filepath.Base(dir),
+	}
+	if !reflect.DeepEqual(records[0], want) {
+		t.Fatalf("kept directory record = %v, want %v", records[0], want)
+	}
+	assertNoKeptDirInLogs(t, f.f, filepath.Dir(dir))
+	assertNoKeptDirInJournal(t, f.f, filepath.Dir(dir))
+}
+
+func TestQuarantinedStepNamesDirectory(t *testing.T) {
+	for reason, setup := range quarantineSetups() {
+		t.Run(reason, func(t *testing.T) {
+			f := newExecutorFixture(t)
+			configureCompletedWorker(t, f, "completed")
+			setup(t, f)
+			dir := useRealKeptDir(t, f)
+			outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+			if err != nil || !outcome.Held || outcome.RefusalReason != reason {
+				t.Fatalf("outcome = %+v, %v, want held with %s", outcome, err, reason)
+			}
+			assertKeptDirectoryRecord(t, f, outcome.AttemptID, dir)
+		})
+		t.Run(reason+" with a failed park", func(t *testing.T) {
+			f := newExecutorFixture(t)
+			configureCompletedWorker(t, f, "completed")
+			setup(t, f)
+			dir := useRealKeptDir(t, f)
+			f.f.journal.failCommit = errors.New("park tx failed")
+			if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err == nil {
+				t.Fatal("ExecuteStep succeeded, want the park failure")
+			}
+			assertKeptDirectoryRecord(t, f, f.h.workspaces.last(t).identity.AttemptID, dir)
+		})
+	}
+	t.Run("daemon stop and no journal row", assertStoppedStepNamesDirectory)
+	t.Run("directory kept with a release error", assertReleaseErrorNamesDirectory)
+	t.Run("scope check before the commit", assertCommitScopeNamesDirectory)
+	t.Run("no record without a kept directory", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		configureCompletedWorker(t, f, "failed")
+		if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err != nil {
+			t.Fatal(err)
+		}
+		if records := f.f.records(daemon.RecordExecutionAttemptQuarantined); len(records) != 0 {
+			t.Fatalf("records = %+v, want none", records)
+		}
+	})
+}
+
+func assertStoppedStepNamesDirectory(t *testing.T) {
+	t.Helper()
+	f := newExecutorFixture(t)
+	configureCompletedWorker(t, f, "completed")
+	dir := useRealKeptDir(t, f)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	f.h.runtime.removed = false
+	f.h.journal.failOn = daemon.EventAttemptQuarantined
+	f.h.runtime.run = func(context.Context, attempt.WorkerRunSpec) (attempt.AttemptOutcome, error) {
+		stop()
+		return attempt.AttemptOutcome{Category: attempt.OutcomeCanceled}, context.Canceled
+	}
+	_, _ = f.exec.ExecuteStep(ctx, planRunIDValue, 1, f.grant)
+	assertKeptDirectoryRecord(t, f, f.h.workspaces.last(t).identity.AttemptID, dir)
+}
+
+func assertReleaseErrorNamesDirectory(t *testing.T) {
+	t.Helper()
+	f := newExecutorFixture(t)
+	quarantineSetups()["out_of_scope_change"](t, f)
+	dir := useRealKeptDir(t, f)
+	configured := f.h.workspaces.setup
+	f.h.workspaces.setup = func(ws *fakeWorkspace) {
+		configured(ws)
+		ws.releaseKeepErr = errors.New("chmod failed")
+	}
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertKeptDirectoryRecord(t, f, outcome.AttemptID, dir)
+}
+
+func assertCommitScopeNamesDirectory(t *testing.T) {
+	t.Helper()
+	f := newExecutorFixture(t)
+	format := l0.GitObjectFormatSHA1
+	candidate := effectTestManifest(format, scopeTreeFileEntry(t, format, "outside.txt", 0o100644, "x"))
+	ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
+	outcome := outcomeForEffectTest(t, f, emptyBase(format), candidate, ws, 1, f.opts.resolved)
+	result, err := f.exec.CommitAcceptedStep(t.Context(), planRunIDValue, 1, f.grant, outcome)
+	if err != nil || !result.Parked {
+		t.Fatalf("result = %+v, %v, want parked", result, err)
+	}
+	records := f.f.records(daemon.RecordExecutionAttemptQuarantined)
+	if len(records) != 1 || records[0]["directory"] != filepath.Base(ws.keptDir) ||
+		records[0]["attempt_id"] != outcome.AttemptID {
+		t.Fatalf("kept directory records = %+v, want %s", records, filepath.Base(ws.keptDir))
+	}
+}
+
 func TestOutOfScopeChangeQuarantines(t *testing.T) {
 	f := newExecutorFixture(t)
 	base := scopeManifest(t,
@@ -2126,8 +2299,8 @@ func TestAdvisoryListDoesNotHideChanges(t *testing.T) {
 	if !outcome.Quarantined || outcome.RefusalReason != "out_of_scope_change" {
 		t.Fatalf("outcome = %+v, want quarantined", outcome)
 	}
-	if !slices.Equal(outcome.AdvisoryFiles, []string{"src/a.txt"}) {
-		t.Fatalf("advisory files = %v, want [src/a.txt]", outcome.AdvisoryFiles)
+	if !slices.Equal(outcome.Result.Files, []string{"src/a.txt"}) {
+		t.Fatalf("advisory files = %v, want [src/a.txt]", outcome.Result.Files)
 	}
 	if len(outcome.ScopeDecision.Outside) != 1 || outcome.ScopeDecision.Outside[0].Path != "hidden/secret.txt" {
 		t.Fatalf("outside = %+v, want hidden/secret.txt", outcome.ScopeDecision.Outside)
@@ -3245,7 +3418,6 @@ func TestPlanCoverageDoesNotReplaceFinalScopeCheck(t *testing.T) {
 	)
 	ws := workspaceForEffectTest("aaaaaaaa-0000-4000-8000-000000000001")
 	outcome := outcomeForEffectTest(t, f, emptyBase(format), candidate, ws, 1, f.opts.resolved)
-	outcome.AdvisoryFiles = []string{"src/a.txt"}
 	outcome.Result.Files = []string{"src/a.txt"}
 	result, err := f.exec.CommitAcceptedStep(t.Context(), planRunIDValue, 1, f.grant, outcome)
 	if err != nil {

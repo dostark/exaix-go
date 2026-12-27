@@ -667,8 +667,9 @@ unique `changed_paths` of the filtered candidate changes. `MaxHeldChangePaths` i
 `MaxHeldChangeBytes` is 1 MiB. An empty or invalid kept directory, invalid attempt ID or path, over-cap
 path list, encode failure or publish failure logs `execution.held_change_failed` with a bounded
 reason, publishes no descriptor and keeps the directory. The descriptor is the only durable record
-that carries `kept_dir`; journal rows, log records and errors carry only bounded canonical relative
-paths and no host path.
+that carries `kept_dir`. The log record `execution.attempt.quarantined` carries only the name of the
+directory. Journal rows, other log records and errors carry only bounded canonical relative paths and
+no host path.
 
 Before `Release(true)`, the retained workspace and removal proof allow `OpenTreeFile` to read the
 candidate files. Startup discovery uses the `StepProgress` held fields from

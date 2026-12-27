@@ -514,7 +514,8 @@ Unicode, and the tree entry, depth, path, target and byte bounds. It then refuse
 `HEAD`, `objects`, `refs`, `config` or `commondir` with `unsupported_tree_entry`, also when
 `.gitignore` ignores the name. A step can change such an entry, or add files inside it, when the base commit has it. The
 daemon records `step_result.json` as the only accepted staged
-artifact at most 256 KiB and verifies its digest against the worker report. A missing, changed or
+artifact at most 256 KiB and verifies its digest against the worker report. The worker stores only the
+first 4096 characters of the final answer in it, so a long answer does not fail the step. A missing, changed or
 unexpected result quarantines the attempt with `step_result_mismatch`; an asset mismatch uses
 `asset_mismatch`. The worker token is removed before the attempt finishes.
 
@@ -538,7 +539,8 @@ directory and publishes one `RunSlotHeldChange` descriptor at
 `runs/<run-id>/slots/held-change/<attempt-id>`. The descriptor has `schema_version`, `run_id`,
 `attempt_id`, `kept_dir`, `manifest_digest` and sorted unique `changed_paths`, bounded by
 `MaxHeldChangePaths` (10,000) and `MaxHeldChangeBytes` (1 MiB). It is the only durable record that
-carries `kept_dir`. A descriptor that fails validation, encode, bound or publish logs
+carries `kept_dir`. Each quarantined step, with or without a held change, also writes the log record
+`execution.attempt.quarantined` with the name of its directory. A descriptor that fails validation, encode, bound or publish logs
 `execution.held_change_failed` with a bounded reason and publishes no descriptor, while the kept
 directory remains. Startup never queues, re-runs, reclaims or removes a held or quarantined
 attempt; it logs `held_change_missing` when a marker has no descriptor, preserves the kept
@@ -576,7 +578,9 @@ podman unshare chown -R -h -P 0:0 '<kept_dir>/staging'
 podman unshare chown -R -h -P 0:0 '<kept_dir>/work'
 ```
 
-Only an `execute-step` attempt has `work`. A kept directory has mode `0700`.
+Only an `execute-step` attempt has `work`. A kept directory has mode `0700`. For a quarantined plan step,
+step 4 of [Cleaning up after a daemon crash](#cleaning-up-after-a-daemon-crash) tells how to find the
+directory.
 
 ```text
 $ exactl attempt run --image alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
@@ -685,16 +689,30 @@ check each result before you continue.
    ```
 
 1. Find the names of the directories that you must keep: each kept directory of a quarantined attempt
-   and of a held change. The name is the last part of the path in one of these places:
+   and of a held change. The name is in one of these places:
 
-   - For `exactl attempt run`, the `Kept: ` line of the result.
-   - For a held change, the `kept_dir` value in the object that the slot file names.
-     [Recovering a kept attempt directory](#recovering-a-kept-attempt-directory) gives both paths.
+   - For `exactl attempt run`, the last part of the path on the `Kept: ` line of the result.
+   - For a plan step, the `directory` value of the log record `execution.attempt.quarantined`. The record
+     also has the `run_id`, the `step` and the `attempt_id`. A held change has this record too:
 
-   No record names the directory of these plan steps:
+     ```bash
+     grep -hF '"msg":"execution.attempt.quarantined"' '<daemon-log>'
+     ```
 
-   - A step that parked with an `attempt.quarantined` row. The `trace_id` of the row is the run ID.
-   - A held change with the log record `execution.held_change_failed`.
+     `<daemon-log>` is `<root>/<paths.runtime>/daemon.log`, or the file where you keep the output of
+     `exaix daemon`. Each `exactl daemon start` replaces `daemon.log`, so copy the file before you
+     start the daemon again.
+   - For a held change, also the last part of the `kept_dir` value in the object that the slot file names.
+     [Recovering a kept attempt directory](#recovering-a-kept-attempt-directory) gives both paths. The
+     object stays after a restart.
+
+   Compare these names with the journal. Each plan step with an `attempt.quarantined` row or an
+   `execution.step.quarantined` row has a kept directory. In both rows, the `trace_id` is the run ID and
+   the payload has the `attempt_id`. A step can have no name in these places:
+
+   - The log is replaced, lost or not saved.
+   - The daemon was killed after it wrote the row and before it wrote the record.
+   - An older version that did not write the record ran the step.
 
    For such a run, list the directories of its steps:
 
@@ -703,7 +721,7 @@ check each result before you continue.
    ```
 
    The `step` value in this file gives the step. The worker cannot change the file. Several attempts of
-   one step can match, and no record tells which one is quarantined. Inspect each match before you
+   one step can match, and the file does not tell which one is quarantined. Inspect each match before you
    remove it. When you are not sure, keep it.
 1. List the left attempt directories. Add one `! -name '<kept-name>'` for each name to keep. Without a
    name to keep, omit this part. Exclude by name and not by path, because a path that is written in

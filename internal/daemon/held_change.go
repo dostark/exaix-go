@@ -94,6 +94,7 @@ func (s *stepExecutor) releaseAndPublishHeld(
 		return false
 	}
 	keptDir, releaseErr := outcome.Workspace.Release(true)
+	s.recordKeptDirectory(runID, step, outcome.AttemptID, keptDir)
 	if releaseErr != nil {
 		s.logHeldChangeFailure(runID, step, outcome.AttemptID, heldChangeReasonReleaseFailed)
 		return true

@@ -34,6 +34,9 @@ const (
 	agentExecuteIterationFmt   = "Reached maximum iterations (%d) without completing task"
 	agentExecuteToolBudgetFmt  = "Exceeded maximum tool calls (%d)"
 	executionAssetCount        = 2
+	// The result keeps this much of the last answer. JSON needs at most 6 bytes for a rune, so 100 written files
+	// with the longest paths also fit in attempt.MaxStepResultBytes.
+	maxStepAnswerRunes = 4096
 
 	execOutcomeCompleted            = "completed"
 	execOutcomeFailed               = "failed"
@@ -272,7 +275,7 @@ func (l *reactLoop) finish(outcome, answer string) attempt.StepResult {
 	}
 	slices.Sort(files)
 	return attempt.StepResult{
-		SchemaVersion: 1, Answer: answer, Iterations: l.iterations,
+		SchemaVersion: 1, Answer: l0.TruncateRunes(answer, maxStepAnswerRunes), Iterations: l.iterations,
 		ToolCalls: l.toolCalls, Files: files, Outcome: outcome,
 	}
 }

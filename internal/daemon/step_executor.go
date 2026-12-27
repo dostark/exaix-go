@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -26,6 +27,8 @@ const (
 	EventExecutionStepStarted = "execution.step.started"
 	// EventExecutionStepFailed records one bounded execute-step failure.
 	EventExecutionStepFailed = "execution.step.failed"
+	// RecordExecutionAttemptQuarantined is the warn log record that names the kept directory of a quarantined step.
+	RecordExecutionAttemptQuarantined = "execution.attempt.quarantined"
 	// RecordExecutionStepProgressFailed is the warn log record of a failed progress read after a park.
 	RecordExecutionStepProgressFailed = "execution.step.progress_failed"
 	// RecordExecutionPromptTruncated is the log record of the prompt sections that their budget cut.
@@ -55,6 +58,7 @@ const (
 	fieldCause          = "cause"
 	fieldSkills         = "skills"
 	fieldSkillCount     = "skill_count"
+	fieldDirectory      = "directory"
 
 	// The refusal record names at most this number of skills.
 	maxRefusedSkillNames = 16
@@ -103,15 +107,10 @@ type StepOutcome struct {
 	Changes       []l0.TreeChange
 	Quarantined   bool
 	RefusalReason string
-	AdvisoryFiles []string
-	Iterations    int
-	ToolCalls     int
-	Outcome       string
 	AttemptID     string
 	Round         int
 	Held          bool
 	Result        attempt.StepResult
-	RefusedCalls  []attempt.RefusedCall
 	Workspace     AttemptWorkspace
 	Proof         attempt.RemovalProof
 }
@@ -1059,6 +1058,7 @@ func (s *stepExecutor) finishQuarantined(ctx context.Context, state stepAttemptS
 	if reason == "" {
 		reason = AttemptReasonAttemptFailed
 	}
+	s.recordKeptDirectory(state.runID, state.step, state.prepared.AttemptID(), state.response.KeptDir)
 	if err := s.park(ctx, state.runID, reason, state.grant); err != nil {
 		return StepOutcome{}, err
 	}
@@ -1066,6 +1066,17 @@ func (s *stepExecutor) finishQuarantined(ctx context.Context, state stepAttemptS
 		Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round, Held: true,
 		RefusalReason: reason, Workspace: state.prepared.Workspace(), Proof: state.prepared.Proof(),
 	}, nil
+}
+
+// recordKeptDirectory logs the name of the kept directory. Callers write it before the park, so that a failed
+// park does not lose it. The record has no host path.
+func (s *stepExecutor) recordKeptDirectory(runID leaf.RunID, step int, attemptID, keptDir string) {
+	if keptDir == "" {
+		return
+	}
+	s.cfg.Logger.Warn(RecordExecutionAttemptQuarantined,
+		fieldRunID, string(runID), fieldStep, step,
+		fieldAttemptID, attemptID, fieldDirectory, filepath.Base(keptDir))
 }
 
 func (s *stepExecutor) finishFailedAttempt(ctx context.Context, state stepAttemptState) (StepOutcome, error) {
@@ -1106,11 +1117,8 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 	}
 	outcome := StepOutcome{
 		Base: state.base, Candidate: candidate, ScopeDecision: decision, Changes: kept,
-		AdvisoryFiles: append([]string(nil), result.Files...),
-		Iterations:    result.Iterations, ToolCalls: result.ToolCalls, Outcome: result.Outcome,
 		AttemptID: state.prepared.AttemptID(), Round: state.round, Result: result,
-		RefusedCalls: append([]attempt.RefusedCall(nil), report.RefusedCalls...),
-		Workspace:    state.prepared.Workspace(), Proof: state.prepared.Proof(),
+		Workspace: state.prepared.Workspace(), Proof: state.prepared.Proof(),
 	}
 	if len(decision.Outside) > 0 {
 		held, released, err := s.quarantineHeld(

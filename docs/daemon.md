@@ -495,6 +495,7 @@ These structured `slog` records report execution without host paths, content, to
 | `execution.skills.refused` | warn | `run_id`, `step`, `cause`, `skills` (at most 16 names), `skill_count` |
 | `execution.native.refused` | warn | `attempt_id`, `run_id`, `step`, `call_index`, `cause` |
 | `attempt.directory.kept` | error | `attempt_id` |
+| `execution.attempt.quarantined` | warn | `run_id`, `step`, `attempt_id`, `directory` |
 | `execution.held_change_failed` | warn | `run_id`, `step`, `attempt_id`, `reason` |
 | `execution.effect_slot_cleanup_failed` | warn | `run_id`, `item`, `reason` |
 | `execution.step.progress_failed` | warn | `run_id`, `step`, `reason` |
@@ -511,6 +512,12 @@ of execution, scope, HITL and effects are in the [Factory model](factory-model.m
 other value of an approved action. The tool, the paths and `overwrite` are always complete. For
 `attempt.directory.kept`, see
 [Directories that the daemon could not remove](attempt-isolation.md#directories-that-the-daemon-could-not-remove).
+
+The daemon writes one `execution.attempt.quarantined` record for each quarantined step, before it parks
+the run. `directory` is the name of the kept directory, below the temporary directory of the daemon. The
+reason is in the `run.parked` record. A start with `exactl daemon start` replaces `daemon.log`, so copy
+the log first. To use the name, see
+[Cleaning up after a daemon crash](attempt-isolation.md#cleaning-up-after-a-daemon-crash).
 
 ### Causes of a skill refusal
 

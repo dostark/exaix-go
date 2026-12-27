@@ -402,13 +402,11 @@ func (w *fakeWorkspace) Release(keep bool) (string, error) {
 	w.released = append(w.released, keep)
 	w.closed = true
 	if keep {
-		if w.releaseKeepErr != nil {
-			return "", w.releaseKeepErr
-		}
+		// The platform workspace returns the kept directory also with an error.
 		if w.keptDir != "" {
-			return w.keptDir, nil
+			return w.keptDir, w.releaseKeepErr
 		}
-		return keptDir, nil
+		return keptDir, w.releaseKeepErr
 	}
 	return "", w.releaseErr
 }

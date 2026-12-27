@@ -60,6 +60,32 @@ func TestNativeTurnLimitsCalls(t *testing.T) {
 	t.Run("request line over 2 MiB", assertNativeRequestLimit)
 }
 
+func TestNativeLongFinalAnswerKeepsStepResult(t *testing.T) {
+	for _, replay := range []string{attempt.NativeReplayConversation, attempt.NativeReplayGroupedRound} {
+		t.Run(replay, func(t *testing.T) {
+			fixture := newNativeWorkerFixture(t, execTestNativeTask(replay),
+				[]l0.ProviderToolCall{execTestWriteCall("a"), execTestWriteCall("denied")})
+			rounds, reply := fixture.handler.onTurn, strings.Repeat("漢", 90<<10)
+			fixture.handler.onTurn = func(
+				call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry,
+			) (l0.ProviderRoundResponse, error) {
+				response, err := rounds(call, parseErrors)
+				if len(response.ToolCalls) == 0 {
+					response.Content = reply
+				}
+				return response, err
+			}
+			run := fixture.run()
+			assertLongAnswerKept(t, fixture, run, reply)
+			if run.result.ToolCalls != 2 || !slices.Equal(run.result.Files, []string{"src/a.txt"}) ||
+				!slices.Equal(run.report.RefusedCalls,
+					[]attempt.RefusedCall{{Tool: "write_file", Path: "src/denied.txt"}}) {
+				t.Fatalf("result = %+v, report = %+v", run.result, run.report)
+			}
+		})
+	}
+}
+
 func assertNativeCallLimit(t *testing.T, replay string) {
 	t.Helper()
 	task := execTestNativeTask(replay)

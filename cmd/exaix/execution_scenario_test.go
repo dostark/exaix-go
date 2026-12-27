@@ -662,6 +662,11 @@ func TestExecutionOutOfScopeHeadUnchanged(t *testing.T) {
 	assertScenarioKeptFiles(t, desc.KeptDir, keptFile)
 
 	d.stop()
+	named := `"msg":"` + daemon.RecordExecutionAttemptQuarantined + `","run_id":"` + string(execScenarioRunID) +
+		`","step":1,"attempt_id":"` + attemptID + `","directory":"` + filepath.Base(desc.KeptDir) + `"}`
+	if logs := d.logs.String(); strings.Count(logs, named) != 1 || strings.Contains(logs, desc.KeptDir) {
+		t.Fatalf("daemon log lacks one record %s, or it has the host path:\n%s", named, logs)
+	}
 	assertScenarioHeldSurvivesRestart(t, f, attemptID, keptFile)
 }
 
@@ -782,7 +787,8 @@ func TestExecutionSingleStepCommitUsesVerifiedIntent(t *testing.T) {
 			"THOUGHT: write approved file\n```toml\n[[actions]]\ntool = \"write_file\"\n" +
 				"[actions.params]\npath = \"src/a.txt\"\ncontent = \"covered\"\n```",
 		),
-		scenarioChatReply("THOUGHT: done\nSTATUS: COMPLETE\nSUMMARY: done"),
+		// This final answer is larger than a complete step result can be.
+		scenarioChatReply("THOUGHT: done\nSTATUS: COMPLETE\nSUMMARY: " + strings.Repeat("x", 270<<10)),
 	}
 	f := newExecScenarioFixture(t, execScenarioSingleWritePlan(), replies, "")
 	d := f.start(t)
