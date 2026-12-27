@@ -32,6 +32,8 @@ const (
 	RecordExecutionPromptTruncated = "execution.prompt.truncated"
 	// RecordExecutionSkillsDropped is the log record of the ordinary skills that did not fit in the prompt.
 	RecordExecutionSkillsDropped = "execution.skills.dropped"
+	// RecordExecutionSkillsRefused is the warn log record of the cause of a skill_load_failed park.
+	RecordExecutionSkillsRefused = "execution.skills.refused"
 )
 
 const (
@@ -46,15 +48,30 @@ const (
 	executionToolCallTokens = 200
 	executionPortalRoot     = "."
 	fieldSections           = "sections"
+	fieldCause              = "cause"
+	fieldSkills             = "skills"
+	fieldSkillCount         = "skill_count"
+
+	// The refusal record names at most this number of skills.
+	maxRefusedSkillNames = 16
+)
+
+// The causes of the refusal record. Each cause has its own operator action.
+const (
+	// The plan has no skills slot. Submit the request again.
+	skillsCauseSlotMissing = "slot_missing"
+	// The slot has a storage fault or damaged content. Examine the storage and submit the request again.
+	skillsCauseSlotUnreadable = "slot_unreadable"
+	// A skill is not installed or is not equal. Review it and submit the request again.
+	skillsCauseSkillChanged = "skill_changed"
+	// The files of a skill do not load. Repair them and submit the request again.
+	skillsCauseSkillUnreadable = "skill_unreadable"
 )
 
 // ErrExecutionConfig reports a persisted execution configuration that has no valid core task.
 var ErrExecutionConfig = errors.New("execution_config_invalid")
 
-var (
-	errExecutionSkillsChanged  = errors.New("the skills are not the skills of the plan")
-	errExecutionSkillsTooLarge = errors.New("a critical skill does not fit in the prompt")
-)
+var errExecutionSkillsTooLarge = errors.New("a critical skill does not fit in the prompt")
 
 // PortalGitResolver returns the trusted Git port of one active portal binding.
 type PortalGitResolver interface {
@@ -207,6 +224,12 @@ type executionBindingError struct{ reason string }
 
 func (e *executionBindingError) Error() string { return e.reason }
 
+// skillsRefusal holds the cause of a refused skills load and the affected skills, when they are known.
+type skillsRefusal struct {
+	cause  string
+	skills []string
+}
+
 type executionBaseExportedPayload struct {
 	RunID        leaf.RunID `json:"run_id"`
 	Step         int        `json:"step"`
@@ -256,13 +279,15 @@ func (s *stepExecutor) ExecuteStep(
 		}
 		return StepOutcome{}, s.park(ctx, runID, parkReason, grant)
 	}
-	runCtx.binding.skills, err = s.loadPlanSkills(ctx, runID)
-	if err != nil {
+	skills, refusal := s.loadPlanSkills(ctx, runID)
+	if refusal != nil {
 		if ctx.Err() != nil {
 			return StepOutcome{}, ctx.Err()
 		}
+		s.recordSkillsRefused(runID, step, *refusal)
 		return StepOutcome{}, s.park(ctx, runID, reasonSkillLoadFailed, grant)
 	}
+	runCtx.binding.skills = skills
 	task, prompt, err := s.buildCoreExecutionTask(
 		runCtx.binding, runCtx.snapshot, runCtx.portalRef.Alias, runID, step,
 	)
@@ -576,37 +601,73 @@ func grantHasCoreScope(grant schemas.ApprovalGrant, run schemas.Run, runID leaf.
 		grant.OperationID == leaf.OperationID(planGrantOperationPrefix+string(runID))
 }
 
+// recordSkillsRefused logs the cause and a bounded number of skill IDs. An error text can have a host path.
+func (s *stepExecutor) recordSkillsRefused(runID leaf.RunID, step int, refusal skillsRefusal) {
+	names := append([]string{}, refusal.skills[:min(len(refusal.skills), maxRefusedSkillNames)]...)
+	s.cfg.Logger.Warn(RecordExecutionSkillsRefused, fieldRunID, string(runID), fieldStep, step,
+		fieldCause, refusal.cause, fieldSkills, names, fieldSkillCount, len(refusal.skills))
+}
+
 // loadPlanSkills returns the skills that planning used. The names, the file digests and the critical flags must
 // be equal to the skills slot. The returned text comes from the same read as the compared digest.
-func (s *stepExecutor) loadPlanSkills(ctx context.Context, runID leaf.RunID) ([]l0.SkillMatch, error) {
-	directory, err := s.cfg.Runs(runID)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := readPlanningSlot(ctx, directory, l1.RunSlotSkills, SkillsSlotItem)
-	if err != nil {
-		return nil, err
-	}
-	planned, err := l1.DecodeResolvedSkillsState(raw)
-	if err != nil {
-		return nil, err
-	}
+func (s *stepExecutor) loadPlanSkills(
+	ctx context.Context, runID leaf.RunID,
+) ([]l0.SkillMatch, *skillsRefusal) {
+	planned, refusal := s.plannedSkills(ctx, runID)
 	// A load without names selects skills by their triggers.
-	if len(planned.Skills) == 0 {
-		return nil, nil
+	if refusal != nil || len(planned) == 0 {
+		return nil, refusal
 	}
-	names := make([]string, 0, len(planned.Skills))
-	for _, skill := range planned.Skills {
+	names := make([]string, 0, len(planned))
+	for _, skill := range planned {
 		names = append(names, skill.ID)
 	}
 	loaded, err := s.cfg.Skills.LoadSkills(ctx, SkillLoadRequest{Requested: names})
 	if err != nil {
-		return nil, err
+		refusal = &skillsRefusal{cause: skillsCauseSkillUnreadable}
+		if loadErr, ok := errors.AsType[*SkillLoadError](err); ok {
+			refusal.skills = []string{loadErr.SkillID}
+		}
+		return nil, refusal
 	}
-	if loaded.Skills == nil || !slices.Equal(resolvedSkillEntries(loaded.Skills.Matched), planned.Skills) {
-		return nil, errExecutionSkillsChanged
+	var matched []l0.SkillMatch
+	if loaded.Skills != nil {
+		matched = loaded.Skills.Matched
 	}
-	return loaded.Skills.Matched, nil
+	entries := resolvedSkillEntries(matched)
+	if slices.Equal(entries, planned) {
+		return matched, nil
+	}
+	refusal = &skillsRefusal{cause: skillsCauseSkillChanged}
+	for _, skill := range planned {
+		if !slices.Contains(entries, skill) {
+			refusal.skills = append(refusal.skills, skill.ID)
+		}
+	}
+	return nil, refusal
+}
+
+// plannedSkills reads the skills slot of the run.
+func (s *stepExecutor) plannedSkills(
+	ctx context.Context, runID leaf.RunID,
+) ([]l1.ResolvedSkill, *skillsRefusal) {
+	unreadable := &skillsRefusal{cause: skillsCauseSlotUnreadable}
+	directory, err := s.cfg.Runs(runID)
+	if err != nil {
+		return nil, unreadable
+	}
+	raw, err := readPlanningSlot(ctx, directory, l1.RunSlotSkills, SkillsSlotItem)
+	if err != nil {
+		if missing, ok := errors.AsType[*planRefusalError](err); ok && missing.reason == PlanReasonNotFound {
+			return nil, &skillsRefusal{cause: skillsCauseSlotMissing}
+		}
+		return nil, unreadable
+	}
+	planned, err := l1.DecodeResolvedSkillsState(raw)
+	if err != nil {
+		return nil, unreadable
+	}
+	return planned.Skills, nil
 }
 
 func (s *stepExecutor) loadObjective(

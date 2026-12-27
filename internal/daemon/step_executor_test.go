@@ -830,10 +830,12 @@ func TestStepExecutorUsesResolvedSkillsSlot(t *testing.T) {
 		if task, _ := f.executedTask(t); task.Prompt.Skills != "" || len(f.opts.catalog.requests) != 0 {
 			t.Fatalf("skills = %q after %d loads, want none", task.Prompt.Skills, len(f.opts.catalog.requests))
 		}
+		assertSkillsRefusedRecord(t, f.f, "")
 	})
 	t.Run("equal skills render", assertEqualSkillsRender)
 	t.Run("a skill that does not fit", assertDroppedExecutionSkills)
 	t.Run("refusals", assertSkillRefusals)
+	t.Run("many deleted skills", assertSkillsRefusedRecordIsBounded)
 	t.Run("daemon stop", func(t *testing.T) {
 		f := newExecutorFixture(t, executorGuideAndRule())
 		ctx, cancel := context.WithCancel(t.Context())
@@ -844,6 +846,7 @@ func TestStepExecutorUsesResolvedSkillsSlot(t *testing.T) {
 			lastParkRunState(f.f) != leaf.RunStateExecuting {
 			t.Fatalf("error = %#v, state %s, want the stop and an executing run", err, lastParkRunState(f.f))
 		}
+		assertSkillsRefusedRecord(t, f.f, "")
 	})
 }
 
@@ -870,6 +873,49 @@ func assertEqualSkillsRender(t *testing.T) {
 	// The skills use 10% of the budget, so the other sections do not get that share.
 	if task.HistoryMaxRunes != executorHistoryRunes || len(f.f.records("execution.skills.dropped")) != 0 {
 		t.Fatalf("history = %d, records %v", task.HistoryMaxRunes, f.f.records("execution.skills.dropped"))
+	}
+	assertSkillsRefusedRecord(t, f.f, "")
+}
+
+// assertSkillsRefusedRecord requires one refusal record with exactly these values, or none for an empty cause.
+func assertSkillsRefusedRecord(t *testing.T, f *planFixture, cause string, skills ...any) {
+	t.Helper()
+	records := f.records("execution.skills.refused")
+	if cause == "" {
+		if len(records) != 0 {
+			t.Fatalf("records = %v, want none", records)
+		}
+		return
+	}
+	if len(records) != 1 {
+		t.Fatalf("records = %v, want one with cause %s", records, cause)
+	}
+	delete(records[0], "time")
+	if want := map[string]any{
+		"level": "WARN", "msg": "execution.skills.refused", "run_id": planRunIDValue, "step": float64(1),
+		"cause": cause, "skills": append([]any{}, skills...), "skill_count": float64(len(skills)),
+	}; !reflect.DeepEqual(records[0], want) {
+		t.Fatalf("record = %v, want %v", records[0], want)
+	}
+}
+
+func assertSkillsRefusedRecordIsBounded(t *testing.T) {
+	const deleted, named = 17, 16
+	skills := make([]l0.SkillMatch, deleted)
+	for index := range skills {
+		skills[index].SkillID = fmt.Sprintf("skill-%02d", index)
+	}
+	f := newExecutorFixture(t, approvedSkills(skills...))
+	clear(f.opts.catalog.installed)
+	if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err != nil {
+		t.Fatal(err)
+	}
+	records := f.f.records("execution.skills.refused")
+	if len(records) != 1 || records[0]["skill_count"] != float64(deleted) {
+		t.Fatalf("records = %v, want one with the full count", records)
+	}
+	if names, ok := records[0]["skills"].([]any); !ok || len(names) != named || names[0] != "skill-00" {
+		t.Fatalf("skills = %v, want the first %d", records[0]["skills"], named)
 	}
 }
 
@@ -915,24 +961,39 @@ func assertSkillRefusals(t *testing.T) {
 		edit   func(*executorOptions)
 		fault  func(*failureFixture)
 		reason string
+		cause  string
+		skills []any
 	}{
 		"missing slot": {
-			fault: func(f *failureFixture) { f.f.dropSlot(l1.RunSlotSkills, daemon.SkillsSlotItem) }, reason: changed,
+			fault:  func(f *failureFixture) { f.f.dropSlot(l1.RunSlotSkills, daemon.SkillsSlotItem) },
+			reason: changed, cause: "slot_missing",
 		},
-		"unreadable slot": {fault: failSlotRead(l1.RunSlotSkills), reason: changed},
-		"tampered bytes":  {fault: tamperSkillsObject, reason: changed},
-		"invalid slot":    {fault: slotFault(`{"schema_version":1}`), reason: changed},
+		"unreadable slot": {fault: failSlotRead(l1.RunSlotSkills), reason: changed, cause: "slot_unreadable"},
+		"tampered bytes":  {fault: tamperSkillsObject, reason: changed, cause: "slot_unreadable"},
+		"invalid slot":    {fault: slotFault(`{"schema_version":1}`), reason: changed, cause: "slot_unreadable"},
 		"deleted skill": {
-			fault: func(f *failureFixture) { delete(f.opts.catalog.installed, "guide") }, reason: changed,
+			fault:  func(f *failureFixture) { delete(f.opts.catalog.installed, "guide") },
+			reason: changed, cause: "skill_changed", skills: []any{"guide"},
 		},
 		"changed file": {
-			fault: func(f *failureFixture) { f.opts.catalog.install("guide", "new text", false) }, reason: changed,
+			fault:  func(f *failureFixture) { f.opts.catalog.install("guide", "new text", false) },
+			reason: changed, cause: "skill_changed", skills: []any{"guide"},
 		},
 		"changed critical flag": {
-			fault: func(f *failureFixture) { f.opts.catalog.install("rule", "Keep the API.", false) }, reason: changed,
+			fault:  func(f *failureFixture) { f.opts.catalog.install("rule", "Keep the API.", false) },
+			reason: changed, cause: "skill_changed", skills: []any{"rule"},
 		},
 		"load error": {
-			fault: func(f *failureFixture) { f.opts.catalog.err = errors.New("unreadable") }, reason: changed,
+			fault:  func(f *failureFixture) { f.opts.catalog.err = errors.New("/host/path is unreadable") },
+			reason: changed, cause: "skill_unreadable",
+		},
+		"load error of one skill": {
+			fault: func(f *failureFixture) {
+				f.opts.catalog.err = &daemon.SkillLoadError{
+					SkillID: "rule", Err: errors.New("/host/path is unreadable"),
+				}
+			},
+			reason: changed, cause: "skill_unreadable", skills: []any{"rule"},
 		},
 		"dropped critical skill":   {edit: critical(executorSkillsRunes), reason: tooLarge},
 		"estimate over the window": {edit: critical(4 * 108000), reason: tooLarge},
@@ -954,6 +1015,7 @@ func assertSkillRefusals(t *testing.T) {
 				if len(f.h.workspaces.prepared) != 0 || len(f.f.journal.rowsOf(daemon.EventExecutionStepStarted)) != 0 {
 					t.Fatal("a refused skill prepared or started an attempt")
 				}
+				assertSkillsRefusedRecord(t, f.f, tc.cause, tc.skills...)
 			})
 		})
 	}

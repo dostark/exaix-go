@@ -22,8 +22,8 @@ type builtPrompt struct {
 	matchedTools [][]string
 	agentRole    string
 	resolved     *resolvedSkills
-	// skills holds the skills whose text is in the prompt.
-	skills []l0.SkillMatch
+	// skillsSlot is the encoded list of the skills whose text is in the prompt.
+	skillsSlot []byte
 }
 
 // resolvedSkills carries the kept skills.resolved payload of one admitted run.
@@ -124,8 +124,8 @@ func filterSuppressedMatchedTools(matchedIDs []string, matchedTools [][]string, 
 	return filtered
 }
 
-// buildPrompt returns the assembled prompt, or the refusal reason when the skills cannot load
-// (skill_load_failed) or the prompt cannot fit its budget (prompt_budget_exceeded).
+// buildPrompt returns the assembled prompt, or the refusal reason when the skills cannot load or the skills slot
+// cannot hold them (skill_load_failed) or the prompt cannot fit its budget (prompt_budget_exceeded).
 //
 //nolint:revive // The explicit inputs keep prompt assembly readable.
 func (c *PlanContinuation) buildPrompt(
@@ -178,11 +178,18 @@ func (c *PlanContinuation) buildPrompt(
 		PortalContext: portalContext, ModelID: model, ContextWindow: c.cfg.ContextWindow,
 		BudgetPolicy: c.cfg.BudgetPolicy, Tokenizer: c.cfg.Tokenizer,
 	})
+	built := builtPrompt{
+		match: loadedSkills.Match, matchedTools: matchedTools, agentRole: agentRole, resolved: resolved,
+	}
 	if err != nil {
-		return builtPrompt{
-			match: loadedSkills.Match, matchedTools: matchedTools,
-			agentRole: agentRole, resolved: resolved,
-		}, reasonPromptBudgetExceeded
+		return built, reasonPromptBudgetExceeded
+	}
+	// The slot is written after the provider call, so its limits must refuse here.
+	built.skillsSlot, err = l1.EncodeResolvedSkillsState(l1.ResolvedSkillsState{
+		SchemaVersion: l1.ResolvedSkillsSchemaV1, Skills: resolvedSkillEntries(result.Skills),
+	})
+	if err != nil {
+		return built, reasonSkillLoadFailed
 	}
 	c.cfg.Logger.Info(RecordPlanningPromptBudget, fieldRunID, string(run.RunID),
 		fieldIncluded, result.Included, fieldDropped, result.Dropped)
@@ -193,11 +200,8 @@ func (c *PlanContinuation) buildPrompt(
 	if l0.PromptBudgetEnforced(c.cfg.BudgetPolicy, false) {
 		feedback.MaxTokens = result.Budget.TotalBudgetTokens
 	}
-	return builtPrompt{
-		text: result.Prompt, feedback: feedback, budget: result.Budget,
-		match: loadedSkills.Match, matchedTools: matchedTools,
-		agentRole: agentRole, resolved: resolved, skills: result.Skills,
-	}, ""
+	built.text, built.feedback, built.budget = result.Prompt, feedback, result.Budget
+	return built, ""
 }
 
 func (c *PlanContinuation) journalSkillRows(
@@ -284,14 +288,8 @@ func (c *PlanContinuation) publishPlan(
 
 // publishSkills stores the skills that shaped the plan. Execution loads the same names and compares them.
 func (c *PlanContinuation) publishSkills(
-	ctx context.Context, admitted AdmittedIngress, skills []l0.SkillMatch,
+	ctx context.Context, admitted AdmittedIngress, encoded []byte,
 ) error {
-	encoded, err := l1.EncodeResolvedSkillsState(l1.ResolvedSkillsState{
-		SchemaVersion: l1.ResolvedSkillsSchemaV1, Skills: resolvedSkillEntries(skills),
-	})
-	if err != nil {
-		return err
-	}
 	runDir, err := c.cfg.Runs(admitted.RunID)
 	if err != nil {
 		return err

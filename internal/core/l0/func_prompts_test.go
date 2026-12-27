@@ -1,7 +1,11 @@
 package l0
 
 import (
+	"fmt"
+	"math/rand/v2"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -93,6 +97,77 @@ func TestEstimateTokensMatchesTheReferenceCounter(t *testing.T) {
 	for _, tc := range loadPrompts(t).TokenCounts {
 		if got := EstimateTokens(tc.Text); got != tc.Tokens {
 			t.Errorf("EstimateTokens(%q): got %d, want %d", tc.Text, got, tc.Tokens)
+		}
+	}
+}
+
+// simpleFitExecutionSkills renders all kept skills again for each skill.
+func simpleFitExecutionSkills(skills []SkillMatch, maxRunes int) ExecutionSkillsText {
+	var fitted ExecutionSkillsText
+	var kept []SkillMatch
+	for _, skill := range slices.Concat(skillsWhere(skills, true), skillsWhere(skills, false)) {
+		next := append(slices.Clip(kept), skill)
+		sections := []string{
+			RenderCriticalSkillsSection(skillsContext(next)), RenderSkillsSection(skillsContext(next), false),
+		}
+		text := strings.Join(slices.DeleteFunc(sections, func(s string) bool { return s == "" }), "\n\n")
+		switch {
+		case maxRunes == 0 || utf8.RuneCountInString(text) <= maxRunes:
+			kept, fitted.Text = next, text
+		case skill.Critical:
+			fitted.CriticalDropped = true
+		default:
+			fitted.Dropped = append(fitted.Dropped, skill.SkillID)
+		}
+	}
+	return fitted
+}
+
+func TestFixFitExecutionSkillsMatchesSimpleReference(t *testing.T) {
+	contents := []string{
+		"", " \n\t\u00a0\ufeff\n", "plain", "漢字 text \n\n", "\xff\xfe bad bytes \xe6", "body\n\n## Examples\nexample\n",
+		"\n\nleading", strings.Repeat("long line ", 12),
+	}
+	random := rand.New(rand.NewPCG(1, 2))
+	for range 100 {
+		skills := make([]SkillMatch, random.IntN(6))
+		for index := range skills {
+			skills[index] = SkillMatch{
+				SkillID: fmt.Sprintf("s%d", index), Name: contents[random.IntN(3)],
+				Description: contents[random.IntN(4)],
+				Content:     contents[random.IntN(len(contents))], Critical: random.IntN(3) == 0,
+			}
+			if random.IntN(3) == 0 {
+				skills[index].Tags = []string{"tag", "漢"}
+				skills[index].References = []SkillReferenceFile{
+					{Path: "b.md", Content: "second \n", Linked: true}, {Path: "a.md", Content: "first", Linked: true},
+				}
+			}
+		}
+		total := utf8.RuneCountInString(simpleFitExecutionSkills(skills, 0).Text)
+		for limit := range total + 2 {
+			got, want := FitExecutionSkills(skills, limit), simpleFitExecutionSkills(skills, limit)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("limit %d of %d for %+v:\n got %+v\nwant %+v", limit, total, skills, got, want)
+			}
+		}
+	}
+}
+
+// TestFixFitExecutionSkillsAllocationIsLinear bounds the allocated bytes by a multiple of the rendered text.
+func TestFixFitExecutionSkillsAllocationIsLinear(t *testing.T) {
+	const count, size, maxFactor = 64, 16 << 10, 16
+	skills := make([]SkillMatch, count)
+	for index := range skills {
+		skills[index] = SkillMatch{Content: strings.Repeat("a", size), Critical: index%2 == 0}
+	}
+	for _, limit := range []int{0, count * size} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		fitted := FitExecutionSkills(skills, limit)
+		runtime.ReadMemStats(&after)
+		if allocated := after.TotalAlloc - before.TotalAlloc; allocated > maxFactor*count*size {
+			t.Errorf("limit %d allocated %d bytes for %d bytes of text", limit, allocated, len(fitted.Text))
 		}
 	}
 }

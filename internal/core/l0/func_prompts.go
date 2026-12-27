@@ -129,12 +129,19 @@ func RenderSkillEntry(skill SkillMatch, includeExamples bool) string {
 	return out.String()
 }
 
-func renderSkillBlock(heading, intro string, skills []SkillMatch, includeExamples bool) string {
+const (
+	criticalSkillsLead = "### REQUIRED SKILLS & CONTRACT\n" +
+		"The following procedures are MANDATORY and must be applied in full:\n\n"
+	ordinarySkillsLead = "### APPLICABLE SKILLS & PROCEDURES\n" +
+		"The following specialized procedures should be applied to this task:\n\n"
+)
+
+func renderSkillBlock(lead string, skills []SkillMatch, includeExamples bool) string {
 	if len(skills) == 0 {
 		return ""
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "### %s\n%s\n\n", heading, intro)
+	out.WriteString(lead)
 	for _, skill := range skills {
 		out.WriteString(RenderSkillEntry(skill, includeExamples))
 	}
@@ -157,8 +164,7 @@ func RenderSkillsSection(context *SkillsContext, trimmed bool) string {
 		return ""
 	}
 	output := renderSkillBlock(
-		"APPLICABLE SKILLS & PROCEDURES",
-		"The following specialized procedures should be applied to this task:",
+		ordinarySkillsLead,
 		skillsWhere(context.Matched, false),
 		!trimmed,
 	)
@@ -177,8 +183,7 @@ func RenderCriticalSkillsSection(context *SkillsContext) string {
 		return ""
 	}
 	return jsTrim(renderSkillBlock(
-		"REQUIRED SKILLS & CONTRACT",
-		"The following procedures are MANDATORY and must be applied in full:",
+		criticalSkillsLead,
 		skillsWhere(context.Matched, true),
 		true,
 	))
@@ -196,28 +201,38 @@ type ExecutionSkillsText struct {
 // FitExecutionSkills renders the critical skills and then the ordinary skills in at most maxRunes runes. It
 // keeps or drops each skill as a whole, and it keeps a later skill that still fits. Zero sets no bound.
 func FitExecutionSkills(skills []SkillMatch, maxRunes int) ExecutionSkillsText {
-	var fitted ExecutionSkillsText
-	var kept []SkillMatch
-	for _, skill := range slices.Concat(skillsWhere(skills, true), skillsWhere(skills, false)) {
-		next := append(slices.Clip(kept), skill)
-		text := executionSkillsText(next)
-		switch {
-		case maxRunes == 0 || utf8.RuneCountInString(text) <= maxRunes:
-			kept, fitted.Text = next, text
-		case skill.Critical:
-			fitted.CriticalDropped = true
-		default:
-			fitted.Dropped = append(fitted.Dropped, skill.SkillID)
-		}
+	critical, dropped := fitSkillEntries(criticalSkillsLead, skillsWhere(skills, true), maxRunes)
+	fitted := ExecutionSkillsText{Text: critical, CriticalDropped: len(dropped) > 0}
+	lead := ordinarySkillsLead
+	if critical != "" {
+		lead = critical + promptSegmentJoin + lead
 	}
+	ordinary, dropped := fitSkillEntries(lead, skillsWhere(skills, false), maxRunes)
+	if ordinary != "" {
+		fitted.Text = ordinary
+	}
+	fitted.Dropped = dropped
 	return fitted
 }
 
-func executionSkillsText(skills []SkillMatch) string {
-	context := skillsContext(skills)
-	critical, ordinary := RenderCriticalSkillsSection(context), RenderSkillsSection(context, false)
-	if critical != "" && ordinary != "" {
-		return critical + promptSegmentJoin + ordinary
+// fitSkillEntries returns lead and the entries that fit, without space at the end, and the IDs of the others.
+// It returns no text when no entry fits. It renders each skill once and counts the runes as it adds an entry.
+func fitSkillEntries(lead string, skills []SkillMatch, maxRunes int) (text string, dropped []string) {
+	var out strings.Builder
+	out.WriteString(lead)
+	runes := utf8.RuneCountInString(lead)
+	for _, skill := range skills {
+		entry := RenderSkillEntry(skill, true)
+		// Only the last entry loses its space at the end, and each entry starts with visible text.
+		if maxRunes != 0 && runes+utf8.RuneCountInString(jsTrim(entry)) > maxRunes {
+			dropped = append(dropped, skill.SkillID)
+			continue
+		}
+		out.WriteString(entry)
+		runes += utf8.RuneCountInString(entry)
 	}
-	return critical + ordinary
+	if out.Len() == len(lead) {
+		return "", dropped
+	}
+	return jsTrim(out.String()), dropped
 }

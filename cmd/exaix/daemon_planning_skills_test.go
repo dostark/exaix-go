@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,10 +62,11 @@ func TestPlanningPromptProductionSkills(t *testing.T) {
 		t.Fatal("a Blueprint default came before a pinned skill")
 	}
 	writeResolverSkill(t, dir, "broken-skill", "broken-skill", "critical: [unclosed\n")
-	if _, err := loader.LoadSkills(t.Context(), daemon.SkillLoadRequest{
-		Requested: []string{"broken-skill"},
-	}); err == nil {
-		t.Fatal("a sidecar that does not decode was accepted")
+	_, err = loader.LoadSkills(t.Context(), daemon.SkillLoadRequest{
+		Requested: []string{"pinned-skill", "broken-skill"},
+	})
+	if loadErr, ok := errors.AsType[*daemon.SkillLoadError](err); !ok || loadErr.SkillID != "broken-skill" {
+		t.Fatalf("error = %v, want a load error that names the skill whose sidecar does not decode", err)
 	}
 }
 

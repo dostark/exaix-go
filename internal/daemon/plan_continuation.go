@@ -113,6 +113,18 @@ type SkillLoadResult struct {
 	MatchedTools [][]string
 }
 
+// SkillLoadError names the skill whose files did not load.
+type SkillLoadError struct {
+	SkillID string
+	Err     error
+}
+
+// Error returns the skill ID and the read or decode error.
+func (e *SkillLoadError) Error() string { return "load skill " + e.SkillID + ": " + e.Err.Error() }
+
+// Unwrap returns the read or decode error.
+func (e *SkillLoadError) Unwrap() error { return e.Err }
+
 // SkillCatalogReader loads the requested and default skills of one Blueprint.
 type SkillCatalogReader interface {
 	LoadSkills(ctx context.Context, req SkillLoadRequest) (SkillLoadResult, error)
@@ -201,7 +213,7 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	if err != nil {
 		return err
 	}
-	if err := c.publishSkills(ctx, admitted, prep.prompt.skills); err != nil {
+	if err := c.publishSkills(ctx, admitted, prep.prompt.skillsSlot); err != nil {
 		return err
 	}
 	c.append(ctx, EventPlanParsed, admitted, map[string]any{fieldPlanDigest: digest})

@@ -655,6 +655,57 @@ func assertSkillsSlotHoldsPromptSkills(t *testing.T) {
 	}
 }
 
+// TestFixPlanningRefusesSkillsOverSlotLimits refuses skills that the slot cannot hold before the provider call.
+func TestFixPlanningRefusesSkillsOverSlotLimits(t *testing.T) {
+	many := func(count int) []string {
+		names := make([]string, count)
+		for index := range names {
+			names[index] = fmt.Sprintf("s%d", index)
+		}
+		return names
+	}
+	for name, tc := range map[string]struct {
+		names   []string
+		refused bool
+	}{
+		"256 skills":  {names: many(256)},
+		"257 skills":  {names: many(257), refused: true},
+		"128-byte ID": {names: []string{strings.Repeat("a", 128)}},
+		"129-byte ID": {names: []string{strings.Repeat("a", 129)}, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			skills := make([]l0.SkillMatch, 0, len(tc.names))
+			for _, id := range tc.names {
+				skills = append(skills, l0.SkillMatch{SkillID: id, Content: "text"})
+			}
+			p := newSkillsPlanning(t, "["+strings.Join(tc.names, ", ")+"]", nil, skills...)
+			if err := p.h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+				t.Fatalf("error = %v after %d provider calls", err, p.h.attempts.count())
+			}
+			if tc.refused {
+				assertRefusedBeforeProviderCall(t, p)
+			} else if got := p.slotSkills(t); len(got) != len(tc.names) || p.h.attempts.count() != 1 {
+				t.Fatalf("slot = %d skills after %d calls", len(got), p.h.attempts.count())
+			}
+		})
+	}
+}
+
+func assertRefusedBeforeProviderCall(t *testing.T, p *skillsPlanning) {
+	t.Helper()
+	wrote := slices.ContainsFunc(p.store.operations(), func(operation string) bool {
+		return strings.HasPrefix(operation, "write ")
+	})
+	if p.h.attempts.count() != 0 || wrote || failedReason(t, p.h.journal) != "skill_load_failed" ||
+		lastRunState(t, p.h.journal) != leaf.RunStateFailed {
+		t.Fatalf("calls = %d, reason %q, state %s, store %v", p.h.attempts.count(),
+			failedReason(t, p.h.journal), lastRunState(t, p.h.journal), p.store.operations())
+	}
+	if len(skillsResolvedRows(t, p.h.journal)) != 1 {
+		t.Fatal("the refusal has no skills.resolved row")
+	}
+}
+
 func assertSkillsSlotRefusals(t *testing.T) {
 	guide := l0.SkillMatch{SkillID: "guide", Content: "guide text"}
 	for name, tc := range map[string]struct {

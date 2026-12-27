@@ -37,7 +37,7 @@ func (r daemonPlanSkills) LoadSkills(
 		for _, name := range selected {
 			entry, found, err := r.loadPinnedSkill(ctx, name)
 			if err != nil {
-				return daemon.SkillLoadResult{}, err
+				return daemon.SkillLoadResult{}, &daemon.SkillLoadError{SkillID: name, Err: err}
 			}
 			if found {
 				matched.Matched = append(matched.Matched, entry)
