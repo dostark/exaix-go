@@ -2,11 +2,11 @@ package main
 
 import (
 	"fmt"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 // handleNativeResponse runs the permitted tool calls of a native reply and keeps one result for each call. A
@@ -54,14 +54,14 @@ func (l *reactLoop) runNativeCall(id string, action l0.ReactAction) l0.ToolResul
 	return result
 }
 
-// cutToolResult keeps the start of a long result and releases the rest.
+// cutToolResult keeps the start of a long result, marks the cut for the model and releases the rest.
 func cutToolResult(text string) string {
 	if len(text) <= attempt.MaxToolResultBytes {
 		return text
 	}
-	end := attempt.MaxToolResultBytes
+	end := attempt.MaxToolResultBytes - len(leaf.PlanningToolResultTruncatedSuffix)
 	for end > 0 && !utf8.RuneStart(text[end]) {
 		end--
 	}
-	return strings.Clone(text[:end])
+	return text[:end] + leaf.PlanningToolResultTruncatedSuffix
 }

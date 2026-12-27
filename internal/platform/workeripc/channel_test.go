@@ -4,6 +4,7 @@ package workeripc_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,6 +48,8 @@ type recordingHandler struct {
 	refusals   []attempt.IPCRefusal
 	executions int
 	reportErr  error
+	reply      string                    // replaces the usual reply text
+	results    []attempt.ToolResultEntry // of the last execution turn
 }
 
 func (h *recordingHandler) Ping(context.Context) error {
@@ -57,13 +60,14 @@ func (h *recordingHandler) Ping(context.Context) error {
 }
 
 func (h *recordingHandler) ExecutionTurn(
-	_ context.Context, _ l0.ProviderRoundRequest, _ []attempt.ParseErrorEntry, _ []attempt.ToolResultEntry,
+	_ context.Context, _ l0.ProviderRoundRequest, _ []attempt.ParseErrorEntry, results []attempt.ToolResultEntry,
 ) (l0.ProviderRoundResponse, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.executions++
+	h.results = results
 	return l0.ProviderRoundResponse{
-		Model: "fixture", Content: "execution reply", FinishReason: leaf.ProviderFinishStop,
+		Model: "fixture", Content: cmp.Or(h.reply, "execution reply"), FinishReason: leaf.ProviderFinishStop,
 	}, nil
 }
 

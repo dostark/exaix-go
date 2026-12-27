@@ -319,13 +319,13 @@ func compatibleAssistantToolCalls(assistant ProviderAssistantReplay) (json.RawMe
 }
 
 func compatibleTurnMessages(turn ProviderTurn) ([]any, error) {
-	arguments, err := json.Marshal(turn.ToolInput)
+	arguments, err := jsonNoEscape(turn.ToolInput)
 	if err != nil {
 		return nil, ErrCompatibleRequestInvalid
 	}
-	rawCalls, err := json.Marshal([]rawOpenAIToolCall{{
+	rawCalls, err := jsonNoEscape([]rawOpenAIToolCall{{
 		ID: turn.ToolUseID, Type: compatibleToolTypeFunction,
-		Function: rawOpenAIFunction{Name: turn.ToolName, Arguments: string(arguments)},
+		Function: rawOpenAIFunction{Name: turn.ToolName, Arguments: arguments},
 	}})
 	if err != nil {
 		return nil, ErrCompatibleRequestInvalid
@@ -334,7 +334,7 @@ func compatibleTurnMessages(turn ProviderTurn) ([]any, error) {
 		compatibleAssistantMessageWire{
 			Role: compatibleAssistantRole, Content: cloneStringPointer(turn.AssistantContent),
 			ReasoningContent: cloneStringPointer(turn.ReasoningContent),
-			ToolCalls:        rawCalls,
+			ToolCalls:        json.RawMessage(rawCalls),
 		},
 		compatibleToolMessageWire{
 			Role: compatibleToolRoleTool, ToolCallID: turn.ToolUseID,

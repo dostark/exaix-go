@@ -4,20 +4,31 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
-const nativeRoundInstructionFmt = "Iteration %d of %d. " +
-	"Continue with the next permitted tool call or return the final answer."
+const (
+	// RecordExecutionNativeRefused is the warn log record of the cause of a refused native round.
+	RecordExecutionNativeRefused = "execution.native.refused"
+
+	nativeRoundInstructionFmt = "Iteration %d of %d. " +
+		"Continue with the next permitted tool call or return the final answer."
+	fieldCallIndex = "call_index"
+
+	// A conversation with more bytes than this for each token of the limit is refused before the daemon builds the
+	// complete request and counts its tokens. Usual text and source code have three to five bytes for each token.
+	maxNativeBytesPerToken = 8
+)
 
 // NativeExecutionSpec holds the native limits of one attempt. It stays in the daemon.
 type NativeExecutionSpec struct {
 	Policy l0.ToolsRoundPolicy
 	Replay l0.ReplayMode
-	// PromptTokenLimit bounds the estimate of the prompt and the replayed rounds of one call.
+	// PromptTokenLimit bounds the measured input tokens of one provider request.
 	PromptTokenLimit int64
 }
 
@@ -26,16 +37,19 @@ type nativeTurns struct {
 	open    *l0.NativeRound     // the round that waits for the results of the worker
 	usedIDs map[string]struct{} // the call IDs of all rounds
 	turns   []l0.ProviderTurn   // the completed rounds, for the native conversation only
+	// logged holds the recorded causes, so a worker that repeats a refused turn does not fill the log.
+	logged map[l0.NativeRefusalCause]struct{}
 }
 
-// claim checks the results of the worker and builds the provider request. A refusal changes nothing.
+// claim checks the results of the worker and builds the provider request. A refusal changes nothing. The provider
+// broker measures the tokens of the built request; claim refuses only a conversation that is far over the limit.
 func (n *nativeTurns) claim(
 	call l0.ProviderRoundRequest, results []attempt.ToolResultEntry, spec *ExecuteStepSpec,
-) (l0.ProviderRoundRequest, leaf.ProviderReason) {
+) (l0.ProviderRoundRequest, error) {
 	policy, conversation := spec.Native.Policy, spec.Native.Replay == l0.ReplayNativeConversation
 	first := call.CallIndex == 1
 	if first == (n.open != nil) || (first && len(results) != 0) || (conversation && call.Prompt != spec.Prompt) {
-		return call, leaf.ProviderScopeDenied
+		return call, providerReasonErr(leaf.ProviderScopeDenied)
 	}
 	if conversation {
 		call.NativeConversation = &l0.NativeConversation{InitialPrompt: call.Prompt, Turns: n.turns}
@@ -43,16 +57,13 @@ func (n *nativeTurns) claim(
 	if !first {
 		round, err := l0.CompleteNativeRound(*n.open, nativeResults(results), policy)
 		if err != nil {
-			return call, nativeResultsReason(err)
+			return call, err
 		}
 		replayRound(&call, round, spec.Task.MaxIterations)
 	}
-	tokens, err := l0.EstimateNativeRequestTokens(call)
-	if err != nil {
-		return call, leaf.ProviderResponseInvalid
-	}
-	if tokens > spec.Native.PromptTokenLimit {
-		return call, leaf.ProviderContextBudgetExceeded
+	limit := min(spec.Native.PromptTokenLimit, math.MaxInt64/maxNativeBytesPerToken)
+	if l0.NativeRequestOverBytes(call, limit*maxNativeBytesPerToken) {
+		return call, providerReasonErr(leaf.ProviderContextBudgetExceeded)
 	}
 	call.Tools, call.ToolChoice = l0.CoreExecutionTools(), l0.ToolChoiceAuto
 	call.DisableParallel = policy.Mode == leaf.ToolsRoundModeOff
@@ -60,14 +71,39 @@ func (n *nativeTurns) claim(
 	if conversation {
 		n.turns = call.NativeConversation.Turns
 	}
-	return call, ""
+	return call, nil
 }
 
-func nativeResultsReason(err error) leaf.ProviderReason {
-	if errors.Is(err, l0.ErrNativeResults) {
-		return leaf.ProviderScopeDenied
+// refuseNativeRound maps an error of the native turns to its provider reason and records the cause of an invalid
+// round one time for each attempt. The caller holds the mutex.
+func (h *attemptHandler) refuseNativeRound(callIndex int, err error) error {
+	reason := leaf.ProviderResponseInvalid
+	if refusal, ok := errors.AsType[*attempt.ProviderError](err); ok {
+		reason = refusal.Reason()
+	} else if errors.Is(err, l0.ErrNativeResults) {
+		reason = leaf.ProviderScopeDenied
 	}
-	return leaf.ProviderResponseInvalid
+	if reason == leaf.ProviderScopeDenied {
+		return providerReasonErr(reason)
+	}
+	h.providerRefusal = reason
+	if reason == leaf.ProviderResponseInvalid {
+		h.recordNativeRefusal(callIndex, l0.NativeRefusalCauseOf(err))
+	}
+	return providerReasonErr(reason)
+}
+
+func (h *attemptHandler) recordNativeRefusal(callIndex int, cause l0.NativeRefusalCause) {
+	if _, repeated := h.native.logged[cause]; repeated {
+		return
+	}
+	if h.native.logged == nil {
+		h.native.logged = make(map[l0.NativeRefusalCause]struct{})
+	}
+	h.native.logged[cause] = struct{}{}
+	h.coordinator.logger.Warn(RecordExecutionNativeRefused,
+		fieldAttemptID, h.run.attemptID, fieldRunID, string(h.run.req.RunID), fieldStep, h.run.req.Step,
+		fieldCallIndex, callIndex, fieldCause, string(cause))
 }
 
 // replayRound adds the completed round to the request. Only a native conversation keeps the earlier rounds.
@@ -118,10 +154,9 @@ func (h *attemptHandler) admitNativeReply(
 	response l0.ProviderRoundResponse, spec *NativeExecutionSpec,
 ) (l0.ProviderRoundResponse, error) {
 	h.mu.Lock()
-	err := h.native.admit(response, spec.Policy)
-	h.mu.Unlock()
-	if err != nil {
-		return l0.ProviderRoundResponse{}, h.recordRoundRefusal(providerReasonErr(leaf.ProviderResponseInvalid))
+	defer h.mu.Unlock()
+	if err := h.native.admit(response, spec.Policy); err != nil {
+		return l0.ProviderRoundResponse{}, h.refuseNativeRound(h.executionCall, err)
 	}
 	reply := l0.ProviderRoundResponse{
 		Model: response.Model, Content: response.Content,

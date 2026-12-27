@@ -5,7 +5,6 @@ package workeripc
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -256,14 +255,14 @@ func (c *channel) Close() error {
 }
 
 func writeResponseLimit(conn net.Conn, resp Response, limitBytes int, limit time.Duration) {
-	encoded, err := json.Marshal(resp)
-	if err != nil || len(encoded) >= limitBytes {
+	line, err := encodeLine(resp)
+	if err != nil || len(line) > limitBytes {
 		return
 	}
 	if err := conn.SetWriteDeadline(time.Now().Add(limit)); err != nil {
 		return
 	}
-	_, _ = conn.Write(append(encoded, '\n'))
+	_, _ = conn.Write(line)
 }
 
 func writeResponse(conn net.Conn, resp Response, limit time.Duration) {

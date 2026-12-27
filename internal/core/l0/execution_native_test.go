@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 func nativeTestPolicy() ToolsRoundPolicy {
@@ -78,15 +79,34 @@ func assertNativeRoundCompletes(t *testing.T) {
 		!strings.Contains(string(done.Assistant.RawToolCalls), `"id":"b"`) {
 		t.Fatalf("assistant replay = %+v", done.Assistant)
 	}
-	request := ProviderRoundRequest{Prompt: strings.Repeat("p", 400)}
-	first, err := EstimateNativeRequestTokens(request)
-	if err != nil || first != 100 {
-		t.Fatalf("tokens of the first request = %d, %v, want 100", first, err)
-	}
-	request.PriorRound = &done
-	replayed, err := EstimateNativeRequestTokens(request)
-	if err != nil || replayed < first+leaf.DefaultToolsMaxResultTokens || replayed > first+3000 {
-		t.Fatalf("tokens with one replayed round = %d, %v", replayed, err)
+	assertNativeRequestBytes(t, done)
+}
+
+// assertNativeRequestBytes compares the early byte check with the messages of the built request.
+func assertNativeRequestBytes(t *testing.T, round ProviderToolRound) {
+	t.Helper()
+	for name, request := range map[string]ProviderRoundRequest{
+		"first request": {Prompt: "p"},
+		"grouped round": {Prompt: "p", PriorRound: &round},
+		"native conversation": {Prompt: "p", NativeConversation: &NativeConversation{
+			InitialPrompt: "p", Turns: round.Turns(), RoundInstruction: "next",
+		}},
+	} {
+		built, err := BuildCompatibleChatToolRequest(
+			CompatibleRoute{Profile: schemas.CompatibleProfileOpenAI, Model: "m"}, request)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var body struct {
+			Messages json.RawMessage `json:"messages"`
+		}
+		if err = json.Unmarshal(built.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		size := int64(len(body.Messages))
+		if NativeRequestOverBytes(request, size) || !NativeRequestOverBytes(request, size-1) {
+			t.Errorf("%s: the byte check does not agree with the %d bytes of the messages", name, size)
+		}
 	}
 }
 
@@ -95,6 +115,11 @@ func assertNativeRoundRefusals(t *testing.T) {
 	argument := func(size int) []ProviderToolCall {
 		call := nativeTestCall("a", "")
 		call.Input[0].Value = stringParamValue(strings.Repeat("x", size-len(`{"path":""}`)))
+		return []ProviderToolCall{call}
+	}
+	markup := func(size int) []ProviderToolCall {
+		call := nativeTestCall("a", "")
+		call.Input[0] = ToolParam{Key: "<", Value: stringParamValue(strings.Repeat("<", size-len(`{"<":""}`)))}
 		return []ProviderToolCall{call}
 	}
 	raw := func(id, value string) []ProviderToolCall {
@@ -120,6 +145,8 @@ func assertNativeRoundRefusals(t *testing.T) {
 		"ID of 513 bytes":       {calls: raw(strings.Repeat("i", 513), `"x"`)},
 		"arguments of 65536":    {calls: argument(65536), valid: true},
 		"arguments of 65537":    {calls: argument(65537)},
+		"65536 bytes of <":      {calls: markup(65536), valid: true},
+		"65537 bytes of <":      {calls: markup(65537)},
 		"no JSON object":        {calls: []ProviderToolCall{{ID: "a", Name: "read_file"}}, valid: true},
 		"repeated argument":     {calls: double},
 		"repeated inner member": {calls: raw("a", `{"x":1,"x":2}`)},

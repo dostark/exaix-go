@@ -79,18 +79,19 @@ func synthesizeRawToolCalls(calls []ProviderToolCall) (json.RawMessage, error) {
 	for _, call := range calls {
 		arguments := call.RawArguments
 		if arguments == "" {
-			encoded, err := json.Marshal(call.Input)
+			encoded, err := jsonNoEscape(call.Input)
 			if err != nil {
 				return nil, err
 			}
-			arguments = string(encoded)
+			arguments = encoded
 		}
 		raw = append(raw, rawOpenAIToolCall{
 			ID: call.ID, Type: planningLoopOpenAIFunctionType,
 			Function: rawOpenAIFunction{Name: call.Name, Arguments: arguments},
 		})
 	}
-	return json.Marshal(raw)
+	encoded, err := jsonNoEscape(raw)
+	return json.RawMessage(encoded), err
 }
 
 func validateProviderRound(
@@ -103,14 +104,14 @@ func validateProviderRound(
 		return nil, errors.New(planningLoopEmptyRoundText)
 	}
 	if len(calls) > limits.maxResponseCalls {
-		return nil, errors.New(planningLoopCallCeilingText)
+		return nil, errCallCeiling
 	}
 	assistantBytes, err := marshalAssistantReplay(assistant)
 	if err != nil {
 		return nil, err
 	}
 	if len(assistantBytes) > limits.maxReplayBytes {
-		return nil, errors.New(planningLoopReplayCeilingText)
+		return nil, errReplayCeiling
 	}
 	seen := make(map[string]struct{}, len(calls))
 	pending := &pendingRound{
@@ -152,12 +153,12 @@ func validateCallIdentity(call ProviderToolCall, seen, earlier map[string]struct
 }
 
 func validateCallArgumentBounds(call ProviderToolCall, maxBytes int) error {
-	encoded, err := json.Marshal(call.Input)
+	encoded, err := jsonNoEscape(call.Input)
 	if err != nil {
 		return err
 	}
 	if len(encoded) > maxBytes {
-		return errors.New(planningLoopArgumentCeilingText)
+		return errArgumentCeiling
 	}
 	return nil
 }

@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"reflect"
 	"runtime"
@@ -34,7 +36,9 @@ func nativeTestSpec(replay l0.ReplayMode) *NativeExecutionSpec {
 func nativeTestReply(ids ...string) l0.ProviderRoundResponse {
 	reasoning := "because"
 	reply := l0.ProviderRoundResponse{
-		Model: "fixture", Content: "text", FinishReason: "tool_calls", ReasoningContent: &reasoning,
+		Model: "fixture", Content: "text", FinishReason: "tool_calls", StopReason: "tool_use",
+		ReasoningContent: &reasoning, ReasoningDetails: []json.RawMessage{json.RawMessage(`{"why":"because"}`)},
+		PromptTokens: 11, CompletionTokens: 7,
 	}
 	for _, id := range ids {
 		reply.ToolCalls = append(reply.ToolCalls, l0.ProviderToolCall{
@@ -42,6 +46,13 @@ func nativeTestReply(ids ...string) l0.ProviderRoundResponse {
 			Input: l0.ToolParams{{Key: "path", Value: json.RawMessage(`"a.txt"`)}},
 		})
 	}
+	raw := make([]map[string]any, len(ids))
+	for index, id := range ids {
+		raw[index] = map[string]any{"id": id, "type": "function", "function": map[string]string{
+			"name": "read_file", "arguments": `{"path":"a.txt"}`,
+		}}
+	}
+	reply.RawToolCalls, _ = json.Marshal(raw)
 	return reply
 }
 
@@ -151,9 +162,14 @@ func assertGroupedReplay(t *testing.T) {
 	if first.PriorRound != nil || first.NativeConversation != nil || first.Prompt != nativeTestPrompt {
 		t.Fatalf("first request = %+v, want no replay", first)
 	}
-	if len(reply.ToolCalls) != 2 || reply.ToolCalls[1].ID != "1b" || len(reply.ToolCalls[1].Input) != 1 ||
-		reply.ToolCalls[1].RawArguments != "" || reply.ReasoningContent != nil || reply.Content != "text" {
-		t.Fatalf("reply to the worker = %+v, want only the members that it uses", reply)
+	call := func(id string) l0.ProviderToolCall {
+		return l0.ProviderToolCall{ID: id, Name: "read_file", Input: nativeTestReply(id).ToolCalls[0].Input}
+	}
+	if want := (l0.ProviderRoundResponse{
+		Model: "fixture", Content: "text", FinishReason: "tool_calls", StopReason: "tool_use",
+		ToolCalls: []l0.ProviderToolCall{call("1a"), call("1b")}, PromptTokens: 11, CompletionTokens: 7,
+	}); !reflect.DeepEqual(reply, want) {
+		t.Fatalf("reply to the worker = %+v, want only %+v", reply, want)
 	}
 	a.mustTurn(t, 2, "prompt with history", nativeTestResults("1a", "1b")...)
 	a.mustTurn(t, 3, "prompt with more history", nativeTestResults("2a", "2b")...)
@@ -213,7 +229,7 @@ func TestNativeTurnRefusesHostileWorker(t *testing.T) {
 		assertExecutionProviderReason(t, err, leaf.ProviderScopeDenied)
 		a.mustTurn(t, 1, nativeTestPrompt)
 		if got := a.provider.lastCall().Request; len(got.Tools) != 0 || got.ToolChoice != "" ||
-			got.NativeConversation != nil || a.provider.count() != 1 {
+			got.NativeConversation != nil || a.provider.lastCall().InputTokenLimit != 0 || a.provider.count() != 1 {
 			t.Fatalf("text request = %+v", got)
 		}
 	})
@@ -384,17 +400,6 @@ func TestNativeTurnRefusesInvalidRound(t *testing.T) {
 			}
 		})
 	}
-	for _, replay := range []l0.ReplayMode{l0.ReplayGroupedRound, l0.ReplayNativeConversation} {
-		t.Run("over the token limit "+string(replay), func(t *testing.T) { assertNativeTokenLimit(t, replay) })
-	}
-	t.Run("first prompt over the token limit", func(t *testing.T) {
-		a := newNativeTestAttempt(t, l0.ReplayNativeConversation)
-		a.handler.run.req.ExecuteStep.Native.PromptTokenLimit = int64(l0.EstimateTokens(nativeTestPrompt)) - 1
-		_, err := a.turn(t.Context(), 1, nativeTestPrompt)
-		assertExecutionProviderReason(t, err, leaf.ProviderContextBudgetExceeded)
-		a.handler.run.req.ExecuteStep.Native.PromptTokenLimit++
-		a.mustTurn(t, 1, nativeTestPrompt)
-	})
 	t.Run("replay over the byte limit", func(t *testing.T) {
 		a := newNativeTestAttempt(t, l0.ReplayGroupedRound)
 		a.handler.run.req.ExecuteStep.Native.Policy.MaxReplayBytes = 1000
@@ -409,18 +414,99 @@ func TestNativeTurnRefusesInvalidRound(t *testing.T) {
 	})
 }
 
-func assertNativeTokenLimit(t *testing.T, replay l0.ReplayMode) {
+type nativeRefusalRecord struct {
+	Level     string `json:"level"`
+	Msg       string `json:"msg"`
+	AttemptID string `json:"attempt_id"`
+	RunID     string `json:"run_id"`
+	Step      int    `json:"step"`
+	CallIndex int    `json:"call_index"`
+	Cause     string `json:"cause"`
+}
+
+// logTo sends the records of the attempt to a buffer.
+func (a nativeTestAttempt) logTo(logs *bytes.Buffer) {
+	a.handler.coordinator.logger = slog.New(slog.NewJSONHandler(logs, nil))
+}
+
+// assertNativeRefusalRecord checks that the log has exactly one record, and only with the declared fields.
+func assertNativeRefusalRecord(t *testing.T, logs *bytes.Buffer, callIndex int, cause string) {
 	t.Helper()
-	a := newNativeTestAttempt(t, replay)
-	a.handler.run.req.ExecuteStep.Native.PromptTokenLimit = 1000
-	a.mustTurn(t, 1, nativeTestPrompt)
-	results := nativeTestResults("1a", "1b")
-	results[0].Content = strings.Repeat("x", 4000)
-	_, err := a.turn(t.Context(), 2, nativeTestPrompt, results...)
-	assertExecutionProviderReason(t, err, leaf.ProviderContextBudgetExceeded)
-	if a.provider.count() != 1 || a.handler.providerRefusal != leaf.ProviderContextBudgetExceeded {
-		t.Fatalf("provider calls = %d, recorded reason %q", a.provider.count(), a.handler.providerRefusal)
+	decoder := json.NewDecoder(bytes.NewReader(logs.Bytes()))
+	var fields map[string]any
+	if err := decoder.Decode(&fields); err != nil || decoder.More() || len(fields) != 8 {
+		t.Fatalf("log = %.500q, %v, want one record with seven fields and its time", logs, err)
 	}
+	var got nativeRefusalRecord
+	if err := json.Unmarshal(logs.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := nativeRefusalRecord{
+		Level: "WARN", Msg: "execution.native.refused", AttemptID: "attempt-1", RunID: "run-1", Step: 1,
+		CallIndex: callIndex, Cause: cause,
+	}
+	if got != want {
+		t.Fatalf("record = %+v, want %+v", got, want)
+	}
+}
+
+// TestFixNativeRefusalNamesCause checks the record of each cause of an invalid provider round.
+func TestFixNativeRefusalNamesCause(t *testing.T) {
+	many := make([]string, 65)
+	for index := range many {
+		many[index] = fmt.Sprintf("secret-%d", index)
+	}
+	large, text, double := nativeTestReply("secret"), nativeTestReply("secret"), nativeTestReply("secret")
+	large.ToolCalls[0].Input[0].Value = json.RawMessage(`"` + strings.Repeat("s", 65536) + `"`)
+	text.Content = strings.Repeat("s", 1<<20)
+	double.ToolCalls[0].Input = append(double.ToolCalls[0].Input, double.ToolCalls[0].Input[0])
+	for name, tt := range map[string]struct {
+		reply l0.ProviderRoundResponse
+		cause string
+	}{
+		"65 calls":              {nativeTestReply(many...), "too_many_calls"},
+		"arguments over 64 KiB": {large, "arguments_too_large"},
+		"text over 1 MiB":       {text, "round_too_large"},
+		"repeated ID":           {nativeTestReply("secret", "secret"), "invalid_call"},
+		"empty ID":              {nativeTestReply(""), "invalid_call"},
+		"long ID":               {nativeTestReply(strings.Repeat("s", 513)), "invalid_call"},
+		"repeated argument":     {double, "invalid_call"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, logs := newNativeTestAttempt(t, l0.ReplayNativeConversation), &bytes.Buffer{}
+			a.logTo(logs)
+			a.provider.onRound = func(context.Context, AdmittedRound) (l0.ProviderRoundResponse, error) {
+				return tt.reply, nil
+			}
+			_, err := a.turn(t.Context(), 1, nativeTestPrompt)
+			assertExecutionProviderReason(t, err, leaf.ProviderResponseInvalid)
+			assertNativeRefusalRecord(t, logs, 1, tt.cause)
+		})
+	}
+	t.Run("results over the byte limit, many times", func(t *testing.T) {
+		a, logs := newNativeTestAttempt(t, l0.ReplayGroupedRound), &bytes.Buffer{}
+		a.logTo(logs)
+		a.handler.run.req.ExecuteStep.Native.Policy.MaxReplayBytes = 1000
+		a.mustTurn(t, 1, nativeTestPrompt)
+		results := nativeTestResults("1a", "1b")
+		results[1].Content = strings.Repeat("s", 1000)
+		for range 50 {
+			_, err := a.turn(t.Context(), 2, nativeTestPrompt, results...)
+			assertExecutionProviderReason(t, err, leaf.ProviderResponseInvalid)
+		}
+		assertNativeRefusalRecord(t, logs, 2, "round_too_large")
+	})
+	t.Run("no record", func(t *testing.T) {
+		a, logs := newNativeTestAttempt(t, l0.ReplayGroupedRound), &bytes.Buffer{}
+		a.logTo(logs)
+		a.mustTurn(t, 1, nativeTestPrompt)
+		_, err := a.turn(t.Context(), 2, nativeTestPrompt, nativeTestResults("1b", "1a")...)
+		assertExecutionProviderReason(t, err, leaf.ProviderScopeDenied)
+		a.mustTurn(t, 2, nativeTestPrompt, nativeTestResults("1a", "1b")...)
+		if logs.Len() != 0 {
+			t.Fatalf("log = %s, want none for results out of order and for accepted turns", logs)
+		}
+	})
 }
 
 // TestNativeTurnsStayBounded gives one attempt 50 rounds of about 900 KB. The handler must keep only the open

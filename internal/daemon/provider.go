@@ -174,6 +174,13 @@ type AdmittedRound struct {
 	PendingInputs  []l1.JournalInput
 	Request        l0.ProviderRoundRequest
 	Restriction    leaf.RouteRestriction
+	// InputTokenLimit refuses a request whose measured input is over it, before a permit or a send. Zero is no limit.
+	InputTokenLimit int64
+}
+
+// overInputLimit reports whether the measured input is over the limit of the round.
+func (r AdmittedRound) overInputLimit(measure l0.InputMeasure) bool {
+	return r.InputTokenLimit > 0 && measure.Tokens > r.InputTokenLimit
 }
 
 // ProviderBroker authorizes, journals, and executes bounded provider completions and tool rounds.

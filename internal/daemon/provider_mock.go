@@ -93,6 +93,9 @@ func (b *mockProviderBroker) CompleteRound(
 	if !validAdmittedRound(call) {
 		return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderScopeDenied)
 	}
+	if err := b.checkRoundInput(call); err != nil {
+		return l0.ProviderRoundResponse{}, err
+	}
 	admitted := admittedRoundCompletion(call)
 	target := admissionTarget{provider: b.selection.ID, model: b.selection.Model}
 	if err := b.audit.checkCallLimit(ctx, admitted, target); err != nil {
@@ -107,6 +110,28 @@ func (b *mockProviderBroker) CompleteRound(
 	}
 	defer reservation.release()
 	return b.replyRound(ctx, call, admitted, reservation)
+}
+
+// checkRoundInput holds the input limit of a round on the request that a compatible provider would get. The mock has
+// no tokenizer, so this is the length estimate.
+func (b *mockProviderBroker) checkRoundInput(call AdmittedRound) error {
+	if call.InputTokenLimit == 0 {
+		return nil
+	}
+	request, err := l0.BuildCompatibleChatToolRequest(l0.CompatibleRoute{
+		Profile: schemas.CompatibleProfileOpenAI, Model: b.selection.Model,
+	}, call.Request)
+	if err != nil {
+		return providerReasonErr(mapRoundBuildError(err))
+	}
+	measure, err := l0.MeasureCompatibleInput(nil, b.selection.Model, call.Request.Prompt, request.Body)
+	if err != nil {
+		return providerReasonErr(leaf.ProviderResponseInvalid)
+	}
+	if call.overInputLimit(measure) {
+		return providerReasonErr(leaf.ProviderContextBudgetExceeded)
+	}
+	return nil
 }
 
 func validAdmittedRound(call AdmittedRound) bool {

@@ -3,6 +3,7 @@ package l0
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -12,9 +13,40 @@ import (
 var ErrNativeResults = errors.New("tool results do not match the calls of the open round")
 
 var (
-	errNativeCallID    = errors.New("tool call ID exceeds the byte ceiling")
-	errNativeArguments = errors.New("tool call arguments are not strict JSON")
+	errNativeCallID       = errors.New("tool call ID exceeds the byte ceiling")
+	errNativeArguments    = errors.New("tool call arguments are not strict JSON")
+	errNativeRequestBytes = errors.New("native request is over the byte limit")
+	errCallCeiling        = errors.New(planningLoopCallCeilingText)
+	errArgumentCeiling    = errors.New(planningLoopArgumentCeilingText)
+	errReplayCeiling      = errors.New(planningLoopReplayCeilingText)
+	errResultCeiling      = errors.New(planningLoopResultCeilingText)
 )
+
+// NativeRefusalCause names why the daemon refused a native round. It has no text of the provider or the worker.
+type NativeRefusalCause string
+
+// The causes of a refused native round. Each of the first three has its own setting in [tools].
+const (
+	NativeRefusalCalls     NativeRefusalCause = "too_many_calls"
+	NativeRefusalArguments NativeRefusalCause = "arguments_too_large"
+	NativeRefusalReplay    NativeRefusalCause = "round_too_large"
+	// NativeRefusalInvalidCall is a call that the round cannot carry, such as a repeated ID. No setting permits it.
+	NativeRefusalInvalidCall NativeRefusalCause = "invalid_call"
+)
+
+// NativeRefusalCauseOf returns the cause of an error of AdmitNativeRound or CompleteNativeRound.
+func NativeRefusalCauseOf(err error) NativeRefusalCause {
+	switch {
+	case errors.Is(err, errCallCeiling):
+		return NativeRefusalCalls
+	case errors.Is(err, errArgumentCeiling):
+		return NativeRefusalArguments
+	case errors.Is(err, errReplayCeiling), errors.Is(err, errResultCeiling):
+		return NativeRefusalReplay
+	default:
+		return NativeRefusalInvalidCall
+	}
+}
 
 // NativeRound is one validated provider round that waits for its tool results.
 type NativeRound struct{ pending *pendingRound }
@@ -90,32 +122,25 @@ func (r ProviderToolRound) Turns() []ProviderTurn {
 	return turns
 }
 
-// EstimateNativeRequestTokens estimates the tokens of the prompt and the replayed tool turns of a request.
-func EstimateNativeRequestTokens(request ProviderRoundRequest) (int64, error) {
-	tokens := EstimateTokens(request.Prompt)
-	var turns []ProviderTurn
-	if round := request.PriorRound; round != nil {
-		turns = round.Turns()
-		if text := round.Assistant.AssistantContent; text != nil {
-			tokens += EstimateTokens(*text)
-		}
+// byteLimitWriter counts the bytes that it gets and fails over its limit.
+type byteLimitWriter struct{ free int64 }
+
+func (w *byteLimitWriter) Write(data []byte) (int, error) {
+	w.free -= int64(len(data))
+	if w.free < 0 {
+		return 0, errNativeRequestBytes
 	}
-	if conversation := request.NativeConversation; conversation != nil {
-		turns = conversation.Turns
-		tokens += EstimateTokens(conversation.RoundInstruction)
+	return len(data), nil
+}
+
+// NativeRequestOverBytes reports whether the messages of a request are over limit bytes in provider wire form. It
+// stops at the limit, so it does not hold the complete body. A request that has no wire form is not over it.
+func NativeRequestOverBytes(request ProviderRoundRequest, limit int64) bool {
+	messages, err := buildCompatibleToolMessages(request)
+	if err != nil {
+		return false
 	}
-	for _, turn := range turns {
-		arguments, err := json.Marshal(turn.ToolInput)
-		if err != nil {
-			return 0, err
-		}
-		tokens += EstimateTokens(turn.ToolName) + EstimateTokens(string(arguments)) +
-			EstimateTokens(string(turn.ToolResultContent))
-		if turn.ReasoningContent != nil {
-			tokens += EstimateTokens(*turn.ReasoningContent)
-		}
-	}
-	return int64(tokens), nil
+	return errors.Is(jsonv2.MarshalWrite(&byteLimitWriter{free: limit}, messages), errNativeRequestBytes)
 }
 
 // ParseNativeToolResponse maps the tool calls of a reply to actions. A reply without tool calls is complete, and

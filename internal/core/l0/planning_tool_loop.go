@@ -664,7 +664,7 @@ func buildProviderToolRound(pending *pendingRound, limits roundLimits) (Provider
 		return ProviderToolRound{}, err
 	}
 	if len(assistantBytes)+resultBytes > limits.maxReplayBytes {
-		return ProviderToolRound{}, errors.New(planningLoopResultCeilingText)
+		return ProviderToolRound{}, errResultCeiling
 	}
 	return ProviderToolRound{Calls: entries, Assistant: pending.assistant}, nil
 }

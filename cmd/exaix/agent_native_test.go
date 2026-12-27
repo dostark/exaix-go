@@ -55,6 +55,7 @@ func TestNativeTurnLimitsCalls(t *testing.T) {
 	}
 	t.Run("refused calls are results", assertNativeCallErrors)
 	t.Run("attempt call budget", assertNativeCallBudget)
+	t.Run("exactly 100 calls", assertNativeFullCallBudget)
 	t.Run("long results", assertNativeResultCut)
 	t.Run("request line over 2 MiB", assertNativeRequestLimit)
 }
@@ -170,6 +171,24 @@ func assertNativeCallBudget(t *testing.T) {
 	}
 }
 
+// assertNativeFullCallBudget asks for 25 rounds of 4 calls. The hundredth call is permitted and the step completes.
+func assertNativeFullCallBudget(t *testing.T) {
+	t.Helper()
+	task := execTestNativeTask(attempt.NativeReplayConversation)
+	task.MaxIterations = 40
+	rounds := make([][]l0.ProviderToolCall, 25)
+	for round := range rounds {
+		for index := range 4 {
+			rounds[round] = append(rounds[round],
+				l0.ProviderToolCall{ID: fmt.Sprintf("%d-%d", round, index), Name: "run_command"})
+		}
+	}
+	run := newNativeWorkerFixture(t, task, rounds...).run()
+	if run.code != exitOK || run.result.ToolCalls != 100 || run.result.Iterations != 26 {
+		t.Fatalf("code %d, result %+v, want a completed step after 100 calls", run.code, run.result)
+	}
+}
+
 func assertNativeResultCut(t *testing.T) {
 	t.Helper()
 	read := []l0.ProviderToolCall{{ID: "read", Name: "read_file", Input: l0.ToolParams{
@@ -184,7 +203,7 @@ func assertNativeResultCut(t *testing.T) {
 		t.Fatalf("code %d, result %+v", run.code, run.result)
 	}
 	content := fixture.handler.turnsSnapshot()[1].results[0].Content
-	if len(content) > 64<<10 || len(content) < 64<<10-3 || !strings.HasSuffix(content, "漢") {
+	if len(content) > 64<<10 || len(content) < 64<<10-3 || !strings.HasSuffix(content, "漢 [truncated]") {
 		t.Fatalf("result has %d bytes and ends with %q", len(content), content[max(0, len(content)-4):])
 	}
 }

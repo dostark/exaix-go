@@ -969,3 +969,33 @@ func TestExistingUsagePayloadsStayDecodableAndByteStable(t *testing.T) {
 		t.Fatalf("llm.call.completed bytes = %s, want %s", completedRaw, oldCompletedJSON)
 	}
 }
+
+// TestFixReplayedArgumentsKeepMarkup checks that the replayed arguments have the text that the TypeScript replay
+// sends, without an HTML escape of a key or a value.
+func TestFixReplayedArgumentsKeepMarkup(t *testing.T) {
+	const arguments = `{"path":"a.html","<k&>":"<p>1 & 2</p>"}`
+	var input ToolParams
+	if err := json.Unmarshal([]byte(arguments), &input); err != nil {
+		t.Fatal(err)
+	}
+	call := ProviderToolCall{ID: "a", Name: "write_file", Input: input}
+	assistant, err := buildAssistantReplay(ProviderRoundResponse{ToolCalls: []ProviderToolCall{call}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, request := range map[string]ProviderRoundRequest{
+		"turn": {Prompt: "p", NativeConversation: &NativeConversation{InitialPrompt: "p", Turns: []ProviderTurn{{
+			ToolUseID: "a", ToolName: "write_file", ToolInput: input, ToolResultContent: json.RawMessage(`"ok"`),
+		}}}},
+		"round": {Prompt: "p", PriorRound: &ProviderToolRound{Assistant: assistant}},
+	} {
+		built, err := BuildCompatibleChatToolRequest(
+			CompatibleRoute{Profile: schemas.CompatibleProfileOpenAI, Model: "m"}, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := `"arguments":` + encodeJSONString(arguments); !strings.Contains(string(built.Body), want) {
+			t.Errorf("%s: body = %s, want %s", name, built.Body, want)
+		}
+	}
+}

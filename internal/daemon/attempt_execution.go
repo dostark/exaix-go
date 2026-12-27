@@ -75,12 +75,16 @@ func (h *attemptHandler) ExecutionTurn(
 	if journalErr := h.journalParseErrors(ctx, parseErrors); journalErr != nil {
 		return l0.ProviderRoundResponse{}, journalErr
 	}
-	response, err := h.coordinator.cfg.Provider.CompleteRound(ctx, AdmittedRound{
+	round := AdmittedRound{
 		AttemptID: h.run.attemptID, TraceID: h.run.traceID, Mode: attempt.WorkerModeSandboxed,
 		Task: AttemptTaskExecuteStep, Classification: leaf.DataClassificationInternal, Request: request,
 		// The prompt carries portal content, so the round never falls back to another destination.
 		Restriction: leaf.RouteRestrictionPortalContent,
-	})
+	}
+	if spec.Native != nil {
+		round.InputTokenLimit = spec.Native.PromptTokenLimit
+	}
+	response, err := h.coordinator.cfg.Provider.CompleteRound(ctx, round)
 	if err != nil {
 		return l0.ProviderRoundResponse{}, h.recordRoundRefusal(err)
 	}
@@ -127,12 +131,9 @@ func (h *attemptHandler) claimExecutionTurn(
 		return l0.ProviderRoundRequest{}, providerReasonErr(leaf.ProviderScopeDenied)
 	}
 	if spec.Native != nil {
-		request, reason := h.native.claim(call, results, spec)
-		if reason != "" {
-			if reason != leaf.ProviderScopeDenied {
-				h.providerRefusal = reason
-			}
-			return l0.ProviderRoundRequest{}, providerReasonErr(reason)
+		request, err := h.native.claim(call, results, spec)
+		if err != nil {
+			return l0.ProviderRoundRequest{}, h.refuseNativeRound(call.CallIndex, err)
 		}
 		call = request
 	}

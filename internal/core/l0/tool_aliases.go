@@ -132,11 +132,7 @@ func (p ToolParams) MarshalJSON() ([]byte, error) {
 		if i > 0 {
 			out.WriteByte(',')
 		}
-		key, err := json.Marshal(param.Key)
-		if err != nil {
-			return nil, err
-		}
-		out.Write(key)
+		out.WriteString(encodeJSONString(param.Key))
 		out.WriteByte(':')
 		out.Write(param.Value)
 	}

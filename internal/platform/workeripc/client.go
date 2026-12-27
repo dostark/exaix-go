@@ -2,6 +2,7 @@ package workeripc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
@@ -19,11 +20,10 @@ var ErrExchange = errors.New("workeripc_exchange_failed")
 // Send exchanges one bounded line over the worker socket.
 func Send(ctx context.Context, socketPath string, req Request) (Response, error) {
 	req.Version = ProtocolVersion
-	line, err := json.Marshal(req)
+	line, err := encodeLine(req)
 	if err != nil {
 		return Response{}, errors.Join(ErrExchange, err)
 	}
-	line = append(line, '\n')
 	limitBytes := MaxLineBytes
 	if req.Op == attempt.IPCOpExecutionComplete {
 		limitBytes = MaxExecutionRequestBytes
@@ -52,6 +52,16 @@ func Send(ctx context.Context, socketPath string, req Request) (Response, error)
 		return Response{}, errors.Join(ErrExchange, err)
 	}
 	return readResponse(ctx, conn, req.Op, ioLimit)
+}
+
+// encodeLine encodes one line with its newline. It writes <, > and & as one byte, because an HTML escape of six
+// bytes can put a valid line over its limit.
+func encodeLine(value any) ([]byte, error) {
+	var line bytes.Buffer
+	encoder := json.NewEncoder(&line)
+	encoder.SetEscapeHTML(false)
+	err := encoder.Encode(value)
+	return line.Bytes(), err
 }
 
 func readResponse(ctx context.Context, conn net.Conn, op string, ioLimit time.Time) (Response, error) {

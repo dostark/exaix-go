@@ -386,6 +386,10 @@ func (b *providerBroker) dispatchAdmittedRound(
 	}
 	measure := b.measureRemoteInput(measureModelForRoute(plan.route), call.Request.Prompt, plan.permit.Body())
 	b.logInputMeasure(ctx, completion, plan.route.ProviderID, plan.route.Model, measure)
+	if call.overInputLimit(measure) {
+		b.abortCircuit(circuit, leaf.ProviderContextBudgetExceeded)
+		return l0.ProviderRoundResponse{}, providerReasonErr(leaf.ProviderContextBudgetExceeded)
+	}
 	reservation, err := b.admit(ctx, completion, target, measure.Tokens, plan.route.MaxCompletionTokens)
 	if err != nil {
 		b.abortCircuit(circuit, providerReasonOf(err))
