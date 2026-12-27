@@ -495,7 +495,9 @@ call ID, so it cannot add a tool or a message.
   below 128000 decreases it. When the enforcement is off, it is the complete prompt budget. Before it
   counts tokens, the daemon refuses messages of more than 16 bytes for each token of the native token
   limit, 1843200 bytes by default. Text with long runs of one character can reach this limit
-  first. Divide the step, or decrease `tools.max_result_tokens` or `tools.max_calls_per_turn`.
+  first. Long parameter values of the approved actions count too, so the first turn can also be refused,
+  before the provider call. Divide the step, or raise the cost target when it is below 128000. When tool
+  results fill the conversation, you can also decrease `tools.max_result_tokens` or `tools.max_calls_per_turn`.
 - One request line of the worker has at most 2 MiB. Many large results in one turn can pass this
   limit and give the worker `execution_frame_invalid`; the run parks with `attempt_failed`.
   Decrease `tools.max_calls_per_turn`.

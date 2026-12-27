@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -709,6 +710,31 @@ func TestRenderApprovedActionsSharesRoom(t *testing.T) {
 	text, _ := renderApproved(t, step, 1000)
 	if !strings.HasSuffix(text, " [truncated]\n   search: \"one\"") || len(text) < len(required)+900 {
 		t.Fatalf("text of %d bytes does not use the room or cuts a short value: %q", len(text), text)
+	}
+
+	assertShortValuesUseRoom(t)
+}
+
+// assertShortValuesUseRoom gives 40 short values and a large one. Each short value decreases the room for the large
+// one, so that all of them together stay in the room.
+func assertShortValuesUseRoom(t *testing.T) {
+	t.Helper()
+	const shortValues, largeBytes, room = 40, 9000, 4000
+	var params strings.Builder
+	for index := range shortValues {
+		params.WriteString(`,"short` + strconv.Itoa(index) + `":"complete"`)
+	}
+	step := approvedStep(t, `[{"tool":"write_file","params":{"path":"a","content":"`+
+		strings.Repeat("x", largeBytes)+`"`+params.String()+`}}]`)
+	required, _ := renderApproved(t, step, 0)
+	text, cut := renderApproved(t, step, room)
+	if !cut || len(text) > len(required)+room {
+		t.Errorf("cut %t, %d bytes after %d, want at most %d more", cut, len(text), len(required), room)
+	}
+	for index := range shortValues {
+		if line := `"short` + strconv.Itoa(index) + `": "complete"`; !strings.Contains(text, line) {
+			t.Errorf("no complete line %s", line)
+		}
 	}
 }
 

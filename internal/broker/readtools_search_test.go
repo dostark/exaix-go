@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 	"unicode/utf8"
 
@@ -638,5 +639,66 @@ func TestSearchTextLongLineMatchesSame(t *testing.T) {
 				t.Errorf("%q on %d bytes = %t, %v; want %t", pattern, length, got, err, want)
 			}
 		}
+	}
+}
+
+func TestSearchFilesFindsEachName(t *testing.T) {
+	file := &fstest.MapFile{Data: []byte("needle\n")}
+	fsys := treeFS{root: portalTreeRoot, source: fstest.MapFS{
+		"portal/März.txt": file, "portal/漢.txt": file, "portal/ünter/漢.txt": file, "portal/😀.txt": file,
+		"portal/a.txt": file, "portal/dir/c.txt": file, "portal/x\ny/c.txt": file, "portal/app/[id].txt": file,
+		"portal/.git/config": file,
+	}}
+	all := []string{
+		"März.txt", "a.txt", "app/[id].txt", "dir/c.txt", "x\ny/c.txt", "ünter/漢.txt", "漢.txt", "😀.txt",
+	}
+	search := func(pattern, path string) l0.ToolCallResult {
+		params := `{"pattern":` + string(mustJSONString(pattern)) + `,"path":` + string(mustJSONString(path)) + `}`
+		return ExecuteTool(t.Context(), fsys, searchCall(t, "s", "search_files", params), searchLimits())
+	}
+	for _, tt := range []struct {
+		pattern, path string
+		want          []string
+	}{
+		{"März.txt", ".", []string{"März.txt"}},
+		{"漢*", ".", []string{"漢.txt"}},
+		{"**/漢.txt", ".", []string{"ünter/漢.txt", "漢.txt"}},
+		{"*", "ünter", []string{"ünter/漢.txt"}},
+		{"😀.txt", ".", []string{"😀.txt"}},
+		{"{漢,a}.txt", ".", []string{"a.txt", "漢.txt"}},
+		{"**", ".", all},
+		{"**/c.txt", ".", []string{"dir/c.txt", "x\ny/c.txt"}},
+		{"./a.txt", ".", []string{"a.txt"}},
+		{"dir//c.txt", ".", []string{"dir/c.txt"}},
+		{"app/[[]id].txt", ".", []string{"app/[id].txt"}},
+		{"dir[!a]c.txt", ".", nil},
+		{"a.txt/", ".", nil},
+		{"./.git/config", ".", nil},
+		{".//.git//*", ".", nil},
+	} {
+		got := search(tt.pattern, tt.path)
+		if files := decodeSearchFiles(t, got.Data); !got.Success || !slices.Equal(files, tt.want) {
+			t.Errorf("%q in %q = %q (error %v), want %q", tt.pattern, tt.path, files, got.Error, tt.want)
+		}
+	}
+	for pattern, want := range map[string]string{
+		"./../a.txt": PathDeniedMessage, ".//../a.txt": PathDeniedMessage, "dir/../a.txt": PathDeniedMessage,
+		"//a.txt": PathDeniedMessage, `\[id\].txt`: PathDeniedMessage, `app/\[id\].txt`: unsupportedGlobSyntax,
+		"[[:alpha:]].txt": unsupportedGlobSyntax,
+		// The bound counts the pattern as it was sent.
+		strings.Repeat("./", MaxSearchPatternBytes/2) + "a": invalidPatternMessage,
+	} {
+		if got := search(pattern, "."); got.Success || got.Error == nil || *got.Error != want {
+			t.Errorf("%.40q = %+v, want %s", pattern, got, want)
+		}
+	}
+
+	limits := searchLimits()
+	limits.GrepExcludeDirs = []string{"ünter*"}
+	matches := searchMatches(t, fsys, limits)
+	if len(matches) != len(all)-1 || slices.ContainsFunc(matches, func(match searchTextMatch) bool {
+		return strings.HasPrefix(match.File, "ünter/")
+	}) {
+		t.Errorf("search_text with an excluded directory = %+v", matches)
 	}
 }

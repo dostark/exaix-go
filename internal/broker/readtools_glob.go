@@ -2,23 +2,32 @@ package broker
 
 import (
 	"errors"
+	"path"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const unsupportedGlobSyntax = "unsupported glob syntax"
 
 var errUnsupportedGlobSyntax = errors.New(unsupportedGlobSyntax)
 
+// compileGlob translates a pattern for the relative names of a walk. The caller refuses a pattern that can leave
+// the search root.
 func compileGlob(pattern string) (*regexp.Regexp, error) {
 	if hasExtendedGlob(pattern) {
 		return nil, errUnsupportedGlobSyntax
 	}
-	fragment, err := globFragment(pattern)
+	cleaned := path.Clean(pattern)
+	if strings.HasSuffix(pattern, "/") {
+		// The pattern names a directory. Without the separator it can match a file.
+		cleaned += "/"
+	}
+	fragment, err := globFragment(cleaned)
 	if err != nil {
 		return nil, err
 	}
-	re, err := regexp.Compile("^" + fragment + "$")
+	re, err := regexp.Compile("(?s)^" + fragment + "$")
 	if err != nil {
 		return nil, errUnsupportedGlobSyntax
 	}
@@ -50,7 +59,7 @@ func writeGlobToken(out *strings.Builder, pattern string, index int) (int, error
 	switch pattern[index] {
 	case '{':
 		return writeGlobBrace(out, pattern, index)
-	case '}':
+	case '}', '\\':
 		return 0, errUnsupportedGlobSyntax
 	case '[':
 		return writeGlobClass(out, pattern, index)
@@ -60,8 +69,9 @@ func writeGlobToken(out *strings.Builder, pattern string, index int) (int, error
 		out.WriteString("[^/]")
 		return index + 1, nil
 	default:
-		out.WriteString(regexp.QuoteMeta(string(pattern[index])))
-		return index + 1, nil
+		_, size := utf8.DecodeRuneInString(pattern[index:])
+		out.WriteString(regexp.QuoteMeta(pattern[index : index+size]))
+		return index + size, nil
 	}
 }
 
@@ -127,12 +137,13 @@ func writeGlobClass(out *strings.Builder, pattern string, start int) (int, error
 }
 
 func writeGlobClassBody(out *strings.Builder, body string) error {
-	if body == "" || body == "!" {
+	if body == "" || body == "!" || body == "^" || strings.Contains(body, "[:") {
 		return errUnsupportedGlobSyntax
 	}
 	out.WriteByte('[')
 	if body[0] == '!' || body[0] == '^' {
-		out.WriteByte('^')
+		// The separator is a range, so that a hyphen after it stays a character.
+		out.WriteString("^/-/")
 		body = body[1:]
 	}
 	for index := range len(body) {

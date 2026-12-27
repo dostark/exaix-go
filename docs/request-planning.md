@@ -784,8 +784,13 @@ Planning rounds offer four read-only tools over the request portal: `read_file`,
 - `list_directory` takes an optional `path` (the portal root by default) and returns `data.entries` sorted by name as `{ "name", "isDirectory" }` objects.
 - `search_files` takes `pattern` and an optional `path` (the portal root by default). It returns
   `data.files` with the matching regular files as portal-relative paths in sorted order. The glob
-  dialect supports `*`, `?`, `[...]`, `**` and one level of `{a,b}` alternatives. Extended globs
-  (`@(`, `!(`, `+(`, `*(`, `?(`, `)`) and nested braces are refused with `unsupported glob syntax`.
+  dialect supports `*`, `?`, `[...]`, `**` and one level of `{a,b}` alternatives. A name can have any
+  character, also a line break, except `\`. `?` and a class match one character. A class that starts with `!` or `^`
+  matches each character that is not in it, but not `/`. `./a.txt` and `dir//a.txt` find the same files as
+  `a.txt` and `dir/a.txt`. A pattern that ends with `/` finds no file. To find a name with `[`, use the
+  class `[[]`. Extended globs (`@(`, `!(`, `+(`, `*(`, `?(`), nested braces, a `\` outside a class and a
+  POSIX class such as `[[:alpha:]]` are refused with `unsupported glob syntax`. An absolute pattern, a
+  `..` component and a `\` at the start are refused with `Access denied: path is outside allowed roots`.
   One walk visits at most 20,000 entries and descends at most 32 directories. A result that exceeds
   `tools.max_round_replay_bytes` or the broker result cap is truncated to fit.
 - `search_text` takes `pattern` and `path`, plus an optional `case_sensitive` flag (default
@@ -891,5 +896,5 @@ Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`
 
 A plan reply is invalid when its fenced TOML action blocks together have more than 10,000 structure
 marks. The marks are the `.`, `,`, `=`, `[` and `{` characters outside strings and comments. An action
-with a description and two parameters has six. The daemon asks again with `invalid TOML action block`,
+with a description and two parameters in a `[params]` table has five. The daemon asks again with `invalid TOML action block`,
 as for each invalid reply, and the run fails with `plan_validation_failed` after two retries.

@@ -82,3 +82,58 @@ func checkGlobCase(t *testing.T, pattern string, candidates, want []string, want
 		t.Fatalf("matches = %v, want %v", got, want)
 	}
 }
+
+func TestGlobCharacters(t *testing.T) {
+	t.Parallel()
+	names := []string{
+		"-.txt", "März.txt", "[id].txt", "^.txt", "a", "a\nb.txt", "a.txt", "dir/c.txt", "x\ny/c.txt",
+		"漢.txt", "漢字/漢.txt", "😀.txt",
+	}
+	for pattern, want := range map[string][]string{
+		"März.txt":     {"März.txt"},
+		"漢*":           {"漢.txt"},
+		"**/漢.txt":     {"漢.txt", "漢字/漢.txt"},
+		"漢字/*":         {"漢字/漢.txt"},
+		"{漢,a}.txt":    {"a.txt", "漢.txt"},
+		"😀.txt":        {"😀.txt"},
+		"[ä漢].txt":     {"漢.txt"},
+		"?.txt":        {"-.txt", "^.txt", "a.txt", "漢.txt", "😀.txt"},
+		"a*b.txt":      {"a\nb.txt"},
+		"a?b.txt":      {"a\nb.txt"},
+		"**/c.txt":     {"dir/c.txt", "x\ny/c.txt"},
+		"**":           names,
+		"**/*.txt":     slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name == "a" }),
+		"./a.txt":      {"a.txt"},
+		"dir//c.txt":   {"dir/c.txt"},
+		"dir/./c.txt":  {"dir/c.txt"},
+		"././**/c.txt": {"dir/c.txt", "x\ny/c.txt"},
+		// Only a directory has a name that ends with a separator, and the names are files.
+		"a.txt/": nil,
+		"dir/":   nil,
+		// A negated class does not match the separator, and a hyphen at its start or end stays a character.
+		"dir[!a]c.txt":  nil,
+		"dir[^a]c.txt":  nil,
+		"dir[!-a]c.txt": nil,
+		"[!a].txt":      {"-.txt", "^.txt", "漢.txt", "😀.txt"},
+		"[^a].txt":      {"-.txt", "^.txt", "漢.txt", "😀.txt"},
+		"[!-a].txt":     {"^.txt", "漢.txt", "😀.txt"},
+		"[!a-].txt":     {"^.txt", "漢.txt", "😀.txt"},
+		"[!--a].txt":    {"漢.txt", "😀.txt"},
+		"[!^].txt":      {"-.txt", "a.txt", "漢.txt", "😀.txt"},
+		"[[]id].txt":    {"[id].txt"},
+	} {
+		t.Run(pattern, func(t *testing.T) {
+			t.Parallel()
+			checkGlobCase(t, pattern, names, want, "")
+		})
+	}
+	for _, pattern := range []string{
+		`\[id\].txt`, `a\*.txt`, `dir/\[id\].txt`, `{a,\[id\]}.txt`, "[[:alpha:]].txt", "[![:alpha:]].txt", "[^].txt",
+		"[!].txt", "[]].txt",
+	} {
+		t.Run(pattern, func(t *testing.T) {
+			t.Parallel()
+			checkGlobCase(t, pattern, names, nil, unsupportedGlobSyntax)
+		})
+	}
+}
