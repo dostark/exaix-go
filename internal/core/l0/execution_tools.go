@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -115,8 +116,13 @@ func coreExecutionToolDef(
 	}
 }
 
-// CoreExecutionTools returns the execution tools with pinned schemas and scopes, in offer order.
-func CoreExecutionTools() []Tool {
+type coreToolCatalog struct {
+	tools  []Tool
+	byName map[string]Tool
+}
+
+//nolint:gochecknoglobals // Immutable core execution tool catalog initialized once.
+var coreExecutionCatalog = sync.OnceValue(func() coreToolCatalog {
 	tools := []Tool{
 		readFileExecutionTool(),
 		writeFileExecutionTool(),
@@ -129,11 +135,17 @@ func CoreExecutionTools() []Tool {
 		deleteFileExecutionTool(),
 		patchFileExecutionTool(),
 	}
-	docs := executionAciDocs()
+	byName := make(map[string]Tool, len(tools))
 	for index := range tools {
-		tools[index].AciDoc = docs[tools[index].Name]
+		tools[index].AciDoc = executionAciDocs[tools[index].Name]
+		byName[tools[index].Name] = tools[index]
 	}
-	return tools
+	return coreToolCatalog{tools: tools, byName: byName}
+})
+
+// CoreExecutionTools returns the execution tools with pinned schemas and scopes, in offer order.
+func CoreExecutionTools() []Tool {
+	return slices.Clone(coreExecutionCatalog().tools)
 }
 
 func readFileExecutionTool() Tool {
@@ -248,13 +260,8 @@ func patchFileExecutionTool() Tool {
 }
 
 func coreExecutionToolByName(name string) (Tool, bool) {
-	canonical := CanonicalizeToolName(name)
-	for _, tool := range CoreExecutionTools() {
-		if tool.Name == canonical {
-			return tool, true
-		}
-	}
-	return Tool{}, false
+	tool, ok := coreExecutionCatalog().byName[CanonicalizeToolName(name)]
+	return tool, ok
 }
 
 // ValidateCoreExecutionAction reports whether an action names one of the core execution tools.

@@ -47,9 +47,9 @@ func executeCorePatchFile(
 	}
 	switch {
 	case count == 0:
-		return coreToolFailure(fmt.Sprintf(coreToolPatchMissingFmt, leadingRunes(search, coreToolSearchRunes)))
+		return coreToolFailure(fmt.Sprintf(coreToolPatchMissingFmt, l0.TruncateRunes(search, coreToolSearchRunes)))
 	case count > 1:
-		return coreToolFailure(fmt.Sprintf(coreToolPatchManyFmt, count, leadingRunes(search, coreToolSearchRunes)))
+		return coreToolFailure(fmt.Sprintf(coreToolPatchManyFmt, count, l0.TruncateRunes(search, coreToolSearchRunes)))
 	}
 	size := len(content) - len(search) + len(replace)
 	if int64(size) > executor.maxFileBytes {
@@ -191,14 +191,6 @@ func coreSourceFailure(ctx context.Context, path string, err error) l0.ToolResul
 		}
 	}
 	return coreWriteFailure(ctx)
-}
-
-func leadingRunes(text string, limit int) string {
-	runes := []rune(text)
-	if len(runes) <= limit {
-		return text
-	}
-	return string(runes[:limit])
 }
 
 func coreToolDataSuccess(value any) l0.ToolResult {

@@ -68,21 +68,8 @@ func readContent(data []byte, maxBytes int) string {
 	if maxBytes <= 0 {
 		return replaceInvalidUTF8(data)
 	}
-	content := replaceInvalidUTF8(data[:runeBoundary(data, maxBytes)])
-	return content[:runeBoundary(content, maxBytes)]
-}
-
-// runeBoundary returns the largest offset up to limit that does not split a rune.
-func runeBoundary[T string | []byte](text T, limit int) int {
-	if len(text) <= limit {
-		return len(text)
-	}
-	for back := 0; back < utf8.UTFMax && back <= limit; back++ {
-		if utf8.RuneStart(text[limit-back]) {
-			return limit - back
-		}
-	}
-	return limit
+	content := replaceInvalidUTF8(data[:l0.RuneBoundary(data, maxBytes)])
+	return content[:l0.RuneBoundary(content, maxBytes)]
 }
 
 func executeListDirectory(

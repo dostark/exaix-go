@@ -372,24 +372,13 @@ func (w *searchWalker) keepFile(name string) {
 // match does not hold the text of its whole file.
 func (w *searchWalker) keep(name string, number int, line string) bool {
 	if w.maxContent > 0 {
-		line = firstRunes(line, maxBoundedLineRunes)
+		line = l0.TruncateRunes(line, maxBoundedLineRunes)
 		if w.content += len(line); w.content > w.maxContent {
 			return false
 		}
 	}
 	w.matches = append(w.matches, searchTextMatch{File: name, Line: number, Content: strings.Clone(line)})
 	return len(w.matches) < w.maxResults
-}
-
-func firstRunes(text string, limit int) string {
-	count := 0
-	for offset := range text {
-		if count == limit {
-			return text[:offset]
-		}
-		count++
-	}
-	return text
 }
 
 func compareSearchMatch(left, right searchTextMatch) int {

@@ -81,24 +81,11 @@ func aciJSON(value any) string {
 	return string(raw)
 }
 
-// executionAciDocs returns the guidance of each core execution tool by name.
-func executionAciDocs() map[string]*AciDoc {
-	return map[string]*AciDoc{
-		string(leaf.ToolReadFile):        readFileAciDoc(),
-		string(leaf.ToolWriteFile):       writeFileAciDoc(),
-		string(leaf.ToolListDirectory):   listDirectoryAciDoc(),
-		string(leaf.ToolSearchFiles):     searchFilesAciDoc(),
-		string(leaf.ToolCreateDirectory): createDirectoryAciDoc(),
-		string(leaf.ToolGrepSearch):      searchTextAciDoc(),
-		string(leaf.ToolMoveFile):        moveFileAciDoc(),
-		string(leaf.ToolCopyFile):        copyFileAciDoc(),
-		string(leaf.ToolDeleteFile):      deleteFileAciDoc(),
-		string(leaf.ToolPatchFile):       patchFileAciDoc(),
-	}
-}
-
-func readFileAciDoc() *AciDoc {
-	return &AciDoc{
+// Immutable ACI guidance table for the core execution tools.
+//
+//nolint:gochecknoglobals // Immutable ACI guidance table initialized once.
+var executionAciDocs = map[string]*AciDoc{
+	string(leaf.ToolReadFile): {
 		Summary: "Reads the complete text content of exactly one file at a known path.",
 		WhenToUse: "Use when you already know a file's path and need to see or analyze its full content, " +
 			"e.g. before editing it or to answer a question about its contents.",
@@ -117,11 +104,8 @@ func readFileAciDoc() *AciDoc {
 				"option, and a glob pattern like 'src/**/*.ts' will fail to resolve as a literal file path — " +
 				"use search_files to resolve the glob to concrete paths first, then read_file once per match.",
 		},
-	}
-}
-
-func writeFileAciDoc() *AciDoc {
-	return &AciDoc{
+	},
+	string(leaf.ToolWriteFile): {
 		Summary: "Writes new content to a file, creating it if missing or replacing it entirely if it " +
 			"exists.",
 		WhenToUse: "Use when creating a brand-new file or intentionally replacing a file's entire content " +
@@ -143,11 +127,8 @@ func writeFileAciDoc() *AciDoc {
 			WhyWrong: "write_file requires both path and content; omitting content leaves nothing to " +
 				"write and the call fails validation instead of guessing or truncating the file.",
 		},
-	}
-}
-
-func listDirectoryAciDoc() *AciDoc {
-	return &AciDoc{
+	},
+	string(leaf.ToolListDirectory): {
 		Summary: "Lists the file and subdirectory names at a given path, one directory level deep.",
 		WhenToUse: "Use to explore a directory's structure or confirm a file or directory exists before " +
 			"acting on it.",
@@ -166,11 +147,8 @@ func listDirectoryAciDoc() *AciDoc {
 			WhyWrong: "list_directory has no `pattern` parameter — glob matching belongs to " +
 				"search_files; list_directory only lists the literal directory named by `path`, one level deep.",
 		},
-	}
-}
-
-func searchFilesAciDoc() *AciDoc {
-	return &AciDoc{
+	},
+	string(leaf.ToolSearchFiles): {
 		Summary: "Finds files whose path matches a glob pattern under a directory.",
 		WhenToUse: "Use when you know a file naming pattern but not the exact path, e.g. finding all test " +
 			"files.",
@@ -187,11 +165,8 @@ func searchFilesAciDoc() *AciDoc {
 			WhyWrong: "search_files' glob-pattern parameter is named `pattern`, not `glob` — this omits " +
 				"the required `pattern` field entirely.",
 		},
-	}
-}
-
-func createDirectoryAciDoc() *AciDoc {
-	return &AciDoc{
+	},
+	string(leaf.ToolCreateDirectory): {
 		Summary: "Creates a directory and any missing parent directories at the given path.",
 		WhenToUse: "Use before writing or moving files into a directory that may not exist yet; safe to " +
 			"call even if the directory already exists.",
@@ -207,11 +182,8 @@ func createDirectoryAciDoc() *AciDoc {
 			WhyWrong: "create_directory requires a path; omitting it leaves the tool with no target and " +
 				"it fails validation instead of defaulting to a location.",
 		},
-	}
-}
-
-func searchTextAciDoc() *AciDoc {
-	return &AciDoc{
+	},
+	string(leaf.ToolGrepSearch): {
 		Summary: "Searches file contents under a directory for a string or regex pattern, returning " +
 			"line-level matches.",
 		WhenToUse: "Use to find where a specific string, function name, or pattern appears across many " +
@@ -231,11 +203,8 @@ func searchTextAciDoc() *AciDoc {
 			WhyWrong: "search_text requires both pattern and path — path bounds the search to a " +
 				"directory; omitting it leaves the tool with no root to scan.",
 		},
-	}
-}
-
-func moveFileAciDoc() *AciDoc {
-	return &AciDoc{
+	},
+	string(leaf.ToolMoveFile): {
 		Summary:   "Moves or renames a file from one path to another, removing the source.",
 		WhenToUse: "Use to relocate or rename a file while keeping its content unchanged.",
 		WhenNotToUse: "Do not use to duplicate a file while keeping the original in place — use " +
@@ -251,11 +220,8 @@ func moveFileAciDoc() *AciDoc {
 			WhyWrong: "move_file requires both from and to — to is missing entirely, leaving no " +
 				"destination.",
 		},
-	}
-}
-
-func copyFileAciDoc() *AciDoc {
-	return &AciDoc{
+	},
+	string(leaf.ToolCopyFile): {
 		Summary: "Copies a file to a new destination path, leaving the original file in place.",
 		WhenToUse: "Use to duplicate a file — e.g. creating a variant or backup — without removing the " +
 			"source.",
@@ -272,11 +238,8 @@ func copyFileAciDoc() *AciDoc {
 			WhyWrong: "copy_file requires both source and destination; omitting destination gives the " +
 				"tool nowhere to write the copy.",
 		},
-	}
-}
-
-func deleteFileAciDoc() *AciDoc {
-	return &AciDoc{
+	},
+	string(leaf.ToolDeleteFile): {
 		Summary: "Permanently removes a single file at the given path.",
 		WhenToUse: "Use only when a specific file is confirmed no longer needed and its removal is " +
 			"intentional and irreversible.",
@@ -294,11 +257,8 @@ func deleteFileAciDoc() *AciDoc {
 				"array — there is no batch-delete parameter; resolve matches with search_files first and " +
 				"delete each one individually.",
 		},
-	}
-}
-
-func patchFileAciDoc() *AciDoc {
-	return &AciDoc{
+	},
+	string(leaf.ToolPatchFile): {
 		Summary: "Applies a targeted search-and-replace patch to an existing file without rewriting its " +
 			"full content.",
 		WhenToUse: "Use for small, targeted edits to an existing file — e.g. fixing a bug or refactoring " +
@@ -321,5 +281,5 @@ func patchFileAciDoc() *AciDoc {
 			WhyWrong: "patch_file requires path, search, AND replace — replace is missing, leaving " +
 				"nothing to substitute.",
 		},
-	}
+	},
 }

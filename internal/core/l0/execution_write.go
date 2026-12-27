@@ -25,12 +25,8 @@ type ExecutionWriteCall struct {
 
 // IsExecutionWriteTool reports whether a canonical name is an execution tool that changes the work tree.
 func IsExecutionWriteTool(name string) bool {
-	for _, tool := range CoreExecutionTools() {
-		if tool.Name == name {
-			return tool.SideEffectScope != nil && *tool.SideEffectScope == leaf.ToolSideEffectPortal
-		}
-	}
-	return false
+	tool, ok := coreExecutionCatalog().byName[name]
+	return ok && tool.SideEffectScope != nil && *tool.SideEffectScope == leaf.ToolSideEffectPortal
 }
 
 // ExecutionWriteCallOf returns the write of one tool call. The result ok is false for a read-only tool.

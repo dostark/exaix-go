@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -152,17 +151,9 @@ func (v approvedValue) fit(limit int) string {
 		return ""
 	}
 	// An encoded text is never shorter than the text. The search finds the first cut that is too long.
-	encodedCut := func(size int) string { return encodeJSONString((*v.text)[:runeStart(*v.text, size)]) }
+	encodedCut := func(size int) string { return encodeJSONString((*v.text)[:RuneBoundary(*v.text, size)]) }
 	tooLong := sort.Search(min(room, len(*v.text))+1, func(size int) bool { return len(encodedCut(size)) > room })
 	return v.label + encodedCut(tooLong-1) + suffix
-}
-
-// runeStart returns the last rune boundary of text that is not after size.
-func runeStart(text string, size int) int {
-	for size > 0 && size < len(text) && !utf8.RuneStart(text[size]) {
-		size--
-	}
-	return size
 }
 
 // sharedLimit returns the largest size that each part can have when all parts use at most total bytes. A part

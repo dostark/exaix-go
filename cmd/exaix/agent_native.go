@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -59,9 +58,7 @@ func cutToolResult(text string) string {
 	if len(text) <= attempt.MaxToolResultBytes {
 		return text
 	}
-	end := attempt.MaxToolResultBytes - len(leaf.PlanningToolResultTruncatedSuffix)
-	for end > 0 && !utf8.RuneStart(text[end]) {
-		end--
-	}
+	end := max(0, attempt.MaxToolResultBytes-len(leaf.PlanningToolResultTruncatedSuffix))
+	end = l0.RuneBoundary(text, end)
 	return text[:end] + leaf.PlanningToolResultTruncatedSuffix
 }

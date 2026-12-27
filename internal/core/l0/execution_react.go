@@ -517,18 +517,31 @@ func TruncateRunes(value string, maxRunes int) string {
 	if maxRunes <= 0 {
 		return value
 	}
-	text, _ := cutRunes(value, maxRunes)
-	return text
+	return truncateRunes(value, maxRunes)
+}
+
+// RuneBoundary returns the largest offset up to limit that does not split a rune. A limit below one returns
+// zero and a limit at or past the end returns the text length.
+func RuneBoundary[T string | []byte](text T, limit int) int {
+	if limit <= 0 {
+		return 0
+	}
+	if len(text) <= limit {
+		return len(text)
+	}
+	for back := 0; back < utf8.UTFMax && back <= limit; back++ {
+		if utf8.RuneStart(text[limit-back]) {
+			return limit - back
+		}
+	}
+	return limit
 }
 
 // cutRunes returns the first limit runes of text without a copy, and reports whether it cut the text.
 func cutRunes(text string, limit int) (string, bool) {
-	count := 0
-	for offset := range text {
-		if count == limit {
-			return text[:offset], true
-		}
-		count++
+	if limit < 0 {
+		return text, false
 	}
-	return text, false
+	cut := truncateRunes(text, limit)
+	return cut, len(cut) < len(text)
 }
