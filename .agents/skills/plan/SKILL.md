@@ -335,9 +335,9 @@ unclear without its rationale. Do not create an ADR or a glossary hierarchy auto
    real binary run.
 1. **Reachability Ledger (§2E)**: a seeded table. #next-steps maintains it. The phase
    cannot close while a row is ⏳.
-1. **Falsification Matrix**: for each required outcome, the adversarial cases of the five
-   [review-phase-plan Phase 2E](../review-phase-plan/SKILL.md#phase-2e--falsification-matrix-failure-modes)
-   categories, each with the planned test that fails when the case breaks the outcome.
+1. **Falsification Matrix**: for each required outcome, list the key adversarial security
+   and boundary failure cases (aligned with [review-phase-plan](../review-phase-plan/SKILL.md#the-4-blocking-gates-strict-review-scope)),
+   each with the planned test that fails when the case breaks the outcome.
 1. **Documentation Updates (§3D)**: mandatory final step.
 1. **Success Metrics**: quantitative targets. An opt-in reachability metric per
    `enabled`-style field.

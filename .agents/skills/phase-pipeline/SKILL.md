@@ -10,7 +10,7 @@ scope: dev
 title: "Phase Pipeline (#phase-pipeline)"
 description: Run a complete Go phase through a master orchestrator that launches a fresh subagent for every plan review, step implementation, step review, code review, remediation, closing, and optional process retrospective.
 short_summary: "Orchestrate a full Go phase through fresh subagents for cycled plan review, per-step implementation and review, cycled code review, closing, and optional process retrospective."
-version: "1.2.0"
+version: "2.0.0"
 topics: ["go", "workflow", "plan", "pipeline", "subagents"]
 qwen_skill: phase-pipeline
 ---
@@ -133,9 +133,13 @@ repository evidence.
 
 ### Loop and stop rules
 
-1. Plan review loop: at most three fresh review verdicts. If the third verdict is still not
-   `READY_FOR_IMPLEMENTATION` with zero open `🔴`, `🔒`, and `🟡` gaps and a passing
-   readiness score, stop and report the remaining gaps and owner decisions.
+1. Plan review loop: **guaranteed ≤ 3 rounds** via the monotonic convergence ratchet in
+   [review-phase-plan](../review-phase-plan/SKILL.md) (`v2.0.0`). Only `🔴 Critical`,
+   `🔒 Security`, and open Owner Decisions block `READY_FOR_IMPLEMENTATION`; `🟡`/`🟠`/`🔵`
+   are recorded as non-blocking Implementation Notes. Round 1 runs the 4-gate audit (≤ 8
+   blockers); Round 2 is **closure-only** (no new `🟡`/`🟠`/`🔵` or untouched-section
+   re-audits); Round 3 is the **final arbiter** (fix narrow remaining contract in-place and
+   mark ready, or escalate the unresolved `🔴`/`🔒` to the owner as a binary choice and stop).
 2. Step implementation loop: at most three fresh attempts per numbered step, including
    previous-step verification failures and incomplete reports. At the cap, stop and report
    the failed step and evidence.
@@ -151,34 +155,41 @@ repository evidence.
 6. Retrospective: at most one run per phase, only when the Stage 5 trigger is met or the owner
    asks for it.
 
-## Stage 1 — Cycled plan review
+## Stage 1 — Cycled plan review (Guaranteed ≤ 3-Round Convergence)
 
 **Entry.** The phase has a plan document in `exaix-dev-docs/planning/`. The plan is not yet
-`READY_FOR_IMPLEMENTATION` with zero open blockers.
+`READY_FOR_IMPLEMENTATION` with zero open `🔴`/`🔒` blockers.
 
-**Stop condition.** The latest fresh plan-reviewer verdict is `✅ READY_TO_IMPLEMENT` or
-`✅ READY TO IMPLEMENT`, with zero open `🔴`, `🔒`, or `🟡` gaps, `R >= 80`, every readiness
-part at or above its floor, no unresolved owner decisions, and a valid step-manifest for
-every step.
+**Stop condition (Binary Verdict — Phase 9A Readiness Score retired).** The latest fresh
+plan-reviewer verdict is `✅ READY TO IMPLEMENT`, with **zero open `🔴 Critical` or
+`🔒 Security` gaps**, **no unresolved Owner Decisions**, and a valid `step-manifest` for
+every step (`scripts/check_step_manifests.ts` passes). Non-blocking `🟡`/`🟠`/`🔵` notes go
+to `### Implementation Notes` for Stage 2 and never block Stage 1.
 
-1. Launch a fresh **plan-reviewer** subagent. Tell it to read and follow
-   [review-phase-plan](../review-phase-plan/SKILL.md). It must read the actual Go and
-   planning sources, write its gap analysis and version/status edits into the plan as the
-   skill requires, commit planning-tree changes per [commit](../commit/SKILL.md), and report
-   the verdict, readiness counts, open gaps, owner decisions, and commit SHAs.
-2. If the verdict is ready and no owner decision is open, go to Stage 2.
-3. If an owner decision is open, ask the owner and pause. After the answer, launch a fresh
-   **plan-remediator** subagent to apply the recorded decision and then a fresh re-reviewer.
-4. If gaps are open, launch a fresh **plan-remediator** subagent. Tell it to read and follow
-   [remediate-plan-gaps](../remediate-plan-gaps/SKILL.md). It must close only the recorded
-   gaps, validate the plan, commit the planning changes per [commit](../commit/SKILL.md), and
-   report each gap's status and changed sections.
-5. Launch a fresh **plan re-reviewer** subagent to re-review the remediated plan under
-   [review-phase-plan](../review-phase-plan/SKILL.md), verify every resolution in the plan
-   text, update the readiness table and version, commit its planning changes, and report the
-   new verdict. Count this verdict as the next cycle.
-6. Repeat from step 4 while gaps remain and the cycle count is below three. Keep every
-   review, remediation, and re-review in a new subagent.
+1. **Round 1 — Full 4-Gate Audit:** Launch a fresh **plan-reviewer** subagent following
+   [review-phase-plan](../review-phase-plan/SKILL.md) (`v2.0.0`, Gates 1–4 only). It verifies
+   security boundaries, reachability, owner decisions, and anti-overengineering against real
+   Go source, replaces any prior `## Pre-Gap Analysis`, commits planning changes per
+   [commit](../commit/SKILL.md), and reports verdict, `🔴`/`🔒` blockers, owner decisions,
+   and commit SHAs.
+2. If the verdict is `✅ READY TO IMPLEMENT` and no owner decision is open, go to Stage 2.
+3. If an owner decision is open, ask the owner once and pause. After the answer, launch a
+   fresh **plan-remediator** subagent (`v2.0.0`, contract-only, zero prose pseudo-code) to
+   apply the decision and close `🔴`/`🔒` blockers.
+4. If `🔴`/`🔒` blockers are open, launch a fresh **plan-remediator** subagent following
+   [remediate-plan-gaps](../remediate-plan-gaps/SKILL.md) (`v2.0.0`). It closes only the
+   open `🔴`/`🔒` blockers using concise contract/invariant edits (no invented helper
+   signatures or multi-hundred-line tables), validates `check_step_manifests.ts`, commits,
+   and reports each closed blocker.
+5. **Round 2 — Closure-Only Re-Review:** Launch a fresh **plan re-reviewer** subagent. It
+   verifies **only** whether Round 1's `🔴`/`🔒` blockers closed and whether the diff
+   introduced a new `🔴`/`🔒` regression — strictly forbidden from opening `🟡`/`🟠`/`🔵`
+   gaps or re-auditing untouched sections. If 0 `🔴`/`🔒` remain, go to Stage 2.
+6. **Round 3 — Final Arbiter (Hard Exit):** If any `🔴`/`🔒` survives Round 2, run one final
+   remediation + fresh Round-3 arbiter. The Round-3 reviewer either applies any remaining
+   narrow contract fix in-place and marks `READY_FOR_IMPLEMENTATION`, or escalates the exact
+   unresolved `🔴`/`🔒` to the owner as a concrete binary choice and **stops**. Never exceed
+   three rounds.
 
 ## Stage 2 — Step-by-step implementation
 
