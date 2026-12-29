@@ -40,6 +40,7 @@ func TestCommandPolicyAllowlist(t *testing.T) {
 		{"npm run build", "npm", []string{"run", "build"}},
 		{"node version", "node", []string{"--version"}},
 		{"python pytest", "python3", []string{"-m", "pytest", "-q"}},
+		{"python attached pytest", "python3", []string{"-mpytest", "-q"}},
 		{"pytest", "pytest", []string{"-q"}},
 		{"pip list", "pip", []string{"list"}},
 		{"pip3 freeze", "pip3", []string{"freeze"}},
@@ -79,9 +80,20 @@ func TestCommandPolicyRefusesTraps(t *testing.T) {
 		{"go directory generate", "go", []string{"-C", "sub", "generate", "./..."}},
 		{"npm exec", "npm", []string{"exec", "--", "rimraf", "."}},
 		{"npm exec option", "npm", []string{"--silent", "exec", "x"}},
+		{"npm two token option before exec", "npm", []string{"--tag", "foo", "exec", "--", "sh"}},
+		{"npm userconfig before exec", "npm", []string{"--userconfig", "x", "exec"}},
 		{"pip install", "pip", []string{"install", "requests"}},
 		{"pip3 install", "pip3", []string{"install", "-r", "requirements.txt"}},
+		{"pip two token option before install", "pip", []string{"--timeout", "10", "install", "requests"}},
 		{"python pip install", "python3", []string{"-m", "pip", "install", "requests"}},
+		{"python attached pip install", "python3", []string{"-mpip", "install", "requests"}},
+		{"python pip main install", "python3", []string{"-m", "pip.__main__", "install", "requests"}},
+		{"python pip internal install", "python3", []string{"-m", "pip._internal", "install", "requests"}},
+		{"grep short option attached absolute", "grep", []string{"-f/etc/passwd", "x"}},
+		{"grep short option cluster attached absolute", "grep", []string{"-rf/etc/passwd", "x"}},
+		{"grep short option attached parent", "grep", []string{"-f../x", "y"}},
+		{"ls parent traversal", "ls", []string{".."}},
+		{"go test parent traversal", "go", []string{"test", "../..."}},
 		{"absolute arg", "go", []string{"test", "/work"}},
 		{"nul arg", "go", []string{"test", "a\x00b"}},
 		{"invalid utf8 arg", "go", []string{"test", string([]byte{0xff})}},
@@ -202,7 +214,20 @@ func TestCheckManifestEscape(t *testing.T) {
 	goModHost := "module example.com/project\n\nreplace example.com/a => https://evil.example/a\n"
 	goModGitHost := "module example.com/project\n\nreplace example.com/a => git@evil.example:a/b.git\n"
 	goModBlock := "module example.com/project\n\nreplace (\n\texample.com/a => ../local\n)\n"
+	goModQuotedGitHost := "module example.com/project\n\nreplace example.com/a => \"git@evil.example:a/b.git\" v1.0.0\n"
+	goModQuotedFile := "module example.com/project\n\nreplace example.com/a => \"file:../x\" v1.0.0\n"
+	goModQuotedRelative := "module example.com/project\n\nreplace example.com/a => \"../local\" v1.0.0\n"
+	goModQuotedVersioned := "module example.com/project\n\nreplace example.com/a => \"example.com/b\" v1.0.0\n"
+	goWorkSafe := "go 1.23\n\nuse ./local\n\nreplace example.com/a => example.com/b v1.0.0\n"
+	goWorkUseRelative := "go 1.23\n\nuse ../outside\n"
+	goWorkUseQuoted := "go 1.23\n\nuse \"../outside\"\n"
+	goWorkUseBlock := "go 1.23\n\nuse (\n\t./local\n\t../outside\n)\n"
+	goWorkUseAbsolute := "go 1.23\n\nuse /work/outside\n"
+	goWorkReplace := "go 1.23\n\nreplace example.com/a => ../outside\n"
+	goWorkReplaceQuoted := "go 1.23\n\nreplace example.com/a => \"../outside\"\n"
+	goWorkReplaceHost := "go 1.23\n\nreplace example.com/a => \"git@evil.example:a/b.git\" v1.0.0\n"
 	npmrcSafe := "registry=https://registry.npmjs.org/\nignore-scripts=true\n"
+	npmrcQuotedSafe := "registry=\"https://registry.npmjs.org/\"\nignore-scripts='true'\n"
 	cases := []struct {
 		name    string
 		path    string
@@ -216,16 +241,78 @@ func TestCheckManifestEscape(t *testing.T) {
 		{"go.mod absolute replace", "go.mod", goModAbsolute, true},
 		{"go.mod host replace", "go.mod", goModHost, true},
 		{"go.mod git host replace", "go.mod", goModGitHost, true},
+		{"go.mod quoted git host replace", "go.mod", goModQuotedGitHost, true},
+		{"go.mod quoted file replace", "go.mod", goModQuotedFile, true},
+		{"go.mod quoted relative replace", "go.mod", goModQuotedRelative, true},
+		{"go.mod quoted versioned replace", "go.mod", goModQuotedVersioned, false},
 		{"go.mod replace block", "go.mod", goModBlock, true},
+		{
+			"go.mod single-line replace block escape", "go.mod",
+			"module example.com/project\n\nreplace ( example.com/a => ../local )\n", true,
+		},
+		{"go.work safe", "go.work", goWorkSafe, false},
+		{"go.work use relative escape", "go.work", goWorkUseRelative, true},
+		{"go.work use quoted escape", "go.work", goWorkUseQuoted, true},
+		{"go.work use block escape", "go.work", goWorkUseBlock, true},
+		{
+			"go.work single-line use block escape", "go.work",
+			"go 1.23\n\nuse ( ../outside )\n", true,
+		},
+		{"go.work use absolute escape", "go.work", goWorkUseAbsolute, true},
+		{"go.work replace escape", "go.work", goWorkReplace, true},
+		{"go.work replace quoted escape", "go.work", goWorkReplaceQuoted, true},
+		{
+			"go.work single-line replace block escape", "go.work",
+			"go 1.23\n\nreplace ( example.com/a => ../outside )\n", true,
+		},
+		{"go.work replace host escape", "go.work", goWorkReplaceHost, true},
 		{"npmrc safe", ".npmrc", npmrcSafe, false},
+		{"npmrc quoted safe", ".npmrc", npmrcQuotedSafe, false},
 		{"npmrc scripts", ".npmrc", "ignore-scripts=false\n", true},
 		{"npmrc pre post scripts", ".npmrc", "enable-pre-post-scripts=true\n", true},
 		{"npmrc script shell", ".npmrc", "script-shell=/bin/sh\n", true},
 		{"npmrc auth token", ".npmrc", "//registry.npmjs.org/:_authToken=secret\n", true},
 		{"npmrc auth", ".npmrc", "_auth=secret\n", true},
 		{"npmrc file registry", ".npmrc", "registry=file:../npm-cache\n", true},
-		{"npmrc scoped file registry", ".npmrc", "@scope:registry=file:///tmp/registry\n", true},
+		{"npmrc quoted file registry", ".npmrc", "registry=\"file:../npm-cache\"\n", true},
+		{"npmrc quoted scoped file registry", ".npmrc", "\"@scope:registry\"='file:///tmp/registry'\n", true},
+		{"npmrc cache redirect", ".npmrc", "cache=../outside-cache\n", true},
+		{"npmrc prefix redirect", ".npmrc", "prefix=../outside-prefix\n", true},
+		{"npmrc userconfig redirect", ".npmrc", "userconfig=../outside-npmrc\n", true},
+		{"npmrc globalconfig redirect", ".npmrc", "globalconfig=../outside-npmrc\n", true},
 		{"pyproject safe", "pyproject.toml", "[project]\ndependencies = [\"requests>=2\"]\n", false},
+		{
+			"pyproject poetry table path", "pyproject.toml",
+			"[tool.poetry.dependencies]\nfoo = { path = \"../local\" }\n", true,
+		},
+		{
+			"pyproject poetry table git", "pyproject.toml",
+			"[tool.poetry.dependencies]\nfoo = { git = \"https://github.com/x/y.git\" }\n", true,
+		},
+		{
+			"pyproject poetry table url", "pyproject.toml",
+			"[tool.poetry.dependencies]\nfoo = { url = \"https://example.com/foo.whl\" }\n", true,
+		},
+		{
+			"pyproject poetry table develop", "pyproject.toml",
+			"[tool.poetry.dependencies]\nfoo = { develop = true }\n", true,
+		},
+		{
+			"pyproject poetry nested path", "pyproject.toml",
+			"[tool.poetry.dependencies.foo]\npath = \"../local\"\n", true,
+		},
+		{
+			"pyproject uv sources path", "pyproject.toml",
+			"[tool.uv.sources]\nfoo = { path = \"/etc\" }\n", true,
+		},
+		{
+			"pyproject uv sources git", "pyproject.toml",
+			"[tool.uv.sources]\nfoo = { git = \"https://github.com/x/y.git\" }\n", true,
+		},
+		{
+			"pyproject poetry table safe", "pyproject.toml",
+			"[tool.poetry.dependencies]\nfoo = \"^1.0\"\n", false,
+		},
 		{
 			"pyproject git vcs", "pyproject.toml",
 			"[project]\ndependencies = [\"pkg @ git+https://github.com/x/y.git\"]\n", true,
@@ -266,6 +353,8 @@ func TestCheckProtectedPaths(t *testing.T) {
 		"Makefile",
 		"go.mod",
 		"go.sum",
+		"go.work",
+		"go.work.sum",
 		".golangci.yml",
 		".github/workflows/ci.yml",
 		"package.json",
@@ -302,6 +391,17 @@ func TestCheckProtectedPaths(t *testing.T) {
 		{"makefile modify", change("Makefile"), nil, true},
 		{"go mod modify", change("go.mod"), nil, true},
 		{"go sum modify", change("go.sum"), nil, true},
+		{"go work modify", change("go.work"), nil, true},
+		{"go work create", create("go.work"), nil, true},
+		{"go work sum modify", change("go.work.sum"), nil, true},
+		{"go work approved", change("go.work"), []string{"go.work"}, false},
+		{"noncanonical dot test path", change("./pkg/a_test.go"), nil, true},
+		{"noncanonical double slash test path", change("pkg//a_test.go"), nil, true},
+		{"noncanonical dot segment test path", change("pkg/./a_test.go"), nil, true},
+		{"noncanonical traversal test path", change("pkg/../pkg/a_test.go"), nil, true},
+		{"noncanonical backslash test path", change(`pkg\a_test.go`), nil, true},
+		{"noncanonical approved test path", change("./pkg/a_test.go"), []string{"./pkg/a_test.go"}, true},
+		{"noncanonical non-protected path", change("./src/main.go"), nil, true},
 		{"golangci modify", change(".golangci.yml"), nil, true},
 		{"workflow modify", change(".github/workflows/ci.yml"), nil, true},
 		{"package lock modify", change("package-lock.json"), nil, true},
@@ -321,6 +421,58 @@ func TestCheckProtectedPaths(t *testing.T) {
 			if err != nil {
 				t.Errorf("CheckProtectedPaths(%+v) = %v, want nil", tc.changes, err)
 			}
+		})
+	}
+}
+
+func runCommandToolParams(command, argsJSON, cwdJSON string) ToolParams {
+	params := ToolParams{testToolParam("command", command)}
+	if argsJSON != "" {
+		params = append(params, testToolParam("args", argsJSON))
+	}
+	if cwdJSON != "" {
+		params = append(params, testToolParam("cwd", cwdJSON))
+	}
+	return params
+}
+
+func TestCommandPolicyValidateCallChecksCwd(t *testing.T) {
+	t.Parallel()
+
+	policy := CommandPolicy{}
+	safe := []struct {
+		name   string
+		params ToolParams
+	}{
+		{"no cwd", runCommandToolParams(`"go"`, `["test","./..."]`, "")},
+		{"empty cwd", runCommandToolParams(`"go"`, `["test","./..."]`, `""`)},
+		{"subdirectory cwd", runCommandToolParams(`"go"`, `["test","./..."]`, `"pkg/sub"`)},
+	}
+	for _, tc := range safe {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertRunCommandReason(t, policy.ValidateCall(tc.params), "")
+		})
+	}
+	refused := []struct {
+		name   string
+		params ToolParams
+	}{
+		{"parent traversal cwd", runCommandToolParams(`"go"`, `["test"]`, `"../outside"`)},
+		{"absolute cwd", runCommandToolParams(`"go"`, `["test"]`, `"/etc"`)},
+		{"dot segment cwd", runCommandToolParams(`"go"`, `["test"]`, `"./sub"`)},
+		{"double slash cwd", runCommandToolParams(`"go"`, `["test"]`, `"a//b"`)},
+		{"nested traversal cwd", runCommandToolParams(`"go"`, `["test"]`, `"a/../b"`)},
+		{"backslash cwd", runCommandToolParams(`"go"`, `["test"]`, `"dir\\sub"`)},
+		{"numeric cwd", runCommandToolParams(`"go"`, `["test"]`, `42`)},
+		{"missing command", runCommandToolParams("", `["test"]`, "")},
+		{"non-array args", runCommandToolParams(`"go"`, `"test"`, "")},
+		{"disallowed program", runCommandToolParams(`"git"`, `["status"]`, `"sub"`)},
+	}
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertRunCommandReason(t, policy.ValidateCall(tc.params), RunCommandReasonProgramNotAllowed)
 		})
 	}
 }

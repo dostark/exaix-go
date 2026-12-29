@@ -1,6 +1,7 @@
 package l0
 
 import (
+	"encoding/json"
 	pathpkg "path"
 	"slices"
 	"strings"
@@ -23,8 +24,32 @@ const (
 	windowsPathSeparator                  = "\\"
 	absolutePathPrefix                    = "/"
 	manifestGoModFileName                 = "go.mod"
+	manifestGoWorkFileName                = "go.work"
+	manifestGoWorkSumFileName             = "go.work.sum"
 	manifestNpmrcFileName                 = ".npmrc"
 	manifestPyprojectFileName             = "pyproject.toml"
+	manifestGoWorkUse                     = "use"
+	manifestReplaceDirective              = "replace"
+	manifestNpmCache                      = "cache"
+	manifestNpmPrefix                     = "prefix"
+	manifestNpmUserconfig                 = "userconfig"
+	manifestNpmGlobalconfig               = "globalconfig"
+	manifestParentSegment                 = ".."
+	manifestPyprojectToolSegment          = "tool"
+	manifestPyprojectPoetrySegment        = "poetry"
+	manifestPyprojectDepsSegment          = "dependencies"
+	manifestPyprojectDevDepsSegment       = "dev-dependencies"
+	manifestPyprojectGroupSegment         = "group"
+	manifestPyprojectUVSegment            = "uv"
+	manifestPyprojectSourcesSegment       = "sources"
+	manifestPyprojectPathKey              = "path"
+	manifestPyprojectGitKey               = "git"
+	manifestPyprojectURLKey               = "url"
+	manifestPyprojectDevelopKey           = "develop"
+	commandNpmExecSubcommand              = "exec"
+	commandNpmExecAlias                   = "x"
+	commandPipInstallSubcommand           = "install"
+	pipModulePrefix                       = "pip."
 	protectedTestdataSegment              = "testdata"
 	protectedTestGoSuffix                 = "_test.go"
 	protectedTestMarker                   = ".test."
@@ -55,6 +80,7 @@ const (
 	commandProgramPython3                 = "python3"
 	commandProgramPip                     = "pip"
 	commandProgramPip3                    = "pip3"
+	pythonModuleFlagLength                = len("-m")
 	goModReplaceMinFields                 = 2
 )
 
@@ -80,7 +106,7 @@ func (CommandPolicy) Validate(program string, args []string) error {
 		return runCommandRefusal(RunCommandReasonProgramNotAllowed)
 	}
 	for _, arg := range args {
-		if !validCommandText(arg) || hasAbsolutePath(arg) {
+		if !validCommandText(arg) || argumentEscapesPolicy(arg) {
 			return runCommandRefusal(RunCommandReasonProgramNotAllowed)
 		}
 	}
@@ -88,6 +114,56 @@ func (CommandPolicy) Validate(program string, args []string) error {
 		return runCommandRefusal(RunCommandReasonProgramNotAllowed)
 	}
 	return nil
+}
+
+type runCommandCallParams struct {
+	program string
+	args    []string
+	cwd     string
+}
+
+// ValidateCall checks the parameters of one run_command tool call against the policy.
+func (p CommandPolicy) ValidateCall(params ToolParams) error {
+	decoded, ok := decodeRunCommandCallParams(params)
+	if !ok {
+		return runCommandRefusal(RunCommandReasonProgramNotAllowed)
+	}
+	if decoded.cwd != "" {
+		if _, valid := CanonicalWorkPath(decoded.cwd); !valid {
+			return runCommandRefusal(RunCommandReasonProgramNotAllowed)
+		}
+	}
+	return p.Validate(decoded.program, decoded.args)
+}
+
+func decodeRunCommandCallParams(params ToolParams) (runCommandCallParams, bool) {
+	var decoded runCommandCallParams
+	for _, param := range params {
+		if !decodeRunCommandCallParam(&decoded, param) {
+			return runCommandCallParams{}, false
+		}
+	}
+	if decoded.program == "" {
+		return runCommandCallParams{}, false
+	}
+	return decoded, true
+}
+
+func decodeRunCommandCallParam(decoded *runCommandCallParams, param ToolParam) bool {
+	switch param.Key {
+	case toolParamCommand:
+		value, ok := jsonStringValue(param.Value)
+		decoded.program = value
+		return ok
+	case toolParamArgs:
+		return json.Unmarshal(param.Value, &decoded.args) == nil
+	case toolParamCwd:
+		value, ok := jsonStringValue(param.Value)
+		decoded.cwd = value
+		return ok
+	default:
+		return true
+	}
 }
 
 func isAllowedCommandProgram(program string) bool {
@@ -114,15 +190,68 @@ func validCommandText(value string) bool {
 	return true
 }
 
+func argumentEscapesPolicy(arg string) bool {
+	return hasAbsolutePath(arg) || hasParentTraversal(arg)
+}
+
 func hasAbsolutePath(arg string) bool {
-	if strings.HasPrefix(arg, absolutePathPrefix) || strings.HasPrefix(arg, windowsPathSeparator) {
+	if isAbsolutePathValue(arg) {
 		return true
 	}
-	if _, value, found := strings.Cut(arg, manifestAssignSign); found {
-		return strings.HasPrefix(value, absolutePathPrefix) ||
-			strings.HasPrefix(value, windowsPathSeparator)
+	if _, value, found := strings.Cut(arg, manifestAssignSign); found && isAbsolutePathValue(value) {
+		return true
+	}
+	if attached, ok := attachedShortOptionValue(arg); ok && isAbsolutePathValue(attached) {
+		return true
 	}
 	return false
+}
+
+func isAbsolutePathValue(value string) bool {
+	return strings.HasPrefix(value, absolutePathPrefix) ||
+		strings.HasPrefix(value, windowsPathSeparator)
+}
+
+func hasParentTraversal(arg string) bool {
+	if hasParentPathSegment(arg) {
+		return true
+	}
+	if _, value, found := strings.Cut(arg, manifestAssignSign); found && hasParentPathSegment(value) {
+		return true
+	}
+	if attached, ok := attachedShortOptionValue(arg); ok && hasParentPathSegment(attached) {
+		return true
+	}
+	return false
+}
+
+func hasParentPathSegment(value string) bool {
+	segments := strings.FieldsFunc(value, func(r rune) bool {
+		return r == '/' || r == '\\'
+	})
+	return slices.Contains(segments, manifestParentSegment)
+}
+
+func attachedShortOptionValue(arg string) (string, bool) {
+	if !strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "--") || len(arg) < 2 {
+		return "", false
+	}
+	index := 1
+	for index < len(arg) && isShortOptionChar(arg[index]) {
+		index++
+	}
+	if index >= len(arg) {
+		return "", false
+	}
+	value := arg[index:]
+	if strings.HasPrefix(value, manifestAssignSign) {
+		value = value[1:]
+	}
+	return value, true
+}
+
+func isShortOptionChar(ch byte) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
 }
 
 func commandArgsForbidden(program string, args []string) bool {
@@ -132,7 +261,7 @@ func commandArgsForbidden(program string, args []string) bool {
 	case commandProgramNpm:
 		return npmArgsForbidden(args)
 	case commandProgramPip, commandProgramPip3:
-		return commandSubcommand(args) == "install"
+		return slices.Contains(args, commandPipInstallSubcommand)
 	case commandProgramPython, commandProgramPython3:
 		return pythonPipInstall(args)
 	default:
@@ -182,23 +311,41 @@ func subcommandOptionTakesValue(arg string) bool {
 }
 
 func npmArgsForbidden(args []string) bool {
-	subcommand := commandSubcommand(args)
-	return subcommand == "exec" || subcommand == "x"
+	return slices.Contains(args, commandNpmExecSubcommand) ||
+		slices.Contains(args, commandNpmExecAlias)
 }
 
 func pythonPipInstall(args []string) bool {
-	for index := 0; index+1 < len(args); index++ {
-		if args[index] != "-m" {
+	for index := 0; index < len(args); index++ {
+		module, rest, ok := pythonModuleFlag(args, index)
+		if !ok {
 			continue
 		}
-		if args[index+1] != commandProgramPip && args[index+1] != commandProgramPip3 {
-			continue
-		}
-		if slices.Contains(args[index+2:], "install") {
+		if isPipModule(module) && slices.Contains(args[rest:], commandPipInstallSubcommand) {
 			return true
 		}
+		index = rest - 1
 	}
 	return false
+}
+
+func pythonModuleFlag(args []string, index int) (module string, rest int, ok bool) {
+	arg := args[index]
+	if arg == "-m" {
+		if index+1 >= len(args) {
+			return "", 0, false
+		}
+		return args[index+1], index + pythonModuleFlagLength, true
+	}
+	if strings.HasPrefix(arg, "-m") && len(arg) > pythonModuleFlagLength {
+		return arg[pythonModuleFlagLength:], index + 1, true
+	}
+	return "", 0, false
+}
+
+func isPipModule(module string) bool {
+	return module == commandProgramPip || module == commandProgramPip3 ||
+		strings.HasPrefix(module, pipModulePrefix)
 }
 
 // Toolchain names one build and test toolchain family.
@@ -315,6 +462,10 @@ func CheckManifestEscape(manifestPath, content string) error {
 		if goModHasEscape(content) {
 			return runCommandRefusal(RunCommandReasonManifestEscapeRefused)
 		}
+	case manifestGoWorkFileName:
+		if goWorkHasEscape(content) {
+			return runCommandRefusal(RunCommandReasonManifestEscapeRefused)
+		}
 	case manifestNpmrcFileName:
 		if npmrcHasEscape(content) {
 			return runCommandRefusal(RunCommandReasonManifestEscapeRefused)
@@ -338,6 +489,7 @@ func manifestLines(content string) []string {
 func goModHasEscape(content string) bool {
 	inReplaceBlock := false
 	for _, line := range manifestLines(content) {
+		line = stripManifestInlineComment(line)
 		if line == "" || strings.HasPrefix(line, manifestLineCommentGo) {
 			continue
 		}
@@ -357,15 +509,26 @@ func goModLineEscape(line string, inReplaceBlock bool) (escape, nextBlock bool) 
 		}
 		return goModReplaceEscape(line), true
 	}
-	rest, found := strings.CutPrefix(line, "replace")
+	rest, found := manifestDirective(line, manifestReplaceDirective)
 	if !found {
 		return false, false
 	}
-	rest = strings.TrimSpace(rest)
 	if strings.HasPrefix(rest, "(") {
-		return false, !strings.Contains(rest, ")")
+		inner, closed := manifestBlockEntry(rest)
+		if inner != "" {
+			return goModReplaceEscape(inner), !closed
+		}
+		return false, !closed
 	}
 	return goModReplaceEscape(rest), false
+}
+
+func manifestBlockEntry(rest string) (string, bool) {
+	body := strings.TrimSpace(strings.TrimPrefix(rest, "("))
+	if before, _, found := strings.CutLast(body, ")"); found {
+		return strings.TrimSpace(before), true
+	}
+	return body, false
 }
 
 func goModReplaceEscape(spec string) bool {
@@ -373,14 +536,171 @@ func goModReplaceEscape(spec string) bool {
 	if !found {
 		return false
 	}
-	fields := strings.Fields(target)
-	if len(fields) < goModReplaceMinFields {
+	fields, ok := splitManifestTokens(target)
+	if !ok || len(fields) < goModReplaceMinFields {
 		return true
 	}
 	if hostReplaceTarget(fields[0]) {
 		return true
 	}
 	return !strings.HasPrefix(fields[1], "v")
+}
+
+type goWorkScanner struct {
+	block string
+}
+
+func goWorkHasEscape(content string) bool {
+	var scanner goWorkScanner
+	return slices.ContainsFunc(manifestLines(content), scanner.lineEscapes)
+}
+
+func (s *goWorkScanner) lineEscapes(line string) bool {
+	line = stripManifestInlineComment(line)
+	if line == "" || strings.HasPrefix(line, manifestLineCommentGo) {
+		return false
+	}
+	if s.block != "" {
+		return s.blockLineEscapes(line)
+	}
+	if rest, found := manifestDirective(line, manifestGoWorkUse); found {
+		return s.useDirectiveEscapes(rest)
+	}
+	if rest, found := manifestDirective(line, manifestReplaceDirective); found {
+		return s.replaceDirectiveEscapes(rest)
+	}
+	return false
+}
+
+func (s *goWorkScanner) blockLineEscapes(line string) bool {
+	if line == ")" {
+		s.block = ""
+		return false
+	}
+	if s.block == manifestGoWorkUse {
+		return goWorkUseEscape(line)
+	}
+	return goModReplaceEscape(line)
+}
+
+func (s *goWorkScanner) useDirectiveEscapes(rest string) bool {
+	if !strings.HasPrefix(rest, "(") {
+		return goWorkUseEscape(rest)
+	}
+	inner, closed := manifestBlockEntry(rest)
+	if !closed {
+		s.block = manifestGoWorkUse
+	}
+	return inner != "" && goWorkUseEscape(inner)
+}
+
+func (s *goWorkScanner) replaceDirectiveEscapes(rest string) bool {
+	if !strings.HasPrefix(rest, "(") {
+		return goModReplaceEscape(rest)
+	}
+	inner, closed := manifestBlockEntry(rest)
+	if !closed {
+		s.block = manifestReplaceDirective
+	}
+	return inner != "" && goModReplaceEscape(inner)
+}
+
+func goWorkUseEscape(spec string) bool {
+	tokens, ok := splitManifestTokens(spec)
+	if !ok || len(tokens) != 1 {
+		return true
+	}
+	token := tokens[0]
+	if token == "" || strings.HasPrefix(token, manifestLocalPrefixSlash) ||
+		strings.HasPrefix(token, manifestLocalPrefixTilde) ||
+		strings.Contains(token, windowsPathSeparator) ||
+		strings.Contains(token, ":") {
+		return true
+	}
+	return hasParentPathSegment(token)
+}
+
+func manifestDirective(line, directive string) (string, bool) {
+	rest, found := strings.CutPrefix(line, directive)
+	if !found {
+		return "", false
+	}
+	if rest == "" {
+		return "", true
+	}
+	switch rest[0] {
+	case ' ', '\t', '(':
+		return strings.TrimSpace(rest), true
+	default:
+		return "", false
+	}
+}
+
+func stripManifestInlineComment(line string) string {
+	var quote byte
+	for index := range len(line) {
+		ch := line[index]
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '"', '\'', '`':
+			quote = ch
+		case '/':
+			if index+1 < len(line) && line[index+1] == '/' {
+				return strings.TrimSpace(line[:index])
+			}
+		}
+	}
+	return line
+}
+
+func splitManifestTokens(input string) ([]string, bool) {
+	var tokens []string
+	for index := 0; index < len(input); {
+		for index < len(input) && isManifestSpace(input[index]) {
+			index++
+		}
+		if index >= len(input) {
+			break
+		}
+		if isManifestQuote(input[index]) {
+			token, next, ok := readQuotedManifestToken(input, index)
+			if !ok {
+				return nil, false
+			}
+			tokens = append(tokens, token)
+			index = next
+			continue
+		}
+		start := index
+		for index < len(input) && !isManifestSpace(input[index]) {
+			index++
+		}
+		tokens = append(tokens, input[start:index])
+	}
+	return tokens, true
+}
+
+func readQuotedManifestToken(input string, start int) (token string, next int, ok bool) {
+	quote := input[start]
+	for index := start + 1; index < len(input); index++ {
+		if input[index] == quote {
+			return input[start+1 : index], index + 1, true
+		}
+	}
+	return "", 0, false
+}
+
+func isManifestQuote(ch byte) bool {
+	return ch == '"' || ch == '\'' || ch == '`'
+}
+
+func isManifestSpace(ch byte) bool {
+	return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'
 }
 
 func hostReplaceTarget(target string) bool {
@@ -407,8 +727,13 @@ func npmrcHasEscape(content string) bool {
 			continue
 		}
 		key, value, found := strings.Cut(line, manifestAssignSign)
-		key = strings.ToLower(strings.TrimSpace(key))
-		value = strings.TrimSpace(value)
+		unquotedKey, keyOK := unquoteManifestValue(key)
+		unquotedValue, valueOK := unquoteManifestValue(value)
+		if !keyOK || !valueOK {
+			return true
+		}
+		key = strings.ToLower(strings.TrimSpace(unquotedKey))
+		value = strings.TrimSpace(unquotedValue)
 		if npmrcLineEscapes(key, value, found) {
 			return true
 		}
@@ -416,8 +741,21 @@ func npmrcHasEscape(content string) bool {
 	return false
 }
 
+func unquoteManifestValue(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" || !isManifestQuote(value[0]) {
+		return value, true
+	}
+	inner, _, ok := readQuotedManifestToken(value, 0)
+	if !ok {
+		return "", false
+	}
+	return inner, true
+}
+
 func npmrcLineEscapes(key, value string, hasValue bool) bool {
-	if strings.HasSuffix(key, manifestNpmAuthTokenSuffix) ||
+	if npmrcKeyRedirectsFilesystem(key) ||
+		strings.HasSuffix(key, manifestNpmAuthTokenSuffix) ||
 		strings.HasSuffix(key, manifestNpmAuthSuffix) ||
 		strings.HasSuffix(key, manifestNpmPasswordSuffix) ||
 		key == manifestNpmAuthKey {
@@ -438,6 +776,15 @@ func npmrcLineEscapes(key, value string, hasValue bool) bool {
 	return false
 }
 
+func npmrcKeyRedirectsFilesystem(key string) bool {
+	switch key {
+	case manifestNpmCache, manifestNpmPrefix, manifestNpmUserconfig, manifestNpmGlobalconfig:
+		return true
+	default:
+		return false
+	}
+}
+
 func fileRegistryValue(value string) bool {
 	lower := strings.ToLower(value)
 	return strings.HasPrefix(lower, manifestFileScheme) ||
@@ -449,19 +796,122 @@ func fileRegistryValue(value string) bool {
 }
 
 func pyprojectHasEscape(content string) bool {
+	dependencyTable := false
 	for _, line := range manifestLines(content) {
-		lower := strings.ToLower(line)
-		if strings.Contains(lower, "git+") ||
-			strings.Contains(lower, "hg+") ||
-			strings.Contains(lower, "svn+") ||
-			strings.Contains(lower, "bzr+") ||
-			strings.Contains(lower, "git://") ||
-			strings.Contains(lower, manifestFileScheme) ||
-			pyprojectLocalReference(line) {
+		if pyprojectLineEscapes(line) {
+			return true
+		}
+		if table, ok := pyprojectTableHeader(line); ok {
+			dependencyTable = pyprojectDependencyTable(table)
+			continue
+		}
+		if dependencyTable && pyprojectTableLineEscapes(line) {
 			return true
 		}
 	}
 	return false
+}
+
+func pyprojectLineEscapes(line string) bool {
+	lower := strings.ToLower(line)
+	return strings.Contains(lower, "git+") ||
+		strings.Contains(lower, "hg+") ||
+		strings.Contains(lower, "svn+") ||
+		strings.Contains(lower, "bzr+") ||
+		strings.Contains(lower, "git://") ||
+		strings.Contains(lower, manifestFileScheme) ||
+		pyprojectLocalReference(line)
+}
+
+func pyprojectTableHeader(line string) (string, bool) {
+	if !strings.HasPrefix(line, "[") || !strings.HasSuffix(line, "]") {
+		return "", false
+	}
+	inner := strings.TrimSpace(line[1 : len(line)-1])
+	if strings.HasPrefix(inner, "[") && strings.HasSuffix(inner, "]") {
+		inner = strings.TrimSpace(inner[1 : len(inner)-1])
+	}
+	return inner, true
+}
+
+func pyprojectDependencyTable(table string) bool {
+	segments := strings.Split(table, ".")
+	for index := range segments {
+		segments[index] = strings.Trim(strings.TrimSpace(segments[index]), `"'`)
+	}
+	if len(segments) < 2 || segments[0] != manifestPyprojectToolSegment {
+		return false
+	}
+	switch segments[1] {
+	case manifestPyprojectPoetrySegment:
+		return pyprojectPoetryDependencyTable(segments[2:])
+	case manifestPyprojectUVSegment:
+		return len(segments) >= 3 && segments[2] == manifestPyprojectSourcesSegment
+	default:
+		return false
+	}
+}
+
+func pyprojectPoetryDependencyTable(rest []string) bool {
+	if len(rest) == 0 {
+		return false
+	}
+	if rest[0] == manifestPyprojectDepsSegment || rest[0] == manifestPyprojectDevDepsSegment {
+		return true
+	}
+	return len(rest) >= 3 && rest[0] == manifestPyprojectGroupSegment &&
+		rest[2] == manifestPyprojectDepsSegment
+}
+
+func pyprojectTableLineEscapes(line string) bool {
+	if line == "" || strings.HasPrefix(line, manifestLineCommentNpmHash) {
+		return false
+	}
+	if strings.Contains(strings.ToLower(line), manifestFileScheme) {
+		return true
+	}
+	for _, key := range [...]string{
+		manifestPyprojectPathKey, manifestPyprojectGitKey,
+		manifestPyprojectURLKey, manifestPyprojectDevelopKey,
+	} {
+		if tomlLineHasKey(line, key) {
+			return true
+		}
+	}
+	return false
+}
+
+func tomlLineHasKey(line, key string) bool {
+	for offset := 0; offset < len(line); {
+		relative := strings.Index(line[offset:], key)
+		if relative < 0 {
+			return false
+		}
+		index := offset + relative
+		if tomlKeyAt(line, index, key) {
+			return true
+		}
+		offset = index + len(key)
+	}
+	return false
+}
+
+func tomlKeyAt(line string, index int, key string) bool {
+	if index > 0 && !isTomlKeyBoundary(line[index-1]) {
+		return false
+	}
+	next := index + len(key)
+	if next < len(line) && isManifestQuote(line[next]) {
+		next++
+	}
+	for next < len(line) && isManifestSpace(line[next]) {
+		next++
+	}
+	return next < len(line) && line[next] == '='
+}
+
+func isTomlKeyBoundary(ch byte) bool {
+	return isManifestSpace(ch) || ch == '{' || ch == ',' || isManifestQuote(ch)
 }
 
 func pyprojectLocalReference(line string) bool {
@@ -487,13 +937,17 @@ func localReference(value string) bool {
 // Pre-existing test files and every protected configuration file are immutable. New test files are allowed.
 func CheckProtectedPaths(basePaths []string, changes []TreeChange, approvedPaths []string) error {
 	for _, change := range changes {
-		if !isProtectedPath(change.Path) {
+		path, ok := CanonicalWorkPath(change.Path)
+		if !ok {
+			return runCommandRefusal(RunCommandReasonProtectedPathTampered)
+		}
+		if !isProtectedPath(path) {
 			continue
 		}
-		if slices.Contains(approvedPaths, change.Path) {
+		if slices.Contains(approvedPaths, path) {
 			continue
 		}
-		if isProtectedConfigPath(change.Path) || slices.Contains(basePaths, change.Path) {
+		if isProtectedConfigPath(path) || slices.Contains(basePaths, path) {
 			return runCommandRefusal(RunCommandReasonProtectedPathTampered)
 		}
 	}
@@ -519,8 +973,9 @@ func isProtectedConfigPath(path string) bool {
 		return true
 	}
 	switch pathpkg.Base(path) {
-	case "Makefile", "go.mod", "go.sum", ".golangci.yml", "package.json", "package-lock.json",
-		"pyproject.toml":
+	case "Makefile", manifestGoModFileName, "go.sum", manifestGoWorkFileName,
+		manifestGoWorkSumFileName, ".golangci.yml", "package.json", "package-lock.json",
+		manifestPyprojectFileName:
 		return true
 	default:
 		return false
