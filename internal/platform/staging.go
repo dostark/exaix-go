@@ -42,6 +42,7 @@ const (
 	assetsDirName     = "assets"
 	stagingDirName    = "staging"
 	ipcDirName        = "ipc"
+	depsDirName       = "deps"
 	workerSocketName  = "worker.sock"
 
 	artifactEntryScanLimit = 2
@@ -228,6 +229,10 @@ func stageDirectories(work bool) []struct {
 			name string
 			mode fs.FileMode
 		}{workDirName, stagingDirMode})
+		dirs = append(dirs, struct {
+			name string
+			mode fs.FileMode
+		}{depsDirName, stagingDirMode})
 	}
 	return dirs
 }
@@ -346,6 +351,14 @@ func (ws *AttemptWorkspace) WorkDir() string {
 		return ""
 	}
 	return filepath.Join(ws.dir, workDirName)
+}
+
+// DepsDir returns the host path of the execute-step dependency cache, or an empty string for other tasks.
+func (ws *AttemptWorkspace) DepsDir() string {
+	if !ws.work {
+		return ""
+	}
+	return filepath.Join(ws.dir, depsDirName)
 }
 
 // Work returns a rooted handle over the execute-step work directory.

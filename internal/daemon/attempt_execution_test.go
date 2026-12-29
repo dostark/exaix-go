@@ -464,6 +464,7 @@ func (w *executionTestWorkspace) EnvFile() string             { return "/attempt
 func (w *executionTestWorkspace) IPCDir() string              { return "/attempt/ipc" }
 func (w *executionTestWorkspace) StagingDir() string          { return "/attempt/staging" }
 func (w *executionTestWorkspace) WorkDir() string             { return "/attempt/work" }
+func (w *executionTestWorkspace) DepsDir() string             { return "/attempt/deps" }
 func (w *executionTestWorkspace) SeccompProfile() string      { return "/attempt/seccomp.json" }
 func (w *executionTestWorkspace) AgentSHA256() leaf.Digest    { return "" }
 func (w *executionTestWorkspace) RemoveToken() error          { return nil }

@@ -80,7 +80,8 @@ func (s *service) HandleControl(ctx context.Context, req ControlRequest) Control
 			return refusal
 		}
 		return s.handlePortal(ctx, req)
-	case ControlOpRequestSubmit, ControlOpRequestClarify, ControlOpPlanShow, ControlOpPlanApprove:
+	case ControlOpRequestSubmit, ControlOpRequestClarify, ControlOpPlanShow, ControlOpPlanApprove,
+		ControlOpDependencyApprove:
 		return s.handleReadyOp(ctx, req)
 	case ControlOpAttemptRun:
 		return s.handleAttemptRun(ctx, req)
@@ -101,6 +102,8 @@ func (s *service) handleReadyOp(ctx context.Context, req ControlRequest) Control
 		return s.startup.RequestClarify(ctx, req)
 	case IsPlanControlOp(req.Op) && s.startup.PlanControl != nil:
 		return s.startup.PlanControl(ctx, req)
+	case req.Op == ControlOpDependencyApprove && s.startup.DependencyControl != nil:
+		return s.startup.DependencyControl(ctx, req)
 	default:
 		return ControlResponse{Version: ControlProtocolVersion, Reason: ControlReasonBadRequest}
 	}

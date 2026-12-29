@@ -176,6 +176,8 @@ type ExecutionWorkspace interface {
 	// AgentSHA256 returns the host digest of the executable that the worker runs.
 	AgentSHA256() leaf.Digest
 	WorkDir() string
+	// DepsDir returns the host path of the per-attempt dependency cache directory.
+	DepsDir() string
 	BaseTreeSink() broker.BaseTreeSink
 	WalkWorkTree(ctx context.Context, format l0.GitObjectFormat) (l0.TreeManifest, error)
 	OpenTreeFile(
@@ -251,6 +253,8 @@ type AttemptRunRequest struct {
 	ExecuteStep *ExecuteStepSpec `json:"-"`
 	// RouteRestriction pins content-bound attempts to their selected route. The control wire never sets it.
 	RouteRestriction leaf.RouteRestriction `json:"-"`
+	// DependencyTaint carries the local_only taint of an execute-step dependency fetch.
+	DependencyTaint DependencyTaint `json:"-"`
 }
 
 // EffectiveTimeout returns the attempt timeout, or attempt.DefaultAttemptTimeout when TimeoutMS is zero.
@@ -290,6 +294,8 @@ type AttemptCoordinatorConfig struct {
 	PortalTools       func(ctx context.Context, req PortalToolRequest) ([]l0.ToolCallResult, error)
 	MemorySearch      func(ctx context.Context, query l0.MemoryQuery) ([]schemas.MemoryHit, error)
 	PlanningConfig    func() PlanningConfigSnapshot
+	CommandRunner     CommandRunner
+	Dependencies      *DependencyGate
 	Tokenizer         l0.Tokenizer
 	BindingChecker    func(ctx context.Context, binding PortalBinding) string
 	ProviderSelection l0.ProviderSelection
@@ -627,7 +633,7 @@ func (c *AttemptCoordinator) RunPrepared(
 		c.release(run, ws)
 		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
 	}
-	handler := &attemptHandler{coordinator: c, run: run}
+	handler := &attemptHandler{coordinator: c, run: run, workspace: ws}
 	outcome, runErr := c.runWorker(ctx, run, ws, ch, handler)
 	run.ipcDenied = handler.deniedCount()
 	return c.judge(ctx, run, ws, outcome, runErr, handler.result())
@@ -803,7 +809,7 @@ func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) Attemp
 		c.release(run, ws)
 		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
 	}
-	handler := &attemptHandler{coordinator: c, run: run}
+	handler := &attemptHandler{coordinator: c, run: run, workspace: ws}
 	outcome, runErr := c.runWorker(ctx, run, ws, ch, handler)
 	run.ipcDenied = handler.deniedCount()
 	return c.judge(ctx, run, ws, outcome, runErr, handler.result())

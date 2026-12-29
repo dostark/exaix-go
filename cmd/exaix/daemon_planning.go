@@ -29,17 +29,18 @@ const (
 
 // daemonPlanning is the assembled admission and planning wiring.
 type daemonPlanning struct {
-	controller  *daemon.RunController
-	clarifier   func(context.Context, daemon.ControlRequest) daemon.ControlResponse
-	coordinator *daemon.AttemptCoordinator
-	attempts    *daemon.AttemptSeams
-	submitter   *daemonRequestSubmitter
-	requests    daemonRequestFiles
-	runs        daemon.RunDirectoryFactory
-	planControl *daemon.PlanController
-	execution   daemonExecution
-	lease       l1.EffectLease
-	close       func()
+	controller        *daemon.RunController
+	clarifier         func(context.Context, daemon.ControlRequest) daemon.ControlResponse
+	coordinator       *daemon.AttemptCoordinator
+	attempts          *daemon.AttemptSeams
+	submitter         *daemonRequestSubmitter
+	requests          daemonRequestFiles
+	runs              daemon.RunDirectoryFactory
+	planControl       *daemon.PlanController
+	dependencyControl func(context.Context, daemon.ControlRequest) daemon.ControlResponse
+	execution         daemonExecution
+	lease             l1.EffectLease
+	close             func()
 }
 
 // planningResources releases the opened planning resources once, in the reverse order of opening.
@@ -156,7 +157,7 @@ func openDaemonPlanning(
 		root, startup, selection, routePlan, configSource, journal, provider, portal, ownerUID, logger)
 }
 
-//nolint:revive,funlen // The explicit dependencies and composition root keep the daemon wiring readable.
+//nolint:revive,funlen,gocognit,gocyclo // Composition root wiring keeps dependencies explicit.
 func openDaemonPlanningWith(
 	openAttempts planningAttemptsOpener,
 	root string, startup l1.StartupConfig, selection l0.ProviderSelection,
@@ -201,10 +202,35 @@ func openDaemonPlanningWith(
 	resources.add(func() { _ = memoryStore.Close() })
 	_, promptTokenizer := planningPromptSettings(startup.Config)
 	bindingChecker := daemonBindingChecker(portal.broker, ownerUID)
+	executionRuntime := daemon.ExecutionRuntime{
+		Journal: journal, Runs: runs, Clock: time.Now, NewID: newUUIDv4, Logger: logger,
+	}
+	parks, err := daemon.NewParkWriter(daemon.ParkWriterConfig{
+		ExecutionRuntime: executionRuntime, Config: configSource,
+	})
+	if err != nil {
+		return failed(err)
+	}
+	commandRuntime, commandReady := openDaemonCommandRuntime(logger)
+	var dependencyGate *daemon.DependencyGate
+	if commandReady && commandRuntime.runner != nil && commandRuntime.prefetcher != nil &&
+		commandRuntime.manifests != nil {
+		dependencyGate, err = daemon.NewDependencyGate(daemon.DependencyGateConfig{
+			ExecutionRuntime: executionRuntime, Parks: parks, Events: journal,
+			Config: configSource, OwnerUID: ownerUID,
+			RoutePlan: routePlan, ProviderSelection: selection,
+			Prefetcher: commandRuntime.prefetcher, Manifests: commandRuntime.manifests,
+		})
+		if err != nil {
+			return failed(err)
+		}
+		e.dependencyControl = dependencyGate.Handle
+	}
 	coordinator, err := daemon.NewAttemptCoordinator(daemon.AttemptCoordinatorConfig{
 		Journal: journal, Provider: provider, PortalTools: daemonPortalToolsFunc(portal.broker, ownerUID),
 		MemorySearch:   memoryStore.SearchMemory,
-		PlanningConfig: configSource, Tokenizer: promptTokenizer, BindingChecker: bindingChecker,
+		PlanningConfig: configSource, CommandRunner: commandRuntime.runner, Dependencies: dependencyGate,
+		Tokenizer: promptTokenizer, BindingChecker: bindingChecker,
 		ProviderSelection: selection, RoutePlan: routePlan,
 		Clock: time.Now, NewID: newUUIDv4, Attempts: attempts, Logger: logger,
 	})
@@ -238,7 +264,7 @@ func openDaemonPlanningWith(
 	execution, err := openExecution(executionResources{
 		Journal: journal, Runs: runs, Blueprints: agents, Config: configSource,
 		Git: portal, Broker: portal.broker, ActivePortals: portal.broker, IgnoreCheck: ignoreCheck, Lease: e.lease,
-		Attempts: coordinator, Runtime: reclaimer,
+		Attempts: coordinator, Runtime: reclaimer, Parks: parks, CommandRunner: commandRuntime.runner,
 		ProviderSelection: selection, Image: image, Clock: time.Now, NewID: newUUIDv4, Logger: logger,
 		ContextWindow: continuationCfg.ContextWindow, BudgetPolicy: continuationCfg.BudgetPolicy,
 		Skills: continuationCfg.Skills,

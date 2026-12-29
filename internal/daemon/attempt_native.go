@@ -70,7 +70,9 @@ func (n *nativeTurns) claim(
 	if l0.NativeRequestOverBytes(call, limit*maxNativeBytesPerToken) {
 		return call, providerReasonErr(leaf.ProviderContextBudgetExceeded)
 	}
-	call.Tools, call.ToolChoice = l0.CoreExecutionTools(), l0.ToolChoiceAuto
+	call.Tools, call.ToolChoice = l0.CoreExecutionTools(l0.CoreExecutionOptions{
+		RunCommandEnabled: runCommandTaskEnabled(spec.Task),
+	}), l0.ToolChoiceAuto
 	call.DisableParallel = policy.Mode == leaf.ToolsRoundModeOff
 	n.open = nil
 	if conversation {

@@ -241,6 +241,7 @@ type executorOptions struct {
 	window        int64
 	agents        func(*schemas.AgentsConfig)
 	config        func(*schemas.Config)
+	commandRunner daemon.CommandRunner
 	// catalog holds the installed skills, and the run was planned with the skills that approved names.
 	catalog  *skillCatalog
 	approved []string
@@ -372,6 +373,7 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 		Submissions: f.journal, Portals: portals, Lease: &executorLease{},
 		Git: resolver, Broker: exportBroker, IgnoreCheck: testIgnoreCheck, Attempts: h.coord, Blueprints: blue,
 		Config:            f.config.Current,
+		CommandRunner:     opts.commandRunner,
 		ProviderSelection: l0.ProviderSelection{Provider: opts.provider, Model: "mock", ID: "mock"},
 		Image:             opts.image,
 		ContextWindow:     opts.window, BudgetPolicy: opts.policy, Skills: opts.catalog,

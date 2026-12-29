@@ -309,6 +309,13 @@ func (w *fakeWorkspace) WorkDir() string {
 	return ""
 }
 
+func (w *fakeWorkspace) DepsDir() string {
+	if w.identity.Task == daemon.AttemptTaskExecuteStep {
+		return "/attempt/deps"
+	}
+	return ""
+}
+
 func (w *fakeWorkspace) EnvFile() string { return "/attempt/token.env" }
 
 func (w *fakeWorkspace) IPCDir() string { return "/attempt/ipc" }

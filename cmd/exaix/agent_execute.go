@@ -101,6 +101,10 @@ func executeStepAndStage(
 	executor := newCoreToolExecutorWithActions(workRoot, task.Actions)
 	executor.maxFileBytes = task.MaxFileBytes
 	executor.grepMaxResults, executor.grepExcludeDirs = task.GrepMaxResults, task.GrepExcludeDirs
+	executor.options = l0.CoreExecutionOptions{RunCommandEnabled: taskAllowsRunCommand(task)}
+	if executor.options.RunCommandEnabled {
+		executor.runCommand = workerRunCommand(paths.socket, token)
+	}
 	result, parseErrors := runReactLoop(ctx, paths.socket, token, task, executor)
 	data, err := attempt.EncodeStepResult(result)
 	if err != nil {
@@ -232,9 +236,13 @@ func executionPromptInput(task attempt.ExecutionTask, history []l0.HistoryEntry)
 		ToolGuidance:    task.Prompt.ToolGuidance,
 		History:         history,
 		HistoryMaxRunes: task.HistoryMaxRunes,
-		VisibleTools:    l0.CoreExecutionToolNames(),
+		VisibleTools:    task.AllowedTools,
 		NativeTools:     task.NativeReplay != "",
 	}
+}
+
+func taskAllowsRunCommand(task attempt.ExecutionTask) bool {
+	return slices.Contains(task.AllowedTools, string(leaf.ToolRunCommand))
 }
 
 type reactLoop struct {

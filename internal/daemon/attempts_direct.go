@@ -258,6 +258,7 @@ func assetRefusalReason(err error) string {
 type attemptHandler struct {
 	coordinator     *AttemptCoordinator
 	run             *attemptRun
+	workspace       AttemptWorkspace
 	mu              sync.Mutex
 	report          *attempt.WorkerReport
 	reportRejected  bool

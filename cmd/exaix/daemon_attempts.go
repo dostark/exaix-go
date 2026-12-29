@@ -77,32 +77,11 @@ func staticExecutable(name string) bool {
 func openDaemonAttemptSeams(
 	root, executable string, startup l1.StartupConfig, logger *slog.Logger,
 ) *daemon.AttemptSeams {
-	boot := ociBootEnvironment()
-	hostEnv, err := oci.BuildHostCLIEnv(boot)
-	if err != nil {
-		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, attemptReasonHostEnv)
-		return nil
-	}
-	resolved := oci.DiscoverTrustedBinaries(attemptTrustedDirs())
-	if len(resolved) == 0 {
-		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, attemptReasonNoBackend)
-		return nil
-	}
-	runner, err := oci.NewProcessRunner(
-		oci.ProcessPolicy{Approved: []string{string(attempt.BackendPodman), string(attempt.BackendDocker)}},
-		resolved,
-	)
+	adapter, err := newDaemonOCIAdapter(logger)
 	if err != nil {
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, err.Error())
 		return nil
 	}
-	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendAuto)
-	if err != nil {
-		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, err.Error())
-		return nil
-	}
-	adapter.SetHostEnv(hostEnv)
-	adapter.SetLogger(logger)
 	return &daemon.AttemptSeams{
 		Runtime:    &daemonWorkerRuntime{adapter: adapter, logger: logger},
 		Assets:     daemonAttemptAssets{blueprintsDir: workspacePath(root, startup.Config.Paths.Blueprints)},
@@ -110,6 +89,33 @@ func openDaemonAttemptSeams(
 		Channels:   daemonAttemptChannels{logger: logger},
 		NewToken:   newAttemptToken,
 	}
+}
+
+// newDaemonOCIAdapter builds the trusted OCI CLI adapter for worker and command containers.
+func newDaemonOCIAdapter(logger *slog.Logger) (*oci.Adapter, error) {
+	boot := ociBootEnvironment()
+	hostEnv, err := oci.BuildHostCLIEnv(boot)
+	if err != nil {
+		return nil, errors.New(attemptReasonHostEnv)
+	}
+	resolved := oci.DiscoverTrustedBinaries(attemptTrustedDirs())
+	if len(resolved) == 0 {
+		return nil, errors.New(attemptReasonNoBackend)
+	}
+	runner, err := oci.NewProcessRunner(
+		oci.ProcessPolicy{Approved: []string{string(attempt.BackendPodman), string(attempt.BackendDocker)}},
+		resolved,
+	)
+	if err != nil {
+		return nil, err
+	}
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendAuto)
+	if err != nil {
+		return nil, err
+	}
+	adapter.SetHostEnv(hostEnv)
+	adapter.SetLogger(logger)
+	return adapter, nil
 }
 
 // workspacePath resolves a configured path against the workspace root unless it is absolute.
@@ -454,7 +460,47 @@ type daemonAttemptChannel struct {
 }
 
 func (c daemonAttemptChannel) Serve(ctx context.Context, handler daemon.WorkerHandler) error {
-	return c.inner.Serve(ctx, handler)
+	return c.inner.Serve(ctx, daemonWorkerHandler{inner: handler})
 }
 
 func (c daemonAttemptChannel) Close() error { return c.inner.Close() }
+
+// daemonWorkerHandler adapts the daemon worker handler to workeripc, including run_command.
+type daemonWorkerHandler struct {
+	inner daemon.WorkerHandler
+}
+
+func (h daemonWorkerHandler) Ping(ctx context.Context) error { return h.inner.Ping(ctx) }
+
+func (h daemonWorkerHandler) ReportResult(ctx context.Context, r attempt.WorkerReport) error {
+	return h.inner.ReportResult(ctx, r)
+}
+
+func (h daemonWorkerHandler) ExecutionTurn(
+	ctx context.Context, call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry,
+	results []attempt.ToolResultEntry,
+) (l0.ProviderRoundResponse, error) {
+	return h.inner.ExecutionTurn(ctx, call, parseErrors, results)
+}
+
+func (h daemonWorkerHandler) Refused(ctx context.Context, r attempt.IPCRefusal) {
+	h.inner.Refused(ctx, r)
+}
+
+func (h daemonWorkerHandler) RunCommand(
+	ctx context.Context, request workeripc.RunCommandRequest,
+) (workeripc.RunCommandResult, error) {
+	handler, ok := h.inner.(daemon.RunCommandHandler)
+	if !ok {
+		return workeripc.RunCommandResult{}, errors.New("run_command_unavailable")
+	}
+	res, err := handler.RunCommand(ctx, daemon.RunCommandRequest{
+		Command: request.Command, Args: request.Args, Cwd: request.Cwd,
+	})
+	if err != nil {
+		return workeripc.RunCommandResult{}, err
+	}
+	return workeripc.RunCommandResult{
+		ExitCode: res.ExitCode, Stdout: res.Stdout, Stderr: res.Stderr, Truncated: res.Truncated,
+	}, nil
+}

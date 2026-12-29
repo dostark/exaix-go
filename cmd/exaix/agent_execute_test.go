@@ -1218,6 +1218,7 @@ func (w *execTestWorkspace) EnvFile() string             { return "/attempt/toke
 func (w *execTestWorkspace) IPCDir() string              { return w.ipcDir }
 func (w *execTestWorkspace) StagingDir() string          { return w.stagingDir }
 func (w *execTestWorkspace) WorkDir() string             { return "/attempt/work" }
+func (w *execTestWorkspace) DepsDir() string             { return "/attempt/deps" }
 func (w *execTestWorkspace) SeccompProfile() string      { return "/attempt/seccomp.json" }
 func (w *execTestWorkspace) AgentSHA256() leaf.Digest    { return "" }
 

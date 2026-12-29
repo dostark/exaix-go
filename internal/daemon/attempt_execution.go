@@ -12,6 +12,7 @@ import (
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 // Execute-step HITL journal actions.
@@ -95,6 +96,128 @@ func (h *attemptHandler) ExecutionTurn(
 		return h.admitNativeReply(response, spec.Native)
 	}
 	return response, nil
+}
+
+type runCommandSetup struct {
+	workspace ExecutionWorkspace
+	cfg       schemas.RunCommandConfig
+	runner    CommandRunner
+}
+
+// RunCommand validates one worker run_command call, runs a daemon command container and
+// parks the run for approval when the command reports a missing dependency.
+func (h *attemptHandler) RunCommand(
+	ctx context.Context, req RunCommandRequest,
+) (RunCommandResult, error) {
+	setup, err := h.commandRunSetup(req)
+	if err != nil {
+		return RunCommandResult{}, err
+	}
+	result, err := h.runCommandContainer(ctx, setup, req)
+	if err != nil {
+		return RunCommandResult{}, err
+	}
+	if failure := l0.ClassifyCommandFailure(
+		result.ExitCode, result.Stdout+"\n"+result.Stderr,
+	); failure == l0.RunCommandReasonDependencyUnavailable {
+		return h.resolveDependencyUnavailable(ctx, setup, req)
+	}
+	return result, nil
+}
+
+func (h *attemptHandler) commandRunSetup(req RunCommandRequest) (runCommandSetup, error) {
+	if h == nil || h.run == nil || h.coordinator == nil ||
+		h.run.req.Task != AttemptTaskExecuteStep || h.run.req.ExecuteStep == nil ||
+		!runCommandTaskEnabled(h.run.req.ExecuteStep.Task) {
+		return runCommandSetup{}, errRunCommandDenied
+	}
+	workspace, ok := h.workspace.(ExecutionWorkspace)
+	if !ok || workspace.WorkDir() == "" || workspace.DepsDir() == "" {
+		return runCommandSetup{}, errRunCommandDenied
+	}
+	if err := validateRunCommandCall(req); err != nil {
+		return runCommandSetup{}, err
+	}
+	cfg := h.coordinator.commandConfig().Config.Tools.RunCommand
+	if !cfg.Enabled || attempt.ValidateImageDigest(cfg.Image) != nil {
+		return runCommandSetup{}, errRunCommandDenied
+	}
+	runner := h.coordinator.cfg.CommandRunner
+	if runner == nil {
+		return runCommandSetup{}, errRunCommandDenied
+	}
+	return runCommandSetup{workspace: workspace, cfg: cfg, runner: runner}, nil
+}
+
+func validateRunCommandCall(req RunCommandRequest) error {
+	if err := (l0.CommandPolicy{}).Validate(req.Command, req.Args); err != nil {
+		return err
+	}
+	if req.Cwd != "" {
+		if _, valid := l0.CanonicalWorkPath(req.Cwd); !valid {
+			return errRunCommandDenied
+		}
+	}
+	return nil
+}
+
+func (c *AttemptCoordinator) commandConfig() PlanningConfigSnapshot {
+	if c.cfg.PlanningConfig != nil {
+		return c.cfg.PlanningConfig()
+	}
+	return PlanningConfigSnapshot{}
+}
+
+func (h *attemptHandler) runCommandContainer(
+	ctx context.Context, setup runCommandSetup, req RunCommandRequest,
+) (RunCommandResult, error) {
+	commandID, err := h.coordinator.cfg.NewID()
+	if err != nil {
+		return RunCommandResult{}, err
+	}
+	command := append([]string{req.Command}, req.Args...)
+	raw, err := setup.runner.RunCommand(ctx, CommandRunSpec{
+		CommandID: commandID, Command: command,
+		WorkRoot: setup.workspace.WorkDir(), WorkDir: setup.workspace.WorkDir(),
+		DepsRoot: setup.workspace.DepsDir(), DepsDir: setup.workspace.DepsDir(),
+		Cwd: req.Cwd, Config: setup.cfg,
+	})
+	if err != nil {
+		return RunCommandResult{}, err
+	}
+	return RunCommandResult(raw), nil
+}
+
+func (h *attemptHandler) resolveDependencyUnavailable(
+	ctx context.Context, setup runCommandSetup, req RunCommandRequest,
+) (RunCommandResult, error) {
+	toolchain, detected := l0.DetectToolchain(req.Command)
+	gate := h.coordinator.cfg.Dependencies
+	if !detected || gate == nil {
+		return RunCommandResult{}, errRunCommandDenied
+	}
+	payload := runCommandDepUnavailablePayload{
+		RunID: h.run.req.RunID, TraceID: h.run.traceID,
+		Reason: l0.RunCommandReasonDependencyUnavailable, Toolchain: string(toolchain),
+	}
+	if err := h.coordinator.appendRow(ctx, h.run, EventRunCommandDepUnavailable, payload); err != nil {
+		return RunCommandResult{}, err
+	}
+	h.coordinator.logger.Warn(EventRunCommandDepUnavailable,
+		fieldRunID, string(h.run.req.RunID), fieldTraceIDValue, h.run.traceID,
+		fieldReasonCode, payload.Reason, fieldToolchain, payload.Toolchain)
+	approved, err := gate.AwaitApproval(ctx, DependencyRequest{
+		RunID: h.run.req.RunID, TraceID: h.run.traceID, Step: h.run.req.Step,
+		Toolchain: toolchain, WorkDir: setup.workspace.WorkDir(), DepsDir: setup.workspace.DepsDir(),
+		Taint: h.run.req.DependencyTaint,
+	})
+	if err != nil {
+		return RunCommandResult{}, err
+	}
+	if !approved {
+		return RunCommandResult{}, errDependencyNotPending
+	}
+	return h.runCommandContainer(ctx, setup, req)
 }
 
 func (h *attemptHandler) executionTurnReady(ctx context.Context) (*ExecuteStepSpec, error) {

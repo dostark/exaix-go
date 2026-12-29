@@ -206,6 +206,7 @@ func runDaemonOwned(
 	if planning.planControl != nil {
 		handlePlan = planning.planControl.Handle
 	}
+	handleDependency := planning.dependencyControl
 	var handleSubmit func(context.Context, daemon.ControlRequest) daemon.ControlResponse
 	if planning.submitter != nil {
 		handleSubmit = planning.submitter.Submit
@@ -223,6 +224,7 @@ func runDaemonOwned(
 		RequestSubmit:      handleSubmit,
 		RequestClarify:     planning.clarifier,
 		PlanControl:        handlePlan,
+		DependencyControl:  handleDependency,
 		ExecutionScheduler: planning.execution.scheduler,
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),

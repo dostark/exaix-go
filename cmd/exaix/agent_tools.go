@@ -18,26 +18,30 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/workeripc"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
-	coreToolPathParam       = "path"
-	coreToolContentParam    = "content"
-	coreToolListRoot        = "."
-	coreToolWriteTempPrefix = ".exaix-write-"
-	coreToolWriteTempBytes  = 8
-	coreToolDirMode         = 0o755
-	coreToolFileMode        = 0o644
-	coreToolExecFileMode    = 0o755
-	coreToolExecBits        = 0o111
-	coreToolTempMode        = 0o600
-	coreToolUnsupportedFmt  = "Tool '%s' is not offered in execute-step"
-	coreToolHITLDeniedFmt   = "Tool '%s' call denied: confirmation_required"
-	coreToolTooLargeFmt     = "File: %s too large"
-	coreToolNotFoundFmt     = "File: %s not found"
-	coreToolCanceledText    = "canceled"
-	coreToolDeadlineText    = "deadline_exceeded"
+	coreToolPathParam        = "path"
+	coreToolContentParam     = "content"
+	coreToolListRoot         = "."
+	coreToolWriteTempPrefix  = ".exaix-write-"
+	coreToolWriteTempBytes   = 8
+	coreToolDirMode          = 0o755
+	coreToolFileMode         = 0o644
+	coreToolExecFileMode     = 0o755
+	coreToolExecBits         = 0o111
+	coreToolTempMode         = 0o600
+	coreToolUnsupportedFmt   = "Tool '%s' is not offered in execute-step"
+	coreToolHITLDeniedFmt    = "Tool '%s' call denied: confirmation_required"
+	coreToolTooLargeFmt      = "File: %s too large"
+	coreToolNotFoundFmt      = "File: %s not found"
+	coreToolCanceledText     = "canceled"
+	coreToolDeadlineText     = "deadline_exceeded"
+	coreToolRunCommandFailed = "run_command_failed"
+	coreToolRunCommandArgs   = "args"
+	coreToolRunCommandCwd    = "cwd"
 	// The content limit bounds the file text of one read result, for the memory limit of the worker.
 	coreToolMaxContentBytes = 1 << 20
 )
@@ -223,10 +227,31 @@ type coreToolExecutor struct {
 	maxFileBytes    int64
 	grepMaxResults  int
 	grepExcludeDirs []string
+	options         l0.CoreExecutionOptions
+	runCommand      coreToolRunCommandFunc
 	enforceHITL     bool
 	approvedWrites  map[l0.ExecutionWriteCall]struct{}
 	refusedCalls    []attempt.RefusedCall
 	refusedSeen     map[string]struct{}
+}
+
+type coreToolRunCommandFunc func(
+	ctx context.Context, request workeripc.RunCommandRequest,
+) (workeripc.RunCommandResult, error)
+
+func workerRunCommand(socket, token string) coreToolRunCommandFunc {
+	return func(ctx context.Context, request workeripc.RunCommandRequest) (workeripc.RunCommandResult, error) {
+		resp, err := workeripc.Send(ctx, socket, workeripc.Request{
+			Op: attempt.IPCOpRunCommand, Token: token, RunCommand: &request,
+		})
+		if err != nil {
+			return workeripc.RunCommandResult{}, err
+		}
+		if !resp.OK || resp.RunCommand == nil {
+			return workeripc.RunCommandResult{}, errors.New("run_command_refused")
+		}
+		return workeripc.DecodeRunCommandResult(*resp.RunCommand)
+	}
 }
 
 func newCoreToolExecutor(root *os.Root) *coreToolExecutor {
@@ -303,8 +328,10 @@ func (e *coreToolExecutor) recordRefusedCall(tool, canonicalPath string) {
 	e.refusedCalls = append(e.refusedCalls, attempt.RefusedCall{Tool: tool, Path: canonicalPath})
 }
 
-func canonicalizeCoreToolCall(call l0.ProviderToolCall) (canonicalCore coreToolCall, refusal string) {
-	canonical, err := l0.CanonicalizeCoreExecutionCall(call.Name, call.Input)
+func canonicalizeCoreToolCall(
+	call l0.ProviderToolCall, options l0.CoreExecutionOptions,
+) (canonicalCore coreToolCall, refusal string) {
+	canonical, err := l0.CanonicalizeCoreExecutionCall(call.Name, call.Input, options)
 	if err != nil {
 		return coreToolCall{}, fmt.Sprintf(coreToolUnsupportedFmt, call.Name)
 	}
@@ -315,15 +342,20 @@ func executeCoreTool(ctx context.Context, executor *coreToolExecutor, call l0.Pr
 	if executor == nil || executor.root == nil {
 		return coreToolFailure(fmt.Sprintf(coreToolUnsupportedFmt, call.Name))
 	}
-	canonical, refusal := canonicalizeCoreToolCall(call)
+	canonical, refusal := canonicalizeCoreToolCall(call, executor.options)
 	if refusal != "" {
 		return coreToolFailure(refusal)
 	}
-	if message, invalid := l0.CoreExecutionToolParamError(canonical.Tool, canonical.Params); invalid {
+	if message, invalid := l0.CoreExecutionToolParamError(
+		canonical.Tool, canonical.Params, executor.options,
+	); invalid {
 		return coreToolFailure(message)
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return coreToolFailure(coreContextErrorText(ctxErr))
+	}
+	if canonical.Tool == string(leaf.ToolRunCommand) {
+		return executeCoreRunCommand(ctx, executor, canonical)
 	}
 	write, isWrite, err := l0.ExecutionWriteCallOf(call.Name, call.Input)
 	if err != nil {
@@ -336,6 +368,60 @@ func executeCoreTool(ctx context.Context, executor *coreToolExecutor, call l0.Pr
 		return executeCoreReadFile(ctx, executor, call.ID, canonical)
 	}
 	return executeCoreDirectoryRead(ctx, executor, call.ID, canonical)
+}
+
+func executeCoreRunCommand(
+	ctx context.Context, executor *coreToolExecutor, canonical coreToolCall,
+) l0.ToolResult {
+	if err := (l0.CommandPolicy{}).ValidateCall(canonical.Params); err != nil {
+		return coreToolFailure(err.Error())
+	}
+	command, _ := coreToolStringParam(canonical.Params, "command")
+	args, ok := coreToolStringSliceParam(canonical.Params, coreToolRunCommandArgs)
+	if !ok {
+		return coreToolFailure("run_command requires 'args' array of strings")
+	}
+	cwd, _ := coreToolStringParam(canonical.Params, coreToolRunCommandCwd)
+	if cwd != "" {
+		canonicalCwd, valid := l0.CanonicalWorkPath(cwd)
+		if !valid {
+			return coreToolFailure(l0.ExecutionPathTraversalMessage)
+		}
+		cwd = canonicalCwd
+	}
+	if executor.runCommand == nil {
+		return coreToolFailure(fmt.Sprintf(coreToolUnsupportedFmt, canonical.Tool))
+	}
+	result, err := executor.runCommand(ctx, workeripc.RunCommandRequest{
+		Command: command, Args: args, Cwd: cwd,
+	})
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return coreToolFailure(coreContextErrorText(ctxErr))
+		}
+		return coreToolFailure(coreToolRunCommandFailed)
+	}
+	return coreToolDataSuccess(struct {
+		Output    string `json:"output"`
+		ExitCode  int    `json:"exitCode"`
+		Truncated bool   `json:"truncated,omitempty"`
+	}{
+		Output: result.Stdout + result.Stderr, ExitCode: result.ExitCode, Truncated: result.Truncated,
+	})
+}
+
+func coreToolStringSliceParam(params l0.ToolParams, key string) ([]string, bool) {
+	for _, param := range params {
+		if param.Key != key {
+			continue
+		}
+		var value []string
+		if json.Unmarshal(param.Value, &value) != nil {
+			return nil, false
+		}
+		return value, true
+	}
+	return nil, true
 }
 
 // executeCoreWrite checks the paths and the approval of one write and runs it.

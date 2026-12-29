@@ -37,6 +37,8 @@ type executionResources struct {
 	Lease             l1.EffectLease
 	Attempts          *daemon.AttemptCoordinator
 	Runtime           daemon.AttemptReclaimer
+	Parks             *daemon.ParkWriter
+	CommandRunner     daemon.CommandRunner
 	ProviderSelection l0.ProviderSelection
 	Image             string
 	ContextWindow     int64
@@ -71,15 +73,20 @@ func openExecution(res executionResources) (daemonExecution, error) {
 	rt := daemon.ExecutionRuntime{
 		Journal: res.Journal, Runs: res.Runs, Clock: res.Clock, NewID: res.NewID, Logger: logger,
 	}
-	parks, err := daemon.NewParkWriter(daemon.ParkWriterConfig{
-		ExecutionRuntime: rt, Config: res.Config,
-	})
-	if err != nil {
-		return daemonExecution{}, err
+	parks := res.Parks
+	if parks == nil {
+		var err error
+		parks, err = daemon.NewParkWriter(daemon.ParkWriterConfig{
+			ExecutionRuntime: rt, Config: res.Config,
+		})
+		if err != nil {
+			return daemonExecution{}, err
+		}
 	}
 	var scheduler *daemon.StepScheduler
 	handoff, err := daemon.NewExecutionHandoff(daemon.ExecutionHandoffConfig{
 		ExecutionRuntime: rt, Approvals: res.Journal, Scanner: res.Journal,
+		Config: res.Config, CommandRunner: res.CommandRunner,
 		Notify: func(runID leaf.RunID) {
 			if scheduler != nil {
 				scheduler.Notify(runID)
@@ -94,7 +101,8 @@ func openExecution(res executionResources) (daemonExecution, error) {
 		Submissions: res.Journal, Portals: res.Journal, Lease: res.Lease,
 		Git: res.Git, Broker: res.Broker, IgnoreCheck: res.IgnoreCheck,
 		Attempts: res.Attempts, Blueprints: res.Blueprints,
-		Config: res.Config, ProviderSelection: res.ProviderSelection, Image: res.Image,
+		Config: res.Config, CommandRunner: res.CommandRunner,
+		ProviderSelection: res.ProviderSelection, Image: res.Image,
 		ContextWindow: res.ContextWindow, BudgetPolicy: res.BudgetPolicy, Skills: res.Skills,
 	})
 	if err != nil {

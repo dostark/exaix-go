@@ -181,6 +181,7 @@ type StepExecutorConfig struct {
 	Attempts          *AttemptCoordinator
 	Blueprints        l1.BlueprintSource
 	Config            func() PlanningConfigSnapshot
+	CommandRunner     CommandRunner
 	ProviderSelection l0.ProviderSelection
 	Image             string
 	ContextWindow     int64
@@ -446,7 +447,14 @@ func (s *stepExecutor) loadBinding(
 	if err != nil {
 		return executionBinding{}, err
 	}
-	stepPlan, plan, err := loadPlanStep(ctx, directory, step, grant)
+	blueprint, err := l1.LoadBlueprint(
+		ctx, s.cfg.Blueprints, run.Agent.Blueprint, snapshot.Config.Agents.DefaultModel,
+	)
+	if err != nil {
+		return executionBinding{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	options := s.coreExecutionOptions(snapshot, blueprint, schemas.PlanStep{})
+	stepPlan, plan, err := loadPlanStep(ctx, directory, step, grant, options)
 	if err != nil {
 		return executionBinding{}, err
 	}
@@ -462,16 +470,23 @@ func (s *stepExecutor) loadBinding(
 	if err != nil {
 		return executionBinding{}, err
 	}
-	blueprint, err := l1.LoadBlueprint(
-		ctx, s.cfg.Blueprints, run.Agent.Blueprint, snapshot.Config.Agents.DefaultModel,
-	)
-	if err != nil {
-		return executionBinding{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
-	}
 	return executionBinding{
 		run: run, plan: plan, step: stepPlan, grant: stored, blueprint: blueprint,
 		objective: objective, alias: alias,
 	}, nil
+}
+
+func (s *stepExecutor) coreExecutionOptions(
+	snapshot PlanningConfigSnapshot, blueprint l1.LoadedBlueprint, step schemas.PlanStep,
+) l0.CoreExecutionOptions {
+	reason := runCommandOfferReason(snapshot, blueprint, s.cfg.CommandRunner, step)
+	return l0.CoreExecutionOptions{RunCommandEnabled: reason == ""}
+}
+
+func (s *stepExecutor) commitExecutionOptions(snapshot PlanningConfigSnapshot) l0.CoreExecutionOptions {
+	cfg := snapshot.Config.Tools.RunCommand
+	enabled := cfg.Enabled && attempt.ValidateImageDigest(cfg.Image) == nil && s.cfg.CommandRunner != nil
+	return l0.CoreExecutionOptions{RunCommandEnabled: enabled}
 }
 
 func (s *stepExecutor) loadApproval(
@@ -518,6 +533,7 @@ func loadRunAndAlias(
 
 func loadPlanStep(
 	ctx context.Context, directory *l1.RunDirectory, step int, grant schemas.ApprovalGrant,
+	options ...l0.CoreExecutionOptions,
 ) (schemas.PlanStep, schemas.Plan, error) {
 	planSlot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
 	if err != nil {
@@ -532,7 +548,7 @@ func loadPlanStep(
 	}
 	plan, err := schemas.DecodePlan(planBytes, schemas.DefaultLimits())
 	if err == nil {
-		err = l0.ValidateCoreExecutionPlan(plan)
+		err = l0.ValidateCoreExecutionPlan(plan, options...)
 	}
 	if err != nil {
 		return schemas.PlanStep{}, schemas.Plan{}, storedPlanRefusal(err)
@@ -798,7 +814,13 @@ func (s *stepExecutor) buildCoreExecutionTask(
 	if err != nil {
 		return nil, err
 	}
-	actions, err := executionActionsForStep(binding.step)
+	offerReason := runCommandOfferReason(snapshot, binding.blueprint, s.cfg.CommandRunner, binding.step)
+	if offerReason != "" && snapshot.Config.Tools.RunCommand.Enabled {
+		s.cfg.Logger.Info(RecordRunCommandOfferWithheld,
+			fieldRunID, string(runID), fieldStep, binding.step.Step, fieldReasonCode, offerReason)
+	}
+	options := l0.CoreExecutionOptions{RunCommandEnabled: offerReason == ""}
+	actions, err := executionActionsForStep(binding.step, options)
 	if err != nil {
 		return nil, err
 	}
@@ -810,12 +832,14 @@ func (s *stepExecutor) buildCoreExecutionTask(
 	if err != nil {
 		return nil, err
 	}
-	sections, err := s.budgetedPrompt(binding, budget.Sections, snapshot.Config.Agents, alias, runID, native != nil)
+	sections, err := s.budgetedPrompt(
+		binding, budget.Sections, snapshot.Config.Agents, alias, runID, options, native != nil,
+	)
 	if err != nil {
 		return nil, err
 	}
-	allowedTools := l0.CoreExecutionToolNames()
-	prompt, err := l0.BuildExecutionPrompt(executionPromptInput(sections, native != nil))
+	allowedTools := l0.CoreExecutionToolNames(options)
+	prompt, err := l0.BuildExecutionPrompt(executionPromptInput(sections, options, native != nil))
 	if err != nil {
 		return nil, err
 	}
@@ -842,13 +866,15 @@ func (s *stepExecutor) buildCoreExecutionTask(
 	return &ExecuteStepSpec{RunID: runID, Step: step, Prompt: prompt, Task: task, Native: native}, nil
 }
 
-func executionPromptInput(sections attempt.ExecutionPrompt, native bool) l0.PromptInput {
+func executionPromptInput(
+	sections attempt.ExecutionPrompt, options l0.CoreExecutionOptions, native bool,
+) l0.PromptInput {
 	return l0.PromptInput{
 		SystemPrompt: sections.SystemPrompt, Role: sections.Role,
 		Capabilities: strings.Join(sections.Capabilities, ", "), Request: sections.Request,
 		Plan: sections.Plan, ApprovedActions: sections.ApprovedActions, Portal: sections.Portal,
 		TraceID: sections.TraceID, PortalContext: sections.PortalContext, Skills: sections.Skills,
-		ToolGuidance: sections.ToolGuidance, VisibleTools: l0.CoreExecutionToolNames(), NativeTools: native,
+		ToolGuidance: sections.ToolGuidance, VisibleTools: l0.CoreExecutionToolNames(options), NativeTools: native,
 	}
 }
 
@@ -868,7 +894,7 @@ func (s *stepExecutor) promptBudget(binding executionBinding) (l0.PromptBudget, 
 // budgetedPrompt returns the prompt sections inside their budgets.
 func (s *stepExecutor) budgetedPrompt(
 	binding executionBinding, budget l0.PromptBudgetSections, agents schemas.AgentsConfig,
-	alias string, runID leaf.RunID, native bool,
+	alias string, runID leaf.RunID, options l0.CoreExecutionOptions, native bool,
 ) (attempt.ExecutionPrompt, error) {
 	prompt := attempt.ExecutionPrompt{
 		SystemPrompt: binding.blueprint.SystemPrompt, Role: executionRole(binding),
@@ -905,13 +931,15 @@ func (s *stepExecutor) budgetedPrompt(
 		if historyRunes > 0 {
 			limit = min(limit, historyRunes)
 		}
-		guidance, skipped := l0.RenderAciDocFragments(l0.CoreExecutionTools(), l0.CoreExecutionToolNames(), limit)
+		guidance, skipped := l0.RenderAciDocFragments(
+			l0.CoreExecutionTools(options), l0.CoreExecutionToolNames(options), limit,
+		)
 		prompt.ToolGuidance = guidance
 		if skipped {
 			cut = append(cut, "tool_guidance")
 		}
 	}
-	valuesCut, err := showActionValues(&prompt, binding.step, budget, native)
+	valuesCut, err := showActionValues(&prompt, binding.step, budget, options, native)
 	if valuesCut {
 		cut = append(cut, "approved_actions")
 	}
@@ -930,9 +958,10 @@ func approvedStepRunes(prompt attempt.ExecutionPrompt, budget l0.PromptBudgetSec
 // showActionValues adds the other parameters of the approved actions to a prompt that has all other sections. It
 // uses the free part of the plan budget and keeps bytes for the history. It reports whether a value is cut.
 func showActionValues(
-	prompt *attempt.ExecutionPrompt, step schemas.PlanStep, budget l0.PromptBudgetSections, native bool,
+	prompt *attempt.ExecutionPrompt, step schemas.PlanStep, budget l0.PromptBudgetSections,
+	options l0.CoreExecutionOptions, native bool,
 ) (bool, error) {
-	base, err := l0.BuildExecutionPrompt(executionPromptInput(*prompt, native))
+	base, err := l0.BuildExecutionPrompt(executionPromptInput(*prompt, options, native))
 	if err != nil {
 		return false, err
 	}
@@ -985,13 +1014,15 @@ func executionRole(binding executionBinding) string {
 	return binding.run.Agent.Blueprint
 }
 
-func executionActionsForStep(step schemas.PlanStep) ([]attempt.ExecutionAction, error) {
+func executionActionsForStep(
+	step schemas.PlanStep, options ...l0.CoreExecutionOptions,
+) ([]attempt.ExecutionAction, error) {
 	actions := make([]attempt.ExecutionAction, 0)
 	if !step.Actions.IsSet() {
 		return actions, nil
 	}
 	for _, action := range step.Actions.Value {
-		converted, err := convertExecutionAction(action)
+		converted, err := convertExecutionAction(action, options...)
 		if err != nil {
 			return nil, err
 		}
@@ -1000,9 +1031,16 @@ func executionActionsForStep(step schemas.PlanStep) ([]attempt.ExecutionAction, 
 	return actions, nil
 }
 
-func convertExecutionAction(action schemas.PlanAction) (attempt.ExecutionAction, error) {
-	if err := l0.ValidateCoreExecutionAction(action); err != nil {
+func convertExecutionAction(
+	action schemas.PlanAction, options ...l0.CoreExecutionOptions,
+) (attempt.ExecutionAction, error) {
+	if err := l0.ValidateCoreExecutionAction(action, options...); err != nil {
 		return attempt.ExecutionAction{}, ErrExecutionConfig
+	}
+	if l0.CanonicalizeToolName(action.Tool) == string(leaf.ToolRunCommand) {
+		if err := validateRunCommandAction(action); err != nil {
+			return attempt.ExecutionAction{}, ErrExecutionConfig
+		}
 	}
 	params, err := l0.PlanParamsJSON(action.Params)
 	if err != nil {
@@ -1260,7 +1298,9 @@ func (s *stepExecutor) CommitAcceptedStep(
 		}
 		return CommitStepOutcome{}, err
 	}
-	planStep, plan, err := loadPlanStep(ctx, directory, step, grant)
+	planStep, plan, err := loadPlanStep(
+		ctx, directory, step, grant, s.commitExecutionOptions(s.cfg.Config()),
+	)
 	if err != nil {
 		if refused, ok := errors.AsType[*executionBindingError](err); ok {
 			return s.parkCommit(ctx, runID, grant, outcome, refused.reason)

@@ -38,12 +38,15 @@ const (
 	ControlOpRequestClarify    = "request.clarify"
 	ControlOpPlanShow          = "plan.show"
 	ControlOpPlanApprove       = "plan.approve"
+	ControlOpDependencyApprove = "dependency.approve"
 
 	PortalControlDeadline = 10 * time.Second
 	// PlanControlDeadline bounds one plan.show or plan.approve exchange.
 	PlanControlDeadline = 10 * time.Second
 	// MaxPlanControlRequestBytes bounds one plan request line, including its newline.
 	MaxPlanControlRequestBytes = 1024
+	// MaxDependencyControlRequestBytes bounds one dependency approval request line.
+	MaxDependencyControlRequestBytes = 1024
 	// MaxPlanControlResponseBytes bounds one plan response line, including its newline.
 	MaxPlanControlResponseBytes = 4096
 
@@ -111,6 +114,7 @@ type ControlRequest struct {
 	Answers     []ClarifyAnswer    `json:"answers,omitempty"`
 	RunID       leaf.RunID         `json:"run_id,omitempty"`
 	PlanDigest  leaf.Digest        `json:"plan_digest,omitempty"`
+	Toolchain   string             `json:"toolchain,omitempty"`
 	Peer        PeerIdentity       `json:"-"`
 }
 
@@ -182,6 +186,7 @@ var controlDecoders = map[string]func([]byte) (ControlRequest, bool){
 	ControlOpRequestClarify:    decodeRequestClarify,
 	ControlOpPlanShow:          decodePlanShow,
 	ControlOpPlanApprove:       decodePlanApprove,
+	ControlOpDependencyApprove: decodeDependencyApprove,
 }
 
 // DecodeControlRequest decodes one control object using the fields allowed for its operation.
@@ -191,6 +196,9 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 		return ControlRequest{}, false
 	}
 	if IsPlanControlOp(header.Op) && len(line) > MaxPlanControlRequestBytes {
+		return ControlRequest{}, false
+	}
+	if header.Op == ControlOpDependencyApprove && len(line) > MaxDependencyControlRequestBytes {
 		return ControlRequest{}, false
 	}
 	decode, ok := controlDecoders[header.Op]
@@ -309,6 +317,27 @@ func decodePlanApprove(line []byte) (ControlRequest, bool) {
 
 // IsPlanControlOp reports whether the daemon recognizes an operation as a plan command.
 func IsPlanControlOp(op string) bool { return op == ControlOpPlanShow || op == ControlOpPlanApprove }
+
+// decodeDependencyApprove accepts only the version, the operation, one run ID and one toolchain.
+func decodeDependencyApprove(line []byte) (ControlRequest, bool) {
+	w, ok := decodeStrict[struct {
+		Version   int    `json:"v"`
+		Op        string `json:"op"`
+		RunID     string `json:"run_id"`
+		Toolchain string `json:"toolchain"`
+	}](line)
+	if !ok {
+		return ControlRequest{}, false
+	}
+	runID, runErr := leaf.ParseRunID(w.RunID)
+	toolchain, toolchainOK := parseDependencyToolchain(w.Toolchain)
+	if runErr != nil || !toolchainOK {
+		return ControlRequest{}, false
+	}
+	return ControlRequest{
+		Version: w.Version, Op: w.Op, RunID: runID, Toolchain: string(toolchain),
+	}, true
+}
 
 const requestFileSuffix = ".md"
 

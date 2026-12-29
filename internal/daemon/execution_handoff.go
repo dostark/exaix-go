@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -24,9 +25,11 @@ const (
 // ExecutionHandoffConfig carries the approved-run handoff dependencies.
 type ExecutionHandoffConfig struct {
 	ExecutionRuntime
-	Approvals l1.ApprovalReader
-	Scanner   l1.ApprovalRunScanner
-	Notify    func(leaf.RunID)
+	Approvals     l1.ApprovalReader
+	Scanner       l1.ApprovalRunScanner
+	Config        func() PlanningConfigSnapshot
+	CommandRunner CommandRunner
+	Notify        func(leaf.RunID)
 }
 
 // ExecutionHandoff validates a committed plan approval and transitions the run to executing.
@@ -182,10 +185,21 @@ func (h *ExecutionHandoff) loadBoundPlan(ctx context.Context, runID leaf.RunID) 
 	if !grantMatchesApproval(grant, approval, run, runID) {
 		return boundPlan{}, &HandoffRefusal{Reason: PlanReasonApprovalBindingMissing}
 	}
-	if err := l0.ValidateCoreExecutionPlan(plan); err != nil {
+	if err := l0.ValidateCoreExecutionPlan(plan, h.coreExecutionOptions()); err != nil {
 		return boundPlan{}, handoffPlanRefusal(err)
 	}
 	return boundPlan{plan: plan, digest: approval.PlanDigest, requestID: run.RequestID}, nil
+}
+
+func (h *ExecutionHandoff) coreExecutionOptions() l0.CoreExecutionOptions {
+	if h.cfg.Config == nil {
+		return l0.CoreExecutionOptions{}
+	}
+	cfg := h.cfg.Config().Config.Tools.RunCommand
+	return l0.CoreExecutionOptions{
+		RunCommandEnabled: cfg.Enabled && attempt.ValidateImageDigest(cfg.Image) == nil &&
+			h.cfg.CommandRunner != nil,
+	}
 }
 
 func handoffPlanRefusal(err error) error {
