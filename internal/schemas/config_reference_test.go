@@ -21,7 +21,17 @@ const (
 
 // goOnlyLeafPaths lists the settings of a shared section that the reference implementation does not have.
 func goOnlyLeafPaths() []string {
-	return []string{"tools.maxfilebytes"}
+	return []string{
+		"tools.maxfilebytes",
+		"tools.runcommand.timeoutms",
+		"tools.runcommand.stalltimeoutms",
+		"tools.runcommand.maxoutputbytes",
+		"tools.runcommand.memorylimit",
+		"tools.runcommand.cpulimit",
+		"tools.runcommand.pidslimit",
+		"tools.runcommand.tmpfslimit",
+		"tools.runcommand.workdisklimit",
+	}
 }
 
 // goOnlyTopLevelSections lists the top-level blocks that the reference decoder does not have.

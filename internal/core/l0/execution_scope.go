@@ -77,7 +77,11 @@ func StepScopeOf(step schemas.PlanStep) (StepScope, error) {
 // validatePlanWrite refuses an action that StepScopeOf refuses. Without this check, that refusal comes only
 // after the attempt.
 func validatePlanWrite(action schemas.PlanAction) error {
-	_, _, err := planActionWrite(action)
+	return validatePlanWriteWith(action)
+}
+
+func validatePlanWriteWith(action schemas.PlanAction, options ...CoreExecutionOptions) error {
+	_, _, err := planActionWrite(action, options...)
 	if err == nil {
 		return nil
 	}
@@ -87,8 +91,10 @@ func validatePlanWrite(action schemas.PlanAction) error {
 	return &PlanApprovalError{Reason: PlanApprovalReasonInvalidWriteAction}
 }
 
-func planActionWrite(action schemas.PlanAction) (call ExecutionWriteCall, ok bool, err error) {
-	if ValidateCoreExecutionAction(action) != nil {
+func planActionWrite(
+	action schemas.PlanAction, options ...CoreExecutionOptions,
+) (call ExecutionWriteCall, ok bool, err error) {
+	if ValidateCoreExecutionAction(action, options...) != nil {
 		return call, false, &PlanApprovalError{Reason: PlanApprovalReasonUnsupportedExecutionTool}
 	}
 	if !IsExecutionWriteTool(CanonicalizeToolName(action.Tool)) {

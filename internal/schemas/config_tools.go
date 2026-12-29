@@ -2,6 +2,7 @@ package schemas
 
 import (
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -30,6 +31,15 @@ const (
 	keyMaxResponseSizeKB    = "max_response_size_kb"
 	keyMaxResults           = "max_results"
 	keyExcludeDirs          = "exclude_dirs"
+	keyRunCommand           = "run_command"
+	keyRunCommandImage      = "image"
+	keyStallTimeoutMs       = "stall_timeout_ms"
+	keyMaxOutputBytes       = "max_output_bytes"
+	keyMemoryLimit          = "memory_limit"
+	keyCPULimit             = "cpu_limit"
+	keyPIDsLimit            = "pids_limit"
+	keyTmpfsLimit           = "tmpfs_limit"
+	keyWorkDiskLimit        = "work_disk_limit"
 
 	// Defaults.
 	defaultLintPolicyRoot    = "lint"
@@ -73,6 +83,39 @@ const (
 	defaultFetchMaxRespKB = 50.0
 	defaultFetchTimeoutMs = 5000.0
 	defaultGrepMaxResults = 50.0
+
+	// Run command.
+	defaultRunCommandTimeoutMs      = 120000
+	minRunCommandTimeoutMs          = 1000
+	maxRunCommandTimeoutMs          = 1800000
+	defaultRunCommandStallTimeoutMs = 30000
+	minRunCommandStallTimeoutMs     = 1000
+	maxRunCommandStallTimeoutMs     = 1800000
+	defaultRunCommandMaxOutputBytes = 1048576
+	minRunCommandMaxOutputBytes     = 4096
+	maxRunCommandMaxOutputBytes     = 16777216
+	defaultRunCommandPIDsLimit      = 64
+	minRunCommandPIDsLimit          = 1
+	maxRunCommandPIDsLimit          = 1024
+	defaultRunCommandMemoryLimit    = "2g"
+	defaultRunCommandCPULimit       = "2.0"
+	defaultRunCommandTmpfsLimit     = "256m"
+	defaultRunCommandWorkDiskLimit  = "1g"
+	minRunCommandSizeBytes          = 1 << 20
+	maxRunCommandMemoryBytes        = 32 << 30
+	maxRunCommandTmpfsBytes         = 4 << 30
+	maxRunCommandWorkDiskBytes      = 16 << 30
+	maxRunCommandCPUs               = 64.0
+	maxRunCommandImageBytes         = 255
+	minRunCommandSizeLen            = 2
+	maxRunCommandSizeDigits         = 6
+	runCommandKibi                  = 1 << 10
+	runCommandMebi                  = 1 << 20
+	runCommandGibi                  = 1 << 30
+	runCommandImageDigestDelimiter  = "@sha256:"
+	msgTagOnlyImageRefused          = "tag_only_image_refused"
+	msgRunCommandInvalidSize        = "invalid size limit"
+	msgRunCommandInvalidCPULimit    = "invalid cpu limit"
 )
 
 // LintSettings holds bounded operator settings for verification lint checks.
@@ -99,6 +142,20 @@ type GrepSearchConfig struct {
 	ExcludeDirs []string
 }
 
+// RunCommandConfig holds [tools.run_command] settings.
+type RunCommandConfig struct {
+	Enabled        bool
+	Image          string
+	TimeoutMS      int
+	StallTimeoutMS int
+	MaxOutputBytes int
+	MemoryLimit    string
+	CPULimit       string
+	PIDsLimit      int
+	TmpfsLimit     string
+	WorkDiskLimit  string
+}
+
 // ToolsConfig holds the [tools] configuration section.
 type ToolsConfig struct {
 	StrictParams         bool
@@ -112,6 +169,7 @@ type ToolsConfig struct {
 	MaxFileBytes         int
 	FetchURL             FetchURLConfig
 	GrepSearch           GrepSearchConfig
+	RunCommand           RunCommandConfig
 	ConfirmationTimeoutS Field[float64]
 }
 
@@ -200,14 +258,218 @@ func defaultToolsConfig() ToolsConfig {
 			MaxResults:  defaultGrepMaxResults,
 			ExcludeDirs: DefaultGrepExcludeDirs(),
 		},
+		RunCommand: defaultRunCommandConfig(),
 	}
+}
+
+func defaultRunCommandConfig() RunCommandConfig {
+	return RunCommandConfig{
+		Enabled:        false,
+		Image:          "",
+		TimeoutMS:      defaultRunCommandTimeoutMs,
+		StallTimeoutMS: defaultRunCommandStallTimeoutMs,
+		MaxOutputBytes: defaultRunCommandMaxOutputBytes,
+		MemoryLimit:    defaultRunCommandMemoryLimit,
+		CPULimit:       defaultRunCommandCPULimit,
+		PIDsLimit:      defaultRunCommandPIDsLimit,
+		TmpfsLimit:     defaultRunCommandTmpfsLimit,
+		WorkDiskLimit:  defaultRunCommandWorkDiskLimit,
+	}
+}
+
+func decodeRunCommandConfig(
+	val Value,
+	fallback RunCommandConfig,
+	base Path,
+	issues []Issue,
+) (RunCommandConfig, []Issue) {
+	known := []string{
+		keyEnabled, keyRunCommandImage, keyTimeoutMs, keyStallTimeoutMs, keyMaxOutputBytes,
+		keyMemoryLimit, keyCPULimit, keyPIDsLimit, keyTmpfsLimit, keyWorkDiskLimit,
+	}
+	kept, kIssues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
+	issues = append(issues, kIssues...)
+	if val.Kind != KindMap {
+		return fallback, issues
+	}
+	out := fallback
+	out.Enabled, issues = optionalBool(kept, keyEnabled, out.Enabled, base, issues)
+	out.Image, issues = optionalStringDefault(kept, keyRunCommandImage, out.Image, base, issues)
+	out.TimeoutMS, issues = optionalIntDefault(
+		kept, keyTimeoutMs, out.TimeoutMS, rangeInt(minRunCommandTimeoutMs, maxRunCommandTimeoutMs), base, issues,
+	)
+	out.StallTimeoutMS, issues = optionalIntDefault(
+		kept, keyStallTimeoutMs, out.StallTimeoutMS,
+		rangeInt(minRunCommandStallTimeoutMs, maxRunCommandStallTimeoutMs), base, issues,
+	)
+	out.MaxOutputBytes, issues = optionalIntDefault(
+		kept, keyMaxOutputBytes, out.MaxOutputBytes,
+		rangeInt(minRunCommandMaxOutputBytes, maxRunCommandMaxOutputBytes), base, issues,
+	)
+	out.MemoryLimit, issues = optionalRunCommandSize(
+		kept, keyMemoryLimit, out.MemoryLimit,
+		minRunCommandSizeBytes, maxRunCommandMemoryBytes, base, issues,
+	)
+	out.CPULimit, issues = optionalRunCommandCPU(kept, keyCPULimit, out.CPULimit, base, issues)
+	out.PIDsLimit, issues = optionalIntDefault(
+		kept, keyPIDsLimit, out.PIDsLimit, rangeInt(minRunCommandPIDsLimit, maxRunCommandPIDsLimit), base, issues,
+	)
+	out.TmpfsLimit, issues = optionalRunCommandSize(
+		kept, keyTmpfsLimit, out.TmpfsLimit,
+		minRunCommandSizeBytes, maxRunCommandTmpfsBytes, base, issues,
+	)
+	out.WorkDiskLimit, issues = optionalRunCommandSize(
+		kept, keyWorkDiskLimit, out.WorkDiskLimit,
+		minRunCommandSizeBytes, maxRunCommandWorkDiskBytes, base, issues,
+	)
+	if (out.Image != "" || out.Enabled) && !isDigestPinnedRunCommandImage(out.Image) {
+		issues = append(issues, Issue{
+			Path:    base.Append(KeySeg(keyRunCommandImage)),
+			Code:    IssueCustom,
+			Message: msgTagOnlyImageRefused,
+		})
+	}
+	return out, issues
+}
+
+func optionalRunCommandSize(
+	fields map[string]Value,
+	key, fallback string,
+	minBytes, maxBytes int64,
+	base Path,
+	issues []Issue,
+) (string, []Issue) {
+	v, ok := fields[key]
+	if !ok {
+		return fallback, issues
+	}
+	p := base.Append(KeySeg(key))
+	if v.Kind != KindString {
+		return fallback, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedString})
+	}
+	bytes, valid := runCommandSizeBytes(v.Text)
+	if !valid {
+		return fallback, append(issues, Issue{Path: p, Code: IssueCustom, Message: msgRunCommandInvalidSize})
+	}
+	if bytes < minBytes {
+		return fallback, append(issues, Issue{Path: p, Code: IssueTooSmall, Message: msgMustBePositive})
+	}
+	if bytes > maxBytes {
+		return fallback, append(issues, Issue{Path: p, Code: IssueTooBig, Message: "size limit is too large"})
+	}
+	return v.Text, issues
+}
+
+func runCommandSizeBytes(raw string) (int64, bool) {
+	if len(raw) < minRunCommandSizeLen {
+		return 0, false
+	}
+	var multiplier int64
+	switch raw[len(raw)-1] {
+	case 'k':
+		multiplier = runCommandKibi
+	case 'm':
+		multiplier = runCommandMebi
+	case 'g':
+		multiplier = runCommandGibi
+	default:
+		return 0, false
+	}
+	digits := raw[:len(raw)-1]
+	if len(digits) > maxRunCommandSizeDigits || (digits[0] == '0' && len(digits) > 1) {
+		return 0, false
+	}
+	for i := range len(digits) {
+		if digits[i] < '0' || digits[i] > '9' {
+			return 0, false
+		}
+	}
+	value, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return value * multiplier, true
+}
+
+func optionalRunCommandCPU(
+	fields map[string]Value,
+	key, fallback string,
+	base Path,
+	issues []Issue,
+) (string, []Issue) {
+	v, ok := fields[key]
+	if !ok {
+		return fallback, issues
+	}
+	p := base.Append(KeySeg(key))
+	if v.Kind != KindString {
+		return fallback, append(issues, Issue{Path: p, Code: IssueInvalidType, Message: msgExpectedString})
+	}
+	parsed, err := strconv.ParseFloat(v.Text, 64)
+	if err != nil || parsed <= 0 || parsed > maxRunCommandCPUs || !validRunCommandCPUChars(v.Text) {
+		return fallback, append(issues, Issue{Path: p, Code: IssueCustom, Message: msgRunCommandInvalidCPULimit})
+	}
+	return v.Text, issues
+}
+
+func validRunCommandCPUChars(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	for i := range len(raw) {
+		if (raw[i] < '0' || raw[i] > '9') && raw[i] != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+func isDigestPinnedRunCommandImage(ref string) bool {
+	if ref == "" || len(ref) > maxRunCommandImageBytes {
+		return false
+	}
+	repo, hex, found := strings.Cut(ref, runCommandImageDigestDelimiter)
+	if !found || repo == "" {
+		return false
+	}
+	if _, err := leaf.ParseDigest(hex); err != nil {
+		return false
+	}
+	if strings.HasPrefix(repo, "-") || strings.Contains(repo, "..") || strings.Contains(repo, "//") {
+		return false
+	}
+	for segment := range strings.SplitSeq(repo, "/") {
+		if !validRunCommandImageSegment(segment) {
+			return false
+		}
+	}
+	return true
+}
+
+func validRunCommandImageSegment(segment string) bool {
+	if segment == "" || !isLowerASCIIAlnum(segment[0]) || !isLowerASCIIAlnum(segment[len(segment)-1]) {
+		return false
+	}
+	for i := range len(segment) {
+		ch := segment[i]
+		if isLowerASCIIAlnum(ch) || ch == '.' || ch == '_' || ch == '-' || ch == ':' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isLowerASCIIAlnum(ch byte) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
 }
 
 func decodeToolsConfigValue(val Value, base Path) (ToolsConfig, error) {
 	known := []string{
 		keyStrictParams, keyParallelCalls, keyMaxCallsPerTurn, keyMaxConcurrentCalls,
 		keyMaxResponseCalls, keyMaxCallArgumentBytes, keyMaxRoundReplayBytes,
-		keyMaxResultTokens, keyMaxFileBytes, keyFetchURL, keyGrepSearch, keyConfirmationTimeoutS,
+		keyMaxResultTokens, keyMaxFileBytes, keyFetchURL, keyGrepSearch, keyRunCommand,
+		keyConfirmationTimeoutS,
 	}
 	kept, issues := decodeObjectKeys(val, known, UnknownKeysStrip, base)
 	if val.Kind != KindMap {
@@ -249,6 +511,9 @@ func decodeToolsConfigValue(val Value, base Path) (ToolsConfig, error) {
 	}
 	if gv, ok := kept[keyGrepSearch]; ok {
 		out.GrepSearch, issues = decodeGrepSearchConfig(gv, out.GrepSearch, base.Append(KeySeg(keyGrepSearch)), issues)
+	}
+	if rv, ok := kept[keyRunCommand]; ok {
+		out.RunCommand, issues = decodeRunCommandConfig(rv, out.RunCommand, base.Append(KeySeg(keyRunCommand)), issues)
 	}
 	out.ConfirmationTimeoutS, issues = optionalFloatField(
 		kept, keyConfirmationTimeoutS, rangeFloat(minConfirmTimeoutS, maxConfirmTimeoutS), base, issues,

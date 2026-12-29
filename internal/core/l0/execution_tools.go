@@ -28,6 +28,9 @@ const (
 	toolParamSource             = "source"
 	toolParamDestination        = "destination"
 	toolParamOverwrite          = "overwrite"
+	toolParamCommand            = "command"
+	toolParamArgs               = "args"
+	toolParamCwd                = "cwd"
 	readFileRequiresPath        = "read_file requires 'path' string param"
 	writeFileRequiresParams     = "write_file requires 'path' and 'content' string params"
 	createDirectoryRequiresPath = "create_directory requires 'path' string param"
@@ -66,8 +69,20 @@ const (
 		"full replacement. Use for targeted edits to a file; for complete file replacement use write_file. " +
 		"Returns data.path on success. Fails if the search string is not found, or found more than once " +
 		"(ambiguous)."
-	overwriteDescription = "Overwrite existing file (default: false)"
+	runCommandExecutionDescription = "Execute one allowed command with validated arguments in a disposable " +
+		"offline command container. Shell operators are not used. Returns data.output and data.exitCode."
+	overwriteDescription    = "Overwrite existing file (default: false)"
+	runCommandRequiresParam = "run_command requires 'command' string param"
 )
+
+// CoreExecutionOptions selects optional core execution tools.
+type CoreExecutionOptions struct {
+	RunCommandEnabled bool
+}
+
+func runCommandOptionEnabled(options []CoreExecutionOptions) bool {
+	return len(options) > 0 && options[0].RunCommandEnabled
+}
 
 // ErrUnsupportedExecutionTool reports a plan or call naming a tool outside the core execution offer.
 var ErrUnsupportedExecutionTool = errors.New("unsupported_execution_tool")
@@ -83,8 +98,8 @@ func (e *PlanParamError) Error() string {
 }
 
 // CoreExecutionToolNames returns the core execution tool names in offer order.
-func CoreExecutionToolNames() []string {
-	return []string{
+func CoreExecutionToolNames(options ...CoreExecutionOptions) []string {
+	names := []string{
 		string(leaf.ToolReadFile),
 		string(leaf.ToolWriteFile),
 		string(leaf.ToolListDirectory),
@@ -96,6 +111,10 @@ func CoreExecutionToolNames() []string {
 		string(leaf.ToolDeleteFile),
 		string(leaf.ToolPatchFile),
 	}
+	if runCommandOptionEnabled(options) {
+		names = append(names, string(leaf.ToolRunCommand))
+	}
+	return names
 }
 
 func coreExecutionToolDef(
@@ -134,6 +153,7 @@ var coreExecutionCatalog = sync.OnceValue(func() coreToolCatalog {
 		copyFileExecutionTool(),
 		deleteFileExecutionTool(),
 		patchFileExecutionTool(),
+		runCommandExecutionTool(),
 	}
 	byName := make(map[string]Tool, len(tools))
 	for index := range tools {
@@ -144,8 +164,16 @@ var coreExecutionCatalog = sync.OnceValue(func() coreToolCatalog {
 })
 
 // CoreExecutionTools returns the execution tools with pinned schemas and scopes, in offer order.
-func CoreExecutionTools() []Tool {
-	return slices.Clone(coreExecutionCatalog().tools)
+func CoreExecutionTools(options ...CoreExecutionOptions) []Tool {
+	tools := coreExecutionCatalog().tools
+	out := make([]Tool, 0, len(tools))
+	for _, tool := range tools {
+		if tool.Name == string(leaf.ToolRunCommand) && !runCommandOptionEnabled(options) {
+			continue
+		}
+		out = append(out, tool)
+	}
+	return out
 }
 
 func readFileExecutionTool() Tool {
@@ -259,21 +287,50 @@ func patchFileExecutionTool() Tool {
 	)
 }
 
+func runCommandExecutionTool() Tool {
+	items := toolParamSchema(schemaTypeString, "One command argument")
+	return coreExecutionToolDef(
+		string(leaf.ToolRunCommand),
+		runCommandExecutionDescription,
+		map[string]ToolParameterSchema{
+			toolParamCommand: toolParamSchema(schemaTypeString, "Allowed command program to execute"),
+			toolParamArgs: {
+				Type:        schemaTypeArray,
+				Description: new("Command arguments"),
+				Items:       &items,
+			},
+			toolParamCwd: toolParamSchema(schemaTypeString, "Working directory relative to the workspace root"),
+		},
+		[]string{toolParamCommand},
+		leaf.ToolSideEffectSystem,
+	)
+}
+
 func coreExecutionToolByName(name string) (Tool, bool) {
+	return coreExecutionToolByNameFor(name, nil)
+}
+
+func coreExecutionToolByNameFor(name string, options []CoreExecutionOptions) (Tool, bool) {
 	tool, ok := coreExecutionCatalog().byName[CanonicalizeToolName(name)]
-	return tool, ok
+	if !ok {
+		return Tool{}, false
+	}
+	if tool.Name == string(leaf.ToolRunCommand) && !runCommandOptionEnabled(options) {
+		return Tool{}, false
+	}
+	return tool, true
 }
 
 // ValidateCoreExecutionAction reports whether an action names one of the core execution tools.
-func ValidateCoreExecutionAction(action schemas.PlanAction) error {
-	if _, ok := coreExecutionToolByName(action.Tool); !ok {
+func ValidateCoreExecutionAction(action schemas.PlanAction, options ...CoreExecutionOptions) error {
+	if _, ok := coreExecutionToolByNameFor(action.Tool, options); !ok {
 		return ErrUnsupportedExecutionTool
 	}
 	return nil
 }
 
 // ValidateCoreExecutionPlan validates the steps, action tools and writes of a persisted plan for the core offer.
-func ValidateCoreExecutionPlan(plan schemas.Plan) error {
+func ValidateCoreExecutionPlan(plan schemas.Plan, options ...CoreExecutionOptions) error {
 	if !plan.Steps.IsSet() || len(plan.Steps.Value) == 0 {
 		return &PlanApprovalError{Reason: PlanApprovalReasonUnsupportedExecutionPlan}
 	}
@@ -289,7 +346,7 @@ func ValidateCoreExecutionPlan(plan schemas.Plan) error {
 			continue
 		}
 		for _, action := range step.Actions.Value {
-			if err := validatePersistedAction(action); err != nil {
+			if err := validatePersistedAction(action, options); err != nil {
 				return err
 			}
 		}
@@ -297,16 +354,18 @@ func ValidateCoreExecutionPlan(plan schemas.Plan) error {
 	return nil
 }
 
-func validatePersistedAction(action schemas.PlanAction) error {
-	if err := ValidateCoreExecutionAction(action); err != nil {
+func validatePersistedAction(action schemas.PlanAction, options []CoreExecutionOptions) error {
+	if err := ValidateCoreExecutionAction(action, options...); err != nil {
 		return err
 	}
-	return validatePlanWrite(action)
+	return validatePlanWriteWith(action, options...)
 }
 
 // CanonicalizeCoreExecutionCall canonicalizes a core tool name and its parameter aliases.
-func CanonicalizeCoreExecutionCall(name string, params ToolParams) (CanonicalizedToolCall, error) {
-	tool, ok := coreExecutionToolByName(name)
+func CanonicalizeCoreExecutionCall(
+	name string, params ToolParams, options ...CoreExecutionOptions,
+) (CanonicalizedToolCall, error) {
+	tool, ok := coreExecutionToolByNameFor(name, options)
 	if !ok {
 		return CanonicalizedToolCall{}, ErrUnsupportedExecutionTool
 	}
@@ -314,7 +373,10 @@ func CanonicalizeCoreExecutionCall(name string, params ToolParams) (Canonicalize
 }
 
 // CoreExecutionToolParamError returns the exact missing-parameter message for a core tool call.
-func CoreExecutionToolParamError(tool string, params ToolParams) (string, bool) {
+func CoreExecutionToolParamError(tool string, params ToolParams, options ...CoreExecutionOptions) (string, bool) {
+	if CanonicalizeToolName(tool) == string(leaf.ToolRunCommand) && !runCommandOptionEnabled(options) {
+		return "", false
+	}
 	missing := func(keys ...string) bool {
 		return slices.ContainsFunc(keys, func(key string) bool { return !hasStringToolParam(params, key) })
 	}
@@ -341,6 +403,8 @@ func CoreExecutionToolParamError(tool string, params ToolParams) (string, bool) 
 		if !invalid {
 			message, invalid = patchFileRequiresPath, missing(toolParamPath)
 		}
+	case string(leaf.ToolRunCommand):
+		message, invalid = runCommandRequiresParam, missing(toolParamCommand)
 	}
 	if !invalid {
 		return "", false

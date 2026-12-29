@@ -38,6 +38,7 @@ const (
 	schemaTypeString  = "string"
 	schemaTypeNumber  = "number"
 	schemaTypeBoolean = "boolean"
+	schemaTypeArray   = "array"
 
 	toolParamPath          = "path"
 	toolParamPattern       = "pattern"

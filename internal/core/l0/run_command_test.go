@@ -1,0 +1,326 @@
+package l0
+
+import (
+	"errors"
+	"testing"
+)
+
+func assertRunCommandReason(t *testing.T, err error, want string) {
+	t.Helper()
+	if want == "" {
+		if err != nil {
+			t.Errorf("got error %v, want nil", err)
+		}
+		return
+	}
+	refusal, ok := errors.AsType[*RunCommandError](err)
+	if !ok || refusal.Reason != want {
+		t.Errorf("got error %v, want RunCommandError with reason %q", err, want)
+	}
+}
+
+func TestCommandPolicyAllowlist(t *testing.T) {
+	t.Parallel()
+
+	policy := CommandPolicy{}
+	cases := []struct {
+		name    string
+		program string
+		args    []string
+	}{
+		{"echo", "echo", []string{"hello"}},
+		{"pwd", "pwd", nil},
+		{"ls", "ls", []string{"-la", "src"}},
+		{"grep", "grep", []string{"-rn", "TODO", "src"}},
+		{"go test", "go", []string{"test", "./..."}},
+		{"go build", "go", []string{"build", "-o", "out", "./..."}},
+		{"go vet", "go", []string{"vet", "./..."}},
+		{"gofmt", "gofmt", []string{"-l", "."}},
+		{"npm test", "npm", []string{"test"}},
+		{"npm run build", "npm", []string{"run", "build"}},
+		{"node version", "node", []string{"--version"}},
+		{"python pytest", "python3", []string{"-m", "pytest", "-q"}},
+		{"pytest", "pytest", []string{"-q"}},
+		{"pip list", "pip", []string{"list"}},
+		{"pip3 freeze", "pip3", []string{"freeze"}},
+		{"make test", "make", []string{"test"}},
+		{"regex pipe", "go", []string{"test", "-run", "TestA|TestB", "./..."}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertRunCommandReason(t, policy.Validate(tc.program, tc.args), "")
+		})
+	}
+}
+
+func TestCommandPolicyRefusesTraps(t *testing.T) {
+	t.Parallel()
+
+	policy := CommandPolicy{}
+	cases := []struct {
+		name    string
+		program string
+		args    []string
+	}{
+		{"git", "git", []string{"status"}},
+		{"git injection", "git", []string{"-c", "core.fsmonitor=/tmp/x", "status"}},
+		{"exaix", "exaix", []string{"plan"}},
+		{"npx", "npx", []string{"cowsay"}},
+		{"absolute program", "/bin/sh", []string{"-c", "id"}},
+		{"relative program", "./go", []string{"version"}},
+		{"unknown program", "curl", []string{"https://example.com"}},
+		{"shell", "sh", []string{"-c", "id"}},
+		{"go exec separate", "go", []string{"test", "-exec", "/bin/sh", "./..."}},
+		{"go exec equals", "go", []string{"test", "-exec=/bin/sh", "./..."}},
+		{"go toolexec separate", "go", []string{"test", "-toolexec", "/tmp/tool", "./..."}},
+		{"go toolexec equals", "go", []string{"test", "-toolexec=/tmp/tool", "./..."}},
+		{"go generate", "go", []string{"generate", "./..."}},
+		{"go directory generate", "go", []string{"-C", "sub", "generate", "./..."}},
+		{"npm exec", "npm", []string{"exec", "--", "rimraf", "."}},
+		{"npm exec option", "npm", []string{"--silent", "exec", "x"}},
+		{"pip install", "pip", []string{"install", "requests"}},
+		{"pip3 install", "pip3", []string{"install", "-r", "requirements.txt"}},
+		{"python pip install", "python3", []string{"-m", "pip", "install", "requests"}},
+		{"absolute arg", "go", []string{"test", "/work"}},
+		{"nul arg", "go", []string{"test", "a\x00b"}},
+		{"invalid utf8 arg", "go", []string{"test", string([]byte{0xff})}},
+		{"empty program", "", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertRunCommandReason(
+				t, policy.Validate(tc.program, tc.args), RunCommandReasonProgramNotAllowed,
+			)
+		})
+	}
+}
+
+func TestDetectToolchain(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		program string
+		want    Toolchain
+		wantOK  bool
+	}{
+		{"go", ToolchainGo, true},
+		{"gofmt", ToolchainGo, true},
+		{"node", ToolchainNode, true},
+		{"npm", ToolchainNode, true},
+		{"npx", ToolchainNode, true},
+		{"python", ToolchainPython, true},
+		{"python3", ToolchainPython, true},
+		{"pip", ToolchainPython, true},
+		{"pip3", ToolchainPython, true},
+		{"pytest", ToolchainPython, true},
+		{"make", "", false},
+		{"echo", "", false},
+		{"GO", "", false},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := DetectToolchain(tc.program)
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("DetectToolchain(%q) = (%q, %v), want (%q, %v)",
+				tc.program, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}
+
+func TestClassifyCommandFailure(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		exitCode int
+		output   string
+		want     string
+	}{
+		{"success", 0, "no required module provides package example.com/a", ""},
+		{
+			"go dependency", 1,
+			"main.go:3:2: no required module provides package github.com/missing/pkg; to add it:\n" +
+				"\tgo get github.com/missing/pkg",
+			RunCommandReasonDependencyUnavailable,
+		},
+		{
+			"go legacy marker", 1,
+			"cannot find module providing package github.com/missing/pkg: import lookup disabled",
+			RunCommandReasonDependencyUnavailable,
+		},
+		{
+			"go relative local module", 1,
+			"main.go:3:2: no required module provides package ./local; to add it:",
+			"",
+		},
+		{
+			"go absolute local module", 1,
+			"main.go:3:2: no required module provides package /work/local; to add it:",
+			"",
+		},
+		{
+			"python dependency", 1, "ModuleNotFoundError: No module named 'requests'",
+			RunCommandReasonDependencyUnavailable,
+		},
+		{
+			"node err module", 1, "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'x'",
+			RunCommandReasonDependencyUnavailable,
+		},
+		{"node cannot find", 1, "Error: Cannot find module 'x'", RunCommandReasonDependencyUnavailable},
+		{
+			"go toolchain old", 1,
+			"go: go.mod requires go >= 1.23.0 (running go 1.22.0; GOTOOLCHAIN=local)",
+			RunCommandReasonToolchainTooOld,
+		},
+		{
+			"go toolchain unavailable", 1, "go: cannot find toolchain go1.99.0",
+			RunCommandReasonToolchainTooOld,
+		},
+		{"unknown failure", 1, "compile: syntax error", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := ClassifyCommandFailure(tc.exitCode, tc.output); got != tc.want {
+				t.Errorf("ClassifyCommandFailure(%d, %q) = %q, want %q",
+					tc.exitCode, tc.output, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckManifestEscape(t *testing.T) {
+	t.Parallel()
+
+	goModSafe := "module example.com/project\n\ngo 1.23\n\nrequire example.com/dep v1.0.0\n"
+	goModVersionedReplace := "module example.com/project\n\nreplace example.com/a => example.com/b v1.2.3\n"
+	goModRelative := "module example.com/project\n\nreplace example.com/a => ../local\n"
+	goModDotRelative := "module example.com/project\n\nreplace example.com/a => ./local\n"
+	goModAbsolute := "module example.com/project\n\nreplace example.com/a => /work/local\n"
+	goModHost := "module example.com/project\n\nreplace example.com/a => https://evil.example/a\n"
+	goModGitHost := "module example.com/project\n\nreplace example.com/a => git@evil.example:a/b.git\n"
+	goModBlock := "module example.com/project\n\nreplace (\n\texample.com/a => ../local\n)\n"
+	npmrcSafe := "registry=https://registry.npmjs.org/\nignore-scripts=true\n"
+	cases := []struct {
+		name    string
+		path    string
+		content string
+		wantErr bool
+	}{
+		{"go.mod safe", "go.mod", goModSafe, false},
+		{"go.mod versioned replace", "go.mod", goModVersionedReplace, false},
+		{"go.mod relative replace", "go.mod", goModRelative, true},
+		{"go.mod dot relative replace", "go.mod", goModDotRelative, true},
+		{"go.mod absolute replace", "go.mod", goModAbsolute, true},
+		{"go.mod host replace", "go.mod", goModHost, true},
+		{"go.mod git host replace", "go.mod", goModGitHost, true},
+		{"go.mod replace block", "go.mod", goModBlock, true},
+		{"npmrc safe", ".npmrc", npmrcSafe, false},
+		{"npmrc scripts", ".npmrc", "ignore-scripts=false\n", true},
+		{"npmrc pre post scripts", ".npmrc", "enable-pre-post-scripts=true\n", true},
+		{"npmrc script shell", ".npmrc", "script-shell=/bin/sh\n", true},
+		{"npmrc auth token", ".npmrc", "//registry.npmjs.org/:_authToken=secret\n", true},
+		{"npmrc auth", ".npmrc", "_auth=secret\n", true},
+		{"npmrc file registry", ".npmrc", "registry=file:../npm-cache\n", true},
+		{"npmrc scoped file registry", ".npmrc", "@scope:registry=file:///tmp/registry\n", true},
+		{"pyproject safe", "pyproject.toml", "[project]\ndependencies = [\"requests>=2\"]\n", false},
+		{
+			"pyproject git vcs", "pyproject.toml",
+			"[project]\ndependencies = [\"pkg @ git+https://github.com/x/y.git\"]\n", true,
+		},
+		{
+			"pyproject file url", "pyproject.toml",
+			"[project]\ndependencies = [\"pkg @ file:///tmp/pkg\"]\n", true,
+		},
+		{
+			"pyproject local path", "pyproject.toml",
+			"[project]\ndependencies = [\"pkg @ ../local\"]\n", true,
+		},
+		{"unknown path", "README.md", "replace example.com/a => ../local\n", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := CheckManifestEscape(tc.path, tc.content)
+			if tc.wantErr {
+				assertRunCommandReason(t, err, RunCommandReasonManifestEscapeRefused)
+				return
+			}
+			if err != nil {
+				t.Errorf("CheckManifestEscape(%q) = %v, want nil", tc.path, err)
+			}
+		})
+	}
+}
+
+func TestCheckProtectedPaths(t *testing.T) {
+	t.Parallel()
+
+	base := []string{
+		"pkg/a_test.go",
+		"pkg/a.spec.ts",
+		"pkg/a.test.ts",
+		"testdata/golden.txt",
+		"Makefile",
+		"go.mod",
+		"go.sum",
+		".golangci.yml",
+		".github/workflows/ci.yml",
+		"package.json",
+		"package-lock.json",
+		"pyproject.toml",
+		"src/main.go",
+	}
+	change := func(path string) []TreeChange {
+		return []TreeChange{{Path: path, Op: TreeChangeModify}}
+	}
+	create := func(path string) []TreeChange {
+		return []TreeChange{{Path: path, Op: TreeChangeCreate}}
+	}
+	remove := func(path string) []TreeChange {
+		return []TreeChange{{Path: path, Op: TreeChangeDelete}}
+	}
+	cases := []struct {
+		name     string
+		changes  []TreeChange
+		approved []string
+		wantErr  bool
+	}{
+		{"base go test modify", change("pkg/a_test.go"), nil, true},
+		{"base go test delete", remove("pkg/a_test.go"), nil, true},
+		{"base go test approved", change("pkg/a_test.go"), []string{"pkg/a_test.go"}, false},
+		{"base spec modify", change("pkg/a.spec.ts"), nil, true},
+		{"base test modify", change("pkg/a.test.ts"), nil, true},
+		{"base testdata modify", change("testdata/golden.txt"), nil, true},
+		{"new go test create", create("pkg/new_test.go"), nil, false},
+		{"new testdata create", create("testdata/new.txt"), nil, false},
+		{"new workflow create", create(".github/workflows/evil.yml"), nil, true},
+		{"new package json create", create("package.json"), nil, true},
+		{"new package json approved", create("package.json"), []string{"package.json"}, false},
+		{"makefile modify", change("Makefile"), nil, true},
+		{"go mod modify", change("go.mod"), nil, true},
+		{"go sum modify", change("go.sum"), nil, true},
+		{"golangci modify", change(".golangci.yml"), nil, true},
+		{"workflow modify", change(".github/workflows/ci.yml"), nil, true},
+		{"package lock modify", change("package-lock.json"), nil, true},
+		{"pyproject modify", change("pyproject.toml"), nil, true},
+		{"nested package json modify", change("api/package.json"), nil, true},
+		{"config approved", change("go.mod"), []string{"go.mod"}, false},
+		{"non-protected modify", change("src/main.go"), nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := CheckProtectedPaths(base, tc.changes, tc.approved)
+			if tc.wantErr {
+				assertRunCommandReason(t, err, RunCommandReasonProtectedPathTampered)
+				return
+			}
+			if err != nil {
+				t.Errorf("CheckProtectedPaths(%+v) = %v, want nil", tc.changes, err)
+			}
+		})
+	}
+}

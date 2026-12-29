@@ -665,6 +665,81 @@ func TestPlanParamsJSONMapsEveryKind(t *testing.T) {
 	}
 }
 
+func TestRunCommandToolGateNamesAndSchema(t *testing.T) {
+	t.Parallel()
+
+	enabled := CoreExecutionOptions{RunCommandEnabled: true}
+	defaultNames := CoreExecutionToolNames()
+	if slices.Contains(defaultNames, string(leaf.ToolRunCommand)) {
+		t.Fatalf("default CoreExecutionToolNames = %v, must not include run_command", defaultNames)
+	}
+	enabledNames := CoreExecutionToolNames(enabled)
+	if len(enabledNames) != len(defaultNames)+1 ||
+		enabledNames[len(enabledNames)-1] != string(leaf.ToolRunCommand) {
+		t.Fatalf("enabled CoreExecutionToolNames = %v, want %v plus run_command", enabledNames, defaultNames)
+	}
+	defaultTools := CoreExecutionTools()
+	if slices.ContainsFunc(defaultTools, func(tool Tool) bool { return tool.Name == string(leaf.ToolRunCommand) }) {
+		t.Fatalf("default CoreExecutionTools = %v, must not include run_command", defaultTools)
+	}
+	runCommand := coreToolByName(t, CoreExecutionTools(enabled), string(leaf.ToolRunCommand))
+	if runCommand.SideEffectScope == nil || *runCommand.SideEffectScope != leaf.ToolSideEffectSystem {
+		t.Errorf("run_command side-effect scope = %v, want %q", runCommand.SideEffectScope, leaf.ToolSideEffectSystem)
+	}
+	if !slices.Equal(runCommand.Parameters.Required, []string{"command"}) {
+		t.Errorf("run_command required = %v, want [command]", runCommand.Parameters.Required)
+	}
+	if _, ok := runCommand.Parameters.Properties["command"]; !ok {
+		t.Errorf("run_command properties = %v, want command", runCommand.Parameters.Properties)
+	}
+	if args, ok := runCommand.Parameters.Properties["args"]; !ok || args.Type != "array" ||
+		args.Items == nil || args.Items.Type != schemaTypeString {
+		t.Errorf("run_command args property = %+v, want array of strings", args)
+	}
+	if cwd, ok := runCommand.Parameters.Properties["cwd"]; !ok || cwd.Type != schemaTypeString {
+		t.Errorf("run_command cwd property = %+v, want string", cwd)
+	}
+}
+
+func TestRunCommandToolGateValidation(t *testing.T) {
+	t.Parallel()
+
+	enabled := CoreExecutionOptions{RunCommandEnabled: true}
+	toolName := string(leaf.ToolRunCommand)
+	action := schemas.PlanAction{Tool: toolName}
+	if err := ValidateCoreExecutionAction(action); !errors.Is(err, ErrUnsupportedExecutionTool) {
+		t.Errorf("default run_command action error = %v, want ErrUnsupportedExecutionTool", err)
+	}
+	if err := ValidateCoreExecutionAction(action, enabled); err != nil {
+		t.Errorf("enabled run_command action error = %v, want nil", err)
+	}
+	plan := testCorePlan(testPlanStep(1, toolName))
+	if err := ValidateCoreExecutionPlan(plan); !errors.Is(err, ErrUnsupportedExecutionTool) {
+		t.Errorf("default run_command plan error = %v, want ErrUnsupportedExecutionTool", err)
+	}
+	if err := ValidateCoreExecutionPlan(plan, enabled); err != nil {
+		t.Errorf("enabled run_command plan error = %v, want nil", err)
+	}
+	params := ToolParams{testToolParam("command", `"go"`), testToolParam("args", `["test"]`)}
+	_, defaultErr := CanonicalizeCoreExecutionCall(toolName, params)
+	if !errors.Is(defaultErr, ErrUnsupportedExecutionTool) {
+		t.Errorf("default run_command canonicalize error = %v, want ErrUnsupportedExecutionTool", defaultErr)
+	}
+	canonical, err := CanonicalizeCoreExecutionCall(toolName, params, enabled)
+	if err != nil || canonical.Name != toolName {
+		t.Errorf("enabled run_command canonicalize = %+v, %v", canonical, err)
+	}
+	if msg, invalid := CoreExecutionToolParamError(toolName, nil, enabled); !invalid ||
+		msg != "run_command requires 'command' string param" {
+		t.Errorf("run_command missing command = (%q, %v), want exact refusal", msg, invalid)
+	}
+	if msg, invalid := CoreExecutionToolParamError(
+		toolName, ToolParams{testToolParam("command", `"go"`)}, enabled,
+	); invalid || msg != "" {
+		t.Errorf("run_command present command = (%q, %v), want accepted", msg, invalid)
+	}
+}
+
 func TestCanonicalWorkPathAcceptsSafeAndRejectsUnsafe(t *testing.T) {
 	t.Parallel()
 
