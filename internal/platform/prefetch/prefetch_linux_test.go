@@ -10,8 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/oci"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -63,6 +66,41 @@ func testAdapter(t *testing.T, trustedDir string) *Adapter {
 	return adapter
 }
 
+func testRegistryBinding(t *testing.T, toolchain l0.Toolchain) broker.EgressDestinationBinding {
+	t.Helper()
+	origin, ok := l0.DependencyRegistryOrigin(toolchain)
+	if !ok {
+		t.Fatalf("no registry origin for %q", toolchain)
+	}
+	cfg := schemas.SecurityEgressConfig{
+		MaxPayloadBytes: schemas.DefaultEgressMaxPayloadBytes,
+		Destinations: []schemas.EgressDestination{{
+			ID: "registry", Origin: origin,
+			Purposes:          []leaf.EgressPurpose{leaf.EgressPurposeGeneration},
+			MaxClassification: leaf.DataClassificationInternal,
+		}},
+	}
+	binding, decision := broker.AuthorizeDestinationEgress(cfg, []string{strings.TrimPrefix(origin, "https://")},
+		broker.EgressDestinationRequest{
+			AttemptID: "dependency-test", TraceID: "trace-test", ConfigGeneration: "gen-1",
+			Origin: origin, Purpose: leaf.EgressPurposeGeneration,
+			Classification: leaf.DataClassificationInternal, Ordinal: 1,
+			Body: []byte("dependency-prefetch:" + string(toolchain)),
+		})
+	if !decision.Allowed || !binding.Valid() {
+		t.Fatalf("authorize registry binding = %+v, %+v", binding, decision)
+	}
+	return binding
+}
+
+func testRequest(t *testing.T, toolchain l0.Toolchain, work, deps string) Request {
+	t.Helper()
+	return Request{
+		Toolchain: toolchain, WorkDir: work, DepsDir: deps, Timeout: prefetchTestTimeout,
+		Registry: testRegistryBinding(t, toolchain),
+	}
+}
+
 func workWithManifests(t *testing.T, toolchain l0.Toolchain) string {
 	t.Helper()
 	work := resolvedDir(t, t.TempDir())
@@ -98,9 +136,7 @@ func observePrefetch(t *testing.T, toolchain l0.Toolchain, binary string) (resul
 	work := workWithManifests(t, toolchain)
 	deps := resolvedDir(t, t.TempDir())
 	adapter := testAdapter(t, trusted)
-	result, err := adapter.Prefetch(t.Context(), Request{
-		Toolchain: toolchain, WorkDir: work, DepsDir: deps, Timeout: prefetchTestTimeout,
-	})
+	result, err := adapter.Prefetch(t.Context(), testRequest(t, toolchain, work, deps))
 	if err != nil {
 		t.Fatalf("Prefetch(%s): %v", toolchain, err)
 	}
@@ -155,6 +191,7 @@ func testPrefetchGoPlan(t *testing.T) {
 	}
 	assertLineEntries(t, "go env", readObserved(t, project, ".observed-env"), []string{
 		"GOWORK=off", "GOTOOLCHAIN=local", "GOENV=off", "GOFLAGS=-mod=readonly", "GOVCS=*:off",
+		"GOPROXY=" + l0.RegistryOriginGo, "GOSUMDB=off",
 		"GOMODCACHE=" + filepath.Join(deps, "go", "modcache"),
 		"GOCACHE=" + filepath.Join(deps, "go", "build-cache"),
 		"GOPATH=" + filepath.Join(deps, "go"),
@@ -168,12 +205,14 @@ func testPrefetchNpmPlan(t *testing.T) {
 		t.Fatalf("result = %+v", result)
 	}
 	assertStringListContains(t, "npm args", readObserved(t, project, ".observed-args"), []string{
-		"ci\n", "--ignore-scripts\n", "--cache\n" + filepath.Join(deps, "npm", "cache") + "\n",
+		"ci\n", "--ignore-scripts\n", "--registry\n" + l0.RegistryOriginNpm + "\n",
+		"--cache\n" + filepath.Join(deps, "npm", "cache") + "\n",
 		"--userconfig\n" + filepath.Join(deps, "npm", "userconfig") + "\n",
 		"--globalconfig\n" + filepath.Join(deps, "npm", "globalconfig") + "\n",
 	})
 	assertLineEntries(t, "npm env", readObserved(t, project, ".observed-env"), []string{
-		"npm_config_ignore_scripts=true", "npm_config_cache=" + filepath.Join(deps, "npm", "cache"),
+		"npm_config_ignore_scripts=true", "npm_config_registry=" + l0.RegistryOriginNpm,
+		"npm_config_cache=" + filepath.Join(deps, "npm", "cache"),
 		"npm_config_userconfig=" + filepath.Join(deps, "npm", "userconfig"),
 		"npm_config_globalconfig=" + filepath.Join(deps, "npm", "globalconfig"),
 	})
@@ -188,7 +227,8 @@ func testPrefetchPipPlan(t *testing.T) {
 	assertStringListContains(t, "pip args", readObserved(t, project, ".observed-args"), []string{
 		"download\n", "--require-hashes\n", "--only-binary=:all:\n",
 		"--dest\n" + filepath.Join(deps, "python", "wheels") + "\n",
-		"--cache-dir\n" + filepath.Join(deps, "python", "cache") + "\n", "-r\nrequirements.txt\n",
+		"--cache-dir\n" + filepath.Join(deps, "python", "cache") + "\n",
+		"--index-url\n" + l0.RegistryOriginPython + "\n", "-r\nrequirements.txt\n",
 	})
 	assertLineEntries(t, "pip env", readObserved(t, project, ".observed-env"), []string{
 		"PIP_CACHE_DIR=" + filepath.Join(deps, "python", "cache"),
@@ -196,14 +236,37 @@ func testPrefetchPipPlan(t *testing.T) {
 	})
 }
 
+func TestPrefetchRefusesMissingOrMismatchedRegistryBinding(t *testing.T) {
+	trusted := resolvedDir(t, t.TempDir())
+	scriptBinary(t, trusted, "go")
+	work := workWithManifests(t, l0.ToolchainGo)
+	deps := resolvedDir(t, t.TempDir())
+	adapter := testAdapter(t, trusted)
+	cases := map[string]Request{
+		"missing binding": {
+			Toolchain: l0.ToolchainGo, WorkDir: work, DepsDir: deps, Timeout: prefetchTestTimeout,
+		},
+		"mismatched origin": {
+			Toolchain: l0.ToolchainNode, WorkDir: work, DepsDir: deps, Timeout: prefetchTestTimeout,
+			Registry: testRegistryBinding(t, l0.ToolchainGo),
+		},
+	}
+	for name, req := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := adapter.Prefetch(t.Context(), req); !errors.Is(err, ErrRegistryBinding) {
+				t.Fatalf("Prefetch error = %v, want ErrRegistryBinding", err)
+			}
+		})
+	}
+}
+
 func TestPrefetchRefusesUntrustedBinary(t *testing.T) {
 	work := workWithManifests(t, l0.ToolchainGo)
 	deps := resolvedDir(t, t.TempDir())
 	empty := resolvedDir(t, t.TempDir())
 	adapter := testAdapter(t, empty)
-	if _, err := adapter.Prefetch(t.Context(), Request{
-		Toolchain: l0.ToolchainGo, WorkDir: work, DepsDir: deps, Timeout: prefetchTestTimeout,
-	}); !errors.Is(err, ErrBinaryUnavailable) {
+	req := testRequest(t, l0.ToolchainGo, work, deps)
+	if _, err := adapter.Prefetch(t.Context(), req); !errors.Is(err, ErrBinaryUnavailable) {
 		t.Fatalf("Prefetch missing trusted binary error = %v, want ErrBinaryUnavailable", err)
 	}
 	writable := resolvedDir(t, t.TempDir())
@@ -211,9 +274,7 @@ func TestPrefetchRefusesUntrustedBinary(t *testing.T) {
 	if err := os.Chmod(path, 0o775); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := testAdapter(t, writable).Prefetch(t.Context(), Request{
-		Toolchain: l0.ToolchainGo, WorkDir: work, DepsDir: deps, Timeout: prefetchTestTimeout,
-	}); !errors.Is(err, ErrBinaryUnavailable) {
+	if _, err := testAdapter(t, writable).Prefetch(t.Context(), req); !errors.Is(err, ErrBinaryUnavailable) {
 		t.Fatalf("Prefetch writable binary error = %v, want ErrBinaryUnavailable", err)
 	}
 }
@@ -316,9 +377,7 @@ func TestPrefetchRefusesManifestEscape(t *testing.T) {
 			work := resolvedDir(t, t.TempDir())
 			writePrefetchFile(t, filepath.Join(work, tc.file), tc.content, 0o644)
 			deps := resolvedDir(t, t.TempDir())
-			_, err := testAdapter(t, trusted).Prefetch(t.Context(), Request{
-				Toolchain: tc.toolchain, WorkDir: work, DepsDir: deps, Timeout: prefetchTestTimeout,
-			})
+			_, err := testAdapter(t, trusted).Prefetch(t.Context(), testRequest(t, tc.toolchain, work, deps))
 			if !errors.Is(err, ErrManifestEscape) {
 				t.Fatalf("Prefetch error = %v, want ErrManifestEscape", err)
 			}
@@ -352,9 +411,7 @@ func TestPrefetchRequiresManifest(t *testing.T) {
 			scriptBinary(t, trusted, tc.binary)
 			work := resolvedDir(t, t.TempDir())
 			deps := resolvedDir(t, t.TempDir())
-			_, err := testAdapter(t, trusted).Prefetch(t.Context(), Request{
-				Toolchain: tc.toolchain, WorkDir: work, DepsDir: deps, Timeout: prefetchTestTimeout,
-			})
+			_, err := testAdapter(t, trusted).Prefetch(t.Context(), testRequest(t, tc.toolchain, work, deps))
 			if !errors.Is(err, ErrManifestMissing) {
 				t.Fatalf("Prefetch error = %v, want ErrManifestMissing", err)
 			}
@@ -378,10 +435,7 @@ func TestPrefetchRefusesOverlappingAndRootPaths(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := adapter.Prefetch(t.Context(), Request{
-				Toolchain: l0.ToolchainGo, WorkDir: tc.workDir, DepsDir: tc.depsDir,
-				Timeout: prefetchTestTimeout,
-			})
+			_, err := adapter.Prefetch(t.Context(), testRequest(t, l0.ToolchainGo, tc.workDir, tc.depsDir))
 			if !errors.Is(err, ErrRootInvalid) {
 				t.Fatalf("Prefetch error = %v, want ErrRootInvalid", err)
 			}
@@ -453,9 +507,7 @@ func testPrefetchDepsSymlinkRefused(t *testing.T) {
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
-	_, err := adapter.Prefetch(t.Context(), Request{
-		Toolchain: l0.ToolchainGo, WorkDir: work, DepsDir: link, Timeout: prefetchTestTimeout,
-	})
+	_, err := adapter.Prefetch(t.Context(), testRequest(t, l0.ToolchainGo, work, link))
 	if !errors.Is(err, ErrRootInvalid) {
 		t.Fatalf("Prefetch deps symlink error = %v, want ErrRootInvalid", err)
 	}
@@ -468,10 +520,7 @@ func testPrefetchWorkSymlinkRefused(t *testing.T) {
 	if err := os.Symlink(work, link); err != nil {
 		t.Fatal(err)
 	}
-	_, err := adapter.Prefetch(t.Context(), Request{
-		Toolchain: l0.ToolchainGo, WorkDir: link, DepsDir: resolvedDir(t, t.TempDir()),
-		Timeout: prefetchTestTimeout,
-	})
+	_, err := adapter.Prefetch(t.Context(), testRequest(t, l0.ToolchainGo, link, resolvedDir(t, t.TempDir())))
 	if !errors.Is(err, ErrRootInvalid) {
 		t.Fatalf("Prefetch work symlink error = %v, want ErrRootInvalid", err)
 	}
@@ -484,9 +533,7 @@ func testPrefetchCacheSymlinkRefused(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(deps, "go")); err != nil {
 		t.Fatal(err)
 	}
-	_, err := adapter.Prefetch(t.Context(), Request{
-		Toolchain: l0.ToolchainGo, WorkDir: work, DepsDir: deps, Timeout: prefetchTestTimeout,
-	})
+	_, err := adapter.Prefetch(t.Context(), testRequest(t, l0.ToolchainGo, work, deps))
 	if !errors.Is(err, ErrRootInvalid) {
 		t.Fatalf("Prefetch symlink escape error = %v, want ErrRootInvalid", err)
 	}
@@ -497,9 +544,7 @@ func testPrefetchDepsFileRefused(t *testing.T) {
 	adapter, work := prefetchGoFixture(t)
 	depsFile := filepath.Join(resolvedDir(t, t.TempDir()), "deps")
 	writePrefetchFile(t, depsFile, "not a directory", 0o600)
-	_, err := adapter.Prefetch(t.Context(), Request{
-		Toolchain: l0.ToolchainGo, WorkDir: work, DepsDir: depsFile, Timeout: prefetchTestTimeout,
-	})
+	_, err := adapter.Prefetch(t.Context(), testRequest(t, l0.ToolchainGo, work, depsFile))
 	if !errors.Is(err, ErrRootInvalid) {
 		t.Fatalf("Prefetch deps file error = %v, want ErrRootInvalid", err)
 	}

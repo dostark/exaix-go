@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 )
@@ -28,6 +29,8 @@ var (
 	ErrRootInvalid = errors.New("prefetch_root_invalid")
 	// ErrFetchFailed reports a refused or failed host toolchain fetch.
 	ErrFetchFailed = errors.New("prefetch_failed")
+	// ErrRegistryBinding reports a missing, mismatched or unapproved registry egress binding.
+	ErrRegistryBinding = errors.New("prefetch_registry_binding_invalid")
 )
 
 // Request describes one approved host dependency prefetch into a rooted cache.
@@ -36,6 +39,8 @@ type Request struct {
 	WorkDir   string
 	DepsDir   string
 	Timeout   time.Duration
+	// Registry is the approved broker egress binding that pins the package registry origin.
+	Registry broker.EgressDestinationBinding
 }
 
 // Result is the bounded outcome of one host prefetch.

@@ -119,7 +119,6 @@ func (r rcManifestReader) ReadDependencyManifests(
 type rcNotifyHandler struct {
 	inner  slog.Handler
 	target string
-	once   sync.Once
 	signal chan struct{}
 }
 
@@ -129,7 +128,10 @@ func (h *rcNotifyHandler) Enabled(ctx context.Context, level slog.Level) bool {
 
 func (h *rcNotifyHandler) Handle(ctx context.Context, record slog.Record) error {
 	if record.Message == h.target {
-		h.once.Do(func() { close(h.signal) })
+		select {
+		case h.signal <- struct{}{}:
+		default:
+		}
 	}
 	return h.inner.Handle(ctx, record)
 }
@@ -169,6 +171,20 @@ func rcCompatibleConfig() schemas.Config {
 	}
 }
 
+// rcAddRegistry registers the pinned Go module proxy destination.
+func rcAddRegistry(c *schemas.Config) {
+	c.Security.Egress.Destinations = append(c.Security.Egress.Destinations, schemas.EgressDestination{
+		ID: "registry-go", Origin: l0.RegistryOriginGo,
+		Purposes:          []leaf.EgressPurpose{leaf.EgressPurposeGeneration},
+		MaxClassification: leaf.DataClassificationInternal,
+	})
+	if !c.System.HasAllowNet {
+		c.System.HasAllowNet = true
+		c.System.AllowNet = nil
+	}
+	c.System.AllowNet = append(c.System.AllowNet, "proxy.golang.org")
+}
+
 func rcExecutionTask() attempt.ExecutionTask {
 	return attempt.ExecutionTask{
 		SchemaVersion: 1, RunID: planRunIDValue, RequestID: planRequestID, Step: 1, Title: "step",
@@ -199,10 +215,11 @@ type rcFixture struct {
 	scriptRes   daemon.RunCommandResult
 	scriptErr   error
 	scriptMu    sync.Mutex
+	scriptCalls int
 	coordConfig daemon.AttemptCoordinatorConfig
 }
 
-func newRCFixture(t *testing.T, editConfig func(*schemas.Config), taint daemon.DependencyTaint) *rcFixture {
+func newRCFixture(t *testing.T, editConfig func(*schemas.Config)) *rcFixture {
 	t.Helper()
 	f := newPlanFixture(t, func(s *planFixtureSpec) {
 		s.states = []leaf.RunState{
@@ -220,7 +237,7 @@ func newRCFixture(t *testing.T, editConfig func(*schemas.Config), taint daemon.D
 		cfg(&snap.Config)
 	})
 	logs := &bytes.Buffer{}
-	parkSignal := make(chan struct{})
+	parkSignal := make(chan struct{}, 8)
 	handler := &rcNotifyHandler{
 		inner:  slog.NewJSONHandler(logs, nil),
 		target: daemon.EventNeedsDependencyParked,
@@ -239,14 +256,13 @@ func newRCFixture(t *testing.T, editConfig func(*schemas.Config), taint daemon.D
 		Name: "go.mod", Content: []byte("module fixture\n\ngo 1.24\n"),
 	}}}
 	gate, err := daemon.NewDependencyGate(daemon.DependencyGateConfig{
-		ExecutionRuntime:  rt,
-		Parks:             parks,
-		Events:            f.journal,
-		Config:            f.config.Current,
-		OwnerUID:          planOwnerUID,
-		ProviderSelection: l0.ProviderSelection{Provider: leaf.ProviderOpenAIChat, Model: "compat-fixture-v1"},
-		Prefetcher:        prefetcher,
-		Manifests:         manifests,
+		ExecutionRuntime: rt,
+		Parks:            parks,
+		Events:           f.journal,
+		Config:           f.config.Current,
+		OwnerUID:         planOwnerUID,
+		Prefetcher:       prefetcher,
+		Manifests:        manifests,
 	})
 	if err != nil {
 		t.Fatalf("NewDependencyGate: %v", err)
@@ -262,7 +278,7 @@ func newRCFixture(t *testing.T, editConfig func(*schemas.Config), taint daemon.D
 	fixture := &rcFixture{
 		f: f, gate: gate, parks: parks, runner: runner, prefetcher: prefetcher,
 		manifests: manifests, logs: logs, logger: logger, harness: h,
-		parkSignal: parkSignal, scriptDone: scriptDone,
+		parkSignal: parkSignal, scriptDone: scriptDone, scriptCalls: 1,
 	}
 	h.channels.script = func(ctx context.Context, wh daemon.WorkerHandler) {
 		defer close(scriptDone)
@@ -273,9 +289,18 @@ func newRCFixture(t *testing.T, editConfig func(*schemas.Config), taint daemon.D
 			fixture.setScript(daemon.RunCommandResult{}, errors.New("handler lacks RunCommand"))
 			return
 		}
-		res, runErr := handler.RunCommand(ctx, daemon.RunCommandRequest{
-			Command: "go", Args: []string{"test", "./..."},
-		})
+		var (
+			res    daemon.RunCommandResult
+			runErr error
+		)
+		for range fixture.callCount() {
+			res, runErr = handler.RunCommand(ctx, daemon.RunCommandRequest{
+				Command: "go", Args: []string{"test", "./..."},
+			})
+			if runErr != nil {
+				break
+			}
+		}
 		fixture.setScript(res, runErr)
 	}
 	h.runtime.run = func(context.Context, attempt.WorkerRunSpec) (attempt.AttemptOutcome, error) {
@@ -305,7 +330,6 @@ func newRCFixture(t *testing.T, editConfig func(*schemas.Config), taint daemon.D
 	}
 	h.coord = coord
 	fixture.coordConfig = daemon.AttemptCoordinatorConfig{}
-	_ = taint
 	return fixture
 }
 
@@ -326,6 +350,18 @@ func (f *rcFixture) setScript(res daemon.RunCommandResult, err error) {
 	f.scriptMu.Unlock()
 }
 
+func (f *rcFixture) setCallCount(count int) {
+	f.scriptMu.Lock()
+	f.scriptCalls = count
+	f.scriptMu.Unlock()
+}
+
+func (f *rcFixture) callCount() int {
+	f.scriptMu.Lock()
+	defer f.scriptMu.Unlock()
+	return f.scriptCalls
+}
+
 func (f *rcFixture) scriptResult() (daemon.RunCommandResult, error) {
 	f.scriptMu.Lock()
 	defer f.scriptMu.Unlock()
@@ -333,7 +369,7 @@ func (f *rcFixture) scriptResult() (daemon.RunCommandResult, error) {
 }
 
 func (f *rcFixture) startAttempt(
-	t *testing.T, taint daemon.DependencyTaint,
+	t *testing.T,
 ) (cancel context.CancelFunc, done <-chan daemon.AttemptRunResponse) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -342,7 +378,7 @@ func (f *rcFixture) startAttempt(
 		results <- f.harness.coord.Run(ctx, daemon.AttemptRunRequest{
 			Image: attemptImage, Task: daemon.AttemptTaskExecuteStep,
 			RunID: planRunIDValue, Step: 1, TraceID: planRunIDValue,
-			DependencyTaint: taint,
+			Classification: leaf.DataClassificationInternal,
 			ExecuteStep: &daemon.ExecuteStepSpec{
 				RunID: planRunIDValue, Step: 1, Prompt: "execution prompt", Task: rcExecutionTask(),
 			},
@@ -385,18 +421,21 @@ func TestRunCommandOfferGate(t *testing.T) {
 		"capabilities: [read_file, write_file]\npermitted_tools: [read_file, write_file]\n" +
 		"---\n\nYou are careful.\n"
 	cases := map[string]struct {
-		config func(*schemas.Config)
-		blue   string
-		runner daemon.CommandRunner
-		wantOn bool
+		config     func(*schemas.Config)
+		blue       string
+		runner     daemon.CommandRunner
+		wantOn     bool
+		wantReason string
 	}{
 		"disabled": {
 			config: func(c *schemas.Config) { c.Tools.RunCommand.Enabled = false },
 			blue:   permitted, runner: &rcCommandRunner{}, wantOn: false,
+			wantReason: daemon.RunCommandOfferDisabled,
 		},
 		"not permitted": {
 			config: func(c *schemas.Config) { c.Tools.RunCommand = rcRunCommandConfig() },
 			blue:   unpermitted, runner: &rcCommandRunner{}, wantOn: false,
+			wantReason: daemon.RunCommandOfferNotPermitted,
 		},
 		"toolchain unconfigured": {
 			config: func(c *schemas.Config) {
@@ -404,10 +443,12 @@ func TestRunCommandOfferGate(t *testing.T) {
 				c.Tools.RunCommand.Image = ""
 			},
 			blue: permitted, runner: &rcCommandRunner{}, wantOn: false,
+			wantReason: daemon.RunCommandOfferToolchainUnconfigured,
 		},
 		"runtime unavailable": {
 			config: func(c *schemas.Config) { c.Tools.RunCommand = rcRunCommandConfig() },
 			blue:   permitted, runner: nil, wantOn: false,
+			wantReason: daemon.RunCommandOfferRuntimeUnavailable,
 		},
 		"enabled": {
 			config: func(c *schemas.Config) { c.Tools.RunCommand = rcRunCommandConfig() },
@@ -436,6 +477,18 @@ func TestRunCommandOfferGate(t *testing.T) {
 			if got != tc.wantOn {
 				t.Fatalf("AllowedTools = %v, run_command present = %v, want %v", names, got, tc.wantOn)
 			}
+			records := f.f.records(daemon.RecordRunCommandOfferWithheld)
+			if tc.wantOn {
+				if len(records) != 0 {
+					t.Fatalf("offer withheld records = %+v, want none", records)
+				}
+			} else {
+				if len(records) != 1 || records[0]["run_id"] != planRunIDValue ||
+					records[0]["trace_id"] != planRunIDValue || records[0]["reason"] != tc.wantReason ||
+					records[0]["step"] != float64(1) {
+					t.Fatalf("offer withheld records = %+v, want reason %q", records, tc.wantReason)
+				}
+			}
 			if tc.wantOn && !strings.Contains(task.Prompt.SystemPrompt, "You are careful") {
 				t.Fatalf("prompt = %q", task.Prompt.SystemPrompt)
 			}
@@ -445,7 +498,7 @@ func TestRunCommandOfferGate(t *testing.T) {
 
 //nolint:gocognit,gocyclo // The integration test checks dispatch, prefetch, grant and journal rows together.
 func TestRunCommandWorkerDispatch(t *testing.T) {
-	f := newRCFixture(t, nil, "")
+	f := newRCFixture(t, func(c *schemas.Config) { rcAddRegistry(c) })
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan daemon.AttemptRunResponse, 1)
@@ -453,6 +506,7 @@ func TestRunCommandWorkerDispatch(t *testing.T) {
 		done <- f.harness.coord.Run(ctx, daemon.AttemptRunRequest{
 			Image: attemptImage, Task: daemon.AttemptTaskExecuteStep,
 			RunID: planRunIDValue, Step: 1, TraceID: planRunIDValue,
+			Classification: leaf.DataClassificationInternal,
 			ExecuteStep: &daemon.ExecuteStepSpec{
 				RunID: planRunIDValue, Step: 1, Prompt: "execution prompt", Task: rcExecutionTask(),
 			},
@@ -491,16 +545,17 @@ func TestRunCommandWorkerDispatch(t *testing.T) {
 	}
 	prefetch := f.prefetcher.last()
 	if prefetch.Toolchain != l0.ToolchainGo || prefetch.WorkDir != "/attempt/work" ||
-		prefetch.DepsDir != "/attempt/deps" {
+		prefetch.DepsDir != "/attempt/deps" || !prefetch.Registry.Valid() ||
+		prefetch.Registry.Origin() != l0.RegistryOriginGo ||
+		prefetch.Registry.DestinationID() != "registry-go" {
 		t.Fatalf("prefetch request = %+v", prefetch)
-	}
-	if !strings.Contains(string(f.f.journal.rowsOf(daemon.EventRunCommandDepUnavailable)[0].Payload),
-		`"run_id":"`+planRunIDValue+`"`) {
-		t.Fatal("dependency_unavailable journal row has no run_id")
 	}
 	rows := f.f.journal.rowsOf(daemon.EventRunCommandDepUnavailable)
 	if len(rows) != 1 {
 		t.Fatalf("dependency_unavailable rows = %d, want 1", len(rows))
+	}
+	if !strings.Contains(string(rows[0].Payload), `"run_id":"`+planRunIDValue+`"`) {
+		t.Fatal("dependency_unavailable journal row has no run_id")
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(rows[0].Payload, &payload); err != nil {
@@ -541,11 +596,10 @@ func TestRunCommandNeedsDependencyRefusals(t *testing.T) {
 	cases := map[string]struct {
 		edit   func(*schemas.Config)
 		mani   *rcManifestReader
-		taint  daemon.DependencyTaint
 		reason string
 	}{
-		"local only": {
-			taint: daemon.DependencyTaintLocalOnly, reason: daemon.DependencyReasonLocalOnly,
+		"only provider loopback route allowed": {
+			reason: daemon.DependencyReasonEgressDenied,
 		},
 		"egress denied": {
 			edit: func(c *schemas.Config) {
@@ -554,12 +608,14 @@ func TestRunCommandNeedsDependencyRefusals(t *testing.T) {
 			reason: daemon.DependencyReasonEgressDenied,
 		},
 		"manifest escape": {
+			edit: func(c *schemas.Config) { rcAddRegistry(c) },
 			mani: &rcManifestReader{manifests: []daemon.DependencyManifest{{
 				Name: "go.mod", Content: []byte("module fixture\nreplace example.com/x => ../local\n"),
 			}}},
 			reason: l0.RunCommandReasonManifestEscapeRefused,
 		},
 		"oversized manifest": {
+			edit: func(c *schemas.Config) { rcAddRegistry(c) },
 			mani: &rcManifestReader{manifests: []daemon.DependencyManifest{{
 				Name: "go.mod", Content: bytes.Repeat([]byte("a"), daemon.MaxDependencyManifestBytes+1),
 			}}},
@@ -568,11 +624,11 @@ func TestRunCommandNeedsDependencyRefusals(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			f := newRCFixture(t, tc.edit, tc.taint)
+			f := newRCFixture(t, tc.edit)
 			if tc.mani != nil {
 				f.manifests.manifests = tc.mani.manifests
 			}
-			cancel, done := f.startAttempt(t, tc.taint)
+			cancel, done := f.startAttempt(t)
 			select {
 			case <-f.parkSignal:
 			case <-t.Context().Done():
@@ -593,6 +649,390 @@ func TestRunCommandNeedsDependencyRefusals(t *testing.T) {
 			<-done
 			if len(f.f.journal.eventsOf(schemas.FactoryEventGrantStateChanged)) != 0 {
 				t.Fatal("refused approval recorded a grant event")
+			}
+		})
+	}
+}
+
+func (f *rcFixture) waitPark(t *testing.T) {
+	t.Helper()
+	select {
+	case <-f.parkSignal:
+	case <-t.Context().Done():
+		t.Fatal("run_command did not park on needs_dependency")
+	}
+}
+
+func rcDependencyApprovalRequest(t *testing.T) daemon.ControlRequest {
+	t.Helper()
+	raw := []byte(`{"v":1,"op":"dependency.approve","run_id":"` + planRunIDValue + `","toolchain":"go"}`)
+	req, ok := daemon.DecodeControlRequest(raw)
+	if !ok {
+		t.Fatal("DecodeControlRequest refused the dependency approval frame")
+	}
+	req.Peer = daemon.PeerIdentity{UID: planOwnerUID}
+	return req
+}
+
+func TestDependencyGateHandleRefusesForeignPeer(t *testing.T) {
+	f := newRCFixture(t, nil)
+	req := f.approvalRequest(t)
+	req.Peer = daemon.PeerIdentity{UID: planOwnerUID + 1}
+	resp := f.gate.Handle(t.Context(), req)
+	if resp.OK || resp.Reason != daemon.ControlReasonUnauthorized {
+		t.Fatalf("foreign peer approval = %+v, want unauthorized", resp)
+	}
+}
+
+func TestDependencyApprovalJournalFailureDoesNotPrefetch(t *testing.T) {
+	f := newRCFixture(t, func(c *schemas.Config) { rcAddRegistry(c) })
+	cancel, done := f.startAttempt(t)
+	f.waitPark(t)
+	f.f.journal.mu.Lock()
+	f.f.journal.failCommit = errors.New("journal commit failed")
+	f.f.journal.mu.Unlock()
+	resp := f.gate.Handle(t.Context(), f.approvalRequest(t))
+	if resp.OK || resp.Reason == "" {
+		t.Fatalf("approval with journal failure = %+v, want refusal", resp)
+	}
+	if f.prefetcher.count() != 0 {
+		t.Fatalf("prefetch calls = %d, want 0 after journal failure", f.prefetcher.count())
+	}
+	if len(f.f.journal.eventsOf(schemas.FactoryEventGrantStateChanged)) != 0 {
+		t.Fatal("journal failure recorded a grant event")
+	}
+	cancel()
+	<-f.scriptDone
+	<-done
+}
+
+func TestDependencyApprovalDuplicateGrantDoesNotPrefetch(t *testing.T) {
+	seed := newRCFixture(t, func(c *schemas.Config) { rcAddRegistry(c) })
+	cancelSeed, doneSeed := seed.startAttempt(t)
+	seed.waitPark(t)
+	if resp := seed.gate.Handle(t.Context(), seed.approvalRequest(t)); !resp.OK {
+		t.Fatalf("seed approval = %+v, want OK", resp)
+	}
+	grants := seed.f.journal.eventsOf(schemas.FactoryEventGrantStateChanged)
+	if len(grants) != 2 {
+		t.Fatalf("seed grant events = %d, want 2", len(grants))
+	}
+	seedGrant := grants[0]
+	cancelSeed()
+	<-seed.scriptDone
+	<-doneSeed
+
+	dup := newRCFixture(t, func(c *schemas.Config) { rcAddRegistry(c) })
+	cancelDup, doneDup := dup.startAttempt(t)
+	dup.waitPark(t)
+	dup.f.journal.mu.Lock()
+	dup.f.journal.events = append(dup.f.journal.events, seedGrant)
+	dup.f.journal.mu.Unlock()
+	resp := dup.gate.Handle(t.Context(), dup.approvalRequest(t))
+	if resp.OK || resp.Reason != daemon.DependencyReasonAlreadyApproved {
+		t.Fatalf("duplicate grant approval = %+v, want %s",
+			resp, daemon.DependencyReasonAlreadyApproved)
+	}
+	if dup.prefetcher.count() != 0 {
+		t.Fatalf("prefetch calls = %d, want 0 after duplicate grant", dup.prefetcher.count())
+	}
+	cancelDup()
+	<-dup.scriptDone
+	<-doneDup
+}
+
+func TestRunCommandTwoParksGetDistinctGrants(t *testing.T) {
+	f := newRCFixture(t, func(c *schemas.Config) { rcAddRegistry(c) })
+	f.runner.results = []daemon.CommandRunResult{
+		{ExitCode: 1, Stdout: "go: no required module provides package example.com/a"},
+		{ExitCode: 0, Stdout: "first-ok"},
+		{ExitCode: 1, Stdout: "go: no required module provides package example.com/b"},
+		{ExitCode: 0, Stdout: "second-ok"},
+	}
+	f.setCallCount(2)
+	cancel, done := f.startAttempt(t)
+	f.waitPark(t)
+	if resp := f.gate.Handle(t.Context(), f.approvalRequest(t)); !resp.OK {
+		t.Fatalf("first approval = %+v, want OK", resp)
+	}
+	f.waitPark(t)
+	if resp := f.gate.Handle(t.Context(), f.approvalRequest(t)); !resp.OK {
+		t.Fatalf("second approval = %+v, want OK", resp)
+	}
+	<-f.scriptDone
+	<-done
+	res, runErr := f.scriptResult()
+	if runErr != nil || res.Stdout != "second-ok" {
+		t.Fatalf("run_command result = %+v, %v", res, runErr)
+	}
+	if f.prefetcher.count() != 2 {
+		t.Fatalf("prefetch calls = %d, want 2", f.prefetcher.count())
+	}
+	grants := f.f.journal.eventsOf(schemas.FactoryEventGrantStateChanged)
+	if len(grants) != 4 || grants[0].RecordID == grants[2].RecordID ||
+		grants[0].GrantState.Value != leaf.ApprovalGrantApproved ||
+		grants[1].GrantState.Value != leaf.ApprovalGrantConsumed ||
+		grants[2].GrantState.Value != leaf.ApprovalGrantApproved ||
+		grants[3].GrantState.Value != leaf.ApprovalGrantConsumed {
+		t.Fatalf("grant events = %+v, want two distinct approved/consumed grants", grants)
+	}
+	if rows := f.f.journal.rowsOf(daemon.EventDependencyApproved); len(rows) != 2 {
+		t.Fatalf("dependency approval rows = %d, want 2", len(rows))
+	}
+	cancel()
+}
+
+func TestDependencyApprovalPrefetchFailureKeepsSingleGrant(t *testing.T) {
+	f := newRCFixture(t, func(c *schemas.Config) { rcAddRegistry(c) })
+	f.prefetcher.err = errors.New("prefetch failed")
+	cancel, done := f.startAttempt(t)
+	f.waitPark(t)
+	resp := f.gate.Handle(t.Context(), f.approvalRequest(t))
+	if resp.OK || resp.Reason != daemon.DependencyReasonPrefetchFailed {
+		t.Fatalf("prefetch failure approval = %+v, want %s",
+			resp, daemon.DependencyReasonPrefetchFailed)
+	}
+	if f.prefetcher.count() != 1 {
+		t.Fatalf("prefetch calls = %d, want 1", f.prefetcher.count())
+	}
+	if grants := f.f.journal.eventsOf(schemas.FactoryEventGrantStateChanged); len(grants) != 2 {
+		t.Fatalf("grant events after prefetch failure = %d, want 2", len(grants))
+	}
+	if got := lastParkRunState(f.f); got != leaf.RunStateExecuting {
+		t.Fatalf("run state after prefetch failure = %q, want executing", got)
+	}
+	cancel()
+	<-f.scriptDone
+	<-done
+}
+
+type rcExecutorFixture struct {
+	*executorFixture
+	gate       *daemon.DependencyGate
+	runner     *rcCommandRunner
+	prefetcher *rcPrefetcher
+	manifests  *rcManifestReader
+	parkSignal chan struct{}
+	scriptDone chan struct{}
+	scriptRes  daemon.RunCommandResult
+	scriptErr  error
+	scriptMu   sync.Mutex
+}
+
+func newRCExecutorFixture(
+	t *testing.T, edit func(*schemas.Config),
+) *rcExecutorFixture {
+	t.Helper()
+	runner := &rcCommandRunner{results: []daemon.CommandRunResult{
+		{ExitCode: 1, Stdout: "go: no required module provides package example.com/x"},
+		{ExitCode: 0, Stdout: "ok"},
+	}}
+	executor := newExecutorFixture(t, func(o *executorOptions) {
+		o.blueprint = rcBluePrint
+		o.commandRunner = runner
+		o.config = func(c *schemas.Config) {
+			c.Tools.RunCommand = rcRunCommandConfig()
+			if edit != nil {
+				edit(c)
+			}
+		}
+	})
+	logs := &bytes.Buffer{}
+	parkSignal := make(chan struct{}, 8)
+	logger := slog.New(&rcNotifyHandler{
+		inner: slog.NewJSONHandler(logs, nil), target: daemon.EventNeedsDependencyParked,
+		signal: parkSignal,
+	})
+	rt := testExecutionRuntime(executor.f, logger)
+	prefetcher := &rcPrefetcher{}
+	manifests := &rcManifestReader{manifests: []daemon.DependencyManifest{{
+		Name: "go.mod", Content: []byte("module fixture\n\ngo 1.24\n"),
+	}}}
+	gate, err := daemon.NewDependencyGate(daemon.DependencyGateConfig{
+		ExecutionRuntime: rt, Parks: executor.parks, Events: executor.f.journal,
+		Config: executor.f.config.Current, OwnerUID: planOwnerUID,
+		Prefetcher: prefetcher, Manifests: manifests,
+	})
+	if err != nil {
+		t.Fatalf("NewDependencyGate: %v", err)
+	}
+	var idMu sync.Mutex
+	nextID := 0
+	newID := func() (string, error) {
+		idMu.Lock()
+		defer idMu.Unlock()
+		nextID++
+		return rcUUID(nextID), nil
+	}
+	coord, err := daemon.NewAttemptCoordinator(daemon.AttemptCoordinatorConfig{
+		Journal: executor.f.journal, PlanningConfig: executor.f.config.Current,
+		CommandRunner: runner, Dependencies: gate,
+		Clock: func() time.Time { return time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC) },
+		NewID: newID, Logger: logger,
+		Attempts: &daemon.AttemptSeams{
+			Runtime: executor.h.runtime, Assets: fakeAssets{},
+			Workspaces: executor.h.workspaces, Channels: executor.h.channels,
+			NewToken: func() (string, error) { return rcRunCommandToken, nil },
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewAttemptCoordinator: %v", err)
+	}
+	executor.cfg.Attempts = coord
+	executor.cfg.CommandRunner = runner
+	exec, err := daemon.NewStepExecutor(executor.cfg)
+	if err != nil {
+		t.Fatalf("NewStepExecutor: %v", err)
+	}
+	executor.exec = exec
+	fixture := &rcExecutorFixture{
+		executorFixture: executor, gate: gate, runner: runner,
+		prefetcher: prefetcher, manifests: manifests, parkSignal: parkSignal,
+		scriptDone: make(chan struct{}),
+	}
+	executor.h.channels.script = func(ctx context.Context, wh daemon.WorkerHandler) {
+		defer close(fixture.scriptDone)
+		handler, ok := wh.(interface {
+			RunCommand(context.Context, daemon.RunCommandRequest) (daemon.RunCommandResult, error)
+		})
+		if !ok {
+			fixture.setScript(daemon.RunCommandResult{}, errors.New("handler lacks RunCommand"))
+			return
+		}
+		res, runErr := handler.RunCommand(ctx, daemon.RunCommandRequest{
+			Command: "go", Args: []string{"test", "./..."},
+		})
+		fixture.setScript(res, runErr)
+	}
+	executor.h.runtime.run = func(context.Context, attempt.WorkerRunSpec) (attempt.AttemptOutcome, error) {
+		<-fixture.scriptDone
+		return attempt.AttemptOutcome{Category: attempt.OutcomeOK, CleanedUp: true}, nil
+	}
+	return fixture
+}
+
+func (f *rcExecutorFixture) setScript(res daemon.RunCommandResult, err error) {
+	f.scriptMu.Lock()
+	f.scriptRes, f.scriptErr = res, err
+	f.scriptMu.Unlock()
+}
+
+func (f *rcExecutorFixture) scriptResult() (daemon.RunCommandResult, error) {
+	f.scriptMu.Lock()
+	defer f.scriptMu.Unlock()
+	return f.scriptRes, f.scriptErr
+}
+
+func (f *rcExecutorFixture) assertDependencyApproved(t *testing.T) {
+	t.Helper()
+	resp := f.gate.Handle(t.Context(), rcDependencyApprovalRequest(t))
+	if !resp.OK {
+		t.Fatalf("approval = %+v, want OK", resp)
+	}
+	if f.prefetcher.count() != 1 {
+		t.Fatalf("prefetch calls = %d, want 1", f.prefetcher.count())
+	}
+	prefetch := f.prefetcher.last()
+	if !prefetch.Registry.Valid() || prefetch.Registry.Origin() != l0.RegistryOriginGo ||
+		prefetch.Registry.DestinationID() != "registry-go" {
+		t.Fatalf("prefetch registry = %+v", prefetch.Registry)
+	}
+	<-f.scriptDone
+	res, scriptErr := f.scriptResult()
+	if scriptErr != nil || res.ExitCode != 0 || res.Stdout != "ok" {
+		t.Fatalf("run_command result = %+v, %v", res, scriptErr)
+	}
+}
+
+func (f *rcExecutorFixture) assertDependencyRefused(t *testing.T, reason string) {
+	t.Helper()
+	resp := f.gate.Handle(t.Context(), rcDependencyApprovalRequest(t))
+	if resp.OK || resp.Reason != reason {
+		t.Fatalf("approval = %+v, want reason %q", resp, reason)
+	}
+	if f.prefetcher.count() != 0 {
+		t.Fatalf("prefetch calls = %d, want 0", f.prefetcher.count())
+	}
+}
+
+//nolint:gocognit // The table checks trusted classification derivation for each portal outcome.
+func TestFixExecuteStepDependencyTaintComesFromTrustedPortal(t *testing.T) {
+	sandboxedPortal := func(c *schemas.Config) {
+		c.Portals = []schemas.PortalPermissions{{
+			Alias: planAlias, TargetPath: executorHostPath,
+			Security: schemas.Set(schemas.PortalSecurityConfig{Mode: leaf.SecurityModeSandboxed}),
+		}}
+		rcAddRegistry(c)
+	}
+	hybridPortal := func(c *schemas.Config) {
+		c.Portals = []schemas.PortalPermissions{{
+			Alias: planAlias, TargetPath: executorHostPath,
+			Security: schemas.Set(schemas.PortalSecurityConfig{Mode: leaf.SecurityModeHybrid}),
+		}}
+		rcAddRegistry(c)
+	}
+	invalidPortal := func(c *schemas.Config) {
+		c.Portals = []schemas.PortalPermissions{{
+			Alias: planAlias, TargetPath: executorHostPath,
+			Security: schemas.Set(schemas.PortalSecurityConfig{Mode: leaf.SecurityMode("unknown")}),
+		}}
+		rcAddRegistry(c)
+	}
+	cases := map[string]struct {
+		edit       func(*schemas.Config)
+		after      func(*planFixture)
+		wantOK     bool
+		wantReason string
+	}{
+		"hybrid portal is local_only": {
+			edit: hybridPortal, wantOK: false, wantReason: daemon.DependencyReasonLocalOnly,
+		},
+		"missing portal config fails closed": {
+			edit: sandboxedPortal,
+			after: func(f *planFixture) {
+				f.config.set(func(snap *daemon.PlanningConfigSnapshot) { snap.Config.Portals = nil })
+			},
+			wantOK: false, wantReason: daemon.DependencyReasonLocalOnly,
+		},
+		"invalid portal mode fails closed": {
+			edit: invalidPortal, wantOK: false, wantReason: daemon.DependencyReasonLocalOnly,
+		},
+		"sandboxed portal allows prefetch": {edit: sandboxedPortal, wantOK: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newRCExecutorFixture(t, tc.edit)
+			if tc.after != nil {
+				tc.after(f.f)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() {
+				_, runErr := f.exec.ExecuteStep(ctx, planRunIDValue, 1, f.grant)
+				done <- runErr
+			}()
+			select {
+			case <-f.parkSignal:
+			case <-t.Context().Done():
+				t.Fatal("execute-step did not park on needs_dependency")
+			}
+			if len(f.h.workspaces.prepared) != 1 {
+				t.Fatalf("prepared attempts = %d, want 1 through PrepareExecution",
+					len(f.h.workspaces.prepared))
+			}
+			if tc.wantOK {
+				f.assertDependencyApproved(t)
+			} else {
+				f.assertDependencyRefused(t, tc.wantReason)
+			}
+			cancel()
+			select {
+			case <-f.scriptDone:
+			case <-t.Context().Done():
+				t.Fatal("worker script did not finish")
+			}
+			if err := <-done; err != nil {
+				t.Logf("ExecuteStep returned %v after the dependency check", err)
 			}
 		})
 	}

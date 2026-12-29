@@ -7,6 +7,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 const (
@@ -150,6 +153,64 @@ func assertPlanLifecycleRefused(t *testing.T) {
 			t.Errorf("state %s reached the controller: %+v", tc.state, got)
 		}
 	}
+}
+
+func TestServiceHandleControlDispatchesDependencyApprove(t *testing.T) {
+	journal := &portalRefusalRecorder{}
+	called := false
+	var received ControlRequest
+	control := func(_ context.Context, req ControlRequest) ControlResponse {
+		called = true
+		received = req
+		return ControlResponse{Version: ControlProtocolVersion, OK: true, Reason: dispatchShowReason}
+	}
+	s := &service{
+		startup: Startup{
+			InstanceID:        "instance",
+			Journal:           journal,
+			DependencyControl: control,
+			Clock:             func() time.Time { return time.Unix(100, 0) },
+			NewID:             func() (string, error) { return dispatchRefusalID, nil },
+		},
+		logger: slog.New(slog.DiscardHandler),
+		state:  StateReady,
+	}
+	req := ControlRequest{
+		Version: ControlProtocolVersion, Op: ControlOpDependencyApprove,
+		RunID: "run-1", Toolchain: "go", Peer: PeerIdentity{UID: dispatchOwnerUID},
+	}
+	resp := s.HandleControl(t.Context(), req)
+	if !called || !resp.OK || resp.Reason != dispatchShowReason || received.Op != ControlOpDependencyApprove ||
+		received.RunID != "run-1" || received.Toolchain != "go" {
+		t.Fatalf("dependency dispatch = %+v, called=%t, received=%+v", resp, called, received)
+	}
+	called = false
+	s.setState(StateStarting)
+	resp = s.HandleControl(t.Context(), req)
+	if resp.Reason != ControlReasonNotReady || called {
+		t.Fatalf("starting dependency dispatch = %+v, called=%t, want not_ready", resp, called)
+	}
+	noService := &service{
+		startup: Startup{
+			InstanceID: "instance", Journal: &portalRefusalRecorder{},
+			Clock: func() time.Time { return time.Unix(100, 0) },
+			NewID: func() (string, error) { return dispatchRefusalID, nil },
+		},
+		logger: slog.New(slog.DiscardHandler),
+		state:  StateReady,
+	}
+	if resp := noService.HandleControl(t.Context(), req); resp.OK || resp.Reason != ControlReasonBadRequest {
+		t.Fatalf("nil dependency service = %+v, want bad_request", resp)
+	}
+	t.Run("decode dependency approval frame", func(t *testing.T) {
+		const runID = "11111111-2222-4333-8444-555555555555"
+		line := []byte(`{"v":1,"op":"dependency.approve","run_id":"` + runID + `","toolchain":"go"}`)
+		decoded, ok := DecodeControlRequest(line)
+		if !ok || decoded.Op != ControlOpDependencyApprove || decoded.RunID != leaf.RunID(runID) ||
+			decoded.Toolchain != string(l0.ToolchainGo) {
+			t.Fatalf("decoded = %+v, %v", decoded, ok)
+		}
+	})
 }
 
 func assertOtherOpsKeepClear(t *testing.T) {

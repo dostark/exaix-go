@@ -218,7 +218,6 @@ func openDaemonPlanningWith(
 		dependencyGate, err = daemon.NewDependencyGate(daemon.DependencyGateConfig{
 			ExecutionRuntime: executionRuntime, Parks: parks, Events: journal,
 			Config: configSource, OwnerUID: ownerUID,
-			RoutePlan: routePlan, ProviderSelection: selection,
 			Prefetcher: commandRuntime.prefetcher, Manifests: commandRuntime.manifests,
 		})
 		if err != nil {

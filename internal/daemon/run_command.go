@@ -8,10 +8,12 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -98,6 +100,7 @@ type DependencyPrefetchRequest struct {
 	WorkDir   string
 	DepsDir   string
 	Timeout   time.Duration
+	Registry  broker.EgressDestinationBinding
 }
 
 // DependencyPrefetchResult is the bounded outcome of one host dependency prefetch.
@@ -145,13 +148,14 @@ type RunCommandHandler interface {
 
 // DependencyRequest describes one parked needs_dependency request.
 type DependencyRequest struct {
-	RunID     leaf.RunID
-	TraceID   string
-	Step      int
-	Toolchain l0.Toolchain
-	WorkDir   string
-	DepsDir   string
-	Taint     DependencyTaint
+	RunID          leaf.RunID
+	TraceID        string
+	Step           int
+	Toolchain      l0.Toolchain
+	WorkDir        string
+	DepsDir        string
+	Classification leaf.DataClassification
+	Taint          DependencyTaint
 }
 
 type runCommandDepUnavailablePayload struct {
@@ -189,7 +193,6 @@ var (
 
 func runCommandOfferReason(
 	snapshot PlanningConfigSnapshot, blueprint l1.LoadedBlueprint, runner CommandRunner,
-	step schemas.PlanStep,
 ) string {
 	cfg := snapshot.Config.Tools.RunCommand
 	if !cfg.Enabled {
@@ -198,8 +201,7 @@ func runCommandOfferReason(
 	if !blueprintPermitsRunCommand(blueprint) {
 		return RunCommandOfferNotPermitted
 	}
-	toolchains := stepRunCommandToolchains(step)
-	if !runCommandToolchainConfigured(cfg, toolchains) {
+	if !runCommandToolchainConfigured(cfg) {
 		return RunCommandOfferToolchainUnconfigured
 	}
 	if runner == nil {
@@ -221,63 +223,8 @@ func blueprintPermitsRunCommand(blueprint l1.LoadedBlueprint) bool {
 	return false
 }
 
-func stepRunCommandToolchains(step schemas.PlanStep) []l0.Toolchain {
-	toolchains := []l0.Toolchain{}
-	if !step.Actions.IsSet() {
-		return toolchains
-	}
-	for _, action := range step.Actions.Value {
-		if l0.CanonicalizeToolName(action.Tool) != string(leaf.ToolRunCommand) {
-			continue
-		}
-		program := runCommandActionProgram(action)
-		if program == "" {
-			continue
-		}
-		if toolchain, ok := l0.DetectToolchain(program); ok && !slices.Contains(toolchains, toolchain) {
-			toolchains = append(toolchains, toolchain)
-		}
-	}
-	return toolchains
-}
-
-func runCommandActionProgram(action schemas.PlanAction) string {
-	raw, ok := action.Params["command"]
-	if !ok || raw.Kind != schemas.KindString {
-		return ""
-	}
-	return raw.Text
-}
-
-func runCommandToolchainConfigured(cfg schemas.RunCommandConfig, toolchains []l0.Toolchain) bool {
-	if attempt.ValidateImageDigest(cfg.Image) != nil {
-		return false
-	}
-	return !slices.Contains(toolchains, l0.Toolchain(""))
-}
-
-func validateRunCommandAction(action schemas.PlanAction) error {
-	raw, err := l0.PlanParamsJSON(action.Params)
-	if err != nil {
-		return err
-	}
-	var params struct {
-		Command string   `json:"command"`
-		Args    []string `json:"args"`
-		Cwd     string   `json:"cwd"`
-	}
-	if err := json.Unmarshal(raw, &params); err != nil {
-		return err
-	}
-	if err := (l0.CommandPolicy{}).Validate(params.Command, params.Args); err != nil {
-		return err
-	}
-	if params.Cwd != "" {
-		if _, ok := l0.CanonicalWorkPath(params.Cwd); !ok {
-			return errRunCommandDenied
-		}
-	}
-	return nil
+func runCommandToolchainConfigured(cfg schemas.RunCommandConfig) bool {
+	return attempt.ValidateImageDigest(cfg.Image) == nil
 }
 
 func runCommandTaskEnabled(task attempt.ExecutionTask) bool {
@@ -288,12 +235,53 @@ func validDependencyRequest(req DependencyRequest) bool {
 	if _, err := leaf.ParseRunID(string(req.RunID)); err != nil {
 		return false
 	}
-	if req.TraceID == "" || req.Toolchain == "" || req.WorkDir == "" || req.DepsDir == "" {
+	if req.TraceID == "" || req.Step < 1 || req.Toolchain == "" || req.WorkDir == "" || req.DepsDir == "" {
+		return false
+	}
+	if req.Classification != leaf.DataClassificationInternal &&
+		req.Classification != leaf.DataClassificationRestricted {
+		return false
+	}
+	if req.Taint != "" && req.Taint != DependencyTaintLocalOnly {
 		return false
 	}
 	return filepath.IsAbs(req.WorkDir) && filepath.Clean(req.WorkDir) == req.WorkDir &&
 		filepath.IsAbs(req.DepsDir) && filepath.Clean(req.DepsDir) == req.DepsDir &&
 		req.WorkDir != req.DepsDir
+}
+
+// dependencyTrust derives the trusted classification and dependency taint from the run portal config.
+// A missing, duplicate or invalid portal entry fails closed with local_only taint.
+func dependencyTrust(
+	portals []schemas.PortalPermissions, alias string,
+) (leaf.DataClassification, DependencyTaint) {
+	if alias == "" {
+		return leaf.DataClassificationRestricted, DependencyTaintLocalOnly
+	}
+	matched := 0
+	var portal schemas.PortalPermissions
+	for _, entry := range portals {
+		if entry.Alias != alias {
+			continue
+		}
+		matched++
+		portal = entry
+	}
+	if matched != 1 {
+		return leaf.DataClassificationRestricted, DependencyTaintLocalOnly
+	}
+	mode := leaf.SecurityModeSandboxed
+	if portal.Security.IsSet() {
+		mode = portal.Security.Value.Mode
+	}
+	classification, ok := leaf.ClassificationForSecurityMode(mode)
+	if !ok {
+		return leaf.DataClassificationRestricted, DependencyTaintLocalOnly
+	}
+	if classification.Exceeds(leaf.DataClassificationInternal) {
+		return classification, DependencyTaintLocalOnly
+	}
+	return classification, ""
 }
 
 func parseDependencyToolchain(raw string) (l0.Toolchain, bool) {
@@ -305,9 +293,26 @@ func parseDependencyToolchain(raw string) (l0.Toolchain, bool) {
 	}
 }
 
-func dependencyGrantID(runID leaf.RunID) string {
-	sum := sha256.Sum256([]byte(string(runID)))
+func dependencyGrantID(
+	runID leaf.RunID, step int, toolchain l0.Toolchain, occurrence int,
+) string {
+	identity := string(runID) + "\x00" + strconv.Itoa(step) + "\x00" + string(toolchain) +
+		"\x00" + strconv.Itoa(occurrence)
+	sum := sha256.Sum256([]byte(identity))
 	return dependencyGrantPrefix + hex.EncodeToString(sum[:])[:32]
+}
+
+func dependencyParkOccurrence(events []schemas.FactoryEvent, runID leaf.RunID) int {
+	escalation := deterministicEscalationID(runID, parkReasonNeedsDependency)
+	occurrence := 0
+	for _, event := range events {
+		if event.Type == schemas.FactoryEventRunStateChanged && event.RecordID == string(runID) &&
+			event.RunState.IsSet() && event.RunState.Value == leaf.RunStateParked &&
+			event.EscalationID.IsSet() && string(event.EscalationID.Value) == escalation {
+			occurrence++
+		}
+	}
+	return occurrence
 }
 
 func appendRunCommandRow(

@@ -76,9 +76,13 @@ func (h *attemptHandler) ExecutionTurn(
 	if journalErr := h.journalParseErrors(ctx, parseErrors); journalErr != nil {
 		return l0.ProviderRoundResponse{}, journalErr
 	}
+	classification := h.run.req.Classification
+	if classification == "" {
+		classification = leaf.DataClassificationInternal
+	}
 	round := AdmittedRound{
 		AttemptID: h.run.attemptID, TraceID: h.run.traceID, Mode: attempt.WorkerModeSandboxed,
-		Task: AttemptTaskExecuteStep, Classification: leaf.DataClassificationInternal, Request: request,
+		Task: AttemptTaskExecuteStep, Classification: classification, Request: request,
 		// The prompt carries portal content, so the round never falls back to another destination.
 		Restriction: leaf.RouteRestrictionPortalContent,
 	}
@@ -209,7 +213,7 @@ func (h *attemptHandler) resolveDependencyUnavailable(
 	approved, err := gate.AwaitApproval(ctx, DependencyRequest{
 		RunID: h.run.req.RunID, TraceID: h.run.traceID, Step: h.run.req.Step,
 		Toolchain: toolchain, WorkDir: setup.workspace.WorkDir(), DepsDir: setup.workspace.DepsDir(),
-		Taint: h.run.req.DependencyTaint,
+		Classification: h.run.req.Classification, Taint: h.run.req.DependencyTaint,
 	})
 	if err != nil {
 		return RunCommandResult{}, err

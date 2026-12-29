@@ -86,7 +86,6 @@ func openExecution(res executionResources) (daemonExecution, error) {
 	var scheduler *daemon.StepScheduler
 	handoff, err := daemon.NewExecutionHandoff(daemon.ExecutionHandoffConfig{
 		ExecutionRuntime: rt, Approvals: res.Journal, Scanner: res.Journal,
-		Config: res.Config, CommandRunner: res.CommandRunner,
 		Notify: func(runID leaf.RunID) {
 			if scheduler != nil {
 				scheduler.Notify(runID)

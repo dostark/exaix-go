@@ -73,6 +73,10 @@ func dependencyDir(toolchain l0.Toolchain) string {
 
 // Prefetch runs one host toolchain fetch with lifecycle scripts disabled and writes only inside DepsDir.
 func (a *Adapter) Prefetch(ctx context.Context, req Request) (Result, error) {
+	origin, originOK := l0.DependencyRegistryOrigin(req.Toolchain)
+	if !originOK || !req.Registry.Valid() || req.Registry.Origin() != origin {
+		return Result{}, ErrRegistryBinding
+	}
 	ecoDir := dependencyDir(req.Toolchain)
 	if ecoDir == "" {
 		return Result{}, fmt.Errorf("%w: toolchain", ErrFetchFailed)
@@ -102,7 +106,7 @@ func (a *Adapter) Prefetch(ctx context.Context, req Request) (Result, error) {
 	if layoutErr := prepareDepsLayout(workRoot, depsRoot, req.Toolchain, ecoDir); layoutErr != nil {
 		return Result{}, layoutErr
 	}
-	plan, err := buildToolchainPlan(req.Toolchain, req.DepsDir)
+	plan, err := buildToolchainPlan(req.Toolchain, req.DepsDir, origin)
 	if err != nil {
 		return Result{}, err
 	}
@@ -309,14 +313,14 @@ func writeDepsFile(depsRoot *os.Root, rel string, data []byte) error {
 	return nil
 }
 
-func buildToolchainPlan(toolchain l0.Toolchain, depsDir string) (toolchainPlan, error) {
+func buildToolchainPlan(toolchain l0.Toolchain, depsDir, origin string) (toolchainPlan, error) {
 	switch toolchain {
 	case l0.ToolchainGo:
-		return goPrefetchPlan(depsDir), nil
+		return goPrefetchPlan(depsDir, origin), nil
 	case l0.ToolchainNode:
-		return npmPrefetchPlan(depsDir), nil
+		return npmPrefetchPlan(depsDir, origin), nil
 	case l0.ToolchainPython:
-		return pythonPrefetchPlan(depsDir), nil
+		return pythonPrefetchPlan(depsDir, origin), nil
 	default:
 		return toolchainPlan{}, fmt.Errorf("%w: toolchain", ErrFetchFailed)
 	}
@@ -332,7 +336,7 @@ func containedEnv(ecoDir string) []oci.ProcessEnvironment {
 	}
 }
 
-func goPrefetchPlan(depsDir string) toolchainPlan {
+func goPrefetchPlan(depsDir, origin string) toolchainPlan {
 	goDir := filepath.Join(depsDir, goDirName)
 	env := containedEnv(goDir)
 	env = append(env,
@@ -341,6 +345,8 @@ func goPrefetchPlan(depsDir string) toolchainPlan {
 		oci.ProcessEnvironment{Key: "GOENV", Value: "off"},
 		oci.ProcessEnvironment{Key: "GOFLAGS", Value: "-mod=readonly"},
 		oci.ProcessEnvironment{Key: "GOVCS", Value: "*:off"},
+		oci.ProcessEnvironment{Key: "GOPROXY", Value: origin},
+		oci.ProcessEnvironment{Key: "GOSUMDB", Value: "off"},
 		oci.ProcessEnvironment{Key: "GOPATH", Value: goDir},
 		oci.ProcessEnvironment{Key: "GOMODCACHE", Value: filepath.Join(goDir, "modcache")},
 		oci.ProcessEnvironment{Key: "GOCACHE", Value: filepath.Join(goDir, "build-cache")},
@@ -349,7 +355,7 @@ func goPrefetchPlan(depsDir string) toolchainPlan {
 	return toolchainPlan{binaryName: "go", args: []string{"mod", "download"}, env: env}
 }
 
-func npmPrefetchPlan(depsDir string) toolchainPlan {
+func npmPrefetchPlan(depsDir, origin string) toolchainPlan {
 	npmDir := filepath.Join(depsDir, npmDirName)
 	cacheDir := filepath.Join(npmDir, cacheDirName)
 	userConfig := filepath.Join(npmDir, npmUserConfig)
@@ -357,6 +363,7 @@ func npmPrefetchPlan(depsDir string) toolchainPlan {
 	env := containedEnv(npmDir)
 	env = append(env,
 		oci.ProcessEnvironment{Key: "npm_config_ignore_scripts", Value: "true"},
+		oci.ProcessEnvironment{Key: "npm_config_registry", Value: origin},
 		oci.ProcessEnvironment{Key: "npm_config_cache", Value: cacheDir},
 		oci.ProcessEnvironment{Key: "npm_config_userconfig", Value: userConfig},
 		oci.ProcessEnvironment{Key: "npm_config_globalconfig", Value: globalConfig},
@@ -365,6 +372,7 @@ func npmPrefetchPlan(depsDir string) toolchainPlan {
 		binaryName: "npm",
 		args: []string{
 			"ci", "--ignore-scripts", "--no-audit", "--no-fund",
+			"--registry", origin,
 			"--cache", cacheDir,
 			"--userconfig", userConfig,
 			"--globalconfig", globalConfig,
@@ -373,7 +381,7 @@ func npmPrefetchPlan(depsDir string) toolchainPlan {
 	}
 }
 
-func pythonPrefetchPlan(depsDir string) toolchainPlan {
+func pythonPrefetchPlan(depsDir, origin string) toolchainPlan {
 	pythonDir := filepath.Join(depsDir, pythonDirName)
 	cacheDir := filepath.Join(pythonDir, cacheDirName)
 	wheelsDir := filepath.Join(pythonDir, "wheels")
@@ -391,6 +399,7 @@ func pythonPrefetchPlan(depsDir string) toolchainPlan {
 			"download", "--require-hashes", "--only-binary=:all:",
 			"--dest", wheelsDir,
 			"--cache-dir", cacheDir,
+			"--index-url", origin,
 			"-r", pythonManifest,
 		},
 		env: env,

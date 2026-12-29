@@ -74,6 +74,7 @@ func (p daemonDependencyPrefetcher) Prefetch(
 ) (daemon.DependencyPrefetchResult, error) {
 	result, err := p.adapter.Prefetch(ctx, prefetch.Request{
 		Toolchain: req.Toolchain, WorkDir: req.WorkDir, DepsDir: req.DepsDir, Timeout: req.Timeout,
+		Registry: req.Registry,
 	})
 	return daemon.DependencyPrefetchResult{
 		Toolchain: result.Toolchain, ExitCode: result.ExitCode, Output: result.Output,

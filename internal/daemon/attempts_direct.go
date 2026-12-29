@@ -196,7 +196,8 @@ func validExecuteStepRequest(req *AttemptRunRequest) bool {
 	if !validExecuteStepFields(req) {
 		return false
 	}
-	if req.Classification != "" && req.Classification != leaf.DataClassificationInternal {
+	if req.Classification != "" && req.Classification != leaf.DataClassificationInternal &&
+		req.Classification != leaf.DataClassificationRestricted {
 		return false
 	}
 	if _, err := leaf.ParseRunID(string(req.RunID)); err != nil || req.Step < 1 || req.ExecuteStep == nil {

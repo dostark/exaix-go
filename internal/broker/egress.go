@@ -121,6 +121,83 @@ func (p EgressPermit) BodyLen() int { return len(p.body) }
 // BodySHA256 returns the lowercase SHA-256 digest of the authorized HTTP request body.
 func (p EgressPermit) BodySHA256() leaf.Digest { return p.bodySHA256 }
 
+// EgressDestinationRequest describes one outbound request to a registered non-provider destination.
+type EgressDestinationRequest struct {
+	AttemptID        string
+	TraceID          string
+	ConfigGeneration string
+	Origin           string
+	Purpose          leaf.EgressPurpose
+	Classification   leaf.DataClassification
+	Ordinal          int
+	Body             []byte
+	BodySHA256       leaf.Digest
+}
+
+// EgressDestinationBinding is an immutable approved non-provider destination origin.
+type EgressDestinationBinding struct {
+	attemptID        string
+	traceID          string
+	configGeneration string
+	destinationID    string
+	origin           string
+	purpose          leaf.EgressPurpose
+	classification   leaf.DataClassification
+	ordinal          int
+	bodySHA256       leaf.Digest
+}
+
+// Valid reports whether b was constructed by AuthorizeDestinationEgress and binds every field.
+func (b EgressDestinationBinding) Valid() bool {
+	return b.attemptID != "" && b.traceID != "" && b.configGeneration != "" &&
+		validEgressDestinationID(b.destinationID) && b.origin != "" && b.purpose.Valid() &&
+		b.classification.Valid() && b.ordinal >= 1 && b.bodySHA256 != "" &&
+		b.bodySHA256 != sha256ZeroDigest
+}
+
+// DestinationID returns the matched egress registry entry identifier.
+func (b EgressDestinationBinding) DestinationID() string { return b.destinationID }
+
+// Origin returns the canonical origin authorized for this destination.
+func (b EgressDestinationBinding) Origin() string { return b.origin }
+
+// Purpose returns the authorized egress purpose.
+func (b EgressDestinationBinding) Purpose() leaf.EgressPurpose { return b.purpose }
+
+// Classification returns the trusted payload classification bound to the destination.
+func (b EgressDestinationBinding) Classification() leaf.DataClassification { return b.classification }
+
+// AuthorizeDestinationEgress evaluates destination, network, purpose, classification, and size rules.
+func AuthorizeDestinationEgress(
+	cfg schemas.SecurityEgressConfig, allowNet []string, req EgressDestinationRequest,
+) (EgressDestinationBinding, EgressDecision) {
+	bodyCopy, digest, ok := validateEgressScope(
+		req.AttemptID, req.TraceID, req.ConfigGeneration, req.Ordinal, req.Body, req.BodySHA256,
+	)
+	if !ok {
+		return EgressDestinationBinding{}, EgressDecision{Reason: leaf.ProviderScopeDenied}
+	}
+	origin, err := leaf.ParseCanonicalEgressOrigin(req.Origin)
+	if err != nil {
+		return EgressDestinationBinding{}, EgressDecision{Reason: leaf.ProviderProfileMismatch}
+	}
+	policyRequest := EgressRequest{
+		AttemptID: req.AttemptID, TraceID: req.TraceID, ConfigGeneration: req.ConfigGeneration,
+		Purpose: req.Purpose, Classification: req.Classification, Ordinal: req.Ordinal,
+		Body: bodyCopy, BodySHA256: digest,
+	}
+	dest, denyReason := evaluateDestinationPolicy(cfg, allowNet, origin, policyRequest, len(bodyCopy))
+	if denyReason != "" {
+		return EgressDestinationBinding{}, EgressDecision{DestinationID: dest.ID, Reason: denyReason}
+	}
+	binding := EgressDestinationBinding{
+		attemptID: req.AttemptID, traceID: req.TraceID, configGeneration: req.ConfigGeneration,
+		destinationID: dest.ID, origin: origin.Origin, purpose: req.Purpose,
+		classification: req.Classification, ordinal: req.Ordinal, bodySHA256: digest,
+	}
+	return binding, EgressDecision{Allowed: true, DestinationID: dest.ID}
+}
+
 // EvaluateEgress evaluates destination, network, purpose, classification, and size rules without a permit.
 func EvaluateEgress(
 	cfg schemas.SecurityEgressConfig, allowNet []string, req EgressRequest,
@@ -202,13 +279,20 @@ func DestinationCeiling(
 }
 
 func validateEgressRequestScope(req EgressRequest) ([]byte, leaf.Digest, bool) {
-	if req.AttemptID == "" || req.TraceID == "" || req.ConfigGeneration == "" ||
-		req.Ordinal < 1 || len(req.Body) == 0 {
+	return validateEgressScope(
+		req.AttemptID, req.TraceID, req.ConfigGeneration, req.Ordinal, req.Body, req.BodySHA256,
+	)
+}
+
+func validateEgressScope(
+	attemptID, traceID, configGeneration string, ordinal int, body []byte, bodySHA leaf.Digest,
+) ([]byte, leaf.Digest, bool) {
+	if attemptID == "" || traceID == "" || configGeneration == "" || ordinal < 1 || len(body) == 0 {
 		return nil, "", false
 	}
-	bodyCopy := bytes.Clone(req.Body)
+	bodyCopy := bytes.Clone(body)
 	digest := computeBodyDigest(bodyCopy)
-	if req.BodySHA256 != "" && req.BodySHA256 != digest {
+	if bodySHA != "" && bodySHA != digest {
 		return nil, "", false
 	}
 	return bodyCopy, digest, true

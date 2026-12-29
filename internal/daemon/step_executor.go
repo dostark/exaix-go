@@ -301,7 +301,9 @@ func (s *stepExecutor) ExecuteStep(
 	if err != nil {
 		return StepOutcome{}, s.park(ctx, runID, executionTaskRefusal(err), grant)
 	}
-	prepared, err := s.prepareAttempt(ctx, spec, runCtx.timeoutMS)
+	prepared, err := s.prepareAttempt(
+		ctx, spec, runCtx.timeoutMS, runCtx.classification, runCtx.taint,
+	)
 	if err != nil {
 		return StepOutcome{}, err
 	}
@@ -310,13 +312,15 @@ func (s *stepExecutor) ExecuteStep(
 }
 
 type executionContext struct {
-	binding    executionBinding
-	snapshot   PlanningConfigSnapshot
-	round      int
-	timeoutMS  int64
-	portalRef  broker.PortalRef
-	format     l0.GitObjectFormat
-	baseCommit l0.GitOID
+	binding        executionBinding
+	snapshot       PlanningConfigSnapshot
+	round          int
+	timeoutMS      int64
+	portalRef      broker.PortalRef
+	format         l0.GitObjectFormat
+	baseCommit     l0.GitOID
+	classification leaf.DataClassification
+	taint          DependencyTaint
 }
 
 func (s *stepExecutor) prepareRunContext(
@@ -359,20 +363,23 @@ func (s *stepExecutor) prepareRunContext(
 		}
 		return executionContext{}, "", err
 	}
+	classification, taint := dependencyTrust(snapshot.Config.Portals, portalRef.Alias)
 	return executionContext{
 		binding: binding, snapshot: snapshot, round: round, timeoutMS: timeoutMS,
 		portalRef: portalRef, format: format, baseCommit: baseCommit,
+		classification: classification, taint: taint,
 	}, "", nil
 }
 
 // prepareAttempt waits while another attempt, such as a planning attempt, holds the single slot.
 func (s *stepExecutor) prepareAttempt(
 	ctx context.Context, spec *ExecuteStepSpec, timeoutMS int64,
+	classification leaf.DataClassification, taint DependencyTaint,
 ) (*PreparedAttempt, error) {
 	req := AttemptRunRequest{
 		Image: s.cfg.Image, Task: AttemptTaskExecuteStep, TraceID: string(spec.RunID),
 		RunID: spec.RunID, Step: spec.Step, TimeoutMS: timeoutMS,
-		Classification: leaf.DataClassificationInternal, ExecuteStep: spec,
+		Classification: classification, DependencyTaint: taint, ExecuteStep: spec,
 	}
 	for {
 		prepared, err := s.cfg.Attempts.PrepareExecution(ctx, req)
@@ -447,14 +454,7 @@ func (s *stepExecutor) loadBinding(
 	if err != nil {
 		return executionBinding{}, err
 	}
-	blueprint, err := l1.LoadBlueprint(
-		ctx, s.cfg.Blueprints, run.Agent.Blueprint, snapshot.Config.Agents.DefaultModel,
-	)
-	if err != nil {
-		return executionBinding{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
-	}
-	options := s.coreExecutionOptions(snapshot, blueprint, schemas.PlanStep{})
-	stepPlan, plan, err := loadPlanStep(ctx, directory, step, grant, options)
+	stepPlan, plan, err := loadPlanStep(ctx, directory, step, grant)
 	if err != nil {
 		return executionBinding{}, err
 	}
@@ -466,6 +466,12 @@ func (s *stepExecutor) loadBinding(
 		!approvalMatchesBinding(approval, run, stored, runID) {
 		return executionBinding{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
+	blueprint, err := l1.LoadBlueprint(
+		ctx, s.cfg.Blueprints, run.Agent.Blueprint, snapshot.Config.Agents.DefaultModel,
+	)
+	if err != nil {
+		return executionBinding{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
 	objective, err := s.loadObjective(ctx, directory, run)
 	if err != nil {
 		return executionBinding{}, err
@@ -474,19 +480,6 @@ func (s *stepExecutor) loadBinding(
 		run: run, plan: plan, step: stepPlan, grant: stored, blueprint: blueprint,
 		objective: objective, alias: alias,
 	}, nil
-}
-
-func (s *stepExecutor) coreExecutionOptions(
-	snapshot PlanningConfigSnapshot, blueprint l1.LoadedBlueprint, step schemas.PlanStep,
-) l0.CoreExecutionOptions {
-	reason := runCommandOfferReason(snapshot, blueprint, s.cfg.CommandRunner, step)
-	return l0.CoreExecutionOptions{RunCommandEnabled: reason == ""}
-}
-
-func (s *stepExecutor) commitExecutionOptions(snapshot PlanningConfigSnapshot) l0.CoreExecutionOptions {
-	cfg := snapshot.Config.Tools.RunCommand
-	enabled := cfg.Enabled && attempt.ValidateImageDigest(cfg.Image) == nil && s.cfg.CommandRunner != nil
-	return l0.CoreExecutionOptions{RunCommandEnabled: enabled}
 }
 
 func (s *stepExecutor) loadApproval(
@@ -533,7 +526,6 @@ func loadRunAndAlias(
 
 func loadPlanStep(
 	ctx context.Context, directory *l1.RunDirectory, step int, grant schemas.ApprovalGrant,
-	options ...l0.CoreExecutionOptions,
 ) (schemas.PlanStep, schemas.Plan, error) {
 	planSlot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
 	if err != nil {
@@ -548,7 +540,7 @@ func loadPlanStep(
 	}
 	plan, err := schemas.DecodePlan(planBytes, schemas.DefaultLimits())
 	if err == nil {
-		err = l0.ValidateCoreExecutionPlan(plan, options...)
+		err = l0.ValidateCoreExecutionPlan(plan)
 	}
 	if err != nil {
 		return schemas.PlanStep{}, schemas.Plan{}, storedPlanRefusal(err)
@@ -814,13 +806,14 @@ func (s *stepExecutor) buildCoreExecutionTask(
 	if err != nil {
 		return nil, err
 	}
-	offerReason := runCommandOfferReason(snapshot, binding.blueprint, s.cfg.CommandRunner, binding.step)
-	if offerReason != "" && snapshot.Config.Tools.RunCommand.Enabled {
+	offerReason := runCommandOfferReason(snapshot, binding.blueprint, s.cfg.CommandRunner)
+	if offerReason != "" {
 		s.cfg.Logger.Info(RecordRunCommandOfferWithheld,
-			fieldRunID, string(runID), fieldStep, binding.step.Step, fieldReasonCode, offerReason)
+			fieldRunID, string(runID), fieldTraceIDValue, string(runID),
+			fieldStep, binding.step.Step, fieldReasonCode, offerReason)
 	}
 	options := l0.CoreExecutionOptions{RunCommandEnabled: offerReason == ""}
-	actions, err := executionActionsForStep(binding.step, options)
+	actions, err := executionActionsForStep(binding.step)
 	if err != nil {
 		return nil, err
 	}
@@ -1014,15 +1007,13 @@ func executionRole(binding executionBinding) string {
 	return binding.run.Agent.Blueprint
 }
 
-func executionActionsForStep(
-	step schemas.PlanStep, options ...l0.CoreExecutionOptions,
-) ([]attempt.ExecutionAction, error) {
+func executionActionsForStep(step schemas.PlanStep) ([]attempt.ExecutionAction, error) {
 	actions := make([]attempt.ExecutionAction, 0)
 	if !step.Actions.IsSet() {
 		return actions, nil
 	}
 	for _, action := range step.Actions.Value {
-		converted, err := convertExecutionAction(action, options...)
+		converted, err := convertExecutionAction(action)
 		if err != nil {
 			return nil, err
 		}
@@ -1031,16 +1022,9 @@ func executionActionsForStep(
 	return actions, nil
 }
 
-func convertExecutionAction(
-	action schemas.PlanAction, options ...l0.CoreExecutionOptions,
-) (attempt.ExecutionAction, error) {
-	if err := l0.ValidateCoreExecutionAction(action, options...); err != nil {
+func convertExecutionAction(action schemas.PlanAction) (attempt.ExecutionAction, error) {
+	if err := l0.ValidateCoreExecutionAction(action); err != nil {
 		return attempt.ExecutionAction{}, ErrExecutionConfig
-	}
-	if l0.CanonicalizeToolName(action.Tool) == string(leaf.ToolRunCommand) {
-		if err := validateRunCommandAction(action); err != nil {
-			return attempt.ExecutionAction{}, ErrExecutionConfig
-		}
 	}
 	params, err := l0.PlanParamsJSON(action.Params)
 	if err != nil {
@@ -1298,9 +1282,7 @@ func (s *stepExecutor) CommitAcceptedStep(
 		}
 		return CommitStepOutcome{}, err
 	}
-	planStep, plan, err := loadPlanStep(
-		ctx, directory, step, grant, s.commitExecutionOptions(s.cfg.Config()),
-	)
+	planStep, plan, err := loadPlanStep(ctx, directory, step, grant)
 	if err != nil {
 		if refused, ok := errors.AsType[*executionBindingError](err); ok {
 			return s.parkCommit(ctx, runID, grant, outcome, refused.reason)

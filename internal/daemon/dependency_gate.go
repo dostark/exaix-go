@@ -16,14 +16,12 @@ import (
 // DependencyGateConfig carries the trusted dependencies of the dependency approval gate.
 type DependencyGateConfig struct {
 	ExecutionRuntime
-	Parks             *ParkWriter
-	Events            l1.RunStateReader
-	Config            func() PlanningConfigSnapshot
-	OwnerUID          uint32
-	RoutePlan         l0.ProviderRoutePlan
-	ProviderSelection l0.ProviderSelection
-	Prefetcher        DependencyPrefetcher
-	Manifests         DependencyManifestReader
+	Parks      *ParkWriter
+	Events     l1.RunStateReader
+	Config     func() PlanningConfigSnapshot
+	OwnerUID   uint32
+	Prefetcher DependencyPrefetcher
+	Manifests  DependencyManifestReader
 }
 
 // DependencyGate parks needs_dependency runs and resumes them after one approved host prefetch.
@@ -35,11 +33,13 @@ type DependencyGate struct {
 }
 
 type dependencyPending struct {
-	toolchain l0.Toolchain
-	workDir   string
-	depsDir   string
-	taint     DependencyTaint
-	decision  chan bool
+	step           int
+	toolchain      l0.Toolchain
+	workDir        string
+	depsDir        string
+	classification leaf.DataClassification
+	taint          DependencyTaint
+	decision       chan bool
 }
 
 // NewDependencyGate validates the gate dependencies.
@@ -86,8 +86,8 @@ func (g *DependencyGate) AwaitApproval(ctx context.Context, req DependencyReques
 		return false, errDependencyNotPending
 	}
 	g.pending[req.RunID] = &dependencyPending{
-		toolchain: req.Toolchain, workDir: req.WorkDir, depsDir: req.DepsDir,
-		taint: req.Taint, decision: decision,
+		step: req.Step, toolchain: req.Toolchain, workDir: req.WorkDir, depsDir: req.DepsDir,
+		classification: req.Classification, taint: req.Taint, decision: decision,
 	}
 	g.mu.Unlock()
 	defer g.removePending(req.RunID, decision)
@@ -150,22 +150,28 @@ func (g *DependencyGate) approve(
 	if err := g.checkManifests(ctx, pending.workDir); err != nil {
 		return err
 	}
-	if err := g.authorizeEgress(ctx, runID, toolchain); err != nil {
+	registry, err := g.authorizeEgress(ctx, runID, toolchain, pending.classification)
+	if err != nil {
 		return err
 	}
-	if _, err := g.cfg.Prefetcher.Prefetch(ctx, DependencyPrefetchRequest{
-		Toolchain: toolchain, WorkDir: pending.workDir, DepsDir: pending.depsDir,
-	}); err != nil {
+	if err := g.commitApproval(ctx, runID, pending.step, toolchain, uid); err != nil {
+		return err
+	}
+	if _, prefetchErr := g.cfg.Prefetcher.Prefetch(ctx, DependencyPrefetchRequest{
+		Toolchain: toolchain, WorkDir: pending.workDir, DepsDir: pending.depsDir, Registry: registry,
+	}); prefetchErr != nil {
+		signalPendingDecision(pending.decision, false)
 		return errDependencyPrefetchFailed
 	}
-	if err := g.commitApproval(ctx, runID, toolchain, uid); err != nil {
-		return err
-	}
+	signalPendingDecision(pending.decision, true)
+	return nil
+}
+
+func signalPendingDecision(decision chan bool, approved bool) {
 	select {
-	case pending.decision <- true:
+	case decision <- approved:
 	default:
 	}
-	return nil
 }
 
 func (g *DependencyGate) checkParked(ctx context.Context, runID leaf.RunID) error {
@@ -219,43 +225,43 @@ func (g *DependencyGate) checkManifests(ctx context.Context, workDir string) err
 
 func (g *DependencyGate) authorizeEgress(
 	ctx context.Context, runID leaf.RunID, toolchain l0.Toolchain,
-) error {
+	classification leaf.DataClassification,
+) (broker.EgressDestinationBinding, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return broker.EgressDestinationBinding{}, err
+	}
+	origin, ok := l0.DependencyRegistryOrigin(toolchain)
+	if !ok {
+		return broker.EgressDestinationBinding{}, errDependencyEgressDenied
 	}
 	snapshot := g.cfg.Config()
-	route, err := l0.ResolveRouteForSelection(snapshot.Config, g.cfg.RoutePlan, g.cfg.ProviderSelection)
-	if err != nil {
-		return errDependencyEgressDenied
-	}
 	var allowNet []string
 	if snapshot.Config.System.HasAllowNet {
 		allowNet = snapshot.Config.System.AllowNet
 	}
-	permit, decision := broker.AuthorizeEgress(
-		snapshot.Config.Security.Egress, allowNet, broker.EgressRequest{
+	binding, decision := broker.AuthorizeDestinationEgress(
+		snapshot.Config.Security.Egress, allowNet, broker.EgressDestinationRequest{
 			AttemptID: "dependency-" + string(runID), TraceID: string(runID),
-			ConfigGeneration: snapshot.Generation, Route: route,
-			Purpose: leaf.EgressPurposeGeneration, Classification: leaf.DataClassificationInternal,
+			ConfigGeneration: snapshot.Generation, Origin: origin,
+			Purpose: leaf.EgressPurposeGeneration, Classification: classification,
 			Ordinal: 1, Body: []byte("dependency-prefetch:" + string(toolchain)),
 		},
 	)
-	if !decision.Allowed || !permit.Valid() {
-		return errDependencyEgressDenied
+	if !decision.Allowed || !binding.Valid() {
+		return broker.EgressDestinationBinding{}, errDependencyEgressDenied
 	}
-	return nil
+	return binding, nil
 }
 
 func (g *DependencyGate) commitApproval(
-	ctx context.Context, runID leaf.RunID, toolchain l0.Toolchain, uid uint32,
+	ctx context.Context, runID leaf.RunID, step int, toolchain l0.Toolchain, uid uint32,
 ) error {
 	runDigest, err := g.runDefinitionDigest(ctx, runID)
 	if err != nil {
 		return err
 	}
-	grantID := dependencyGrantID(runID)
 	_, err = g.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
-		return g.applyApprovalTx(tx, runID, grantID, runDigest, toolchain, uid)
+		return g.applyApprovalTx(tx, runID, step, runDigest, toolchain, uid)
 	})
 	if err != nil {
 		return err
@@ -283,18 +289,23 @@ func (g *DependencyGate) runDefinitionDigest(ctx context.Context, runID leaf.Run
 }
 
 func (g *DependencyGate) applyApprovalTx(
-	tx l1.JournalTx, runID leaf.RunID, grantID string, runDigest leaf.Digest,
+	tx l1.JournalTx, runID leaf.RunID, step int, runDigest leaf.Digest,
 	toolchain l0.Toolchain, uid uint32,
 ) error {
 	events, err := tx.RunEvents(runID)
 	if err != nil {
 		return err
 	}
-	if dependencyGrantRecorded(events, grantID) {
-		return errDependencyAlreadyGranted
-	}
 	if reason := verifyParkedForDependency(runID, events); reason != nil {
 		return reason
+	}
+	occurrence := dependencyParkOccurrence(events, runID)
+	if occurrence < 1 {
+		return errDependencyNotPending
+	}
+	grantID := dependencyGrantID(runID, step, toolchain, occurrence)
+	if dependencyGrantRecorded(events, grantID) {
+		return errDependencyAlreadyGranted
 	}
 	runEvent, err := l0.TransitionRunState(runID, runDigest, events, leaf.RunStateExecuting)
 	if err != nil {

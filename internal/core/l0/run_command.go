@@ -75,6 +75,16 @@ const (
 	goModReplaceMinFields                 = 2
 )
 
+// Pinned package registry origins for host dependency prefetch.
+const (
+	// RegistryOriginGo is the pinned Go module proxy origin.
+	RegistryOriginGo = "https://proxy.golang.org"
+	// RegistryOriginNpm is the pinned npm registry origin.
+	RegistryOriginNpm = "https://registry.npmjs.org"
+	// RegistryOriginPython is the pinned Python package index origin.
+	RegistryOriginPython = "https://pypi.org"
+)
+
 // RunCommandError reports one run_command refusal with a stable reason.
 type RunCommandError struct {
 	Reason string
@@ -392,6 +402,20 @@ const (
 	// ToolchainPython is the Python toolchain family.
 	ToolchainPython Toolchain = "python"
 )
+
+// DependencyRegistryOrigin returns the pinned package registry origin of one toolchain.
+func DependencyRegistryOrigin(toolchain Toolchain) (string, bool) {
+	switch toolchain {
+	case ToolchainGo:
+		return RegistryOriginGo, true
+	case ToolchainNode:
+		return RegistryOriginNpm, true
+	case ToolchainPython:
+		return RegistryOriginPython, true
+	default:
+		return "", false
+	}
+}
 
 // DetectToolchain returns the toolchain family of a program name.
 func DetectToolchain(program string) (Toolchain, bool) {
