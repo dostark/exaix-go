@@ -16,6 +16,10 @@ const (
 	manifestNpmLinkKey          = "link"
 	manifestNpmFileKey          = "file"
 	manifestNpmResolvedKey      = "resolved"
+	manifestNpmVersionKey       = "version"
+	manifestNpmFromKey          = "from"
+	manifestNpmWorkspacesKey    = "workspaces"
+	manifestNpmPackagesKey      = "packages"
 	manifestOverridesKey        = "overrides"
 	manifestDependenciesKey     = "dependencies"
 	manifestDevDependenciesKey  = "devDependencies"
@@ -29,6 +33,19 @@ func npmPackageJSONHasEscape(content string) bool {
 	if err := json.Unmarshal([]byte(content), &root); err != nil || root == nil {
 		return true
 	}
+	if npmDependencySectionsEscape(root) {
+		return true
+	}
+	if overrides, present := root[manifestOverridesKey]; present && npmManifestValueEscapes(overrides) {
+		return true
+	}
+	if workspaces, present := root[manifestNpmWorkspacesKey]; present && npmWorkspacesEscape(workspaces) {
+		return true
+	}
+	return false
+}
+
+func npmDependencySectionsEscape(root map[string]any) bool {
 	for _, section := range []string{
 		manifestDependenciesKey, manifestDevDependenciesKey, manifestOptDependenciesKey,
 		manifestPeerDependenciesKey,
@@ -48,10 +65,37 @@ func npmPackageJSONHasEscape(content string) bool {
 			}
 		}
 	}
-	if overrides, present := root[manifestOverridesKey]; present && npmManifestValueEscapes(overrides) {
+	return false
+}
+
+func npmWorkspacesEscape(value any) bool {
+	switch typed := value.(type) {
+	case []any:
+		return slices.ContainsFunc(typed, npmWorkspaceEntryEscapes)
+	case map[string]any:
+		packages, present := typed[manifestNpmPackagesKey]
+		if !present || len(typed) != 1 {
+			return true
+		}
+		return npmWorkspacesEscape(packages)
+	default:
 		return true
 	}
-	return false
+}
+
+func npmWorkspaceEntryEscapes(entry any) bool {
+	text, ok := entry.(string)
+	return !ok || npmWorkspacePathEscapes(text)
+}
+
+func npmWorkspacePathEscapes(value string) bool {
+	return value == "" || strings.ContainsAny(value, manifestControlChars) ||
+		strings.ContainsAny(value, "\\:") || strings.HasPrefix(value, "/") ||
+		strings.HasPrefix(value, "~") || npmPathHasParentSegment(value)
+}
+
+func npmPathHasParentSegment(value string) bool {
+	return strings.Contains("/"+value+"/", "/../")
 }
 
 func npmPackageSpecEscapes(spec string) bool {
@@ -101,7 +145,7 @@ func npmLockValueEscapes(value any) bool {
 	switch typed := value.(type) {
 	case map[string]any:
 		for key, child := range typed {
-			if npmLockMemberEscapes(key, child) {
+			if npmLockKeyEscapes(key) || npmLockMemberEscapes(key, child) {
 				return true
 			}
 			if npmLockValueEscapes(child) {
@@ -114,6 +158,14 @@ func npmLockValueEscapes(value any) bool {
 	return false
 }
 
+func npmLockKeyEscapes(key string) bool {
+	if key == "" {
+		return false
+	}
+	return strings.ContainsAny(key, manifestControlChars) || strings.ContainsAny(key, "\\:") ||
+		strings.HasPrefix(key, "/") || strings.HasPrefix(key, "~") || npmPathHasParentSegment(key)
+}
+
 func npmLockMemberEscapes(key string, value any) bool {
 	switch key {
 	case manifestNpmResolvedKey:
@@ -121,13 +173,26 @@ func npmLockMemberEscapes(key string, value any) bool {
 		return !ok || npmResolvedEscapes(text)
 	case manifestNpmLinkKey:
 		linked, ok := value.(bool)
-		return ok && linked
+		return !ok || linked
 	case manifestNpmFileKey:
 		text, ok := value.(string)
 		return !ok || text != ""
+	case manifestNpmVersionKey, manifestNpmFromKey:
+		text, ok := value.(string)
+		return !ok || npmLockSpecEscapes(text)
 	default:
 		return false
 	}
+}
+
+func npmLockSpecEscapes(value string) bool {
+	if value == "" || strings.ContainsAny(value, manifestControlChars) {
+		return true
+	}
+	if strings.HasPrefix(strings.ToLower(value), npmRegistryResolvedPrefix) {
+		return false
+	}
+	return npmPackageSpecEscapes(value)
 }
 
 func npmResolvedEscapes(value string) bool {

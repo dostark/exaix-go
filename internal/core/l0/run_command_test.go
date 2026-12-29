@@ -410,12 +410,89 @@ func TestCheckManifestEscape(t *testing.T) {
 			"package.json overrides file", "package.json",
 			`{"overrides":{"evil":"file:../evil"}}`, true,
 		},
+		{
+			"package.json workspaces absolute", "package.json",
+			`{"workspaces":["/etc"]}`, true,
+		},
+		{
+			"package.json workspaces traversal", "package.json",
+			`{"workspaces":["../../../evilpkg"]}`, true,
+		},
+		{
+			"package.json workspaces file", "package.json",
+			`{"workspaces":["file:../evil"]}`, true,
+		},
+		{
+			"package.json workspaces object absolute", "package.json",
+			`{"workspaces":{"packages":["/etc"]}}`, true,
+		},
+		{
+			"package.json workspaces non-string", "package.json",
+			`{"workspaces":[123]}`, true,
+		},
+		{
+			"package.json workspaces safe", "package.json",
+			`{"name":"fixture","workspaces":["packages/*","apps/web"]}`, false,
+		},
+		{
+			"package.json workspaces object safe", "package.json",
+			`{"workspaces":{"packages":["packages/*"]}}`, false,
+		},
 		{"package.json malformed", "package.json", `{"dependencies":`, true},
 		{
 			"package-lock safe", "package-lock.json",
 			`{"name":"fixture","lockfileVersion":3,"packages":` +
 				`{"node_modules/a":{"resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz"}}}`,
 			false,
+		},
+		{
+			"package-lock v1 version file", "package-lock.json",
+			`{"dependencies":{"evilpkg":{"version":"file:../../../evilpkg"}}}`, true,
+		},
+		{
+			"package-lock v1 version relative", "package-lock.json",
+			`{"dependencies":{"evilpkg":{"version":"../evilpkg"}}}`, true,
+		},
+		{
+			"package-lock v1 version absolute", "package-lock.json",
+			`{"dependencies":{"evilpkg":{"version":"/etc/passwd"}}}`, true,
+		},
+		{
+			"package-lock v1 from file", "package-lock.json",
+			`{"dependencies":{"evilpkg":{"from":"file:../../../evilpkg"}}}`, true,
+		},
+		{
+			"package-lock v1 from relative", "package-lock.json",
+			`{"dependencies":{"evilpkg":{"from":"../evilpkg"}}}`, true,
+		},
+		{
+			"package-lock package key absolute", "package-lock.json",
+			`{"packages":{"/etc":{}}}`, true,
+		},
+		{
+			"package-lock package key traversal", "package-lock.json",
+			`{"packages":{"../evilpkg":{}}}`, true,
+		},
+		{
+			"package-lock package key file", "package-lock.json",
+			`{"packages":{"file:../evilpkg":{}}}`, true,
+		},
+		{
+			"package-lock nested package key traversal", "package-lock.json",
+			`{"dependencies":{"a":{"dependencies":{"../../evil":{"version":"1.0.0"}}}}}`, true,
+		},
+		{
+			"package-lock link non-boolean", "package-lock.json",
+			`{"packages":{"node_modules/a":{"link":"true"}}}`, true,
+		},
+		{
+			"package-lock link false safe", "package-lock.json",
+			`{"packages":{"node_modules/a":{"link":false}}}`, false,
+		},
+		{
+			"package-lock v1 version and from safe", "package-lock.json",
+			`{"dependencies":{"a":{"version":"1.0.0","from":"a@1.0.0","resolved":` +
+				`"https://registry.npmjs.org/a/-/a-1.0.0.tgz"}}}`, false,
 		},
 		{
 			"package-lock resolved file", "package-lock.json",

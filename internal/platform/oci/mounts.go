@@ -28,6 +28,9 @@ const (
 	fieldAttemptID     = "attempt_id"
 	fieldReason        = "reason"
 
+	maxDeniedAncestorEntries = 1 << 16
+	maxDeniedAncestorDepth   = 32
+
 	mountReasonTargetSet   = "target_set"
 	mountReasonUnsafePath  = "unsafe_path"
 	mountReasonDenied      = "denied_source"
@@ -293,16 +296,95 @@ func validateAllowedDepsRoot(source, allowedDepsRoot string) error {
 	return nil
 }
 
+type deniedAncestorWalk struct {
+	remaining int
+	visited   map[string]struct{}
+}
+
 func deniedAncestor(p string) bool {
 	if p == string(filepath.Separator) {
 		return true
 	}
-	for _, name := range []string{exaDirName, daemonSocketName} {
-		if _, err := os.Lstat(filepath.Join(p, name)); err == nil {
+	walk := deniedAncestorWalk{
+		remaining: maxDeniedAncestorEntries,
+		visited:   make(map[string]struct{}),
+	}
+	return walk.containsDenied(p, 0)
+}
+
+func (w *deniedAncestorWalk) containsDenied(dir string, depth int) bool {
+	if depth > maxDeniedAncestorDepth {
+		return true
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return true
+	}
+	if !w.enter(resolved) {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return true
+	}
+	for _, entry := range entries {
+		if !w.claimEntry() || deniedAncestorName(entry.Name()) {
+			return true
+		}
+		if w.childContainsDenied(dir, entry, depth) {
 			return true
 		}
 	}
 	return false
+}
+
+func (w *deniedAncestorWalk) enter(resolved string) bool {
+	if _, seen := w.visited[resolved]; seen {
+		return false
+	}
+	w.visited[resolved] = struct{}{}
+	return true
+}
+
+func (w *deniedAncestorWalk) claimEntry() bool {
+	if w.remaining <= 0 {
+		return false
+	}
+	w.remaining--
+	return true
+}
+
+func (w *deniedAncestorWalk) childContainsDenied(dir string, entry fs.DirEntry, depth int) bool {
+	child := filepath.Join(dir, entry.Name())
+	if entry.Type()&fs.ModeSymlink != 0 {
+		return w.symlinkContainsDenied(child, depth)
+	}
+	if !entry.IsDir() {
+		return false
+	}
+	return w.containsDenied(child, depth+1)
+}
+
+func (w *deniedAncestorWalk) symlinkContainsDenied(path string, depth int) bool {
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	if deniedAncestorName(filepath.Base(target)) {
+		return true
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return true
+	}
+	if !info.IsDir() {
+		return false
+	}
+	return w.containsDenied(target, depth+1)
+}
+
+func deniedAncestorName(name string) bool {
+	return name == exaDirName || name == daemonSocketName
 }
 
 func depsOverlapsMounts(source string, mounts []attempt.MountSpec, depsTarget string) bool {

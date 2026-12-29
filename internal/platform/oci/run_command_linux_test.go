@@ -253,7 +253,8 @@ func TestRunCommandRefusesDepsMountEscape(t *testing.T) {
 	if err := os.Symlink(spec.DepsDir, linked); err != nil {
 		t.Fatal(err)
 	}
-	exaDeps := mkdirOwner(t, filepath.Join(spec.DepsDir, ".exa"))
+	exaDepsRoot := resolvedTempDir(t)
+	mkdirOwner(t, filepath.Join(exaDepsRoot, ".exa"))
 	fileDeps := writeFile(t, filepath.Join(spec.DepsDir, "deps-file"), "x", 0o644)
 	insideDeps := mkdirOwner(t, filepath.Join(spec.DepsDir, "nested"))
 	insideWork := mkdirOwner(t, filepath.Join(spec.WorkDir, "nested-deps"))
@@ -263,16 +264,26 @@ func TestRunCommandRefusesDepsMountEscape(t *testing.T) {
 	}
 	exaAncestor := resolvedTempDir(t)
 	mkdirOwner(t, filepath.Join(exaAncestor, ".exa"))
+	deepExaAncestor := resolvedTempDir(t)
+	mkdirOwner(t, filepath.Join(deepExaAncestor, "outer", "workspace", ".exa"))
+	deepSockAncestor := resolvedTempDir(t)
+	deepSockDir := mkdirOwner(t, filepath.Join(deepSockAncestor, "outer", "work", "ipc"))
+	listenSocket(t, filepath.Join(deepSockDir, "daemon.sock"))
+	deepWorkDir := resolvedTempDir(t)
+	mkdirOwner(t, filepath.Join(deepWorkDir, "sub", "deep", ".exa"))
 	otherWork := resolvedTempDir(t)
 	otherDeps := resolvedTempDir(t)
 	cases := map[string]func(*oci.CommandRunSpec){
 		"relative deps": func(s *oci.CommandRunSpec) { s.DepsDir = "deps" },
 		"unclean deps":  func(s *oci.CommandRunSpec) { s.DepsDir += "/nested/.." },
 		"symlink deps":  func(s *oci.CommandRunSpec) { s.DepsDir = linked; s.DepsRoot = linked },
-		"exa deps":      func(s *oci.CommandRunSpec) { s.DepsDir = exaDeps },
-		"file deps":     func(s *oci.CommandRunSpec) { s.DepsDir = fileDeps },
-		"same work":     func(s *oci.CommandRunSpec) { s.DepsDir = s.WorkDir; s.DepsRoot = s.WorkDir },
-		"nested deps":   func(s *oci.CommandRunSpec) { s.DepsDir = insideWork; s.DepsRoot = insideWork },
+		"exa deps": func(s *oci.CommandRunSpec) {
+			s.DepsDir = exaDepsRoot
+			s.DepsRoot = exaDepsRoot
+		},
+		"file deps":   func(s *oci.CommandRunSpec) { s.DepsDir = fileDeps },
+		"same work":   func(s *oci.CommandRunSpec) { s.DepsDir = s.WorkDir; s.DepsRoot = s.WorkDir },
+		"nested deps": func(s *oci.CommandRunSpec) { s.DepsDir = insideWork; s.DepsRoot = insideWork },
 		"nested work": func(s *oci.CommandRunSpec) {
 			s.WorkDir = insideDeps
 			s.WorkRoot = insideDeps
@@ -284,10 +295,30 @@ func TestRunCommandRefusesDepsMountEscape(t *testing.T) {
 			s.WorkDir = exaAncestor
 			s.WorkRoot = exaAncestor
 		},
+		"deep exa ancestor work root": func(s *oci.CommandRunSpec) {
+			s.WorkDir = deepExaAncestor
+			s.WorkRoot = deepExaAncestor
+		},
+		"deep daemon sock work root": func(s *oci.CommandRunSpec) {
+			s.WorkDir = deepSockAncestor
+			s.WorkRoot = deepSockAncestor
+		},
+		"deep exa ancestor work dir": func(s *oci.CommandRunSpec) {
+			s.WorkDir = filepath.Join(deepWorkDir, "sub")
+			s.WorkRoot = deepWorkDir
+		},
 		"root deps": func(s *oci.CommandRunSpec) { s.DepsDir = "/"; s.DepsRoot = "/" },
 		"exa ancestor deps": func(s *oci.CommandRunSpec) {
 			s.DepsDir = exaAncestor
 			s.DepsRoot = exaAncestor
+		},
+		"deep exa ancestor deps": func(s *oci.CommandRunSpec) {
+			s.DepsDir = deepExaAncestor
+			s.DepsRoot = deepExaAncestor
+		},
+		"deep daemon sock deps": func(s *oci.CommandRunSpec) {
+			s.DepsDir = deepSockAncestor
+			s.DepsRoot = deepSockAncestor
 		},
 		"work outside root":      func(s *oci.CommandRunSpec) { s.WorkDir = otherWork },
 		"deps outside deps root": func(s *oci.CommandRunSpec) { s.DepsDir = otherDeps },
@@ -358,16 +389,30 @@ func TestFixValidateMountsRefusesDepsEscapeAndAlias(t *testing.T) {
 	child := mkdirOwner(t, filepath.Join(fx.root, "nested-deps"))
 	exaAncestor := resolvedTempDir(t)
 	mkdirOwner(t, filepath.Join(exaAncestor, ".exa"))
+	deepExaAncestor := resolvedTempDir(t)
+	mkdirOwner(t, filepath.Join(deepExaAncestor, "outer", "workspace", ".exa"))
 	sockAncestor := resolvedTempDir(t)
 	listenSocket(t, filepath.Join(sockAncestor, "daemon.sock"))
+	deepSockAncestor := resolvedTempDir(t)
+	deepSockDir := mkdirOwner(t, filepath.Join(deepSockAncestor, "outer", "work", "ipc"))
+	listenSocket(t, filepath.Join(deepSockDir, "daemon.sock"))
+	linkedAncestor := resolvedTempDir(t)
+	linkedTarget := resolvedTempDir(t)
+	mkdirOwner(t, filepath.Join(linkedTarget, "workspace", ".exa"))
+	if err := os.Symlink(linkedTarget, filepath.Join(linkedAncestor, "link")); err != nil {
+		t.Fatal(err)
+	}
 	cases := map[string]string{
-		"equal attempt root":      fx.root,
-		"child of attempt root":   child,
-		"parent of attempt root":  filepath.Dir(fx.root),
-		"root source":             "/",
-		".exa ancestor":           exaAncestor,
-		"daemon.sock ancestor":    sockAncestor,
-		"alias executable source": filepath.Dir(fx.executable),
+		"equal attempt root":        fx.root,
+		"child of attempt root":     child,
+		"parent of attempt root":    filepath.Dir(fx.root),
+		"root source":               "/",
+		".exa ancestor":             exaAncestor,
+		"deep .exa ancestor":        deepExaAncestor,
+		"daemon.sock ancestor":      sockAncestor,
+		"deep daemon.sock ancestor": deepSockAncestor,
+		"symlinked denied ancestor": linkedAncestor,
+		"alias executable source":   filepath.Dir(fx.executable),
 	}
 	for name, source := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -384,6 +429,13 @@ func TestFixValidateMountsRequiresAllowedDepsRoot(t *testing.T) {
 	allowed := mkdirOwner(t, filepath.Join(resolvedTempDir(t), "cache"))
 	arbitrary := mkdirOwner(t, filepath.Join(resolvedTempDir(t), "arbitrary"))
 	child := mkdirOwner(t, filepath.Join(allowed, "deps"))
+	exaAllowed := mkdirOwner(t, filepath.Join(resolvedTempDir(t), "cache-exa"))
+	exaChild := mkdirOwner(t, filepath.Join(exaAllowed, "deps"))
+	mkdirOwner(t, filepath.Join(exaAllowed, "outer", "workspace", ".exa"))
+	sockAllowed := mkdirOwner(t, filepath.Join(resolvedTempDir(t), "cache-sock"))
+	sockChild := mkdirOwner(t, filepath.Join(sockAllowed, "deps"))
+	sockDir := mkdirOwner(t, filepath.Join(sockAllowed, "outer", "work", "ipc"))
+	listenSocket(t, filepath.Join(sockDir, "daemon.sock"))
 	mounts := func(source string) []attempt.MountSpec {
 		return append(slices.Clone(fx.mounts), attempt.MountSpec{
 			Source: source, Target: attempt.ContainerDepsDir, ReadOnly: true,
@@ -394,9 +446,11 @@ func TestFixValidateMountsRequiresAllowedDepsRoot(t *testing.T) {
 		depsRoot  string
 		wantError bool
 	}{
-		"arbitrary outside allowed root": {source: arbitrary, depsRoot: allowed, wantError: true},
-		"empty allowed root":             {source: child, depsRoot: "", wantError: true},
-		"source inside allowed root":     {source: child, depsRoot: allowed, wantError: false},
+		"arbitrary outside allowed root":            {source: arbitrary, depsRoot: allowed, wantError: true},
+		"empty allowed root":                        {source: child, depsRoot: "", wantError: true},
+		"source inside allowed root":                {source: child, depsRoot: allowed, wantError: false},
+		"allowed root ancestor of deep .exa":        {source: exaChild, depsRoot: exaAllowed, wantError: true},
+		"allowed root ancestor of deep daemon.sock": {source: sockChild, depsRoot: sockAllowed, wantError: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := oci.ValidateMounts(fx.root, mounts(tc.source), fx.executable, fx.seccompProfile, "", tc.depsRoot)

@@ -248,6 +248,40 @@ func TestPrefetchRefusesManifestEscape(t *testing.T) {
 			content: `{"name":"fixture","dependencies":{"evil":"file:../evil"}}`, binary: "npm",
 		},
 		{
+			name: "package json workspaces absolute", toolchain: l0.ToolchainNode, file: "package.json",
+			content: `{"name":"fixture","workspaces":["/etc"]}`, binary: "npm",
+		},
+		{
+			name: "package json workspaces traversal", toolchain: l0.ToolchainNode, file: "package.json",
+			content: `{"name":"fixture","workspaces":["../../../evilpkg"]}`, binary: "npm",
+		},
+		{
+			name: "package json workspaces file", toolchain: l0.ToolchainNode, file: "package.json",
+			content: `{"name":"fixture","workspaces":["file:../evil"]}`, binary: "npm",
+		},
+		{
+			name: "package lock v1 version file", toolchain: l0.ToolchainNode, file: "package-lock.json",
+			content: `{"name":"fixture","lockfileVersion":1,` +
+				`"dependencies":{"evilpkg":{"version":"file:../../../evilpkg"}}}`,
+			binary: "npm",
+		},
+		{
+			name: "package lock v1 from file", toolchain: l0.ToolchainNode, file: "package-lock.json",
+			content: `{"name":"fixture","lockfileVersion":1,` +
+				`"dependencies":{"evilpkg":{"from":"file:../../../evilpkg"}}}`,
+			binary: "npm",
+		},
+		{
+			name: "package lock package key traversal", toolchain: l0.ToolchainNode, file: "package-lock.json",
+			content: `{"name":"fixture","lockfileVersion":3,"packages":{"../evilpkg":{}}}`,
+			binary:  "npm",
+		},
+		{
+			name: "package lock link non-boolean", toolchain: l0.ToolchainNode, file: "package-lock.json",
+			content: `{"name":"fixture","lockfileVersion":3,"packages":{"node_modules/a":{"link":"true"}}}`,
+			binary:  "npm",
+		},
+		{
 			name: "package lock resolved escape", toolchain: l0.ToolchainNode, file: "package-lock.json",
 			content: `{"name":"fixture","lockfileVersion":3,"packages":{"node_modules/a":{"resolved":"file:../evil"}}}`,
 			binary:  "npm",
@@ -291,6 +325,13 @@ func TestPrefetchRefusesManifestEscape(t *testing.T) {
 			var refusal *l0.RunCommandError
 			if !errors.As(err, &refusal) || refusal.Reason != l0.RunCommandReasonManifestEscapeRefused {
 				t.Fatalf("Prefetch refusal = %v, want manifest_escape_refused", err)
+			}
+			entries, readErr := os.ReadDir(deps)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if len(entries) != 0 {
+				t.Fatalf("deps entries = %v, want empty deps without toolchain invocation", entries)
 			}
 		})
 	}
