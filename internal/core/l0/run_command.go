@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 // Exact refusal reasons of run_command policy, manifest and protected-path checks.
@@ -35,17 +37,6 @@ const (
 	manifestNpmUserconfig                 = "userconfig"
 	manifestNpmGlobalconfig               = "globalconfig"
 	manifestParentSegment                 = ".."
-	manifestPyprojectToolSegment          = "tool"
-	manifestPyprojectPoetrySegment        = "poetry"
-	manifestPyprojectDepsSegment          = "dependencies"
-	manifestPyprojectDevDepsSegment       = "dev-dependencies"
-	manifestPyprojectGroupSegment         = "group"
-	manifestPyprojectUVSegment            = "uv"
-	manifestPyprojectSourcesSegment       = "sources"
-	manifestPyprojectPathKey              = "path"
-	manifestPyprojectGitKey               = "git"
-	manifestPyprojectURLKey               = "url"
-	manifestPyprojectDevelopKey           = "develop"
 	commandNpmExecSubcommand              = "exec"
 	commandNpmExecAlias                   = "x"
 	commandPipInstallSubcommand           = "install"
@@ -80,7 +71,7 @@ const (
 	commandProgramPython3                 = "python3"
 	commandProgramPip                     = "pip"
 	commandProgramPip3                    = "pip3"
-	pythonModuleFlagLength                = len("-m")
+	pythonModuleSeparatedArgs             = 2
 	goModReplaceMinFields                 = 2
 )
 
@@ -191,7 +182,24 @@ func validCommandText(value string) bool {
 }
 
 func argumentEscapesPolicy(arg string) bool {
-	return hasAbsolutePath(arg) || hasParentTraversal(arg)
+	return hasAbsolutePath(arg) || hasParentTraversal(arg) || hasEscapingFileURI(arg)
+}
+
+func hasEscapingFileURI(arg string) bool {
+	lower := strings.ToLower(arg)
+	for offset := 0; offset < len(lower); {
+		relative := strings.Index(lower[offset:], manifestFileScheme)
+		if relative < 0 {
+			return false
+		}
+		payloadStart := offset + relative + len(manifestFileScheme)
+		payload := arg[payloadStart:]
+		if isAbsolutePathValue(payload) || hasParentPathSegment(payload) {
+			return true
+		}
+		offset = payloadStart
+	}
+	return false
 }
 
 func hasAbsolutePath(arg string) bool {
@@ -300,14 +308,30 @@ func commandSubcommand(args []string) string {
 }
 
 func subcommandOptionTakesValue(arg string) bool {
-	switch arg {
-	case "-C", "-mod", "-modfile", "-tags", "-compiler", "-buildmode", "-p", "-pkgdir",
-		"-installsuffix", "-gcflags", "-ldflags", "-asmflags", "-gccgoflags",
-		"--prefix", "--registry", "--cache", "-w", "--workspace":
+	name, inlineValue, ok := subcommandOption(arg)
+	if !ok || inlineValue {
+		return false
+	}
+	switch name {
+	case "C", "mod", "modfile", "tags", "compiler", "buildmode", "p", "pkgdir",
+		"installsuffix", "gcflags", "ldflags", "asmflags", "gccgoflags",
+		"prefix", "registry", "cache", "w", "workspace":
 		return true
 	default:
 		return false
 	}
+}
+
+func subcommandOption(arg string) (name string, inlineValue, ok bool) {
+	if !strings.HasPrefix(arg, "-") || arg == "-" || arg == "--" {
+		return "", false, false
+	}
+	name = strings.TrimPrefix(arg, "-")
+	name = strings.TrimPrefix(name, "-")
+	if before, _, found := strings.Cut(name, manifestAssignSign); found {
+		return before, true, true
+	}
+	return name, false, true
 }
 
 func npmArgsForbidden(args []string) bool {
@@ -331,14 +355,23 @@ func pythonPipInstall(args []string) bool {
 
 func pythonModuleFlag(args []string, index int) (module string, rest int, ok bool) {
 	arg := args[index]
-	if arg == "-m" {
-		if index+1 >= len(args) {
+	if !strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "--") || len(arg) < 2 {
+		return "", 0, false
+	}
+	cluster := arg[1:]
+	for offset := range len(cluster) {
+		switch cluster[offset] {
+		case 'm':
+			if attached := cluster[offset+1:]; attached != "" {
+				return attached, index + 1, true
+			}
+			if index+1 >= len(args) {
+				return "", 0, false
+			}
+			return args[index+1], index + pythonModuleSeparatedArgs, true
+		case 'c', 'W', 'X':
 			return "", 0, false
 		}
-		return args[index+1], index + pythonModuleFlagLength, true
-	}
-	if strings.HasPrefix(arg, "-m") && len(arg) > pythonModuleFlagLength {
-		return arg[pythonModuleFlagLength:], index + 1, true
 	}
 	return "", 0, false
 }
@@ -796,20 +829,11 @@ func fileRegistryValue(value string) bool {
 }
 
 func pyprojectHasEscape(content string) bool {
-	dependencyTable := false
-	for _, line := range manifestLines(content) {
-		if pyprojectLineEscapes(line) {
-			return true
-		}
-		if table, ok := pyprojectTableHeader(line); ok {
-			dependencyTable = pyprojectDependencyTable(table)
-			continue
-		}
-		if dependencyTable && pyprojectTableLineEscapes(line) {
-			return true
-		}
+	dependencyEscape, err := schemas.PyprojectDependencyEscape(content)
+	if err != nil || dependencyEscape {
+		return true
 	}
-	return false
+	return slices.ContainsFunc(manifestLines(content), pyprojectLineEscapes)
 }
 
 func pyprojectLineEscapes(line string) bool {
@@ -821,97 +845,6 @@ func pyprojectLineEscapes(line string) bool {
 		strings.Contains(lower, "git://") ||
 		strings.Contains(lower, manifestFileScheme) ||
 		pyprojectLocalReference(line)
-}
-
-func pyprojectTableHeader(line string) (string, bool) {
-	if !strings.HasPrefix(line, "[") || !strings.HasSuffix(line, "]") {
-		return "", false
-	}
-	inner := strings.TrimSpace(line[1 : len(line)-1])
-	if strings.HasPrefix(inner, "[") && strings.HasSuffix(inner, "]") {
-		inner = strings.TrimSpace(inner[1 : len(inner)-1])
-	}
-	return inner, true
-}
-
-func pyprojectDependencyTable(table string) bool {
-	segments := strings.Split(table, ".")
-	for index := range segments {
-		segments[index] = strings.Trim(strings.TrimSpace(segments[index]), `"'`)
-	}
-	if len(segments) < 2 || segments[0] != manifestPyprojectToolSegment {
-		return false
-	}
-	switch segments[1] {
-	case manifestPyprojectPoetrySegment:
-		return pyprojectPoetryDependencyTable(segments[2:])
-	case manifestPyprojectUVSegment:
-		return len(segments) >= 3 && segments[2] == manifestPyprojectSourcesSegment
-	default:
-		return false
-	}
-}
-
-func pyprojectPoetryDependencyTable(rest []string) bool {
-	if len(rest) == 0 {
-		return false
-	}
-	if rest[0] == manifestPyprojectDepsSegment || rest[0] == manifestPyprojectDevDepsSegment {
-		return true
-	}
-	return len(rest) >= 3 && rest[0] == manifestPyprojectGroupSegment &&
-		rest[2] == manifestPyprojectDepsSegment
-}
-
-func pyprojectTableLineEscapes(line string) bool {
-	if line == "" || strings.HasPrefix(line, manifestLineCommentNpmHash) {
-		return false
-	}
-	if strings.Contains(strings.ToLower(line), manifestFileScheme) {
-		return true
-	}
-	for _, key := range [...]string{
-		manifestPyprojectPathKey, manifestPyprojectGitKey,
-		manifestPyprojectURLKey, manifestPyprojectDevelopKey,
-	} {
-		if tomlLineHasKey(line, key) {
-			return true
-		}
-	}
-	return false
-}
-
-func tomlLineHasKey(line, key string) bool {
-	for offset := 0; offset < len(line); {
-		relative := strings.Index(line[offset:], key)
-		if relative < 0 {
-			return false
-		}
-		index := offset + relative
-		if tomlKeyAt(line, index, key) {
-			return true
-		}
-		offset = index + len(key)
-	}
-	return false
-}
-
-func tomlKeyAt(line string, index int, key string) bool {
-	if index > 0 && !isTomlKeyBoundary(line[index-1]) {
-		return false
-	}
-	next := index + len(key)
-	if next < len(line) && isManifestQuote(line[next]) {
-		next++
-	}
-	for next < len(line) && isManifestSpace(line[next]) {
-		next++
-	}
-	return next < len(line) && line[next] == '='
-}
-
-func isTomlKeyBoundary(ch byte) bool {
-	return isManifestSpace(ch) || ch == '{' || ch == ',' || isManifestQuote(ch)
 }
 
 func pyprojectLocalReference(line string) bool {

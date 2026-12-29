@@ -41,6 +41,11 @@ func TestCommandPolicyAllowlist(t *testing.T) {
 		{"node version", "node", []string{"--version"}},
 		{"python pytest", "python3", []string{"-m", "pytest", "-q"}},
 		{"python attached pytest", "python3", []string{"-mpytest", "-q"}},
+		{"python separate flag pytest", "python3", []string{"-B", "-m", "pytest", "-q"}},
+		{"python warning value m", "python3", []string{"-Wm", "script.py"}},
+		{"go double dash dir test", "go", []string{"--C", "sub", "test", "./..."}},
+		{"go double dash equals dir test", "go", []string{"--C=sub", "test", "./..."}},
+		{"npm pack local tarball", "npm", []string{"pack", "local-pkg.tgz"}},
 		{"pytest", "pytest", []string{"-q"}},
 		{"pip list", "pip", []string{"list"}},
 		{"pip3 freeze", "pip3", []string{"freeze"}},
@@ -78,6 +83,11 @@ func TestCommandPolicyRefusesTraps(t *testing.T) {
 		{"go toolexec equals", "go", []string{"test", "-toolexec=/tmp/tool", "./..."}},
 		{"go generate", "go", []string{"generate", "./..."}},
 		{"go directory generate", "go", []string{"-C", "sub", "generate", "./..."}},
+		{"go double dash directory generate", "go", []string{"--C", "sub", "generate", "./..."}},
+		{"go double dash equals directory generate", "go", []string{"--C=sub", "generate", "./..."}},
+		{"npm file uri absolute", "npm", []string{"pack", "file:///etc/passwd"}},
+		{"npm file uri parent", "npm", []string{"pack", "file:../outside"}},
+		{"npm file uri embedded absolute", "npm", []string{"pack", "pkg@file:///etc/passwd"}},
 		{"npm exec", "npm", []string{"exec", "--", "rimraf", "."}},
 		{"npm exec option", "npm", []string{"--silent", "exec", "x"}},
 		{"npm two token option before exec", "npm", []string{"--tag", "foo", "exec", "--", "sh"}},
@@ -87,6 +97,9 @@ func TestCommandPolicyRefusesTraps(t *testing.T) {
 		{"pip two token option before install", "pip", []string{"--timeout", "10", "install", "requests"}},
 		{"python pip install", "python3", []string{"-m", "pip", "install", "requests"}},
 		{"python attached pip install", "python3", []string{"-mpip", "install", "requests"}},
+		{"python clustered B attached pip install", "python3", []string{"-Bmpip", "install", "requests"}},
+		{"python clustered EB attached pip install", "python3", []string{"-EBmpip", "install", "requests"}},
+		{"python clustered B separate pip install", "python3", []string{"-Bm", "pip", "install", "requests"}},
 		{"python pip main install", "python3", []string{"-m", "pip.__main__", "install", "requests"}},
 		{"python pip internal install", "python3", []string{"-m", "pip._internal", "install", "requests"}},
 		{"grep short option attached absolute", "grep", []string{"-f/etc/passwd", "x"}},
@@ -312,6 +325,58 @@ func TestCheckManifestEscape(t *testing.T) {
 		{
 			"pyproject poetry table safe", "pyproject.toml",
 			"[tool.poetry.dependencies]\nfoo = \"^1.0\"\n", false,
+		},
+		{
+			"pyproject poetry comment header path", "pyproject.toml",
+			"[tool.poetry.dependencies] # deps\nfoo = { path = \"../local\" }\n", true,
+		},
+		{
+			"pyproject poetry comment header safe", "pyproject.toml",
+			"[tool.poetry.dependencies] # deps\nfoo = \"^1.0\"\n", false,
+		},
+		{
+			"pyproject poetry dotted path", "pyproject.toml",
+			"[tool.poetry.dependencies]\nfoo.path = \"../local\"\n", true,
+		},
+		{
+			"pyproject poetry dotted git", "pyproject.toml",
+			"[tool.poetry.dependencies]\nfoo.git = \"https://github.com/x/y.git\"\n", true,
+		},
+		{
+			"pyproject poetry dotted develop", "pyproject.toml",
+			"[tool.poetry.dependencies]\nfoo.develop = true\n", true,
+		},
+		{
+			"pyproject uv sources dotted path", "pyproject.toml",
+			"[tool.uv.sources]\nfoo.path = \"../local\"\n", true,
+		},
+		{
+			"pyproject tool dotted poetry path", "pyproject.toml",
+			"[tool]\npoetry.dependencies.foo = { path = \"../local\" }\n", true,
+		},
+		{
+			"pyproject malformed fails closed", "pyproject.toml",
+			"[tool.poetry.dependencies\nfoo = { path = \"../local\" }\n", true,
+		},
+		{
+			"pyproject malformed safe fails closed", "pyproject.toml",
+			"[tool.poetry.dependencies]\nfoo =\n", true,
+		},
+		{
+			"pyproject poetry dotted safe", "pyproject.toml",
+			"[tool.poetry.dependencies]\nfoo.version = \"^1.0\"\n", false,
+		},
+		{
+			"pyproject tool dotted poetry safe", "pyproject.toml",
+			"[tool]\npoetry.dependencies.foo = { version = \"^1.0\" }\n", false,
+		},
+		{
+			"pyproject uv sources index safe", "pyproject.toml",
+			"[tool.uv.sources]\nfoo = { index = \"internal\" }\n", false,
+		},
+		{
+			"pyproject commented dependency safe", "pyproject.toml",
+			"[tool.poetry.dependencies]\n# path = \"../local\"\nfoo = { version = \"^1.0\" }\n", false,
 		},
 		{
 			"pyproject git vcs", "pyproject.toml",
