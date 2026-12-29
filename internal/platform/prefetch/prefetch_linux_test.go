@@ -243,6 +243,37 @@ func TestPrefetchRefusesManifestEscape(t *testing.T) {
 			content: "[project]\nname = \"x\"\ndependencies = [\"pkg @ git+https://example.com/p.git\"]\n",
 			binary:  "pip",
 		},
+		{
+			name: "package json file spec", toolchain: l0.ToolchainNode, file: "package.json",
+			content: `{"name":"fixture","dependencies":{"evil":"file:../evil"}}`, binary: "npm",
+		},
+		{
+			name: "package lock resolved escape", toolchain: l0.ToolchainNode, file: "package-lock.json",
+			content: `{"name":"fixture","lockfileVersion":3,"packages":{"node_modules/a":{"resolved":"file:../evil"}}}`,
+			binary:  "npm",
+		},
+		{
+			name: "package lock custom registry", toolchain: l0.ToolchainNode, file: "package-lock.json",
+			content: `{"name":"fixture","lockfileVersion":3,"packages":` +
+				`{"node_modules/a":{"resolved":"https://evil.example/a.tgz"}}}`,
+			binary: "npm",
+		},
+		{
+			name: "requirements index url", toolchain: l0.ToolchainPython, file: "requirements.txt",
+			content: "--index-url https://evil.example/simple\n", binary: "pip",
+		},
+		{
+			name: "requirements find links", toolchain: l0.ToolchainPython, file: "requirements.txt",
+			content: "--find-links /tmp/wheels\n", binary: "pip",
+		},
+		{
+			name: "requirements escaped reference", toolchain: l0.ToolchainPython, file: "requirements.txt",
+			content: "-r ../base.txt\n", binary: "pip",
+		},
+		{
+			name: "requirements direct url", toolchain: l0.ToolchainPython, file: "requirements.txt",
+			content: "pkg @ git+https://evil.example/p.git\n", binary: "pip",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -287,6 +318,69 @@ func TestPrefetchRequiresManifest(t *testing.T) {
 				t.Fatalf("Prefetch error = %v, want ErrManifestMissing", err)
 			}
 		})
+	}
+}
+
+func TestPrefetchRefusesOverlappingAndRootPaths(t *testing.T) {
+	adapter, work := prefetchGoFixture(t)
+	nested := filepath.Join(work, "nested")
+	writePrefetchFile(t, filepath.Join(nested, "go.mod"), "module fixture\n", 0o644)
+	nested = resolvedDir(t, nested)
+	cases := []struct {
+		name    string
+		workDir string
+		depsDir string
+	}{
+		{name: "equal roots", workDir: work, depsDir: work},
+		{name: "deps inside work", workDir: work, depsDir: nested},
+		{name: "work inside deps", workDir: nested, depsDir: work},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := adapter.Prefetch(t.Context(), Request{
+				Toolchain: l0.ToolchainGo, WorkDir: tc.workDir, DepsDir: tc.depsDir,
+				Timeout: prefetchTestTimeout,
+			})
+			if !errors.Is(err, ErrRootInvalid) {
+				t.Fatalf("Prefetch error = %v, want ErrRootInvalid", err)
+			}
+		})
+	}
+	t.Run("root paths refused", func(t *testing.T) {
+		for _, root := range []string{"/", ""} {
+			if err := validatePrefetchRoot(root); !errors.Is(err, ErrRootInvalid) {
+				t.Fatalf("validatePrefetchRoot(%q) = %v, want ErrRootInvalid", root, err)
+			}
+		}
+	})
+}
+
+func TestFixPrefetchManifestChangeAfterCheckNotCopied(t *testing.T) {
+	work := workWithManifests(t, l0.ToolchainGo)
+	deps := resolvedDir(t, t.TempDir())
+	workRoot, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = workRoot.Close() }()
+	depsRoot, err := os.OpenRoot(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = depsRoot.Close() }()
+	if checkErr := checkPrefetchManifests(workRoot); checkErr != nil {
+		t.Fatalf("checkPrefetchManifests: %v", checkErr)
+	}
+	hostile := "module fixture\n\nreplace example.com/x => ../evil\n"
+	writePrefetchFile(t, filepath.Join(work, "go.mod"), hostile, 0o644)
+	err = prepareDepsLayout(workRoot, depsRoot, l0.ToolchainGo, goDirName)
+	if !errors.Is(err, ErrManifestEscape) {
+		t.Fatalf("prepareDepsLayout changed manifest error = %v, want ErrManifestEscape", err)
+	}
+	copied := filepath.Join(deps, goDirName, projectDirName, "go.mod")
+	data, readErr := os.ReadFile(copied)
+	if readErr == nil && strings.Contains(string(data), "../evil") {
+		t.Fatalf("hostile manifest bytes copied to deps: %q", string(data))
 	}
 }
 

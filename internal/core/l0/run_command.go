@@ -507,6 +507,18 @@ func CheckManifestEscape(manifestPath, content string) error {
 		if pyprojectHasEscape(content) {
 			return runCommandRefusal(RunCommandReasonManifestEscapeRefused)
 		}
+	case manifestNpmPackageFileName:
+		if npmPackageJSONHasEscape(content) {
+			return runCommandRefusal(RunCommandReasonManifestEscapeRefused)
+		}
+	case manifestNpmLockFileName:
+		if npmLockJSONHasEscape(content) {
+			return runCommandRefusal(RunCommandReasonManifestEscapeRefused)
+		}
+	case manifestRequirementsName:
+		if requirementsHasEscape(content) {
+			return runCommandRefusal(RunCommandReasonManifestEscapeRefused)
+		}
 	}
 	return nil
 }

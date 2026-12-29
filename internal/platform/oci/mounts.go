@@ -35,6 +35,7 @@ const (
 	mountReasonExecutable  = "executable_mismatch"
 	mountReasonKind        = "source_kind"
 	mountReasonEnvFile     = "env_file"
+	mountReasonOverlap     = "source_overlap"
 )
 
 // ErrMountRefused reports a worker mount set outside the Sandboxed boundary. Its text carries a reason, never a path.
@@ -195,7 +196,7 @@ func WorkerSeccompFlag(spec attempt.WorkerRunSpec) (string, error) {
 // ValidateMounts checks every worker mount source against the attempt root and the resolved daemon executable.
 // No source may pass through a link, sit in .exa, or be daemon.sock.
 func ValidateMounts(
-	attemptRoot string, mounts []attempt.MountSpec, executable, seccompProfile, task string,
+	attemptRoot string, mounts []attempt.MountSpec, executable, seccompProfile, task, depsRoot string,
 ) error {
 	ordered, err := orderedMounts(task, mounts)
 	if err != nil {
@@ -208,38 +209,112 @@ func ValidateMounts(
 		return err
 	}
 	for _, mounted := range ordered {
-		source := mounted.Source
-		switch {
-		case !resolvedPath(source):
-			return mountRefused(mountReasonUnsafePath)
-		case deniedSource(source):
-			return mountRefused(mountReasonDenied)
-		case mounted.Target == attempt.ContainerExecutable && source != executable:
-			return mountRefused(mountReasonExecutable)
-		case mounted.Target == attempt.ContainerDepsDir:
-			if err := validateDepsSource(source); err != nil {
-				return err
-			}
-		case mounted.Target != attempt.ContainerExecutable && !insideRoot(attemptRoot, source):
-			return mountRefused(mountReasonOutsideRoot)
-		case !kindMatches(source, mountKindForTarget(task, mounted.Target)):
-			return mountRefused(mountReasonKind)
+		if err := validateMountedSource(attemptRoot, executable, depsRoot, task, ordered, mounted); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func validateDepsSource(source string) error {
+func validateMountedSource(
+	attemptRoot, executable, depsRoot, task string, ordered []attempt.MountSpec, mounted attempt.MountSpec,
+) error {
+	source := mounted.Source
 	if !resolvedPath(source) {
 		return mountRefused(mountReasonUnsafePath)
 	}
 	if deniedSource(source) {
 		return mountRefused(mountReasonDenied)
 	}
-	if !kindMatches(source, mountKindDir) {
+	if mounted.Target == attempt.ContainerExecutable {
+		if source != executable {
+			return mountRefused(mountReasonExecutable)
+		}
+		if !kindMatches(source, mountKindForTarget(task, mounted.Target)) {
+			return mountRefused(mountReasonKind)
+		}
+		return nil
+	}
+	if mounted.Target == attempt.ContainerDepsDir {
+		if err := validateDepsSource(source, attemptRoot, depsRoot); err != nil {
+			return err
+		}
+		if depsOverlapsMounts(source, ordered, mounted.Target) {
+			return mountRefused(mountReasonOverlap)
+		}
+		return nil
+	}
+	if !insideRoot(attemptRoot, source) {
+		return mountRefused(mountReasonOutsideRoot)
+	}
+	if !kindMatches(source, mountKindForTarget(task, mounted.Target)) {
 		return mountRefused(mountReasonKind)
 	}
 	return nil
+}
+
+func validateDepsSource(source, protectedRoot, allowedDepsRoot string) error {
+	if !cleanAbsPath(source) || !resolvedPath(source) || source == string(filepath.Separator) ||
+		source == attempt.ContainerStagingDir || source == attempt.ContainerDepsDir ||
+		!kindMatches(source, mountKindDir) {
+		return mountRefused(mountReasonUnsafePath)
+	}
+	if deniedSource(source) || deniedAncestor(source) {
+		return mountRefused(mountReasonDenied)
+	}
+	if err := validateAllowedDepsRoot(source, allowedDepsRoot); err != nil {
+		return err
+	}
+	return validateDepsOutsideRoot(source, protectedRoot)
+}
+
+func validateDepsOutsideRoot(source, protectedRoot string) error {
+	if protectedRoot == "" {
+		return nil
+	}
+	if !cleanAbsPath(protectedRoot) || !resolvedPath(protectedRoot) {
+		return mountRefused(mountReasonUnsafePath)
+	}
+	if source == protectedRoot || insideRoot(protectedRoot, source) || insideRoot(source, protectedRoot) {
+		return mountRefused(mountReasonOutsideRoot)
+	}
+	return nil
+}
+
+func validateAllowedDepsRoot(source, allowedDepsRoot string) error {
+	if allowedDepsRoot == "" || !cleanAbsPath(allowedDepsRoot) || !resolvedPath(allowedDepsRoot) ||
+		allowedDepsRoot == string(filepath.Separator) || !kindMatches(allowedDepsRoot, mountKindDir) ||
+		deniedSource(allowedDepsRoot) || deniedAncestor(allowedDepsRoot) {
+		return mountRefused(mountReasonOutsideRoot)
+	}
+	if source != allowedDepsRoot && !insideRoot(allowedDepsRoot, source) {
+		return mountRefused(mountReasonOutsideRoot)
+	}
+	return nil
+}
+
+func deniedAncestor(p string) bool {
+	if p == string(filepath.Separator) {
+		return true
+	}
+	for _, name := range []string{exaDirName, daemonSocketName} {
+		if _, err := os.Lstat(filepath.Join(p, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func depsOverlapsMounts(source string, mounts []attempt.MountSpec, depsTarget string) bool {
+	for _, mounted := range mounts {
+		if mounted.Target == depsTarget {
+			continue
+		}
+		if source == mounted.Source || insideRoot(mounted.Source, source) || insideRoot(source, mounted.Source) {
+			return true
+		}
+	}
+	return false
 }
 
 func mountKindForTarget(task, target string) mountKind {
@@ -340,5 +415,7 @@ func validateWorkerFiles(spec attempt.WorkerRunSpec) error {
 	if executable, err = filepath.EvalSymlinks(executable); err != nil {
 		return mountRefused(mountReasonExecutable)
 	}
-	return ValidateMounts(filepath.Dir(spec.EnvFile), spec.Mounts, executable, spec.SeccompProfile, spec.Task)
+	return ValidateMounts(
+		filepath.Dir(spec.EnvFile), spec.Mounts, executable, spec.SeccompProfile, spec.Task, spec.DepsRoot,
+	)
 }

@@ -246,11 +246,11 @@ func (c *channel) serveRunCommand(
 	encoded, encodeErr := EncodeRunCommandResult(result)
 	if encodeErr != nil {
 		writeResponseLimit(conn, Response{Version: ProtocolVersion, Error: attempt.IPCReasonBadRequest},
-			MaxRunCommandResponseBytes, attempt.MaxAttemptTimeout)
+			MaxRunCommandResponseBytes, runCommandResponseTimeout)
 		return
 	}
 	writeResponseLimit(conn, Response{Version: ProtocolVersion, OK: true, RunCommand: &encoded},
-		MaxRunCommandResponseBytes, attempt.MaxAttemptTimeout)
+		MaxRunCommandResponseBytes, runCommandResponseTimeout)
 }
 
 func watchLongRequest(ctx context.Context, conn net.Conn) (context.Context, func() bool, bool) {

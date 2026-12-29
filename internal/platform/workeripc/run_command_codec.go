@@ -37,6 +37,15 @@ type RunCommandRequest struct {
 	Cwd     string   `json:"cwd"`
 }
 
+// MarshalJSON encodes a run_command request with an explicit args array.
+func (r RunCommandRequest) MarshalJSON() ([]byte, error) {
+	args := r.Args
+	if args == nil {
+		args = []string{}
+	}
+	return jsonv2.Marshal(runCommandRequestEncodeWire{Command: r.Command, Args: args, Cwd: r.Cwd})
+}
+
 // RunCommandResult is one bounded command result returned over the worker socket.
 type RunCommandResult struct {
 	ExitCode  int    `json:"exit_code"`

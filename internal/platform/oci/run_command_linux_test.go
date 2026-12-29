@@ -52,7 +52,9 @@ func newCommandSpec(t *testing.T) oci.CommandRunSpec {
 	return oci.CommandRunSpec{
 		CommandID: commandTestID,
 		Command:   []string{"go", "test", "./..."},
+		WorkRoot:  work,
 		WorkDir:   work,
+		DepsRoot:  deps,
 		DepsDir:   deps,
 		Config:    commandRunConfig(),
 	}
@@ -259,16 +261,36 @@ func TestRunCommandRefusesDepsMountEscape(t *testing.T) {
 	if err := os.Symlink(spec.WorkDir, linkedWork); err != nil {
 		t.Fatal(err)
 	}
+	exaAncestor := resolvedTempDir(t)
+	mkdirOwner(t, filepath.Join(exaAncestor, ".exa"))
+	otherWork := resolvedTempDir(t)
+	otherDeps := resolvedTempDir(t)
 	cases := map[string]func(*oci.CommandRunSpec){
 		"relative deps": func(s *oci.CommandRunSpec) { s.DepsDir = "deps" },
 		"unclean deps":  func(s *oci.CommandRunSpec) { s.DepsDir += "/nested/.." },
-		"symlink deps":  func(s *oci.CommandRunSpec) { s.DepsDir = linked },
+		"symlink deps":  func(s *oci.CommandRunSpec) { s.DepsDir = linked; s.DepsRoot = linked },
 		"exa deps":      func(s *oci.CommandRunSpec) { s.DepsDir = exaDeps },
 		"file deps":     func(s *oci.CommandRunSpec) { s.DepsDir = fileDeps },
-		"same work":     func(s *oci.CommandRunSpec) { s.WorkDir = s.DepsDir },
-		"nested deps":   func(s *oci.CommandRunSpec) { s.DepsDir = insideWork },
-		"nested work":   func(s *oci.CommandRunSpec) { s.WorkDir = insideDeps; s.DepsDir = spec.DepsDir },
-		"symlink work":  func(s *oci.CommandRunSpec) { s.WorkDir = linkedWork },
+		"same work":     func(s *oci.CommandRunSpec) { s.DepsDir = s.WorkDir; s.DepsRoot = s.WorkDir },
+		"nested deps":   func(s *oci.CommandRunSpec) { s.DepsDir = insideWork; s.DepsRoot = insideWork },
+		"nested work": func(s *oci.CommandRunSpec) {
+			s.WorkDir = insideDeps
+			s.WorkRoot = insideDeps
+			s.DepsDir = spec.DepsDir
+		},
+		"symlink work": func(s *oci.CommandRunSpec) { s.WorkDir = linkedWork; s.WorkRoot = linkedWork },
+		"root work":    func(s *oci.CommandRunSpec) { s.WorkDir = "/"; s.WorkRoot = "/" },
+		"exa ancestor work": func(s *oci.CommandRunSpec) {
+			s.WorkDir = exaAncestor
+			s.WorkRoot = exaAncestor
+		},
+		"root deps": func(s *oci.CommandRunSpec) { s.DepsDir = "/"; s.DepsRoot = "/" },
+		"exa ancestor deps": func(s *oci.CommandRunSpec) {
+			s.DepsDir = exaAncestor
+			s.DepsRoot = exaAncestor
+		},
+		"work outside root":      func(s *oci.CommandRunSpec) { s.WorkDir = otherWork },
+		"deps outside deps root": func(s *oci.CommandRunSpec) { s.DepsDir = otherDeps },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -292,7 +314,7 @@ func TestValidateMountsAdmitsDepsReadOnlyOutsideAttemptRoot(t *testing.T) {
 	mounts := append(slices.Clone(fx.mounts), attempt.MountSpec{
 		Source: deps, Target: attempt.ContainerDepsDir, ReadOnly: true,
 	})
-	if err := oci.ValidateMounts(fx.root, mounts, fx.executable, fx.seccompProfile, ""); err != nil {
+	if err := oci.ValidateMounts(fx.root, mounts, fx.executable, fx.seccompProfile, "", deps); err != nil {
 		t.Fatalf("ValidateMounts with /deps:ro = %v, want nil", err)
 	}
 
@@ -318,11 +340,88 @@ func TestValidateMountsAdmitsDepsReadOnlyOutsideAttemptRoot(t *testing.T) {
 	}
 	for name, hostile := range refused {
 		t.Run(name, func(t *testing.T) {
-			err := oci.ValidateMounts(fx.root, hostile, fx.executable, fx.seccompProfile, "")
+			err := oci.ValidateMounts(fx.root, hostile, fx.executable, fx.seccompProfile, "", deps)
 			if !errors.Is(err, oci.ErrMountRefused) {
 				t.Fatalf("ValidateMounts = %v, want ErrMountRefused", err)
 			}
 		})
+	}
+}
+
+func TestFixValidateMountsRefusesDepsEscapeAndAlias(t *testing.T) {
+	fx := newWorkerFixture(t, "")
+	depsMount := func(source string) []attempt.MountSpec {
+		return append(slices.Clone(fx.mounts), attempt.MountSpec{
+			Source: source, Target: attempt.ContainerDepsDir, ReadOnly: true,
+		})
+	}
+	child := mkdirOwner(t, filepath.Join(fx.root, "nested-deps"))
+	exaAncestor := resolvedTempDir(t)
+	mkdirOwner(t, filepath.Join(exaAncestor, ".exa"))
+	sockAncestor := resolvedTempDir(t)
+	listenSocket(t, filepath.Join(sockAncestor, "daemon.sock"))
+	cases := map[string]string{
+		"equal attempt root":      fx.root,
+		"child of attempt root":   child,
+		"parent of attempt root":  filepath.Dir(fx.root),
+		"root source":             "/",
+		".exa ancestor":           exaAncestor,
+		"daemon.sock ancestor":    sockAncestor,
+		"alias executable source": filepath.Dir(fx.executable),
+	}
+	for name, source := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := oci.ValidateMounts(fx.root, depsMount(source), fx.executable, fx.seccompProfile, "", source)
+			if !errors.Is(err, oci.ErrMountRefused) {
+				t.Fatalf("ValidateMounts(%q) = %v, want ErrMountRefused", name, err)
+			}
+		})
+	}
+}
+
+func TestFixValidateMountsRequiresAllowedDepsRoot(t *testing.T) {
+	fx := newWorkerFixture(t, "")
+	allowed := mkdirOwner(t, filepath.Join(resolvedTempDir(t), "cache"))
+	arbitrary := mkdirOwner(t, filepath.Join(resolvedTempDir(t), "arbitrary"))
+	child := mkdirOwner(t, filepath.Join(allowed, "deps"))
+	mounts := func(source string) []attempt.MountSpec {
+		return append(slices.Clone(fx.mounts), attempt.MountSpec{
+			Source: source, Target: attempt.ContainerDepsDir, ReadOnly: true,
+		})
+	}
+	for name, tc := range map[string]struct {
+		source    string
+		depsRoot  string
+		wantError bool
+	}{
+		"arbitrary outside allowed root": {source: arbitrary, depsRoot: allowed, wantError: true},
+		"empty allowed root":             {source: child, depsRoot: "", wantError: true},
+		"source inside allowed root":     {source: child, depsRoot: allowed, wantError: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := oci.ValidateMounts(fx.root, mounts(tc.source), fx.executable, fx.seccompProfile, "", tc.depsRoot)
+			if tc.wantError && !errors.Is(err, oci.ErrMountRefused) {
+				t.Fatalf("ValidateMounts = %v, want ErrMountRefused", err)
+			}
+			if !tc.wantError && err != nil {
+				t.Fatalf("ValidateMounts = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func TestRunCommandAcceptsMaximumTimeout(t *testing.T) {
+	spec := newCommandSpec(t)
+	spec.Config.TimeoutMS = 1800000
+	var captured oci.ProcessRequest
+	_, adapter := newCommandRunner(t, func(req oci.ProcessRequest) {
+		captured = req
+	})
+	if _, err := adapter.RunCommand(t.Context(), spec); err != nil {
+		t.Fatalf("RunCommand maximum timeout: %v", err)
+	}
+	if captured.Timeout != 30*time.Minute {
+		t.Fatalf("ProcessRequest.Timeout = %v, want %v", captured.Timeout, 30*time.Minute)
 	}
 }
 

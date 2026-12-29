@@ -28,9 +28,13 @@ var (
 
 // CommandRunSpec defines one dedicated rootless Podman command container run.
 type CommandRunSpec struct {
-	CommandID    string
-	Command      []string
-	WorkDir      string
+	CommandID string
+	Command   []string
+	// WorkRoot is the caller-supplied trusted workspace root that must contain WorkDir.
+	WorkRoot string
+	WorkDir  string
+	// DepsRoot is the caller-supplied allowed prefetch root that must contain DepsDir.
+	DepsRoot     string
 	DepsDir      string
 	Cwd          string
 	WorkReadOnly bool

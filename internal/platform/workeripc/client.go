@@ -12,10 +12,13 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 // ErrExchange reports a worker request that could not be sent or answered.
 var ErrExchange = errors.New("workeripc_exchange_failed")
+
+const runCommandResponseTimeout = time.Duration(schemas.MaxRunCommandTimeoutMS) * time.Millisecond
 
 // Send exchanges one bounded line over the worker socket.
 func Send(ctx context.Context, socketPath string, req Request) (Response, error) {
@@ -109,7 +112,7 @@ func responseLimit(op string, ioLimit time.Time) (deadline time.Time, limitBytes
 	case attempt.IPCOpExecutionComplete:
 		return time.Now().Add(attempt.MaxAttemptTimeout), MaxExecutionResponseBytes
 	case attempt.IPCOpRunCommand:
-		return time.Now().Add(attempt.MaxAttemptTimeout), MaxRunCommandResponseBytes
+		return time.Now().Add(runCommandResponseTimeout), MaxRunCommandResponseBytes
 	default:
 		return ioLimit, MaxLineBytes
 	}

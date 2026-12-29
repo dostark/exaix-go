@@ -135,7 +135,22 @@ func ipcDir(t *testing.T) string {
 	return dir
 }
 
+type servedChannelBase struct {
+	path string
+	logs *lockedBuffer
+	stop func() error
+}
+
 func serveChannel(t *testing.T, attemptID, token string) *servedChannel {
+	t.Helper()
+	handler := &recordingHandler{}
+	base := serveChannelWithHandler(t, attemptID, token, handler)
+	return &servedChannel{path: base.path, handler: handler, logs: base.logs, stop: base.stop}
+}
+
+func serveChannelWithHandler(
+	t *testing.T, attemptID, token string, handler workeripc.Handler,
+) *servedChannelBase {
 	t.Helper()
 	logs := &lockedBuffer{}
 	ch, err := workeripc.NewChannel(workeripc.ChannelConfig{
@@ -147,7 +162,6 @@ func serveChannel(t *testing.T, attemptID, token string) *servedChannel {
 	if err != nil {
 		t.Fatalf("NewChannel: %v", err)
 	}
-	handler := &recordingHandler{}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- ch.Serve(ctx, handler) }()
@@ -168,7 +182,7 @@ func serveChannel(t *testing.T, attemptID, token string) *servedChannel {
 			t.Errorf("Serve: %v", err)
 		}
 	})
-	return &servedChannel{path: ch.SocketPath(), handler: handler, logs: logs, stop: stop}
+	return &servedChannelBase{path: ch.SocketPath(), logs: logs, stop: stop}
 }
 
 func dial(t *testing.T, path string) net.Conn {

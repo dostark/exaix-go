@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,6 +16,7 @@ import (
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -25,7 +27,7 @@ const (
 	commandWorkSubdirSeparator  = "/"
 
 	minCommandTimeoutMS     = 1
-	maxCommandTimeoutMS     = 1800000
+	maxCommandTimeoutMS     = schemas.MaxRunCommandTimeoutMS
 	minCommandStallMS       = 1000
 	maxCommandStallMS       = 1800000
 	maxCommandOutputBytes   = 16 << 20
@@ -67,7 +69,7 @@ func (a *Adapter) RunCommand(ctx context.Context, spec CommandRunSpec) (CommandR
 	if err != nil {
 		return CommandRunResult{}, err
 	}
-	if mountErr := validateCommandMounts(spec.WorkDir, spec.DepsDir); mountErr != nil {
+	if mountErr := validateCommandMounts(spec); mountErr != nil {
 		return CommandRunResult{}, mountErr
 	}
 	workLimit, err := parseCommandSize(spec.Config.WorkDiskLimit)
@@ -221,16 +223,29 @@ func commandWorkdir(cwd string) (string, error) {
 	return commandWorkDir + commandWorkSubdirSeparator + canonical, nil
 }
 
-func validateCommandMounts(workDir, depsDir string) error {
-	if !cleanAbsPath(workDir) || !resolvedPath(workDir) || deniedSource(workDir) ||
-		!kindMatches(workDir, mountKindDir) {
-		return mountRefused(mountReasonUnsafePath)
-	}
-	if err := validateDepsSource(depsDir); err != nil {
+func validateCommandMounts(spec CommandRunSpec) error {
+	if err := validateCommandWorkRoot(spec.WorkRoot); err != nil {
 		return err
 	}
-	if workDir == depsDir || insideRoot(workDir, depsDir) || insideRoot(depsDir, workDir) {
-		return mountRefused(commandMountReasonSet)
+	if err := validateCommandWorkDir(spec.WorkRoot, spec.WorkDir); err != nil {
+		return err
+	}
+	return validateDepsSource(spec.DepsDir, spec.WorkDir, spec.DepsRoot)
+}
+
+func validateCommandWorkRoot(root string) error {
+	if !cleanAbsPath(root) || !resolvedPath(root) || root == string(filepath.Separator) ||
+		deniedSource(root) || deniedAncestor(root) || !kindMatches(root, mountKindDir) {
+		return mountRefused(mountReasonUnsafePath)
+	}
+	return nil
+}
+
+func validateCommandWorkDir(root, workDir string) error {
+	if !cleanAbsPath(workDir) || !resolvedPath(workDir) || workDir == string(filepath.Separator) ||
+		(workDir != root && !insideRoot(root, workDir)) ||
+		deniedSource(workDir) || deniedAncestor(workDir) || !kindMatches(workDir, mountKindDir) {
+		return mountRefused(mountReasonUnsafePath)
 	}
 	return nil
 }

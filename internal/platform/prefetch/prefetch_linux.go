@@ -83,6 +83,9 @@ func (a *Adapter) Prefetch(ctx context.Context, req Request) (Result, error) {
 	if err := validatePrefetchRoot(req.DepsDir); err != nil {
 		return Result{}, err
 	}
+	if err := validatePrefetchRoots(req.WorkDir, req.DepsDir); err != nil {
+		return Result{}, err
+	}
 	workRoot, err := os.OpenRoot(req.WorkDir)
 	if err != nil {
 		return Result{}, ErrRootInvalid
@@ -144,7 +147,7 @@ func (a *Adapter) runPrefetch(
 
 func validatePrefetchRoot(dir string) error {
 	if dir == "" || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir ||
-		strings.ContainsRune(dir, 0) {
+		dir == string(filepath.Separator) || strings.ContainsRune(dir, 0) {
 		return ErrRootInvalid
 	}
 	resolved, err := filepath.EvalSymlinks(dir)
@@ -158,8 +161,23 @@ func validatePrefetchRoot(dir string) error {
 	return nil
 }
 
+func validatePrefetchRoots(workDir, depsDir string) error {
+	if workDir == depsDir || insidePrefetchRoot(workDir, depsDir) || insidePrefetchRoot(depsDir, workDir) {
+		return ErrRootInvalid
+	}
+	return nil
+}
+
+func insidePrefetchRoot(root, candidate string) bool {
+	rel, err := filepath.Rel(root, candidate)
+	return err == nil && filepath.IsLocal(rel) && rel != "."
+}
+
 func checkPrefetchManifests(workRoot *os.Root) error {
-	for _, name := range []string{goManifestName, goWorkName, npmConfigName, pyprojectName} {
+	for _, name := range []string{
+		goManifestName, goWorkName, npmConfigName, pyprojectName,
+		npmManifestName, npmLockName, pythonManifest,
+	} {
 		data, present, err := readOptionalManifest(workRoot, name)
 		if err != nil {
 			return err
@@ -273,6 +291,9 @@ func copyManifests(
 				return ErrManifestMissing
 			}
 			continue
+		}
+		if checkErr := l0.CheckManifestEscape(item.name, string(data)); checkErr != nil {
+			return fmt.Errorf("%w: %w", ErrManifestEscape, checkErr)
 		}
 		if err := writeDepsFile(depsRoot, projectRel+"/"+item.name, data); err != nil {
 			return err

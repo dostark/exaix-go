@@ -87,7 +87,6 @@ const (
 	// Run command.
 	defaultRunCommandTimeoutMs      = 120000
 	minRunCommandTimeoutMs          = 1000
-	maxRunCommandTimeoutMs          = 1800000
 	defaultRunCommandStallTimeoutMs = 30000
 	minRunCommandStallTimeoutMs     = 1000
 	maxRunCommandStallTimeoutMs     = 1800000
@@ -117,6 +116,9 @@ const (
 	msgRunCommandInvalidSize        = "invalid size limit"
 	msgRunCommandInvalidCPULimit    = "invalid cpu limit"
 )
+
+// MaxRunCommandTimeoutMS is the longest accepted run_command timeout in milliseconds.
+const MaxRunCommandTimeoutMS = 1800000
 
 // LintSettings holds bounded operator settings for verification lint checks.
 type LintSettings struct {
@@ -296,7 +298,7 @@ func decodeRunCommandConfig(
 	out.Enabled, issues = optionalBool(kept, keyEnabled, out.Enabled, base, issues)
 	out.Image, issues = optionalStringDefault(kept, keyRunCommandImage, out.Image, base, issues)
 	out.TimeoutMS, issues = optionalIntDefault(
-		kept, keyTimeoutMs, out.TimeoutMS, rangeInt(minRunCommandTimeoutMs, maxRunCommandTimeoutMs), base, issues,
+		kept, keyTimeoutMs, out.TimeoutMS, rangeInt(minRunCommandTimeoutMs, MaxRunCommandTimeoutMS), base, issues,
 	)
 	out.StallTimeoutMS, issues = optionalIntDefault(
 		kept, keyStallTimeoutMs, out.StallTimeoutMS,

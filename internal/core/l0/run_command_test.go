@@ -390,6 +390,94 @@ func TestCheckManifestEscape(t *testing.T) {
 			"pyproject local path", "pyproject.toml",
 			"[project]\ndependencies = [\"pkg @ ../local\"]\n", true,
 		},
+		{
+			"package.json safe", "package.json",
+			`{"name":"fixture","version":"1.0.0","dependencies":{"left-pad":"^1.3.0"}}`, false,
+		},
+		{
+			"package.json file spec", "package.json",
+			`{"dependencies":{"evil":"file:../evil"}}`, true,
+		},
+		{
+			"package.json relative spec", "package.json",
+			`{"dependencies":{"evil":"../evil"}}`, true,
+		},
+		{
+			"package.json vcs spec", "package.json",
+			`{"devDependencies":{"evil":"git+https://evil.example/x.git"}}`, true,
+		},
+		{
+			"package.json overrides file", "package.json",
+			`{"overrides":{"evil":"file:../evil"}}`, true,
+		},
+		{"package.json malformed", "package.json", `{"dependencies":`, true},
+		{
+			"package-lock safe", "package-lock.json",
+			`{"name":"fixture","lockfileVersion":3,"packages":` +
+				`{"node_modules/a":{"resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz"}}}`,
+			false,
+		},
+		{
+			"package-lock resolved file", "package-lock.json",
+			`{"packages":{"node_modules/a":{"resolved":"file:../evil"}}}`, true,
+		},
+		{
+			"package-lock resolved relative", "package-lock.json",
+			`{"packages":{"node_modules/a":{"resolved":"../evil.tgz"}}}`, true,
+		},
+		{
+			"package-lock link", "package-lock.json",
+			`{"packages":{"node_modules/a":{"link":true}}}`, true,
+		},
+		{
+			"package-lock custom registry", "package-lock.json",
+			`{"packages":{"node_modules/a":{"resolved":"https://evil.example/a.tgz"}}}`, true,
+		},
+		{"package-lock malformed", "package-lock.json", `{"packages":`, true},
+		{
+			"requirements safe", "requirements.txt",
+			"example==1.0.0 --hash=sha256:0123456789abcdef\nother>=2.0\n", false,
+		},
+		{
+			"requirements index url", "requirements.txt",
+			"--index-url https://evil.example/simple\n", true,
+		},
+		{
+			"requirements extra index url", "requirements.txt",
+			"--extra-index-url file:///tmp/simple\n", true,
+		},
+		{
+			"requirements find links", "requirements.txt",
+			"--find-links /tmp/wheels\n", true,
+		},
+		{
+			"requirements escaped requirement", "requirements.txt",
+			"-r ../base.txt\n", true,
+		},
+		{
+			"requirements escaped constraint", "requirements.txt",
+			"-c /etc/passwd\n", true,
+		},
+		{
+			"requirements vcs url", "requirements.txt",
+			"pkg @ git+https://evil.example/p.git\n", true,
+		},
+		{
+			"requirements direct url", "requirements.txt",
+			"pkg @ https://evil.example/pkg.whl\n", true,
+		},
+		{
+			"requirements file url", "requirements.txt",
+			"pkg @ file:///tmp/pkg.whl\n", true,
+		},
+		{
+			"requirements editable local", "requirements.txt",
+			"-e ../local\n", true,
+		},
+		{
+			"requirements local path", "requirements.txt",
+			"./local-pkg\n", true,
+		},
 		{"unknown path", "README.md", "replace example.com/a => ../local\n", false},
 	}
 	for _, tc := range cases {

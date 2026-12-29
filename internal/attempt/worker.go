@@ -128,8 +128,10 @@ type MountSpec struct {
 type WorkerRunSpec struct {
 	AttemptSpec
 
-	Mode           WorkerMode
-	Mounts         []MountSpec
+	Mode   WorkerMode
+	Mounts []MountSpec
+	// DepsRoot is the caller-supplied allowed prefetch root for an optional /deps mount.
+	DepsRoot       string
 	EnvFile        string
 	SeccompProfile string
 	// Task is the worker task name. Only AttemptTaskExecuteStep accepts the /work mount.

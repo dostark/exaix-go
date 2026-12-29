@@ -159,7 +159,7 @@ func wantMountRefused(t *testing.T, err error) {
 
 func TestMountAssemblyEnforcesSandboxedBoundary(t *testing.T) {
 	fx := newWorkerFixture(t, "")
-	if err := oci.ValidateMounts(fx.root, fx.mounts, fx.executable, fx.seccompProfile, ""); err != nil {
+	if err := oci.ValidateMounts(fx.root, fx.mounts, fx.executable, fx.seccompProfile, "", ""); err != nil {
 		t.Fatalf("ValidateMounts: %v", err)
 	}
 	args, err := oci.BuildWorkerRunArgs(fx.spec(fx.mounts), true)
@@ -198,7 +198,7 @@ func TestMountAssemblyEnforcesSandboxedBoundary(t *testing.T) {
 	}
 	for name, mounts := range refused {
 		t.Run(name, func(t *testing.T) {
-			wantMountRefused(t, oci.ValidateMounts(fx.root, mounts, fx.executable, fx.seccompProfile, ""))
+			wantMountRefused(t, oci.ValidateMounts(fx.root, mounts, fx.executable, fx.seccompProfile, "", ""))
 			_, err := oci.BuildWorkerRunArgs(fx.spec(mounts), true)
 			wantMountRefused(t, err)
 		})
@@ -246,7 +246,7 @@ func TestMountSourceRefusesLinkAncestorExaAndDaemonSock(t *testing.T) {
 	}
 	for name, mounts := range refused {
 		t.Run(name, func(t *testing.T) {
-			wantMountRefused(t, oci.ValidateMounts(fx.root, mounts, fx.executable, fx.seccompProfile, ""))
+			wantMountRefused(t, oci.ValidateMounts(fx.root, mounts, fx.executable, fx.seccompProfile, "", ""))
 		})
 	}
 
@@ -254,8 +254,8 @@ func TestMountSourceRefusesLinkAncestorExaAndDaemonSock(t *testing.T) {
 	if err := os.Symlink(fx.root, linkedRoot); err != nil {
 		t.Fatal(err)
 	}
-	wantMountRefused(t, oci.ValidateMounts(linkedRoot, fx.mounts, fx.executable, fx.seccompProfile, ""))
-	wantMountRefused(t, oci.ValidateMounts(fx.root, fx.mounts, filepath.Dir(fx.executable), fx.seccompProfile, ""))
+	wantMountRefused(t, oci.ValidateMounts(linkedRoot, fx.mounts, fx.executable, fx.seccompProfile, "", ""))
+	wantMountRefused(t, oci.ValidateMounts(fx.root, fx.mounts, filepath.Dir(fx.executable), fx.seccompProfile, "", ""))
 }
 
 func TestBuildWorkerRunArgsKeepsTokenOutOfArgv(t *testing.T) {
@@ -407,7 +407,9 @@ func assertWorkerSeccompProfile(t *testing.T, fx workerFixture, spec attempt.Wor
 	if flag, flagErr := oci.WorkerSeccompFlag(spec); flagErr != nil || flag != wantFlag {
 		t.Fatalf("WorkerSeccompFlag = %q, %v, want %q", flag, flagErr, wantFlag)
 	}
-	if validateErr := oci.ValidateMounts(fx.root, fx.mounts, fx.executable, fx.seccompProfile, ""); validateErr != nil {
+	if validateErr := oci.ValidateMounts(
+		fx.root, fx.mounts, fx.executable, fx.seccompProfile, "", "",
+	); validateErr != nil {
 		t.Fatalf("ValidateMounts: %v", validateErr)
 	}
 	written, readErr := os.ReadFile(fx.seccompProfile)
@@ -436,7 +438,7 @@ func assertSeccompProfileRefusals(t *testing.T, fx workerFixture) {
 			if err := oci.ValidateSeccompProfile(fx.root, profile); !errors.Is(err, oci.ErrMountRefused) {
 				t.Fatalf("ValidateSeccompProfile = %v, want ErrMountRefused", err)
 			}
-			err := oci.ValidateMounts(fx.root, fx.mounts, fx.executable, profile, "")
+			err := oci.ValidateMounts(fx.root, fx.mounts, fx.executable, profile, "", "")
 			if !errors.Is(err, oci.ErrMountRefused) {
 				t.Fatalf("ValidateMounts = %v, want ErrMountRefused", err)
 			}
@@ -464,7 +466,7 @@ func assertExecuteMountsAccepted(
 	t *testing.T, fx workerFixture, spec attempt.WorkerRunSpec, mounts []attempt.MountSpec, workRoot string,
 ) {
 	t.Helper()
-	if err := oci.ValidateMounts(fx.root, mounts, fx.executable, fx.seccompProfile, spec.Task); err != nil {
+	if err := oci.ValidateMounts(fx.root, mounts, fx.executable, fx.seccompProfile, spec.Task, ""); err != nil {
 		t.Fatalf("ValidateMounts execute-step: %v", err)
 	}
 	if _, err := oci.BuildWorkerRunArgs(spec, true); err != nil {
@@ -482,7 +484,7 @@ func assertExecuteMountsAccepted(
 
 func assertNonExecuteRefusesWork(t *testing.T, fx workerFixture, mounts []attempt.MountSpec, task string) {
 	t.Helper()
-	err := oci.ValidateMounts(fx.root, mounts, fx.executable, fx.seccompProfile, task)
+	err := oci.ValidateMounts(fx.root, mounts, fx.executable, fx.seccompProfile, task, "")
 	if !errors.Is(err, oci.ErrMountRefused) {
 		t.Fatalf("ValidateMounts(task %q) = %v, want ErrMountRefused", task, err)
 	}
@@ -495,7 +497,7 @@ func assertNonExecuteRefusesWork(t *testing.T, fx workerFixture, mounts []attemp
 
 func assertExecuteTaskNeedsFiveMounts(t *testing.T, fx workerFixture, task string) {
 	t.Helper()
-	err := oci.ValidateMounts(fx.root, fx.mounts, fx.executable, fx.seccompProfile, task)
+	err := oci.ValidateMounts(fx.root, fx.mounts, fx.executable, fx.seccompProfile, task, "")
 	if !errors.Is(err, oci.ErrMountRefused) {
 		t.Fatalf("four mounts execute-step = %v, want ErrMountRefused", err)
 	}
@@ -525,7 +527,7 @@ func assertHostileWorkMountsRefused(
 		}),
 	}
 	for name, hostile := range cases {
-		err := oci.ValidateMounts(fx.root, hostile, fx.executable, fx.seccompProfile, task)
+		err := oci.ValidateMounts(fx.root, hostile, fx.executable, fx.seccompProfile, task, "")
 		if !errors.Is(err, oci.ErrMountRefused) {
 			t.Fatalf("%s = %v, want ErrMountRefused", name, err)
 		}
