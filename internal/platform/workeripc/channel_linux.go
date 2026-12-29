@@ -168,6 +168,14 @@ func (c *channel) handleConn(ctx context.Context, conn *net.UnixConn, handler Ha
 		c.serveExecution(ctx, conn, handler, req)
 		return
 	}
+	if req.Op == attempt.IPCOpRunCommand {
+		if reader.Buffered() > 0 {
+			c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonBadRequest))
+			return
+		}
+		c.serveRunCommand(ctx, conn, handler, req)
+		return
+	}
 	if err := dispatch(ctx, handler, req); err != nil {
 		c.refuse(ctx, conn, handler, refusal(req.Op, attempt.IPCReasonScopeDenied))
 		return
@@ -184,25 +192,12 @@ func (c *channel) refuse(ctx context.Context, conn net.Conn, handler Handler, r 
 func (c *channel) serveExecution(
 	ctx context.Context, conn net.Conn, handler Handler, req Request,
 ) {
-	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+	callCtx, finish, started := watchLongRequest(ctx, conn)
+	if !started {
 		return
 	}
-	callCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	watched := make(chan struct{})
-	go func() {
-		defer close(watched)
-		var extra [1]byte
-		if _, err := conn.Read(extra[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
-			cancel()
-		}
-	}()
 	result, err := handler.ExecutionTurn(callCtx, req.executionCall, req.ParseErrors, req.ToolResults)
-	if deadlineErr := conn.SetReadDeadline(time.Now()); deadlineErr != nil {
-		_ = conn.Close()
-	}
-	<-watched
-	if callCtx.Err() != nil {
+	if !finish() {
 		return
 	}
 	if err != nil {
@@ -226,6 +221,60 @@ func (c *channel) serveExecution(
 	}
 	writeResponseLimit(conn, Response{Version: ProtocolVersion, OK: true, Execution: &encoded},
 		MaxExecutionResponseBytes, attempt.MaxAttemptTimeout)
+}
+
+func (c *channel) serveRunCommand(
+	ctx context.Context, conn net.Conn, handler Handler, req Request,
+) {
+	commandHandler, ok := handler.(CommandHandler)
+	if !ok || req.RunCommand == nil {
+		c.refuse(ctx, conn, handler, refusal(attempt.IPCOpRunCommand, attempt.IPCReasonScopeDenied))
+		return
+	}
+	callCtx, finish, started := watchLongRequest(ctx, conn)
+	if !started {
+		return
+	}
+	result, err := commandHandler.RunCommand(callCtx, *req.RunCommand)
+	if !finish() {
+		return
+	}
+	if err != nil {
+		c.refuse(ctx, conn, handler, refusal(attempt.IPCOpRunCommand, attempt.IPCReasonScopeDenied))
+		return
+	}
+	encoded, encodeErr := EncodeRunCommandResult(result)
+	if encodeErr != nil {
+		writeResponseLimit(conn, Response{Version: ProtocolVersion, Error: attempt.IPCReasonBadRequest},
+			MaxRunCommandResponseBytes, attempt.MaxAttemptTimeout)
+		return
+	}
+	writeResponseLimit(conn, Response{Version: ProtocolVersion, OK: true, RunCommand: &encoded},
+		MaxRunCommandResponseBytes, attempt.MaxAttemptTimeout)
+}
+
+func watchLongRequest(ctx context.Context, conn net.Conn) (context.Context, func() bool, bool) {
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		return ctx, func() bool { return false }, false
+	}
+	callCtx, cancel := context.WithCancel(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		var extra [1]byte
+		if _, err := conn.Read(extra[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
+			cancel()
+		}
+	}()
+	finish := func() bool {
+		defer cancel()
+		if deadlineErr := conn.SetReadDeadline(time.Now()); deadlineErr != nil {
+			_ = conn.Close()
+		}
+		<-watched
+		return callCtx.Err() == nil
+	}
+	return callCtx, finish, true
 }
 
 // readLine reports whether any byte arrived, so an idle connection closes without a refusal.

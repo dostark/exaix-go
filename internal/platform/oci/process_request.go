@@ -16,6 +16,9 @@ const (
 // ErrUnknownExecutable reports an executable identity outside the approved set.
 var ErrUnknownExecutable = errors.New("executable identity is not approved")
 
+// ErrProcessStalled reports a child process that produced no output within its stall timeout.
+var ErrProcessStalled = errors.New("process_stalled")
+
 // ProcessEnvironment is one explicit child environment entry.
 type ProcessEnvironment struct {
 	Key   string
@@ -29,7 +32,11 @@ type ProcessRequest struct {
 	Cwd            string
 	Environment    []ProcessEnvironment
 	MaxOutputBytes int
-	Timeout        time.Duration
+	// ExcerptBytes, when positive, keeps a head-and-tail excerpt of this size instead of the head only.
+	ExcerptBytes int
+	Timeout      time.Duration
+	// StallTimeout, when positive, kills the process group after this long without output.
+	StallTimeout time.Duration
 }
 
 // ProcessPolicy names the executables that the trusted host approved.
@@ -45,6 +52,8 @@ type RawProcessOutput struct {
 	// StdoutCut reports that Stdout misses the bytes over the output limit. A caller that reads a complete
 	// answer from Stdout refuses such an output.
 	StdoutCut bool
+	// StderrCut reports that Stderr misses the bytes over the output limit.
+	StderrCut bool
 }
 
 // ProcessRunFunc runs one approved child process.

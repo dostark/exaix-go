@@ -273,6 +273,175 @@ func assertToolResultsSend(t *testing.T) {
 	}
 }
 
+func runCommandLine(t *testing.T, token, body string) []byte {
+	t.Helper()
+	line := `{"v":1,"op":"run_command","token":"` + token + `"`
+	if body != "" {
+		line += `,"run_command":` + body
+	}
+	return []byte(line + "}\n")
+}
+
+func TestRunCommandCodec(t *testing.T) {
+	t.Run("request round trip", testRunCommandRequestRoundTrip)
+	t.Run("authenticated request accepted", testRunCommandAuthenticatedDecode)
+	t.Run("refuses unauthorized bad and oversized requests", testRunCommandRequestRefusals)
+	t.Run("response round trip and bounds", testRunCommandResponseCodec)
+	assertRunCommandClientEncode(t)
+}
+
+func testRunCommandRequestRoundTrip(t *testing.T) {
+	request := RunCommandRequest{Command: "go", Args: []string{"test", "./..."}, Cwd: "pkg/sub"}
+	raw, err := EncodeRunCommandRequest(request)
+	if err != nil {
+		t.Fatalf("EncodeRunCommandRequest: %v", err)
+	}
+	decoded, err := DecodeRunCommandRequest(raw)
+	if err != nil || !reflect.DeepEqual(decoded, request) {
+		t.Fatalf("DecodeRunCommandRequest = %+v, %v; want %+v", decoded, err, request)
+	}
+}
+
+func testRunCommandAuthenticatedDecode(t *testing.T) {
+	line := runCommandLine(t, executionTestToken, `{"command":"go","args":["test","./..."],"cwd":"pkg"}`)
+	req, refused, ok := decodeRequest(line, executionTestToken)
+	if !ok || req.RunCommand == nil || req.RunCommand.Command != "go" ||
+		!reflect.DeepEqual(req.RunCommand.Args, []string{"test", "./..."}) || req.RunCommand.Cwd != "pkg" {
+		t.Fatalf("decodeRequest = %+v, refused %+v, ok %t", req.RunCommand, refused, ok)
+	}
+}
+
+func assertRunCommandRequestRefused(t *testing.T, line []byte, wantReason string) {
+	t.Helper()
+	if _, refused, ok := decodeRequest(line, executionTestToken); ok || refused.Reason != wantReason {
+		t.Fatalf("request accepted or wrong refusal: ok=%t refused=%+v, want %s", ok, refused, wantReason)
+	}
+}
+
+func testRunCommandRequestRefusals(t *testing.T) {
+	assertRunCommandRequestRefused(t, runCommandLine(t, strings.Repeat("b", 64), `{"command":"go"}`),
+		attempt.IPCReasonUnauthorized)
+	assertRunCommandBadRequestBodyRefusals(t)
+	assertRunCommandStrayMemberRefusals(t)
+}
+
+func assertRunCommandBadRequestBodyRefusals(t *testing.T) {
+	t.Helper()
+	for name, body := range map[string]string{
+		"missing":       "",
+		"null":          "null",
+		"empty command": `{"command":""}`,
+		"unknown field": `{"command":"go","extra":true}`,
+		"bad args":      `{"command":"go","args":"test"}`,
+		"null cwd":      `{"command":"go","cwd":null}`,
+		"null body":     `{"command":null}`,
+		"invalid utf8":  "{\"command\":\"go\",\"args\":[\"\xff\"]}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertRunCommandRequestRefused(t, runCommandLine(t, executionTestToken, body),
+				attempt.IPCReasonBadRequest)
+		})
+	}
+	overLimit := runCommandLine(t, executionTestToken,
+		`{"command":"go","args":["`+strings.Repeat("x", MaxRunCommandRequestBytes)+`"]}`)
+	assertRunCommandRequestRefused(t, overLimit, attempt.IPCReasonBadRequest)
+}
+
+func assertRunCommandStrayMemberRefusals(t *testing.T) {
+	t.Helper()
+	for _, member := range []string{
+		`"execution":{"prompt":"p","call_index":1}`, `"report":{"assets":[]}`,
+		`"parse_errors":[]`, `"tool_results":[]`,
+	} {
+		line := runCommandLine(t, executionTestToken, `{"command":"go"}`)
+		line = append(line[:len(line)-2], []byte(","+member+"}\n")...)
+		assertRunCommandRequestRefused(t, line, attempt.IPCReasonBadRequest)
+	}
+	small := []byte(`{"v":1,"op":"ping","token":"` + executionTestToken +
+		`","run_command":{"command":"go"}}` + "\n")
+	assertRunCommandRequestRefused(t, small, attempt.IPCReasonBadRequest)
+	execution := []byte(`{"v":1,"op":"execution_complete","token":"` + executionTestToken +
+		`","execution":{"prompt":"p","call_index":1},"run_command":{"command":"go"}}` + "\n")
+	assertRunCommandRequestRefused(t, execution, attempt.IPCReasonBadRequest)
+}
+
+func testRunCommandResponseCodec(t *testing.T) {
+	result := RunCommandResult{ExitCode: 7, Stdout: "out", Stderr: "err", Truncated: true}
+	raw, err := EncodeRunCommandResult(result)
+	if err != nil {
+		t.Fatalf("EncodeRunCommandResult: %v", err)
+	}
+	decoded, err := DecodeRunCommandResult(raw)
+	if err != nil || !reflect.DeepEqual(decoded, result) {
+		t.Fatalf("DecodeRunCommandResult = %+v, %v; want %+v", decoded, err, result)
+	}
+	line := append([]byte(`{"v":1,"ok":true,"run_command":`), raw...)
+	line = append(line, '}', '\n')
+	resp, ok := decodeRunCommandResponseLine(line)
+	if !ok || !resp.OK || resp.RunCommand == nil {
+		t.Fatalf("decodeRunCommandResponseLine = %+v, ok=%t", resp, ok)
+	}
+	assertRunCommandBadResultRefusals(t)
+	assertRunCommandBadResponseLines(t, string(raw))
+	unauthorized := []byte(`{"v":1,"ok":false,"error":"unauthorized"}` + "\n")
+	resp, ok = decodeRunCommandResponseLine(unauthorized)
+	if !ok || resp.OK || resp.Error != attempt.IPCReasonUnauthorized {
+		t.Fatalf("unauthorized response = %+v, ok=%t", resp, ok)
+	}
+}
+
+func assertRunCommandBadResultRefusals(t *testing.T) {
+	t.Helper()
+	for name, bad := range map[string]string{
+		"unknown member": `{"exit_code":0,"stdout":"","stderr":"","truncated":false,"extra":1}`,
+		"missing exit":   `{"stdout":"","stderr":"","truncated":false}`,
+		"missing stdout": `{"exit_code":0,"stderr":"","truncated":false}`,
+		"missing stderr": `{"exit_code":0,"stdout":"","truncated":false}`,
+		"missing trunc":  `{"exit_code":0,"stdout":"","stderr":""}`,
+		"bad exit":       `{"exit_code":-2,"stdout":"","stderr":"","truncated":false}`,
+		"bad exit high":  `{"exit_code":256,"stdout":"","stderr":"","truncated":false}`,
+		"wrong type":     `{"exit_code":"0","stdout":"","stderr":"","truncated":false}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := DecodeRunCommandResult([]byte(bad)); !errors.Is(err, ErrRunCommandFrame) {
+				t.Fatalf("DecodeRunCommandResult error = %v, want ErrRunCommandFrame", err)
+			}
+		})
+	}
+	oversized := RunCommandResult{ExitCode: 0, Stdout: strings.Repeat("x", MaxRunCommandResponseBytes+1)}
+	if _, err := EncodeRunCommandResult(oversized); !errors.Is(err, ErrRunCommandFrame) {
+		t.Fatalf("EncodeRunCommandResult oversized error = %v, want ErrRunCommandFrame", err)
+	}
+}
+
+func assertRunCommandBadResponseLines(t *testing.T, raw string) {
+	t.Helper()
+	for name, line := range map[string]string{
+		"wrong version":   `{"v":2,"ok":true,"run_command":` + raw + `}` + "\n",
+		"missing body":    `{"v":1,"ok":true}` + "\n",
+		"ok with error":   `{"v":1,"ok":true,"error":"bad_request","run_command":` + raw + `}` + "\n",
+		"error with body": `{"v":1,"ok":false,"error":"bad_request","run_command":` + raw + `}` + "\n",
+		"unknown error":   `{"v":1,"ok":false,"error":"other"}` + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, handled := decodeRunCommandResponseLine([]byte(line)); handled {
+				t.Fatalf("decodeRunCommandResponseLine accepted %s", name)
+			}
+		})
+	}
+}
+
+func assertRunCommandClientEncode(t *testing.T) {
+	t.Helper()
+	request := Request{
+		Version: ProtocolVersion, Op: attempt.IPCOpRunCommand, Token: executionTestToken,
+		RunCommand: &RunCommandRequest{Command: "go", Args: []string{strings.Repeat("x", MaxRunCommandRequestBytes)}},
+	}
+	if _, err := Send(t.Context(), "/nonexistent/worker.sock", request); !errors.Is(err, ErrRunCommandFrame) {
+		t.Fatalf("Send oversized run_command error = %v, want ErrRunCommandFrame", err)
+	}
+}
+
 // assertToolCallInputRoundTrip checks that the worker can tell invalid arguments from an empty object.
 func assertToolCallInputRoundTrip(t *testing.T) {
 	t.Helper()

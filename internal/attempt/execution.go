@@ -19,6 +19,8 @@ const (
 	AttemptTaskExecuteStep = "execute-step"
 	// ContainerWorkDir is the writable work directory mount inside an execute-step worker.
 	ContainerWorkDir = "/work"
+	// ContainerDepsDir is the read-only host-prefetched dependency cache mount in command containers.
+	ContainerDepsDir = "/deps"
 	// ExecutionPromptPath names the rendered prompt asset relative to the assets mount.
 	ExecutionPromptPath = "task/prompt.txt"
 	// ExecutionTaskPath names the strict task asset relative to the assets mount.
@@ -61,6 +63,8 @@ const (
 	NativeReplayConversation = "native_conversation"
 	// IPCOpExecutionComplete names the authenticated worker execution-turn operation.
 	IPCOpExecutionComplete = "execution_complete"
+	// IPCOpRunCommand names the authenticated worker command-execution operation.
+	IPCOpRunCommand = "run_command"
 
 	maxExecutionIterations   = 100
 	minExecutionTokens       = 100

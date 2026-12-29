@@ -186,9 +186,33 @@ func BuildHostCLIEnv(boot platform.BootEnvironment) ([]ProcessEnvironment, error
 	return env, nil
 }
 
+type runFlagOptions struct {
+	namePrefix  string
+	labelPrefix string
+	tmpfsPrefix string
+	workdir     string
+	env         []string
+}
+
+func defaultRunFlagOptions() runFlagOptions {
+	return runFlagOptions{
+		namePrefix:  containerNamePref,
+		labelPrefix: containerLabelPref,
+		tmpfsPrefix: tmpfsMountPrefix,
+		workdir:     containerWorkdir,
+		env:         []string{containerEnvPATH, containerEnvHOME},
+	}
+}
+
 // runFlags returns the SEC-04 flags that precede the image in every run argv.
 // Podman mounts writable tmpfs on /run, /var/tmp and /dev/shm under --read-only unless told not to.
 func runFlags(spec attempt.AttemptSpec, backend attempt.BackendKind, swapLimit bool) []string {
+	return runFlagsWith(spec, backend, swapLimit, defaultRunFlagOptions())
+}
+
+func runFlagsWith(
+	spec attempt.AttemptSpec, backend attempt.BackendKind, swapLimit bool, options runFlagOptions,
+) []string {
 	args := []string{
 		"run",
 		"--entrypoint=",
@@ -196,8 +220,8 @@ func runFlags(spec attempt.AttemptSpec, backend attempt.BackendKind, swapLimit b
 		"--rm=false",
 		"--init",
 		"--ipc=none",
-		"--name", containerNamePref + spec.AttemptID,
-		"--label", containerLabelPref + spec.AttemptID,
+		"--name", options.namePrefix + spec.AttemptID,
+		"--label", options.labelPrefix + spec.AttemptID,
 		"--user", attempt.AttemptContainerUser,
 		"--read-only",
 	}
@@ -217,11 +241,12 @@ func runFlags(spec attempt.AttemptSpec, backend attempt.BackendKind, swapLimit b
 	args = append(args,
 		"--cpus="+spec.CPUsLimit,
 		"--ulimit", "nofile="+spec.NofileLimit,
-		"--tmpfs", tmpfsMountPrefix+spec.ScratchLimit,
-		"--workdir", containerWorkdir,
-		"--env", containerEnvPATH,
-		"--env", containerEnvHOME,
+		"--tmpfs", options.tmpfsPrefix+spec.ScratchLimit,
+		"--workdir", options.workdir,
 	)
+	for _, entry := range options.env {
+		args = append(args, "--env", entry)
+	}
 	return args
 }
 
@@ -242,11 +267,17 @@ func (a *Adapter) VerifyRemoved(ctx context.Context, attemptID string) (bool, er
 	if err != nil {
 		return false, err
 	}
+	return a.verifyContainerRemoved(ctx, backend, containerNamePref+attemptID)
+}
+
+func (a *Adapter) verifyContainerRemoved(
+	ctx context.Context, backend attempt.BackendKind, name string,
+) (bool, error) {
 	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attempt.DefaultCleanupTimeout)
 	defer cancel()
 	req := ProcessRequest{
 		Executable:     string(backend),
-		Args:           []string{"inspect", containerNamePref + attemptID},
+		Args:           []string{"inspect", name},
 		Environment:    a.hostEnvCopy(),
 		MaxOutputBytes: MaxProcessOutputBytes,
 		Timeout:        attempt.DefaultCleanupTimeout,
@@ -520,11 +551,15 @@ func (a *Adapter) finalizeAttempt(
 }
 
 func (a *Adapter) forceRemove(ctx context.Context, backend attempt.BackendKind, attemptID string) error {
+	return a.forceRemoveContainer(ctx, backend, containerNamePref+attemptID)
+}
+
+func (a *Adapter) forceRemoveContainer(ctx context.Context, backend attempt.BackendKind, name string) error {
 	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attempt.DefaultCleanupTimeout)
 	defer cancel()
 	req := ProcessRequest{
 		Executable:     string(backend),
-		Args:           []string{"rm", "-f", containerNamePref + attemptID},
+		Args:           []string{"rm", "-f", name},
 		Environment:    a.hostEnvCopy(),
 		MaxOutputBytes: MaxProcessOutputBytes,
 		Timeout:        attempt.DefaultCleanupTimeout,

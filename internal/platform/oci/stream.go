@@ -113,7 +113,7 @@ func startStreamProcess(
 		cancel()
 		return nil, fmt.Errorf("open host stdout: %w", err)
 	}
-	stderrBuf := &boundedWriter{limit: limits.stderr}
+	stderrBuf := newBoundedWriter(limits.stderr, false)
 	cmd.Stderr = stderrBuf
 	var stdinPipe io.WriteCloser
 	if req.Stdin != nil {
@@ -192,7 +192,7 @@ func (p *streamProcess) finish(
 		raw.ExitCode = canceledExitCode
 		return raw, err
 	}
-	return classifyProcessResult(parentCtx, raw, waitErr)
+	return classifyProcessResult(parentCtx, raw, waitErr, false)
 }
 
 func streamContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {

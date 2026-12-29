@@ -73,26 +73,63 @@ func mountRefused(reason string) error {
 	return fmt.Errorf("%w: %s", ErrMountRefused, reason)
 }
 
-// orderedMounts checks the exact Sandboxed target set and flags and returns the mounts in target order.
+// orderedMounts checks the exact Sandboxed target set, optional read-only /deps and flags.
+// It returns the mounts in target order, with /deps last.
 func orderedMounts(task string, mounts []attempt.MountSpec) ([]attempt.MountSpec, error) {
 	targets := sandboxedTargets(task)
-	if len(mounts) != len(targets) {
-		return nil, mountRefused(mountReasonTargetSet)
-	}
 	ordered := make([]attempt.MountSpec, len(targets))
 	seen := make([]bool, len(targets))
+	var deps *attempt.MountSpec
 	for _, m := range mounts {
-		i := slices.IndexFunc(targets, func(t sandboxedTarget) bool { return t.target == m.Target })
-		if i < 0 || seen[i] || m.ReadOnly != targets[i].readOnly {
+		if m.Target == attempt.ContainerDepsDir {
+			next, err := acceptDepsMount(deps, m)
+			if err != nil {
+				return nil, err
+			}
+			deps = next
+			continue
+		}
+		if err := placeSandboxedMount(targets, seen, ordered, m); err != nil {
+			return nil, err
+		}
+	}
+	for _, found := range seen {
+		if !found {
 			return nil, mountRefused(mountReasonTargetSet)
 		}
-		if !cleanAbsPath(m.Source) {
-			return nil, mountRefused(mountReasonUnsafePath)
-		}
-		seen[i] = true
-		ordered[i] = m
 	}
-	return ordered, nil
+	if deps == nil {
+		return ordered, nil
+	}
+	result := make([]attempt.MountSpec, 0, len(ordered)+1)
+	result = append(result, ordered...)
+	return append(result, *deps), nil
+}
+
+func acceptDepsMount(current *attempt.MountSpec, m attempt.MountSpec) (*attempt.MountSpec, error) {
+	if current != nil || !m.ReadOnly {
+		return nil, mountRefused(mountReasonTargetSet)
+	}
+	if !cleanAbsPath(m.Source) {
+		return nil, mountRefused(mountReasonUnsafePath)
+	}
+	copied := m
+	return &copied, nil
+}
+
+func placeSandboxedMount(
+	targets []sandboxedTarget, seen []bool, ordered []attempt.MountSpec, m attempt.MountSpec,
+) error {
+	i := slices.IndexFunc(targets, func(t sandboxedTarget) bool { return t.target == m.Target })
+	if i < 0 || seen[i] || m.ReadOnly != targets[i].readOnly {
+		return mountRefused(mountReasonTargetSet)
+	}
+	if !cleanAbsPath(m.Source) {
+		return mountRefused(mountReasonUnsafePath)
+	}
+	seen[i] = true
+	ordered[i] = m
+	return nil
 }
 
 func cleanAbsPath(p string) bool {
@@ -170,22 +207,48 @@ func ValidateMounts(
 	if err := ValidateSeccompProfile(attemptRoot, seccompProfile); err != nil {
 		return err
 	}
-	for i, target := range sandboxedTargets(task) {
-		source := ordered[i].Source
+	for _, mounted := range ordered {
+		source := mounted.Source
 		switch {
 		case !resolvedPath(source):
 			return mountRefused(mountReasonUnsafePath)
 		case deniedSource(source):
 			return mountRefused(mountReasonDenied)
-		case target.target == attempt.ContainerExecutable && source != executable:
+		case mounted.Target == attempt.ContainerExecutable && source != executable:
 			return mountRefused(mountReasonExecutable)
-		case target.target != attempt.ContainerExecutable && !insideRoot(attemptRoot, source):
+		case mounted.Target == attempt.ContainerDepsDir:
+			if err := validateDepsSource(source); err != nil {
+				return err
+			}
+		case mounted.Target != attempt.ContainerExecutable && !insideRoot(attemptRoot, source):
 			return mountRefused(mountReasonOutsideRoot)
-		case !kindMatches(source, target.kind):
+		case !kindMatches(source, mountKindForTarget(task, mounted.Target)):
 			return mountRefused(mountReasonKind)
 		}
 	}
 	return nil
+}
+
+func validateDepsSource(source string) error {
+	if !resolvedPath(source) {
+		return mountRefused(mountReasonUnsafePath)
+	}
+	if deniedSource(source) {
+		return mountRefused(mountReasonDenied)
+	}
+	if !kindMatches(source, mountKindDir) {
+		return mountRefused(mountReasonKind)
+	}
+	return nil
+}
+
+func mountKindForTarget(task, target string) mountKind {
+	for _, candidate := range sandboxedTargets(task) {
+		if candidate.target == target {
+			return candidate.kind
+		}
+	}
+	return mountKindDir
 }
 
 // BuildWorkerRunArgs returns the SEC-04 argv of one Sandboxed worker with an env file and the bind mounts.

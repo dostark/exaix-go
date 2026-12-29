@@ -1,0 +1,333 @@
+//go:build linux
+
+package oci
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/platform"
+)
+
+const (
+	commandContainerNamePrefix  = "exaix-command-"
+	commandContainerLabelPrefix = "exaix.command_id="
+	commandTmpfsMountPrefix     = "/tmp:rw,exec,nosuid,nodev,size="
+	commandWorkDir              = "/work"
+	commandWorkSubdirSeparator  = "/"
+
+	minCommandTimeoutMS     = 1
+	maxCommandTimeoutMS     = 1800000
+	minCommandStallMS       = 1000
+	maxCommandStallMS       = 1800000
+	maxCommandOutputBytes   = 16 << 20
+	maxCommandArgvEntries   = 1024
+	commandDecimalBase      = 10
+	commandSizeKibi         = 1 << 10
+	commandSizeMebi         = 1 << 20
+	commandSizeGibi         = 1 << 30
+	commandSizeSuffixLen    = 2
+	commandSizeMaxDigits    = 6
+	commandMountReasonSet   = "target_set"
+	commandFieldCommandID   = "command_id"
+	commandFieldExitCode    = "exit_code"
+	commandFieldReason      = "reason"
+	commandOutcomeOK        = "ok"
+	commandOutcomeTimeout   = "timed_out"
+	commandOutcomeStalled   = "stalled"
+	commandOutcomeDiskLimit = "work_disk_limit"
+	commandOutcomeCleanup   = "cleanup_failed"
+	commandOutcomeFailed    = "failed"
+)
+
+func commandContainerEnv() []string {
+	return []string{
+		"HOME=/tmp",
+		"TMPDIR=/tmp",
+		"GOPROXY=off",
+		"GOSUMDB=off",
+		"npm_config_offline=true",
+		"npm_config_ignore_scripts=true",
+		"PIP_NO_INDEX=1",
+	}
+}
+
+// RunCommand probes a rootless Podman backend and runs one dedicated command container.
+// The container mounts only the work tree and the read-only /deps cache.
+func (a *Adapter) RunCommand(ctx context.Context, spec CommandRunSpec) (CommandRunResult, error) {
+	attemptSpec, workdir, err := buildCommandAttemptSpec(spec)
+	if err != nil {
+		return CommandRunResult{}, err
+	}
+	if mountErr := validateCommandMounts(spec.WorkDir, spec.DepsDir); mountErr != nil {
+		return CommandRunResult{}, mountErr
+	}
+	workLimit, err := parseCommandSize(spec.Config.WorkDiskLimit)
+	if err != nil {
+		return CommandRunResult{}, err
+	}
+	profile, ok := a.probeBackend(ctx, attempt.BackendPodman)
+	if !ok || !profile.Qualified || attempt.AdmitWorker(profile) != nil {
+		return CommandRunResult{}, attempt.ErrUnsupportedProfile
+	}
+	args := buildCommandRunArgs(spec, attemptSpec, workdir, profile.SwapLimit)
+	timeout, err := durationFromMilliseconds(spec.Config.TimeoutMS)
+	if err != nil {
+		return CommandRunResult{}, err
+	}
+	stallTimeout, err := durationFromMilliseconds(spec.Config.StallTimeoutMS)
+	if err != nil {
+		return CommandRunResult{}, err
+	}
+	logger := a.loggerSnapshot()
+	logger.Info(EventRunCommandStarted, commandFieldCommandID, spec.CommandID)
+	raw, runErr := a.run(ctx, ProcessRequest{
+		Executable:     string(attempt.BackendPodman),
+		Args:           args,
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: spec.Config.MaxOutputBytes,
+		ExcerptBytes:   CommandOutputExcerptBytes,
+		Timeout:        timeout,
+		StallTimeout:   stallTimeout,
+	})
+	result := CommandRunResult{
+		ExitCode:  raw.ExitCode,
+		Stdout:    raw.Stdout,
+		Stderr:    raw.Stderr,
+		Truncated: raw.StdoutCut || raw.StderrCut,
+	}
+	cleanupErr := a.cleanupCommandContainer(ctx, spec.CommandID)
+	diskErr := enforceWorkDiskLimit(ctx, spec.WorkDir, workLimit)
+	finalErr := errors.Join(runErr, cleanupErr, diskErr)
+	logger.Info(EventRunCommandFinished,
+		commandFieldCommandID, spec.CommandID,
+		commandFieldExitCode, result.ExitCode,
+		commandFieldReason, commandOutcomeReason(finalErr),
+	)
+	if finalErr != nil {
+		return result, finalErr
+	}
+	return result, nil
+}
+
+func (a *Adapter) loggerSnapshot() *slog.Logger {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.logger == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return a.logger
+}
+
+func commandOutcomeReason(err error) string {
+	switch {
+	case err == nil:
+		return commandOutcomeOK
+	case errors.Is(err, context.DeadlineExceeded):
+		return commandOutcomeTimeout
+	case errors.Is(err, ErrProcessStalled):
+		return commandOutcomeStalled
+	case errors.Is(err, ErrWorkDiskLimit):
+		return commandOutcomeDiskLimit
+	case errors.Is(err, ErrCommandCleanup):
+		return commandOutcomeCleanup
+	default:
+		return commandOutcomeFailed
+	}
+}
+
+func buildCommandAttemptSpec(spec CommandRunSpec) (attempt.AttemptSpec, string, error) {
+	if err := attempt.ValidateUUIDv4(spec.CommandID); err != nil {
+		return attempt.AttemptSpec{}, "", fmt.Errorf("%w: command id", ErrCommandRefused)
+	}
+	if len(spec.Command) == 0 || !validCommandArgv(spec.Command) {
+		return attempt.AttemptSpec{}, "", fmt.Errorf("%w: command", ErrCommandRefused)
+	}
+	if err := attempt.ValidateImageDigest(spec.Config.Image); err != nil {
+		return attempt.AttemptSpec{}, "", fmt.Errorf("%w: image", ErrCommandRefused)
+	}
+	if spec.Config.MaxOutputBytes <= 0 || spec.Config.MaxOutputBytes > maxCommandOutputBytes {
+		return attempt.AttemptSpec{}, "", fmt.Errorf("%w: output limit", ErrCommandRefused)
+	}
+	if err := validateCommandTimeout(spec.Config.TimeoutMS, minCommandTimeoutMS, maxCommandTimeoutMS); err != nil {
+		return attempt.AttemptSpec{}, "", err
+	}
+	if err := validateCommandTimeout(spec.Config.StallTimeoutMS, minCommandStallMS, maxCommandStallMS); err != nil {
+		return attempt.AttemptSpec{}, "", err
+	}
+	workdir, err := commandWorkdir(spec.Cwd)
+	if err != nil {
+		return attempt.AttemptSpec{}, "", err
+	}
+	attemptSpec := attempt.AttemptSpec{
+		AttemptID:    spec.CommandID,
+		ImageDigest:  spec.Config.Image,
+		Command:      append([]string(nil), spec.Command...),
+		ScratchLimit: spec.Config.TmpfsLimit,
+		PIDsLimit:    spec.Config.PIDsLimit,
+		MemoryLimit:  spec.Config.MemoryLimit,
+		CPUsLimit:    spec.Config.CPULimit,
+		NofileLimit:  attempt.DefaultNofileLimit,
+		Timeout:      attempt.DefaultAttemptTimeout,
+	}
+	if err := attempt.ValidateAttemptSpec(attemptSpec); err != nil {
+		return attempt.AttemptSpec{}, "", fmt.Errorf("%w: limits", ErrCommandRefused)
+	}
+	return attemptSpec, workdir, nil
+}
+
+func validCommandArgv(argv []string) bool {
+	if len(argv) > maxCommandArgvEntries {
+		return false
+	}
+	for _, arg := range argv {
+		if !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) {
+			return false
+		}
+	}
+	return argv[0] != ""
+}
+
+func validateCommandTimeout(value, minValue, maxValue int) error {
+	if value < minValue || value > maxValue {
+		return fmt.Errorf("%w: timeout", ErrCommandRefused)
+	}
+	return nil
+}
+
+func durationFromMilliseconds(value int) (time.Duration, error) {
+	if value < minCommandTimeoutMS || value > maxCommandTimeoutMS {
+		return 0, fmt.Errorf("%w: timeout", ErrCommandRefused)
+	}
+	return time.Duration(value) * time.Millisecond, nil
+}
+
+func commandWorkdir(cwd string) (string, error) {
+	if cwd == "" {
+		return commandWorkDir, nil
+	}
+	canonical, ok := l0.CanonicalWorkPath(cwd)
+	if !ok {
+		return "", fmt.Errorf("%w: cwd", ErrCommandRefused)
+	}
+	return commandWorkDir + commandWorkSubdirSeparator + canonical, nil
+}
+
+func validateCommandMounts(workDir, depsDir string) error {
+	if !cleanAbsPath(workDir) || !resolvedPath(workDir) || deniedSource(workDir) ||
+		!kindMatches(workDir, mountKindDir) {
+		return mountRefused(mountReasonUnsafePath)
+	}
+	if err := validateDepsSource(depsDir); err != nil {
+		return err
+	}
+	if workDir == depsDir || insideRoot(workDir, depsDir) || insideRoot(depsDir, workDir) {
+		return mountRefused(commandMountReasonSet)
+	}
+	return nil
+}
+
+func buildCommandRunArgs(
+	spec CommandRunSpec, attemptSpec attempt.AttemptSpec, workdir string, swapLimit bool,
+) []string {
+	options := runFlagOptions{
+		namePrefix:  commandContainerNamePrefix,
+		labelPrefix: commandContainerLabelPrefix,
+		tmpfsPrefix: commandTmpfsMountPrefix,
+		workdir:     workdir,
+		env:         commandContainerEnv(),
+	}
+	args := runFlagsWith(attemptSpec, attempt.BackendPodman, swapLimit, options)
+	args = append(args,
+		"--mount", commandWorkMount(spec),
+		"--mount", commandDepsMount(spec.DepsDir),
+		spec.Config.Image,
+	)
+	return append(args, spec.Command...)
+}
+
+func commandWorkMount(spec CommandRunSpec) string {
+	flag := bindMountPrefix + spec.WorkDir + bindTargetField + attempt.ContainerWorkDir
+	if spec.WorkReadOnly {
+		flag += bindReadOnlyOption
+	}
+	return flag
+}
+
+func commandDepsMount(depsDir string) string {
+	return bindMountPrefix + depsDir + bindTargetField + attempt.ContainerDepsDir + bindReadOnlyOption
+}
+
+func (a *Adapter) cleanupCommandContainer(ctx context.Context, commandID string) error {
+	name := commandContainerNamePrefix + commandID
+	if err := a.forceRemoveContainer(ctx, attempt.BackendPodman, name); err != nil {
+		return fmt.Errorf("%w: remove", ErrCommandCleanup)
+	}
+	removed, err := a.verifyContainerRemoved(ctx, attempt.BackendPodman, name)
+	if err != nil || !removed {
+		return fmt.Errorf("%w: verify", ErrCommandCleanup)
+	}
+	return nil
+}
+
+func enforceWorkDiskLimit(ctx context.Context, workDir string, limitBytes int64) error {
+	walkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attempt.DefaultCleanupTimeout)
+	defer cancel()
+	root, err := os.OpenRoot(workDir)
+	if err != nil {
+		return ErrWorkDiskLimit
+	}
+	defer func() { _ = root.Close() }()
+	manifest, err := platform.WalkWorkTree(walkCtx, root, l0.GitObjectFormatSHA1)
+	if err != nil {
+		if errors.Is(err, platform.ErrTreeBytesExceeded) {
+			return ErrWorkDiskLimit
+		}
+		return err
+	}
+	var total int64
+	for _, entry := range manifest.Entries {
+		total += entry.Size
+		if total > limitBytes {
+			return ErrWorkDiskLimit
+		}
+	}
+	return nil
+}
+
+func parseCommandSize(raw string) (int64, error) {
+	if len(raw) < commandSizeSuffixLen {
+		return 0, fmt.Errorf("%w: work disk limit", ErrCommandRefused)
+	}
+	var multiplier int64
+	switch raw[len(raw)-1] {
+	case 'k':
+		multiplier = commandSizeKibi
+	case 'm':
+		multiplier = commandSizeMebi
+	case 'g':
+		multiplier = commandSizeGibi
+	default:
+		return 0, fmt.Errorf("%w: work disk limit", ErrCommandRefused)
+	}
+	digits := raw[:len(raw)-1]
+	if len(digits) > commandSizeMaxDigits || digits[0] == '0' {
+		return 0, fmt.Errorf("%w: work disk limit", ErrCommandRefused)
+	}
+	var value int64
+	for i := range len(digits) {
+		if digits[i] < '0' || digits[i] > '9' {
+			return 0, fmt.Errorf("%w: work disk limit", ErrCommandRefused)
+		}
+		value = value*commandDecimalBase + int64(digits[i]-'0')
+	}
+	return value * multiplier, nil
+}

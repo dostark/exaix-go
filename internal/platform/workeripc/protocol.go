@@ -66,6 +66,7 @@ type Request struct {
 	Token       string                    `json:"token"`
 	Report      *attempt.WorkerReport     `json:"report,omitempty"`
 	Execution   *json.RawMessage          `json:"execution,omitempty"`
+	RunCommand  *RunCommandRequest        `json:"run_command,omitempty"`
 	ParseErrors []attempt.ParseErrorEntry `json:"parse_errors,omitempty"`
 	ToolResults []attempt.ToolResultEntry `json:"tool_results,omitempty"`
 
@@ -74,10 +75,11 @@ type Request struct {
 
 // Response is one answer line. Error holds a refusal reason and never a token.
 type Response struct {
-	Version   int              `json:"v"`
-	OK        bool             `json:"ok"`
-	Error     string           `json:"error,omitempty"`
-	Execution *json.RawMessage `json:"execution,omitempty"`
+	Version    int              `json:"v"`
+	OK         bool             `json:"ok"`
+	Error      string           `json:"error,omitempty"`
+	Execution  *json.RawMessage `json:"execution,omitempty"`
+	RunCommand *json.RawMessage `json:"run_command,omitempty"`
 }
 
 // Handler receives authenticated worker requests and every refusal.
@@ -88,6 +90,11 @@ type Handler interface {
 	ExecutionTurn(ctx context.Context, call l0.ProviderRoundRequest, parseErrors []attempt.ParseErrorEntry,
 		results []attempt.ToolResultEntry) (l0.ProviderRoundResponse, error)
 	Refused(ctx context.Context, r attempt.IPCRefusal)
+}
+
+// CommandHandler receives authenticated run_command requests when the Handler also implements it.
+type CommandHandler interface {
+	RunCommand(ctx context.Context, request RunCommandRequest) (RunCommandResult, error)
 }
 
 // AttemptChannel is one attempt's listening worker socket.
@@ -114,6 +121,7 @@ type requestWire struct {
 	Token       string         `json:"token"`
 	Report      jsontext.Value `json:"report"`
 	Execution   jsontext.Value `json:"execution"`
+	RunCommand  jsontext.Value `json:"run_command"`
 	ParseErrors jsontext.Value `json:"parse_errors"`
 	ToolResults jsontext.Value `json:"tool_results"`
 }
@@ -143,15 +151,19 @@ func decodeRequest(line []byte, token string) (Request, attempt.IPCRefusal, bool
 }
 
 func maxRequestBytes(op string) int {
-	if op == attempt.IPCOpExecutionComplete {
+	switch op {
+	case attempt.IPCOpExecutionComplete:
 		return MaxExecutionRequestBytes
+	case attempt.IPCOpRunCommand:
+		return MaxRunCommandRequestBytes
+	default:
+		return MaxLineBytes
 	}
-	return MaxLineBytes
 }
 
 func knownOp(op string) string {
 	switch op {
-	case attempt.IPCOpPing, attempt.IPCOpReportResult, attempt.IPCOpExecutionComplete:
+	case attempt.IPCOpPing, attempt.IPCOpReportResult, attempt.IPCOpExecutionComplete, attempt.IPCOpRunCommand:
 		return op
 	default:
 		return attempt.IPCOpUnknown
@@ -159,14 +171,31 @@ func knownOp(op string) string {
 }
 
 func decodeRequestBody(req *Request, wire requestWire) bool {
-	if req.Op == attempt.IPCOpExecutionComplete {
+	switch req.Op {
+	case attempt.IPCOpExecutionComplete:
 		return decodeExecutionCompleteBody(req, wire)
+	case attempt.IPCOpRunCommand:
+		return decodeRunCommandBody(req, wire)
+	default:
+		return decodeSmallBody(req, wire)
 	}
-	return decodeSmallBody(req, wire)
+}
+
+func decodeRunCommandBody(req *Request, wire requestWire) bool {
+	if len(wire.Report) != 0 || len(wire.Execution) != 0 || len(wire.RunCommand) == 0 ||
+		len(wire.ParseErrors) != 0 || len(wire.ToolResults) != 0 {
+		return false
+	}
+	call, err := DecodeRunCommandRequest(wire.RunCommand)
+	if err != nil {
+		return false
+	}
+	req.RunCommand = &call
+	return true
 }
 
 func decodeExecutionCompleteBody(req *Request, wire requestWire) bool {
-	if len(wire.Report) != 0 || len(wire.Execution) == 0 {
+	if len(wire.Report) != 0 || len(wire.Execution) == 0 || len(wire.RunCommand) != 0 {
 		return false
 	}
 	call, err := DecodeExecutionRequest(wire.Execution)
@@ -190,7 +219,8 @@ func decodeExecutionCompleteBody(req *Request, wire requestWire) bool {
 }
 
 func decodeSmallBody(req *Request, wire requestWire) bool {
-	if len(wire.Execution) != 0 || len(wire.ParseErrors) != 0 || len(wire.ToolResults) != 0 {
+	if len(wire.Execution) != 0 || len(wire.RunCommand) != 0 || len(wire.ParseErrors) != 0 ||
+		len(wire.ToolResults) != 0 {
 		return false
 	}
 	if len(wire.Report) != 0 &&
