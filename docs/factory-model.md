@@ -394,8 +394,7 @@ The replay request ID and the request ID of the run are different values.
 
 An approved core plan runs one `execute-step` attempt for each step, in order, with one serial
 worker in the daemon. The run moves from `awaiting_plan_approval` to `executing` through one handoff
-transaction, and parks with `verification_unported` after the last step commits. A step
-has ten tools, in this order:
+transaction. A step has ten file tools, in this order:
 
 | Tool | Required parameters | Optional parameters | Side-effect scope |
 | --- | --- | --- | --- |
@@ -415,8 +414,14 @@ The worker also accepts a `search_text` call without `path` and then searches th
 Tool names and parameter aliases, for example `file_path` for `path`, canonicalize before validation
 and execution. A write call that gives one parameter through two aliases is refused. An `overwrite`
 that is not a boolean is refused, and `null` counts as not set. A plan that names any other tool is
-refused with `unsupported_execution_tool`. Shell commands, package fetches and network calls are not
-execution tools.
+refused with `unsupported_execution_tool`. `run_command` is not a plan action: plan approval and
+stored plan validation refuse it, and an approval carries no option to enable it. When
+`[tools.run_command] enabled = true`, the Blueprint `permitted_tools` names `run_command`, the
+command image is digest-pinned and the daemon has the command runtime, an execute-step task also
+offers `run_command`. It takes `command`, `args` and an optional relative `cwd`, and the worker
+forwards each call over `worker.sock` to a separate daemon-launched command container.
+[Run command and dependency approval](#run-command-and-dependency-approval) gives the execution and
+park rules.
 
 These rules are deliberate:
 
@@ -434,7 +439,7 @@ definition, the stored plan, the v2 grant slot and the run request IDs. It requi
 outcome `approved`, a non-empty matching `base_revision` and policy revision, a plan digest equal to
 the stored plan digest, and a grant that matches every approval field, the run repository ID and
 the `plan.approve:<run-id>` operation ID. It then validates the plan steps and every action tool
-against the ten tools, and every write action against the path rules.
+against the ten file tools, and every write action against the path rules.
 
 In one journal write transaction the handoff re-reads the run events and folds the run state. An
 already `executing` run is an idempotent no-op. Otherwise the run must be `awaiting_plan_approval`
@@ -458,7 +463,8 @@ held or quarantined attempt is discovered and parked once while the run is still
 is never queued, re-executed, reclaimed or removed. A pending attempt's stale container is reclaimed
 with `ReclaimAttempt`; a failed reclaim parks with `effect_reconciliation_required` and stops the
 start. A run whose committed step count reaches the plan step count, with no repair work or effect
-pending, parks with `verification_unported`. Every other run needs a portal binding of this daemon
+pending, runs finalization: Pass-1 validation and the local CAS merge when configured, or a
+`verification_unported` park otherwise. Every other run needs a portal binding of this daemon
 instance before it uses Git, as the next section describes. A pending
 effect is then reconciled before the next step. After that the scheduler
 journals `execution.scheduler.resume` with `run_id`, `step`, `round` and reason (`executing_run` or
@@ -537,7 +543,8 @@ reserves an attempt.
 The executor reserves the single attempt slot and prepares the `execute-step` workspace before it
 exports the base tree. When another attempt holds the slot, it waits until the slot is free or the
 daemon stops. It builds the strict `ExecutionTask` and prompt from the step, Blueprint and
-request objective, sets the ten tools in `AllowedTools`, and takes the limits from the
+request objective, sets the offered tools in `AllowedTools` (the ten file tools, plus `run_command`
+when enabled), and takes the limits from the
 [step execution settings](config.md#core-step-execution-settings). It loads the skills of the plan and
 compares them with the `skills` slot, then fits the prompt to its
 [budget](attempt-isolation.md#prompt-budgets-and-skills). A timeout outside the attempt bounds parks `attempt_timeout`
@@ -561,14 +568,40 @@ invalid result parks with `unsupported_tree_entry` before any effect intent. An 
 result that is not accepted fails with the bounded reason and does not advance the step ordinal or
 branch.
 
+### Run command and dependency approval
+
+The optional `run_command` tool runs one allowlisted command in a separate daemon-launched rootless
+Podman command container with `/work` read-write and the retained run cache `/deps` read-only. The
+task offers it only when `[tools.run_command] enabled = true`, the Blueprint `permitted_tools`
+names `run_command`, the command image is digest-pinned and the daemon command runtime is available.
+Otherwise the daemon logs `run_command.offer_withheld` with `run_id`, `trace_id`, `step` and the
+reason `disabled`, `not_permitted`, `toolchain_unconfigured` or `runtime_unavailable`. The task
+offer and worker dispatch are the only switches. [Attempt isolation](attempt-isolation.md#command-containers)
+owns the command container isolation, allowlist and retained cache rules.
+
+When a command exits non-zero with a dependency marker for `go`, `node` or `python`, the daemon
+journals `run_command.dependency_unavailable` and `run_command.needs_dependency_parked`, and parks
+the run with `needs_dependency`. The classification and `local_only` taint come from the trusted
+portal configuration: `hybrid` maps to `restricted` and `local_only`, and a missing, duplicate or
+invalid portal entry fails closed as `local_only`. The owner approves with `dependency.approve` on
+`daemon.sock`, naming the run and toolchain. Approval checks the parked `needs_dependency`
+escalation, manifests, egress destination registry, `allow_net`, classification ceiling and pinned
+registry origin. It then commits one single-use grant for the run, step, toolchain and park
+occurrence, appends `run_command.dependency_approved` and moves `Parked → Executing` in one
+`JournalTx` before the host prefetch. A journal failure or duplicate grant calls no prefetcher. A
+failed prefetch keeps the grant and returns `dependency_prefetch_failed` without a repeated side
+effect. On success the daemon reruns the command. Refusal reasons are `needs_dependency_not_pending`,
+`dependency_local_only_refused`, `dependency_egress_denied`, `dependency_manifest_refused`,
+`dependency_already_approved` and `dependency_prefetch_failed`.
+
 ### Text-mode ReAct core rules
 
 The core parser accepts `THOUGHT: ` text up to the first ```` ```toml ```` block, `STATUS: COMPLETE`,
 every fenced `toml` action block and absent or null `params` as `{}`. An action must be an object
-with a string `tool` from the ten tools, optional object `params` and optional string
-`description`. Valid actions in one block still execute when another action or block fails. The
-bounded parse error texts are `invalid TOML action block`, `ReAct action is not an object`, `tool
-must be one of <the ten names>`, `ReAct action
+with a string `tool` from the offered tools (the ten file tools, plus `run_command` when enabled),
+optional object `params` and optional string `description`. Valid actions in one block still
+execute when another action or block fails. The bounded parse error texts are `invalid TOML action
+block`, `ReAct action is not an object`, `tool must be one of <the offered names>`, `ReAct action
 params must be an object` and `ReAct action description must be a string`; multiple issues in one
 action join with `"; "`. A reply with more than 10,000 structure marks in its action blocks also gives
 `invalid TOML action block`. A model reply with no valid actions fails the step with
@@ -578,7 +611,7 @@ maximum tool calls (<n>)`.
 
 The core execution prompt has fixed sections in this order: optional system prompt; `AGENT ROLE`
 and `CAPABILITIES`; `CONTEXT` with portal, trace ID, portal context, optional skills, sanitized request and sanitized plan
-step; optional `Approved Actions`; optional `HISTORY`; four numbered instructions; `AVAILABLE TOOLS` with the ten names; optional
+step; optional `Approved Actions`; optional `HISTORY`; four numbered instructions; `AVAILABLE TOOLS` with the offered names; optional
 `ACI TOOL GUIDANCE`; tool selection guidelines; and the format specification with a `toml` action example and the completion/summary
 lines. The prompt is valid UTF-8 and at most `leaf.MaxPlanningPromptBytes` (256 KiB); a larger
 prompt refuses with `execution prompt exceeds maximum bytes`. User input is sanitized by replacing
@@ -757,8 +790,9 @@ run is already `Parked`, appends any extra effect event then `result.RunEvent` a
 transition, and appends exactly one selected `factory.security.evaluated` row: the caller security
 event when non-nil, else `result.Security` when non-nil, else none. The selection never appends both.
 The escalation kind is `approval_required` for `approval_binding_missing`, `outcome_unknown` for
-`effect_reconciliation_required`, and `blocked` for every other park reason (`effect_failed`,
-`out_of_scope_change`, `verification_unported`, `export_failed`, `attempt_failed`,
+`effect_reconciliation_required`, `tamper_detected` for `tamper_rule`, and `blocked` for every
+other park reason (`effect_failed`, `out_of_scope_change`, `verification_unported`,
+`validation_failed`, `base_moved`, `needs_dependency`, `export_failed`, `attempt_failed`,
 `attempt_timeout`, `attempt_cancelled`, `move_destination_ignored`, `invalid_write_action`,
 `prompt_budget_exceeded`, `execution_task_too_large`, `skill_load_failed`, the provider refusals and
 the bounded attempt quarantine reasons).
@@ -773,7 +807,43 @@ The security row count is exact per park reason:
 | Broker unknown-outcome branch | The earlier effect row plus one park `result.Security` row | Effect row: `outcome_unknown`, `effect outcome is unknown`, `effect_ref=<effect-id>`. Park row: `outcome_unknown`, `run parked for an unknown effect outcome`, no `effect_ref`. |
 | `effect_failed` with nil caller | Zero rows | None. |
 | `effect_failed` on reconciled failure | One caller row | `denied`, `reconciliation receipt settled the effect`, `effect_ref=<effect-id>`. |
+| `tamper_rule` with nil caller | Zero rows | None; the separate `execution.tamper_parked` row records the paths. |
 | Any other blocked park reason with nil caller | Zero rows | None. |
+
+### Pass-1 validation and local CAS merge
+
+When finalization is configured (`tools.run_command` enabled with a digest-pinned image, validation
+tree factory, command runner, broker, portal Git and effect receipt reader), finishing the last plan
+step runs Pass-1 base-test validation and a local CAS merge instead of the `verification_unported`
+park. Without that configuration the run parks with `verification_unported`.
+
+Finalization uses the trusted run base: `run.Repository.BaseSHA` must equal `grant.BaseRevision`,
+and a zero placeholder binds to the earliest durable `execution.base.exported` commit. It verifies
+the stored plan digest and validates the plan as a core execution plan. The host exports the base
+and candidate trees, diffs them and checks the immutable protected paths before validation or merge.
+An unauthorized edit, deletion or new protected configuration path logs `execution.tamper_parked`
+with sorted capped paths and parks the run with `tamper_rule` and escalation kind `tamper_detected`,
+with no commit. The same check runs in the step executor after each completed step before scope
+quarantine.
+
+For a clean candidate the host prepares a fresh owner-only validation tree, restores protected base
+paths from the trusted base through `Broker.ExportBase`, hands the tree and retained run cache to
+the container UID, and reclaims both before removal. A cleanup or reclaim failure logs
+`execution.validation_cleanup_failed` and blocks the merge. The standalone validator container runs
+`go test ./...` with the validation tree and `/deps` read-only and has no `worker.sock`, `/staging`
+or `EXA_ATTEMPT_TOKEN`. A non-zero exit or run error logs `execution.pass1_failed` with bounded
+stdout and stderr, and parks `validation_failed`.
+
+A passing result calls `Broker.MergeLocal`. The merge verifies the committed effect-intent receipt
+through `IntentVerifier`, binds the full intent digest and ordered preconditions to
+`expected_base_sha`, the candidate tree and factory head, base ref, effect step and round, portal
+generation and repository, and requires the expected base to match or be an ancestor of the
+candidate. It advances the base ref from `refs/heads/factory/<run-id>` with `gitport.Port.UpdateRef`
+compare-and-swap. A moved base logs `execution.cas_rejected` with `target_ref`, `expected_base_sha`,
+`observed_ref_sha` and `reason`, and parks `base_moved` without overwriting the target ref. An
+unknown update outcome logs `execution.cas_outcome_unknown` and parks `effect_reconciliation_required`.
+Success logs `execution.cas_merged` and marks the run `integrated`. [Attempt isolation](attempt-isolation.md#pass-1-validation)
+and [Portal broker](portal-broker.md#trusted-git-export-and-commit) own the container and Git rules.
 
 ### Execution journal rows
 
@@ -794,6 +864,12 @@ and no host path or content.
 | `hitl.covered_by_plan` | `run_id`, `step`, `tools` (sorted unique canonical names), `refused` |
 | `hitl.write_refused` | `run_id`, `step`, `tool`, `path` |
 | `git.commit.created` | `run_id`, `step`, `round`, `commit`, `tree` |
+| `run_command.dependency_unavailable` | `run_id`, `trace_id`, `reason`, optional `toolchain` |
+| `run_command.needs_dependency_parked` | `run_id`, `trace_id`, `reason`, optional `toolchain` |
+| `run_command.dependency_approved` | `run_id`, `trace_id`, `grant_id`, `toolchain`, `approved_by`, `outcome` |
+| `execution.tamper_parked` | `run_id`, `trace_id`, `step`, `round`, `reason`, `path_count`, `paths` (sorted, capped at 20) |
+| `execution.cas_rejected` | `run_id`, `trace_id`, `step`, `round`, `target_ref`, `expected_base_sha`, `observed_ref_sha`, `reason` |
+| `execution.cas_outcome_unknown` | `run_id`, `trace_id`, `step`, `round`, `target_ref`, `expected_base_sha`, `reason` |
 | `agent.react_action_parse_failed` | `attempt_id`, `iteration`, `error` |
 | `factory.effect.intended`, `factory.effect.finished`, `factory.effect.outcome_unknown`, `factory.effect.reconciled` | The Factory effect transition fields; record ID is the round-scoped effect ID |
 | `factory.security.evaluated` | The selected security event |

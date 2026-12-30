@@ -14,9 +14,9 @@ Two commands use the backend. `exactl attempt qualify` checks the host and an im
 | macOS, Windows, or Linux without a qualified OCI runtime | `unsupported_profile` | none | Unsupported (fail-closed) | Unsupported (fail-closed) |
 
 Worker runs need rootless Podman. The accepted worker host profile is Linux with rootless
-Podman. The worker container runs as `65532:65532`. Rootless
-Podman maps that container UID to a subordinate UID of the daemon user, not to the daemon
-user itself. The daemon creates the attempt root and its `ipc` directory with mode `0711`,
+Podman. The worker container runs as `65532:65532`. Rootless Podman maps that container UID to a
+subordinate UID of the daemon user, not to the daemon user itself. Command containers and
+Pass-1 validation containers use the same rootless Podman backend and host requirements. The daemon creates the attempt root and its `ipc` directory with mode `0711`,
 asset directories with mode `0555`, asset files with mode `0444`, `staging` with mode `0700`,
 and `token.env` with mode `0600`. Before launch, the daemon hands `staging` to container UID
 `65532` with trusted `podman unshare chown 65532:65532 <staging>`. After verified container
@@ -309,12 +309,14 @@ denials as `attempt.ipc.denied` rows. The terminal attempt row reports the full 
 `ipc_denied`.
 
 The channel accepts `ping`, `report_result` and the task-scoped `provider_complete`,
-`plan_complete` and `execution_complete` operations. It serves at most four connections at once.
-Each connection carries one request and one reply with a limit of 16 KiB per line, including the
-newline. A planning completion frame is at most `MaxPlanningFrameBytes`; an `execution_complete`
-request is at most 2 MiB and its reply is at most 1 MiB. Request reads and reply writes use a
-5 s deadline. A long operation uses the remaining attempt budget. The daemon closes the socket
-before it checks container removal.
+`plan_complete`, `execution_complete` and `run_command` operations. It serves at most four
+connections at once. Each connection carries one request and one reply with a limit of 16 KiB
+per line, including the newline. A planning completion frame is at most `MaxPlanningFrameBytes`;
+an `execution_complete` request is at most 2 MiB and its reply is at most 1 MiB. A `run_command`
+request is at most 128 KiB and its reply is at most 1 MiB. Its response deadline is the maximum
+configured command timeout. Request reads and reply writes use a 5 s deadline. A long operation
+uses the remaining attempt budget. The daemon closes the socket before it checks container
+removal.
 
 ### Blueprints and skills
 
@@ -359,8 +361,8 @@ handle. A profile without them stops each write. It also allows the three `landl
 syscalls, which Exaix does not call. It allows `socket` only
 when the domain argument is `AF_UNIX`; it does not allow `AF_INET`, `ptrace`, `bpf`,
 `mount`, `keyctl` or `unshare`. Qualification containers keep the runtime default profile.
-The worker profile is for Exaix-binary tasks. Repository-executing tasks use their separate
-profile.
+The worker profile is for Exaix-binary tasks. Command containers use the runtime default
+seccomp profile.
 
 The probe calls `socket(AF_INET, SOCK_STREAM, 0)`. If the call
 succeeds, the seccomp filter is not tight and the probe fails with `seccomp_not_tight`. The
@@ -399,9 +401,14 @@ the provider egress path. In text mode, the default, the model writes `toml` act
 journals each parse error as `agent.react_action_parse_failed`. A provider refusal, a malformed
 reply, a channel failure, a timeout or a cancellation fails the attempt with a bounded reason.
 
+When the task lists `run_command` in `AllowedTools`, the worker validates each call against the
+task tool offer and sends one authenticated `run_command` request over `worker.sock`. The worker
+never starts a host process or container itself. [Command containers](#command-containers) owns
+the execution, isolation and dependency rules.
+
 ### File tools of a step
 
-The worker offers ten tools and opens `/work` through `os.Root`. The
+The worker offers ten file tools and opens `/work` through `os.Root`. The
 [tool table](factory-model.md#core-step-execution) lists their parameters. Every path is canonical
 and relative to `/work`. Absolute paths, `\`, NUL, `.`, `..`, `.git`-like components and symlink
 escapes are refused with `Access denied: path is outside the allowed directories` or `Access denied:
@@ -428,6 +435,11 @@ Otherwise the worker refuses the call with `Tool '<tool>' call denied: confirmat
 touches no file. It reports at most 16 refused calls. The four read tools need no approval. There is
 no interactive confirmation. The daemon checks the [step scope](factory-model.md#scope-ignored-output-sensitive-paths-and-hitl)
 again after the attempt, and that check decides.
+
+`run_command` is not a file tool and is never a plan action. The task offers it only when
+`[tools.run_command] enabled = true`, the Blueprint `permitted_tools` names it, the configured
+command image is digest-pinned and the daemon command runtime is available. Otherwise the daemon
+withholds the offer and logs `run_command.offer_withheld` with the reason.
 
 ### Prompt budgets and skills
 
@@ -548,6 +560,155 @@ directory remains. Startup never queues, re-runs, reclaims or removes a held or 
 attempt; it logs `held_change_missing` when a marker has no descriptor, preserves the kept
 directory and parks the run once while it is still `executing`. An owner approval decides later
 whether to keep or discard the held changes.
+
+## Command containers
+
+`run_command` and Pass-1 base-test validation execute in a separate rootless Podman command
+container that the daemon launches. The worker container never executes repository commands.
+
+### Command container isolation
+
+Each command container runs with `--pull=never`, `--rm=false`, `--init`, `--ipc=none`,
+`--user 65532:65532`, `--read-only`, Podman `--read-only-tmpfs=false`, `--cap-drop=ALL`,
+`--security-opt=no-new-privileges:true`, `--network=none`, `--pids-limit`, `--memory`, `--cpus`,
+`--ulimit nofile` and a bounded exec-capable `/tmp` tmpfs
+(`/tmp:rw,exec,nosuid,nodev,size=<tmpfs_limit>`). It uses the runtime default seccomp profile,
+never the worker allowlist. The image is digest-pinned and never pulled. The daemon force-removes
+the container and verifies its removal on every exit path.
+
+A command container mounts only these sources:
+
+| Container path | Host source | Access |
+| --- | --- | --- |
+| `/work` | The execute-step work tree, or the Pass-1 validation tree | Read-write for `run_command`, read-only for Pass-1 validation |
+| `/deps` | The retained run cache `<root>/<paths.deps>/<run-id>` | Read-only |
+
+The container has no `/assets`, `/staging`, `worker.sock`, `EXA_ATTEMPT_TOKEN`, `daemon.sock`,
+`journal.db` or host environment. It gets this explicit environment only:
+
+```text
+HOME=/tmp
+TMPDIR=/tmp
+GOPROXY=off
+GOSUMDB=off
+GOPATH=/deps/go
+GOMODCACHE=/deps/go/modcache
+GOCACHE=/tmp/go-build-cache
+GOTMPDIR=/tmp
+GOENV=off
+GOTOOLCHAIN=local
+GOWORK=off
+GOFLAGS=-mod=readonly
+GOVCS=*:off
+npm_config_offline=true
+npm_config_ignore_scripts=true
+PIP_NO_INDEX=1
+```
+
+`PATH` comes from the image. The Go module cache points at read-only `/deps`, and the build cache
+uses the writable `/tmp` tmpfs.
+
+The daemon enforces one overall `timeout_ms`, an output-stall watchdog of `stall_timeout_ms`, the
+`memory_limit`, `cpu_limit`, `pids_limit` and `tmpfs_limit` container limits, and the host-side
+`work_disk_limit` byte cap on `/work` after exit. The stall watchdog cancels the process group when
+a stream stays silent for the interval. Output is bounded; each stream keeps at most a 48 KiB
+head-and-tail excerpt. The result carries `exit_code`, `stdout`, `stderr` and `truncated`. The
+command log records are `oci.run_command.started` and `oci.run_command.finished` with `command_id`,
+`exit_code` and the outcome reason (`ok`, `timed_out`, `stalled`, `work_disk_limit`,
+`cleanup_failed` or `failed`).
+
+`run_command` takes `command`, a string `args` array and an optional relative `cwd`. It runs one
+program with an explicit argument vector and no shell. The allowlist is `echo`, `printf`, `pwd`,
+`whoami`, `id`, `date`, `uptime`, `type`, `command`, `hash`, `alias`, `ls`, `grep`, `gofmt`,
+`pytest`, `make`, `go`, `node`, `npm`, `python`, `python3`, `pip` and `pip3`. The policy refuses a
+path in the program, empty or control-bearing arguments, absolute paths, `..` traversal, escaping
+`file:` URIs, `go generate`, `go -exec`, `go -toolexec`, `npm exec`, `npx`, `pip install` and
+`python -m pip install`. Stable refusal reasons are `program_not_allowed`, `dependency_unavailable`,
+`toolchain_too_old`, `manifest_escape_refused`, `protected_path_tampered` and
+`tag_only_image_refused`. Exact gating and settings are in
+[Configuration](config.md#run-command-settings).
+
+### Dependency prefetch and retained cache
+
+When a command exits non-zero and its output carries a dependency marker for `go`, `node` or
+`python`, the daemon journals `run_command.dependency_unavailable` and
+`run_command.needs_dependency_parked`, and parks the run with `needs_dependency`. The run waits
+for owner approval.
+
+The daemon derives the data classification and `local_only` taint from the trusted portal
+configuration. A `hybrid` portal maps to `restricted` and a `local_only` taint. A missing,
+duplicate or invalid portal entry fails closed as `local_only`. A tainted request refuses approval
+with `dependency_local_only_refused`. Otherwise the owner sends `dependency.approve` on
+`daemon.sock` with `run_id` and `toolchain` (`go`, `node` or `python`).
+
+Before any prefetch, the daemon checks the parked state, validates each dependency manifest (at
+most 1 MiB) through the manifest escape checks, and authorizes the pinned registry origin through
+the egress destination registry with the portal classification, `allow_net` and the generation
+purpose. The pinned origins are `https://proxy.golang.org`, `https://registry.npmjs.org` and
+`https://pypi.org`. The approval transaction (`JournalTx`) commits one single-use grant for the
+run, step, toolchain and park occurrence, the `run_command.dependency_approved` row and the
+`Parked → Executing` transition. A duplicate grant or journal failure performs zero prefetch calls.
+A failed prefetch keeps the grant and returns `dependency_prefetch_failed` without repeated side
+effects.
+
+The host prefetch resolves the toolchain binary through `trustedbin` and runs with lifecycle
+scripts disabled. It refuses root paths and overlapping work or cache roots, re-validates the
+manifest bytes before copy, and writes only inside an `os.Root`-contained cache. The manifest set
+is `go.mod`, `go.work`, `.npmrc`, `pyproject.toml`, `package.json`, `package-lock.json` and
+`requirements.txt`. The host fetch commands are:
+
+- Go: `go mod download` with `GOPROXY` set to the pinned origin and `GOSUMDB=off`. `go.sum` `h1:`
+  verification still runs.
+- Node: `npm ci --ignore-scripts --no-audit --no-fund`.
+- Python: `pip download --require-hashes --only-binary=:all:` with `--index-url` set to the pinned
+  origin.
+
+The cache lives at `<root>/<paths.deps>/<run-id>` with mode `0700`. `paths.deps` defaults to
+`.exa-deps` and must stay outside `.exa` ([Workspace paths](config.md#workspace-paths)). The daemon
+retains the cache across attempts, hands it to the container UID around each command container run
+and reclaims it before release. The approved cache is mounted read-only as `/deps` in the
+implementer command container and the Pass-1 validation container. Finalization does no new network
+prefetch.
+
+The `dependency.approve` refusal reasons are `needs_dependency_not_pending`,
+`dependency_local_only_refused`, `dependency_egress_denied`, `dependency_manifest_refused`,
+`dependency_already_approved` and `dependency_prefetch_failed`, plus `bad_request`, `unauthorized`,
+`not_ready` and `stopping`.
+
+### Pass-1 validation
+
+When `run_command` is enabled with a digest-pinned image and the finalization dependencies are
+wired, the daemon runs Pass-1 base-test validation after the last plan step commits. Without them,
+the run keeps the `verification_unported` park.
+
+Finalization uses the trusted run base. It requires `run.Repository.BaseSHA` to match
+`grant.BaseRevision`, binds a zero placeholder to the earliest durable `execution.base.exported`
+commit, verifies the stored plan digest and validates the stored plan as a core execution plan.
+The host exports the base and candidate trees, diffs them and checks the immutable protected paths
+before validation or merge. An unauthorized change to or deletion of a pre-existing test file, a
+protected configuration file or a new protected configuration file stops the run with `tamper_rule`
+and escalation kind `tamper_detected`. The daemon journals `execution.tamper_parked`, logs the same
+record and makes no commit. The same protected-path check runs after each completed step before
+scope quarantine.
+
+For a clean candidate, the host creates a fresh owner-only validation tree (temporary
+`exaix-validation-*` with mode `0700`), exports the candidate into it, restores every immutable
+base path from the trusted base through the broker, hands the tree and the retained dependency
+cache to the container UID and reclaims them before removal. A cleanup or reclaim failure logs
+`execution.validation_cleanup_failed` and blocks the merge. The standalone validator container
+mounts the validation tree and `/deps` read-only with an exec-capable bounded `/tmp`, with no
+`worker.sock`, `/staging` or `EXA_ATTEMPT_TOKEN`, and runs `go test ./...`. A non-zero exit or run
+error logs `execution.pass1_failed` with bounded stdout and stderr, and parks the run with
+`validation_failed`.
+
+A passing validator result proceeds to the local CAS merge through `internal/broker` and the
+portal Git port. The merge verifies the committed effect-intent receipt and preconditions and
+advances the base ref from `refs/heads/factory/<run-id>` with a compare-and-swap against
+`expected_base_sha`. A moved base logs `execution.cas_rejected` and parks `base_moved` without
+overwriting the ref. An unknown outcome logs `execution.cas_outcome_unknown` and parks
+`effect_reconciliation_required`. A success logs `execution.cas_merged` and moves the run to
+`integrated`. [Factory model](factory-model.md#pass-1-validation-and-local-cas-merge) and
+[Portal broker](portal-broker.md#trusted-git-export-and-commit) own the merge and record rules.
 
 ## Quarantine recovery
 

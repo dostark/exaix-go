@@ -30,6 +30,18 @@ An absent root gives `root_not_found`. An empty, inaccessible or non-directory r
 SHA-256 generation. `l1.LoadConfigFile` keeps the redacted projection used by
 `config check-file`. Read the command invocation in [Tooling](tooling.md#configuration-get).
 
+## Workspace paths
+
+`[paths]` holds the workspace-relative directories. `paths.deps` names the directory that
+holds one retained dependency cache per run and defaults to `.exa-deps`. The value must be a
+clean relative path outside `.exa`. Decode rejects an empty or `.` value, an absolute path, a
+path that is not clean, traversal segments, control characters, a backslash, a colon and any
+`.exa` or `daemon.sock` segment. The daemon creates `<root>/<paths.deps>/<run-id>` with mode
+`0700` and mounts it read-only as `/deps` in command containers and Pass-1 validation
+containers. It keeps the cache for the run and does not remove it at validation release.
+[Attempt isolation](attempt-isolation.md#dependency-prefetch-and-retained-cache) owns the
+prefetch and cache rules.
+
 ## Provider egress settings
 
 The [provider egress guide](provider-egress.md) shows setup examples, limits, refusal reasons and
@@ -457,6 +469,55 @@ explains the behavior. These settings limit a native turn:
 | `tools.max_call_argument_bytes` | `65536` | `1024` to `1048576`, integer | Size of the arguments of one call. The size counts JSON text without HTML escapes, also in planning. |
 | `tools.max_round_replay_bytes` | `1048576` | `16384` to `16777216`, integer | Size of one completed round with its results. |
 | `tools.max_result_tokens` | `2048` | `128` to `16384`, integer | Tokens of one tool result. A longer result is cut and ends with ` [truncated]`. |
+
+#### Run command settings
+
+The optional `run_command` execution tool runs one allowlisted command in a separate offline
+command container. It is execution-time only and is offered only when all of these hold:
+
+- `[tools.run_command] enabled = true`;
+- the Blueprint `permitted_tools` names `run_command`;
+- `image` is a digest-pinned reference (`<repo>@sha256:<64 lowercase hex>`);
+- the daemon has a command runner and a rootless Podman backend.
+
+When the offer is withheld, the daemon logs `run_command.offer_withheld` with the reason
+`disabled`, `not_permitted`, `toolchain_unconfigured` or `runtime_unavailable`. Plan approval
+and stored plans validate the ten file tools only; `run_command` is never a plan action. Set
+these keys in the startup file because `config set` does not register them.
+
+| Key | Default | Bounds | Effect |
+| --- | --- | --- | --- |
+| `enabled` | `false` | boolean | Offers `run_command` to an execute-step task when the Blueprint permits it. |
+| `image` | none | digest-pinned image reference, at most 255 bytes | Toolchain image of the command container. A missing image or a tag-only reference is refused with `tag_only_image_refused` when `enabled = true` or `image` is set. |
+| `timeout_ms` | `120000` | `1000` to `1800000`, integer | Command timeout. |
+| `stall_timeout_ms` | `30000` | `1000` to `1800000`, integer | Output-stall watchdog. No output for this interval cancels the command process group. |
+| `max_output_bytes` | `1048576` | `4096` to `16777216`, integer | Output bound. Command containers keep at most a 48 KiB head-and-tail excerpt of each stream. |
+| `memory_limit` | `"2g"` | size from `1m` to `32g` | Container memory and swap limit. |
+| `cpu_limit` | `"2.0"` | decimal above `0` to `64` | Container CPU limit. |
+| `pids_limit` | `64` | `1` to `1024`, integer | Container process limit. |
+| `tmpfs_limit` | `"256m"` | size from `1m` to `4g` | Bounded exec-capable `/tmp` tmpfs. |
+| `work_disk_limit` | `"1g"` | size from `1m` to `16g` | Host-side byte cap for `/work` after the command exits. |
+
+A size uses digits and a `k`, `m` or `g` suffix. Values such as `0m`, `1.5g`, `1t` or `01m`
+are refused.
+
+```toml
+[tools.run_command]
+enabled = true
+image = "docker.io/library/golang@sha256:<64 lowercase hex>"
+timeout_ms = 120000
+stall_timeout_ms = 30000
+max_output_bytes = 1048576
+memory_limit = "2g"
+cpu_limit = "2.0"
+pids_limit = 64
+tmpfs_limit = "256m"
+work_disk_limit = "1g"
+```
+
+[Attempt isolation](attempt-isolation.md#command-containers) lists the container flags, mounts,
+environment and command policy. [Factory model](factory-model.md#run-command-and-dependency-approval)
+lists the offer, approval and park rules.
 
 ### Guardrail timeout
 

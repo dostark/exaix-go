@@ -9,6 +9,7 @@ This page shows the processes of one workspace, the channels between them and th
 | Daemon | `exaix daemon` | The workspace owner | Owns one workspace and its runtime directory. Journals every state change, serves control requests and runs attempts. |
 | Controller | `exactl` | The workspace owner | Sends one control request per command and prints the answer. Journal commands open the journal file directly. |
 | Attempt worker | `exaix agent probe`, `exaix agent complete`, `exaix agent plan` or `exaix agent execute-step` in an OCI container | UID `65532` in a rootless Podman user namespace, mapped to a subordinate UID of the workspace owner | Runs one attempt with no network, a read-only root file system, four bind mounts and the Exaix seccomp allowlist. An `execute-step` attempt also gets a read-write `/work` mount. |
+| Command container | The digest-pinned command image in a rootless Podman container | UID `65532` in a rootless Podman user namespace, mapped to a subordinate UID of the workspace owner | Runs one allowlisted `run_command` or the Pass-1 base-test validator with no network, a read-only root file system, `/work`, `/deps:ro`, a bounded exec `/tmp` and the runtime default seccomp profile. It has no worker token, socket or staging mount. |
 
 ```text
  exactl ──daemon.sock──▶ exaix daemon ──journal.db
@@ -23,9 +24,9 @@ This page shows the processes of one workspace, the channels between them and th
 
 | Channel | Location | Between | Trust boundary |
 | --- | --- | --- | --- |
-| `daemon.sock` | `<root>/<paths.runtime>/`, mode `0600` | Controller and daemon | The daemon reads the peer UID with `SO_PEERCRED` before it reads the request, and refuses any UID other than its own (`so_peercred_uid`). Each line is strict JSON with a closed operation set and size and time limits. |
+| `daemon.sock` | `<root>/<paths.runtime>/`, mode `0600` | Controller and daemon | The daemon reads the peer UID with `SO_PEERCRED` before it reads the request, and refuses any UID other than its own (`so_peercred_uid`). Each line is strict JSON with a closed operation set and size and time limits. The operations include `plan.show`, `plan.approve` and `dependency.approve`. |
 | `journal.db` | `<root>/<paths.runtime>/` | Daemon, and controller journal commands | Hash-chained SQLite journal. The daemon reports a state change only after its append is acknowledged (`sqlite_acknowledged`). With a signing key in the Secret Service it appends Ed25519-signed `journal.checkpoint` rows every 256 rows and at a clean stop; `exactl log verify` checks the chain and checkpoints read-only, and an exported checkpoint pin detects rollback. |
-| `worker.sock` | The attempt's own `ipc` directory, mode `0666` in a `0711` directory, mounted at `/run/exaix/worker.sock` | Attempt worker and daemon | Every request carries the attempt token from `EXA_ATTEMPT_TOKEN`. A missing, wrong or foreign token gets `unauthorized` and a journal row. One socket serves one attempt. |
+| `worker.sock` | The attempt's own `ipc` directory, mode `0666` in a `0711` directory, mounted at `/run/exaix/worker.sock` | Attempt worker and daemon | Every request carries the attempt token from `EXA_ATTEMPT_TOKEN`. A missing, wrong or foreign token gets `unauthorized` and a journal row. One socket serves one attempt. An offered `run_command` call crosses this channel and runs in a separate command container. |
 
 | Provider connection | Outbound from the daemon | Daemon and a registered provider | One connection per approved request, to a checked public address with TLS hostname verification, or to an opted-in `127.0.0.1` fixture. No proxy and no redirect. Each route has its own circuit breaker and each send has its own permit. |
 
@@ -40,6 +41,8 @@ The worker never sees `daemon.sock` or `journal.db`. Its only path back to the d
 - Planning tool rounds stay inside the daemon and the broker. The daemon holds the planning conversation, appends each round's tool rows and `llm.call.started` in one acknowledged batch, and asks the broker to execute the confined read calls under the run-bound grant, one activation lease and one acknowledged permit per round. The broker's scoped root opens only regular files inside the activated portal, refuses symlinks, files with a link count above one, special files and mount crossings, and returns portal-relative results. The planner worker never sees a tool call or a tool result. Engaged rounds are admitted as `restricted`; a remote round also needs a destination ceiling that allows `restricted`.
 - `config.reload` on `daemon.sock` re-reads the startup config file. The daemon journals `config.reload.applied` with `previous_generation` and `generation`, or `config.reload.failed` with a bounded `reason` while keeping the last good config. `SIGHUP` triggers the same reload. `[tools]` policy changes apply from the next planning round; `[planning]` and `[request_analysis]` changes apply from the next run.
 - `plan.show` and `plan.approve` on `daemon.sock` read a stored plan and record its approval. Only the daemon owner can call them. After the approval transaction commits, the daemon runs the approved-run handoff and notifies the execution scheduler.
+- `run_command` on `worker.sock` asks for one command from an execute-step task that offers it. The worker sends `command`, `args` and an optional relative `cwd`; the daemon validates the allowlist and launches a separate rootless Podman command container with `/work` and `/deps:ro`. The worker gets the bounded result and never starts a command itself.
+- `dependency.approve` on `daemon.sock` approves one `needs_dependency` park. The daemon verifies the parked state, manifests, taint and egress binding, commits a single-use grant, prefetches into the retained run cache and resumes the run.
 - `stop` and `status` on `daemon.sock` need the same peer UID as every other operation.
 
 ## Provider routes, fallback and circuits
@@ -76,7 +79,7 @@ planning emit no log record.
 
 The peer UID check cannot tell apart processes of the same user. Any process of the workspace owner can use `daemon.sock`, including another AI coding agent or editor extension that runs as that user. Such a process can issue portal grants, read granted files, approve plans, start attempts and spend provider budget within the configured rate limits.
 
-The attempt worker is the only process that runs untrusted code, and it gets no path to `daemon.sock`. Its container user maps to a subordinate UID of the workspace owner, not to the workspace owner, so a process that escapes the container runs as that subordinate UID with the Exaix seccomp allowlist; the host kernel and rootless runtime stay trusted.
+Attempt workers and command containers run untrusted code, and neither gets a path to `daemon.sock`. Their container user maps to a subordinate UID of the workspace owner, not to the workspace owner, so a process that escapes a container runs as that subordinate UID; the host kernel and rootless runtime stay trusted. Command containers also have no `worker.sock`, `/staging` or `EXA_ATTEMPT_TOKEN`.
 
 ## Request-to-plan path
 
@@ -129,16 +132,25 @@ parks held or quarantined attempts once. The worker receives the step task and a
 mount. The executor, not the worker, resolves the base commit through the portal Git port and
 exports the base tree into `/work` through the broker. It also loads the skills of the plan and fits
 the prompt to its budget. The worker runs the ReAct loop with the
-[ten file tools](factory-model.md#core-step-execution) and stages a strict `step_result.json`.
+[ten file tools](factory-model.md#core-step-execution) and stages a strict `step_result.json`. When
+the task offers `run_command`, each call goes over `worker.sock` to the daemon and runs in a
+separate command container. The worker never starts a repository command itself.
 
 After the worker exits and the container is removed, the daemon reclaims staging and `/work`, walks
 `/work` with `Lstat`, hashes the candidate tree, diffs it against the exported base and applies the
-step scope, ignored-output, sensitive-path and HITL rules. An out-of-scope change quarantines the
-step and keeps its held changes. An accepted candidate gets one round-scoped effect intent in the
-journal and effect slot, then the broker builds the exact tree, commit and trailers and updates
-`refs/heads/factory/<run-id>` with compare-and-swap. The result is one `git.commit.created` row and
-`execution.step.finished` row per committed step. A failed effect and its park commit together; an
-unknown outcome parks for reconciliation and exits only through reconciliation against the ref.
-After the last step commits, the run parks with reason `verification_unported`. The
-[Factory model](factory-model.md#core-step-execution) gives the rules and records, and
-[Attempt isolation](attempt-isolation.md#step-execution-task) gives the worker and `/work` details.
+step scope, ignored-output, sensitive-path and HITL rules. An immutable protected-path change parks
+`tamper_rule` with no commit. An out-of-scope change quarantines the step and keeps its held
+changes. An accepted candidate gets one round-scoped effect intent in the journal and effect slot,
+then the broker builds the exact tree, commit and trailers and updates `refs/heads/factory/<run-id>`
+with compare-and-swap. The result is one `git.commit.created` row and `execution.step.finished` row
+per committed step. A failed effect and its park commit together; an unknown outcome parks for
+reconciliation and exits only through reconciliation against the ref.
+
+After the last step commits, finalization runs Pass-1 base-test validation in a standalone
+read-only command container over an owner-only validation tree with protected base paths restored,
+then advances the base ref through a local compare-and-swap merge. A validation failure parks
+`validation_failed`, a moved base parks `base_moved` without overwriting it, and an unknown merge
+outcome parks `effect_reconciliation_required`. Without `run_command` wired, the last step parks
+`verification_unported`. The [Factory model](factory-model.md#core-step-execution) gives the rules
+and records, and [Attempt isolation](attempt-isolation.md#step-execution-task) gives the worker and
+`/work` details.

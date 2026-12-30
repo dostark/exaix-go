@@ -321,6 +321,27 @@ grant slot without a committed approval that was not removed. Such a slot grants
 successful handoff writes `execution.run.started` with `run_id`, `request_id`, `plan_digest` and
 `step_count`; a refused handoff writes `execution.handoff.failed` with `run_id` and `reason`.
 
+## Dependency control protocol
+
+The control protocol accepts `dependency.approve` on `daemon.sock` for the daemon owner peer.
+The request line has `v`, `op`, `run_id` and `toolchain`, with `toolchain` one of `go`, `node`
+or `python`. The line is at most 1024 bytes and the reply at most 4096 bytes. The operation is
+served only in state `ready`, and the daemon refuses a non-owner peer with `unauthorized`.
+
+```json
+{"v":1,"op":"dependency.approve","run_id":"<run-id>","toolchain":"go"}
+```
+
+The daemon verifies that the run is parked at `needs_dependency` with the matching escalation and
+toolchain, checks the dependency manifests and the pinned registry egress binding, then commits
+one single-use grant, the `run_command.dependency_approved` row and the `Parked → Executing`
+transition before the host prefetch. A successful reply carries `ok` and the run ID as `trace_id`.
+Refusals carry `reason`: `needs_dependency_not_pending`, `dependency_local_only_refused`,
+`dependency_egress_denied`, `dependency_manifest_refused`, `dependency_already_approved`,
+`dependency_prefetch_failed`, `bad_request`, `unauthorized`, `not_ready` or `stopping`.
+[Attempt isolation](attempt-isolation.md#dependency-prefetch-and-retained-cache) lists the
+manifest, egress and cache rules.
+
 ## Execution lifecycle and recovery
 
 With an execution image and worker runtime configured, `plan.approve` and startup recovery feed
@@ -350,8 +371,13 @@ An execution error parks the run once. The `run.parked` record and the escalatio
 | `attempt_cancelled` | The attempt was cancelled. Submit the request again |
 | The provider refusal, for example `context_budget_exceeded`, `response_invalid` or `scope_denied` | The provider path refused a model turn. The [refusal reasons](provider-egress.md#refusal-reasons) give the action |
 | `effect_failed` | Reconciliation found that the Git ref did not move |
-| `effect_reconciliation_required` | The state of a Git effect cannot be read or settled, or its slot cannot be removed |
+| `effect_reconciliation_required` | The state of a Git effect or a local CAS merge cannot be read or settled, or its slot cannot be removed |
 | `approval_binding_missing` | The approval, the stored plan or the portal binding of the run is missing, damaged or no longer valid |
+| `verification_unported` | The plan finished, but command execution or Pass-1 finalization is not configured, for example with `[tools.run_command] enabled = false` |
+| `needs_dependency` | A command reported a missing dependency. Approve it with `dependency.approve` on `daemon.sock`; the run resumes after the host prefetch |
+| `tamper_rule` | An edit, deletion or new protected configuration path violated the immutable protected paths. The run makes no commit and the escalation kind is `tamper_detected` |
+| `validation_failed` | Pass-1 base-test validation could not run or exited non-zero. The record `execution.pass1_failed` gives bounded output |
+| `base_moved` | The base ref moved before the local CAS merge. The merge did not overwrite it. The record `execution.cas_rejected` gives the expected and observed refs |
 | `attempt_failed` | Any other execution error |
 
 A copy to a path that Git ignores does not park the run. The step commits its other changes. When the
@@ -382,8 +408,10 @@ Startup reconciliation does these steps in order:
    `execution.scheduler.resume` with reason `reclaim_failed`, parks the run with
    `effect_reconciliation_required` and also stops this start with `journal_failed`. Remove the
    container `exaix-attempt-<attempt-id>`, then start the daemon again.
-1. Parks the run with `verification_unported` when the committed step count reaches the plan step
-   count, no repair work remains and no effect is pending. Such a run does not wait for its portal.
+1. Finalizes the run when the committed step count reaches the plan step count, no repair work
+   remains and no effect is pending. With finalization configured, Pass-1 base-test validation and
+   the local CAS merge run after the portal binding is available. Without that configuration, the
+   run parks with `verification_unported`.
 1. Checks the portal binding of the run. After a restart the portal is not active yet, so the run
    [waits for its portal](#runs-that-wait-for-a-portal) and stays `executing`. The steps below then
    follow the activation.
@@ -499,6 +527,18 @@ These structured `slog` records report execution without host paths, content, to
 | `execution.held_change_failed` | warn | `run_id`, `step`, `attempt_id`, `reason` |
 | `execution.effect_slot_cleanup_failed` | warn | `run_id`, `item`, `reason` |
 | `execution.step.progress_failed` | warn | `run_id`, `step`, `reason` |
+| `run_command.offer_withheld` | info | `run_id`, `trace_id`, `step`, `reason` |
+| `run_command.dependency_unavailable` | warn | `run_id`, `trace_id`, `reason`, `toolchain` |
+| `run_command.needs_dependency_parked` | warn | `run_id`, `trace_id`, `reason`, `toolchain` |
+| `run_command.dependency_approved` | info | `run_id`, `trace_id`, `toolchain` |
+| `execution.tamper_parked` | warn | `run_id`, `trace_id`, `step`, `round`, `reason`, `path_count`, `paths` (at most 20 sorted) |
+| `execution.cas_rejected` | warn | `run_id`, `trace_id`, `step`, `round`, `target_ref`, `expected_base_sha`, `observed_ref_sha`, `reason` |
+| `execution.cas_outcome_unknown` | warn | `run_id`, `trace_id`, `step`, `round`, `target_ref`, `expected_base_sha`, `reason` |
+| `execution.cas_merged` | info | `run_id`, `trace_id`, `step`, `round`, `target_ref`, `commit` |
+| `execution.pass1_failed` | warn | `run_id`, `trace_id`, `step`, `round`, `exit_code`, `truncated`, `object_format`, `stdout`, `stderr`, optional `error` |
+| `execution.validation_cleanup_failed` | warn | `run_id`, `reason` (`release_failed` or `reclaim_failed`), `error` |
+| `oci.run_command.started` | info | `command_id` |
+| `oci.run_command.finished` | info | `command_id`, `exit_code`, `reason` (`ok`, `timed_out`, `stalled`, `work_disk_limit`, `cleanup_failed` or `failed`) |
 | `run.parked` | warn | `run_id`, `escalation_id`, `kind`, `reason`, plus the caller's extra fields when present |
 
 `execution.held_change_failed` reasons are `workspace_release_failed`, `invalid_attempt_id`,
@@ -521,7 +561,7 @@ the log first. To use the name, see
 
 ### Causes of a skill refusal
 
-A parked run does not resume. After the repair, submit the request again with a new trace ID.
+A run parked with `skill_load_failed` does not resume. After the repair, submit the request again with a new trace ID.
 
 | Cause | Meaning | Action before you submit again |
 | --- | --- | --- |
@@ -619,8 +659,7 @@ removed, unless its [grant or effect slot is damaged](#runs-that-wait-for-a-port
 queues a held or quarantined attempt. A held or quarantined attempt completes its one durable
 park while the run is still `executing`; a held marker with no descriptor logs
 `execution.held_change_failed` with reason `held_change_missing` and preserves the kept directory.
-No restart removes a kept workspace or descriptor. A run whose plan is complete parks with
-`verification_unported`.
+No restart removes a kept workspace or descriptor. A run whose plan is complete runs finalization when configured, or parks with `verification_unported` otherwise.
 
 ## Security residual
 

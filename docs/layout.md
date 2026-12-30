@@ -9,9 +9,10 @@ The reserved trees are:
 | `internal/core/l0`     | May import lower internal packages except `internal/core/l1` and `internal/platform`, and `golang.org/x/text/unicode/norm`. Imports no `os`, `net`, `os/exec` or `syscall`. |
 | `internal/core/l1`     | May use the lower layers. It reads platform state only through interfaces that it declares. It imports no host package and reads no wall clock. |
 | `internal/attempt`     | Pure attempt qualification policy, validation and strict `execute-step` task, result and worker-report codecs. Imports only non-host standard library packages, `internal/leaf`, and `internal/core/l1`; no `internal/platform`, host packages, or wall clock. |
-| `internal/broker`      | Pure portal and egress authorization, plus the trusted Git export and commit contracts over injected ports. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and itself. Reads no wall clock. |
+| `internal/broker`      | Pure portal and egress authorization, plus the trusted Git export, step commit and local CAS merge contracts over injected ports. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and itself. Reads no wall clock. |
 | `internal/daemon`      | Foreground daemon lifecycle state machine, provider broker, attempt coordinator, approved-run handoff, serial step scheduler, step executor, park writer and effect authority. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1`, `internal/attempt` and `internal/broker`; no `internal/platform`, host packages, or wall clock. |
-| `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces, per-attempt workspaces with the execute-step work tree, and work-tree writing and walking. |
+| `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces, per-attempt workspaces with the execute-step work tree, rootless Podman command-container launch, and work-tree writing and walking. |
+| `internal/platform/prefetch` | Runs host dependency prefetch through `trustedbin`: validates dependency manifests, disables lifecycle scripts and writes only inside an `os.Root`-contained `/deps` cache. |
 | `internal/platform/trustedbin` | Resolves trusted binaries from fixed absolute system directories outside `PATH`. Rejects relative directories, path separators, symlink escapes and group- or world-writable files. |
 | `internal/platform/gitport` | Bounded hardened Git plumbing over explicit argument slices: version floor, repository configuration refusal, object-format detection, base ref resolution, base tree and blob export, the `.gitignore` check of new paths, commit and ref compare-and-swap. It never invokes a shell or runs inside `/work`. |
 | `internal/platform/journalstore` | Owns the journal. It imports `internal/core/l1` and may import the SQLite driver. |
@@ -54,7 +55,7 @@ organized by file, one file per domain.
 | `func_*.go`, `portal_knowledge_*.go`, `parsing.go` | Prompt and skill rendering, flow transforms, JSON repair, redaction, the code response parser, portal knowledge scoring and the request frontmatter parser. |
 | `cost.go`, `capabilities.go`, `request.go`, `retry.go`, `observability.go`, `prompt_budget.go` | Cost arithmetic, edition tier eligibility, request types, the retry delay, the milestone projection and the prompt section budgets. |
 | `run_state.go`, `decision.go`, `policy.go`, `effect.go`, `evidence.go`, `escalation.go`, `dispatch.go` | The [Factory rules](factory-model.md#factory-rules). |
-| `execution_tree.go`, `execution_scope.go`, `execution_ignore.go`, `git_config.go`, `execution_tools.go`, `execution_write.go`, `execution_aci.go`, `execution_react.go`, `execution_native.go` | The Git tree, OID and digest rules, step scope and sensitive-path rules, the selection of new paths for the tracked `.gitignore` check, repository config refusal, the ten execution tools with their write identity and guidance, the text ReAct parser and prompt rules, and the rules of native tool rounds. |
+| `execution_tree.go`, `execution_scope.go`, `execution_ignore.go`, `git_config.go`, `execution_tools.go`, `run_command.go`, `run_command_manifests.go`, `execution_write.go`, `execution_aci.go`, `execution_react.go`, `execution_native.go` | The Git tree, OID and digest rules, step scope and sensitive-path rules, the selection of new paths for the tracked `.gitignore` check, repository config refusal, the ten file tools and the optional `run_command` offer gate with their write identity and guidance, the command allowlist, manifest escape checks, protected-path (F12) checks, the text ReAct parser and prompt rules, and the rules of native tool rounds. |
 
 - **Facts come in as arguments.** A function reads no clock, file, environment variable or random
   source. The caller passes the journal events, the identifiers, the time and the random values.
@@ -259,9 +260,19 @@ validated entries below a rooted `os.Root` without following links and uses temp
 rename for regular files. `WalkWorkTree` walks with `Lstat`, refuses special files, hard links and
 unsafe modes, normalizes tree entry modes, and bounds entries, bytes and `.gitignore` content.
 The workspace exposes `RemoveToken`, `WorkDir`, `Work`, `WalkWorkTree`, `OpenTreeFile` and
-`OpenStepResult` for the daemon execute-step path. `internal/platform/trustedbin` and
-`internal/platform/gitport` own trusted binary resolution and Git plumbing respectively; the
-[portal broker guide](portal-broker.md#trusted-git-export-and-commit) states their rules.
+`OpenStepResult` for the daemon execute-step path.
+
+`internal/platform/oci` launches each `run_command` and Pass-1 validation run in a separate rootless
+Podman command container. The container has `--network=none`, `--read-only`, `--cap-drop=ALL`,
+no-new-privileges, cgroup limits, a bounded exec-capable `/tmp`, `/work` and `/deps:ro`, and the
+runtime default seccomp profile. It gets no `worker.sock`, `/staging` or `EXA_ATTEMPT_TOKEN`. The
+runner keeps a 48 KiB head-and-tail output excerpt, enforces the output-stall watchdog and checks
+`WorkDiskLimit` on the host after exit. `internal/daemon` declares the command-runner and
+dependency-prefetcher interfaces, and `cmd/exaix` wires the adapters. `internal/platform/trustedbin`,
+`internal/platform/prefetch` and `internal/platform/gitport` own trusted binary resolution, host
+dependency prefetch and Git plumbing respectively; the
+[portal broker guide](portal-broker.md#trusted-git-export-and-commit) states the Git rules and the
+[attempt isolation guide](attempt-isolation.md#command-containers) states the container rules.
 
 ## The schemas package
 

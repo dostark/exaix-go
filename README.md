@@ -109,18 +109,43 @@ mount. Each write must use the tool and the paths of an approved action. An appr
 content, so [review the commit](docs/request-planning.md#what-an-approval-permits) before you use it.
 The daemon exports the bound base tree into `/work`, checks the step scope, the ignored output and the
 sensitive paths, and creates one exact commit on `refs/heads/factory/<run-id>` through the portal broker. A durable effect record binds
-the commit. After the last step commits, the run parks with reason `verification_unported`.
+the commit.
+
+With `[tools.run_command] enabled = true`, a Blueprint that lists `run_command` in
+`permitted_tools`, a digest-pinned command image and a rootless Podman backend, the step also
+offers `run_command`. It is execution-time only and is never a plan action. The worker sends each
+call over `worker.sock`; the daemon runs it in a separate command container with `--network=none`,
+`--read-only`, cgroup limits, a bounded exec `/tmp`, `/work` and `/deps:ro`. The container has no
+`worker.sock`, `/staging` or `EXA_ATTEMPT_TOKEN`. Command output is bounded to a 48 KiB head-and-tail
+excerpt, with a timeout, an output-stall watchdog and a host-side work disk cap. A missing
+dependency parks the run at `needs_dependency`; the owner approves with `dependency.approve` on
+`daemon.sock`, and the daemon prefetches with lifecycle scripts disabled into the retained per-run
+cache under `<paths.deps>/<run-id>` (default `.exa-deps`).
+
+After the last step commits, the daemon checks the protected paths, runs Pass-1 base-test validation
+in a standalone read-only container over an owner-only validation tree with protected base paths
+restored and the retained `/deps` cache mounted, and advances the base ref with a local
+compare-and-swap merge through the portal broker. An immutable protected-path edit parks at
+`tamper_rule` with no commit, a failed validation parks at `validation_failed`, and a moved base
+parks at `base_moved` without overwriting the ref. Without `run_command` wired, the run parks at
+`verification_unported`.
 
 - [Step execution settings](docs/config.md#core-step-execution-settings): `[react]`, file and search
-  limits, the cost target and native tool calls.
+  limits, the cost target, native tool calls and `[tools.run_command]`.
+- [Workspace paths](docs/config.md#workspace-paths): `paths.deps`, the retained per-run dependency
+  cache location.
 - [Attempt isolation](docs/attempt-isolation.md#step-execution-task): the tools, the prompt budget, the
-  container and the recovery of a kept directory.
+  container, and the recovery of a kept directory.
+- [Attempt isolation command containers](docs/attempt-isolation.md#command-containers): isolation,
+  offline environment, dependency prefetch and Pass-1 validation.
 - [Park reasons and log records](docs/daemon.md#execution-lifecycle-and-recovery): what stopped a run and
   what to do.
 - [Factory model](docs/factory-model.md#core-step-execution) and
-  [Portal broker](docs/portal-broker.md#trusted-git-export-and-commit): the scope and commit rules.
+  [Portal broker](docs/portal-broker.md#trusted-git-export-and-commit): the scope, validation, CAS
+  merge and commit rules.
 
-Known limits: a step runs no shell command, and a parked run does not resume. Real container isolation
+Known limits: `run_command` uses an explicit argument vector and no shell. A run parked at
+`needs_dependency` resumes after owner approval; other parks do not resume. Real container isolation
 of a step is proven only by a receipt of the [live test](docs/tooling.md#attempt-runs) on your host. A
 skipped test is no proof.
 

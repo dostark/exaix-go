@@ -173,8 +173,10 @@ delete_file
 patch_file
 ```
 
-Execution runs the same ten tools, and the planning prompt offers only these. An action with another
-tool is refused with `unsupported_execution_tool`.
+Execution always offers the same ten file tools, and the planning prompt offers only these. An
+action with another tool is refused with `unsupported_execution_tool`. `run_command` is execution-time
+only and is never a plan action; when enabled, it is offered separately to the step task. See
+[Run command settings](config.md#run-command-settings).
 
 - Each write action has literal, safe paths. The write tools are `write_file`, `create_directory`,
   `move_file`, `copy_file`, `delete_file` and `patch_file`. A path is relative to the portal root and
