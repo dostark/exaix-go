@@ -196,7 +196,7 @@ func runDaemonOwned(
 	defer func() { _ = watcher.Close() }()
 
 	planning, err := openDaemonPlanning(root, startup, provider.selection, provider.routePlan,
-		configSource.Current, layer.journal, provider.broker, portal, ownerUID, logger)
+		configSource.Current, layer.journal, provider.broker, provider.sender, portal, ownerUID, logger)
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}

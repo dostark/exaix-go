@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	harnesspkg "github.com/dostark/exaix-go/internal/harness"
@@ -23,7 +25,8 @@ const (
 	modeAContainerIPCDir    = "/run/exaix"
 	modeAContainerProxySock = "/run/exaix/" + egress.ProxySocketName
 	modeAIPCDirPerm         = 0o711
-	modeABasePodmanArgsCap  = 24
+	modeAPIDsLimit          = "256"
+	modeABasePodmanArgsCap  = 28
 	modeAEnvArgPair         = 2
 )
 
@@ -84,8 +87,12 @@ func (d *BrokeredDelegateDriver) executeModeA(
 		proxyWG.Wait()
 	}()
 
-	podmanArgs := buildModeAPodmanArgs(d.cfg.PodmanPrefixArg, manifest, req.WorkDir, hostExe, ipcDir)
-	res, runErr := runHarnessCommand(ctx, manifest, req.WorkDir, req.Prompt, podmanBin, podmanArgs, d.cfg.HostEnv())
+	podmanArgs, err := buildModeAPodmanArgs(d.cfg.PodmanPrefixArg, manifest, req.WorkDir, hostExe, ipcDir)
+	if err != nil {
+		return harnesspkg.ExecuteResult{}, err
+	}
+	podmanEnv := buildScrubbedModeAPodmanEnv(d.cfg.HostEnv())
+	res, runErr := runHarnessCommand(ctx, manifest, req.WorkDir, req.Prompt, podmanBin, podmanArgs, podmanEnv)
 
 	if leakErr := proxySrv.LeakAbortErr(); leakErr != nil {
 		res.LeakAborted = true
@@ -123,6 +130,17 @@ func (d *BrokeredDelegateDriver) resolvePodmanBinary() (string, error) {
 
 func ensureModeAIPCDir(requested string) (dir string, cleanup func(), err error) {
 	if requested != "" {
+		info, lstatErr := os.Lstat(requested)
+		if lstatErr != nil {
+			return "", func() {}, fmt.Errorf("lstat ipc dir: %w", lstatErr)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return "", func() {}, fmt.Errorf("%w: ipc dir must be a non-symlink directory", ErrInvalidDriverRequest)
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || int(stat.Uid) != os.Geteuid() {
+			return "", func() {}, fmt.Errorf("%w: ipc dir must be owned by current euid", ErrInvalidDriverRequest)
+		}
 		if chmodErr := os.Chmod(requested, modeAIPCDirPerm); chmodErr != nil {
 			return "", func() {}, fmt.Errorf("chmod ipc dir: %w", chmodErr)
 		}
@@ -141,20 +159,32 @@ func ensureModeAIPCDir(requested string) (dir string, cleanup func(), err error)
 
 func buildModeAPodmanArgs(
 	prefixArg string, manifest schemas.HarnessManifest, workDir, hostExe, ipcDir string,
-) []string {
+) ([]string, error) {
+	cleanWork := filepath.Clean(workDir)
+	cleanExe := filepath.Clean(hostExe)
+	cleanIPC := filepath.Clean(ipcDir)
+	for _, p := range []string{cleanWork, cleanExe, cleanIPC} {
+		if strings.Contains(p, ":") {
+			return nil, fmt.Errorf("%w: mount path contains colon", ErrInvalidDriverRequest)
+		}
+	}
 	args := make([]string, 0, len(manifest.Args)+len(manifest.UDSProxyEnv)*modeAEnvArgPair+modeABasePodmanArgsCap)
 	if prefixArg != "" {
 		args = append(args, prefixArg)
 	}
 	args = append(args,
 		"run", "--rm", "-i",
+		"--entrypoint=",
+		"--pull=never",
+		"--ipc=none",
 		"--network=none",
 		"--cap-drop=ALL",
 		"--security-opt=no-new-privileges",
+		"--pids-limit="+modeAPIDsLimit,
 		"--workdir="+modeAContainerWorkDir,
-		"-v", filepath.Clean(workDir)+":"+modeAContainerWorkDir+":rw",
-		"-v", filepath.Clean(hostExe)+":"+attempt.ContainerExecutable+":ro",
-		"-v", filepath.Clean(ipcDir)+":"+modeAContainerIPCDir+":rw",
+		"-v", cleanWork+":"+modeAContainerWorkDir+":rw",
+		"-v", cleanExe+":"+attempt.ContainerExecutable+":ro",
+		"-v", cleanIPC+":"+modeAContainerIPCDir+":rw",
 		manifest.WorkerImage,
 		attempt.ContainerExecutable, "agent", "proxy",
 		"--socket", modeAContainerProxySock,
@@ -169,5 +199,42 @@ func buildModeAPodmanArgs(
 	}
 	args = append(args, "--", manifest.Binary)
 	args = append(args, manifest.Args...)
-	return args
+	return args, nil
+}
+
+// buildScrubbedModeAPodmanEnv constructs a minimal allowlisted host environment for the podman CLI,
+// stripping EXAIX_CLIENT_TOKEN, EXA_*, EXAIX_*, and undeclared host provider keys.
+func buildScrubbedModeAPodmanEnv(hostEnv []string) []string {
+	merged := make(map[string]string)
+	for _, entry := range hostEnv {
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok || !isAllowedModeAPodmanEnvKey(k) {
+			continue
+		}
+		merged[k] = v
+	}
+	keys := make([]string, 0, len(merged))
+	for k := range merged {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+merged[k])
+	}
+	return out
+}
+
+func isAllowedModeAPodmanEnvKey(key string) bool {
+	if isForbiddenExaixEnvKey(key) {
+		return false
+	}
+	switch key {
+	case envKeyPATH, "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "USER", "LOGNAME",
+		"XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
+		"CONTAINER_HOST", "CONTAINERS_CONF", "CONTAINERS_STORAGE_CONF", "CONTAINERS_REGISTRIES_CONF":
+		return true
+	default:
+		return false
+	}
 }

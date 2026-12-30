@@ -8,6 +8,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/egress"
 	platformharness "github.com/dostark/exaix-go/internal/platform/harness"
 )
 
@@ -43,6 +44,7 @@ type executionResources struct {
 	Parks             *daemon.ParkWriter
 	CommandRunner     daemon.CommandRunner
 	HarnessDriver     daemon.HarnessDriver
+	Sender            *egress.Sender
 	ProviderSelection l0.ProviderSelection
 	Image             string
 	ContextWindow     int64
@@ -109,19 +111,13 @@ func openExecution(res executionResources) (daemonExecution, error) {
 	if err != nil {
 		return daemonExecution{}, err
 	}
-	harnessDriver := res.HarnessDriver
-	if harnessDriver == nil {
-		harnessDriver = platformharness.NewBrokeredDelegateDriver(platformharness.DriverConfig{
-			Logger: logger,
-		})
-	}
 	executor, err := daemon.NewStepExecutor(daemon.StepExecutorConfig{
 		ExecutionRuntime: rt, Parks: parks, Progress: res.Journal, Approvals: res.Journal,
 		Submissions: res.Journal, Portals: res.Journal, Lease: res.Lease,
 		Git: res.Git, Broker: res.Broker, IgnoreCheck: res.IgnoreCheck,
 		Attempts: res.Attempts, Blueprints: res.Blueprints,
 		Config: res.Config, CommandRunner: res.CommandRunner,
-		HarnessDriver:     harnessDriver,
+		HarnessDriver:     resolveHarnessDriver(res, logger),
 		ProviderSelection: res.ProviderSelection, Image: res.Image,
 		ContextWindow: res.ContextWindow, BudgetPolicy: res.BudgetPolicy, Skills: res.Skills,
 	})
@@ -148,4 +144,15 @@ func openExecution(res executionResources) (daemonExecution, error) {
 		return daemonExecution{}, err
 	}
 	return daemonExecution{handoff: handoff, scheduler: scheduler}, nil
+}
+
+// resolveHarnessDriver returns the injected harness driver or builds the default brokered delegate driver.
+func resolveHarnessDriver(res executionResources, logger *slog.Logger) daemon.HarnessDriver {
+	if res.HarnessDriver != nil {
+		return res.HarnessDriver
+	}
+	return platformharness.NewBrokeredDelegateDriver(platformharness.DriverConfig{
+		Sender: res.Sender,
+		Logger: logger,
+	})
 }

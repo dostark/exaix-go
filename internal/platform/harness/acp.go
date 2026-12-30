@@ -156,8 +156,8 @@ func runACPSession(
 		}, nil
 	}
 	var pr acpPromptResult
-	if len(promptResp.Result) > 0 {
-		_ = json.Unmarshal(promptResp.Result, &pr)
+	if unmarshalErr := json.Unmarshal(promptResp.Result, &pr); unmarshalErr != nil {
+		return acpSessionOutcome{}, fmt.Errorf("%w: invalid prompt result: %w", ErrACPProtocol, unmarshalErr)
 	}
 	return acpSessionOutcome{
 		SessionID:  sessResult.SessionID,
@@ -188,16 +188,41 @@ func readACPResponseForID(ctx context.Context, reader *bufio.Reader, wantID int)
 		if len(trimmed) == 0 {
 			continue
 		}
-		var resp acpResponse
-		if unmarshalErr := json.Unmarshal(trimmed, &resp); unmarshalErr != nil {
-			return acpResponse{}, fmt.Errorf("%w: invalid json: %w", ErrACPProtocol, unmarshalErr)
+		resp, matched, parseErr := parseACPResponseLine(trimmed, wantID)
+		if parseErr != nil {
+			return acpResponse{}, parseErr
 		}
-		if resp.ID != nil && *resp.ID == wantID {
+		if matched {
 			return resp, nil
 		}
 	}
 	return acpResponse{}, fmt.Errorf("%w: response id %d not received within %d messages",
 		ErrACPProtocol, wantID, maxACPMessages)
+}
+
+func parseACPResponseLine(trimmed []byte, wantID int) (acpResponse, bool, error) {
+	var resp acpResponse
+	if err := json.Unmarshal(trimmed, &resp); err != nil {
+		return acpResponse{}, false, fmt.Errorf("%w: invalid json: %w", ErrACPProtocol, err)
+	}
+	if resp.JSONRPC != acpJSONRPCVersion {
+		return acpResponse{}, false, fmt.Errorf("%w: invalid jsonrpc version %q", ErrACPProtocol, resp.JSONRPC)
+	}
+	if resp.Method != "" {
+		// Ignore child-to-host requests or notifications so a colliding id never matches a response.
+		return acpResponse{}, false, nil
+	}
+	if resp.ID == nil || *resp.ID != wantID {
+		return acpResponse{}, false, nil
+	}
+	hasResult := len(bytes.TrimSpace(resp.Result)) > 0
+	hasError := resp.Error != nil
+	if hasResult == hasError {
+		return acpResponse{}, false, fmt.Errorf(
+			"%w: response id %d must contain exactly one of result or error", ErrACPProtocol, wantID,
+		)
+	}
+	return resp, true, nil
 }
 
 func readBoundedACPLine(reader *bufio.Reader, limit int) ([]byte, error) {

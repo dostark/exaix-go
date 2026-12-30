@@ -1,11 +1,15 @@
 package harness
 
 import (
+	"errors"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
+
+// ErrDelegatesDisabled reports an attempt to run opt-in Mode B host delegation while [delegates] enabled=false.
+var ErrDelegatesDisabled = errors.New("delegates_disabled")
 
 // ExecuteRequest carries all inputs needed to execute one isolated external harness attempt.
 type ExecuteRequest struct {

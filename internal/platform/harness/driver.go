@@ -40,10 +40,12 @@ const (
 	fieldSource        = "source"
 	fieldReason        = "reason"
 	fieldPathCount     = "path_count"
+
+	envKeyPATH = "PATH"
 )
 
 // ErrDelegatesDisabled reports an attempt to run opt-in Mode B host delegation while [delegates] enabled=false.
-var ErrDelegatesDisabled = errors.New("delegates_disabled")
+var ErrDelegatesDisabled = harnesspkg.ErrDelegatesDisabled
 
 // ErrInvalidDriverRequest reports missing or invalid harness execution request fields.
 var ErrInvalidDriverRequest = errors.New("invalid_harness_driver_request")
@@ -99,17 +101,9 @@ func (d *BrokeredDelegateDriver) Execute(
 		return harnesspkg.ExecuteResult{}, ErrDelegatesDisabled
 	}
 
-	stripped, err := StripRepoPaths(req.WorkDir, harnesspkg.EffectiveStripRepoPaths(manifest))
+	stripped, baseManifest, err := prepareBaseManifest(ctx, req, manifest, format)
 	if err != nil {
-		return harnesspkg.ExecuteResult{}, fmt.Errorf("strip repo paths: %w", err)
-	}
-
-	baseManifest := req.BaseManifest
-	if !req.HasBaseManifest {
-		baseManifest, err = walkWorkDir(ctx, req.WorkDir, format)
-		if err != nil {
-			return harnesspkg.ExecuteResult{}, fmt.Errorf("walk base worktree: %w", err)
-		}
+		return harnesspkg.ExecuteResult{}, err
 	}
 
 	timeout := req.Timeout
@@ -127,18 +121,12 @@ func (d *BrokeredDelegateDriver) Execute(
 		fieldIsolationMode, string(manifest.IsolationMode),
 	)
 
-	var res harnesspkg.ExecuteResult
-	switch manifest.IsolationMode {
-	case schemas.HarnessIsolationModeContainerUDSProxy:
-		res, err = d.executeModeA(execCtx, cancel, manifest, req)
-	case schemas.HarnessIsolationModeHostDelegateOptIn:
-		res, err = d.executeModeB(execCtx, manifest, req)
-	default:
-		return harnesspkg.ExecuteResult{}, fmt.Errorf("%w: unsupported isolation_mode %q",
-			ErrInvalidDriverRequest, manifest.IsolationMode)
-	}
+	res, err := d.runIsolationMode(execCtx, cancel, manifest, req)
 	if err != nil {
 		return harnesspkg.ExecuteResult{}, err
+	}
+	if !res.LeakAborted && execCtx.Err() != nil {
+		return harnesspkg.ExecuteResult{}, execCtx.Err()
 	}
 
 	res.AttemptID = req.AttemptID
@@ -157,6 +145,38 @@ func (d *BrokeredDelegateDriver) Execute(
 	return res, nil
 }
 
+func prepareBaseManifest(
+	ctx context.Context, req harnesspkg.ExecuteRequest, manifest schemas.HarnessManifest, format l0.GitObjectFormat,
+) ([]string, l0.TreeManifest, error) {
+	stripped, err := StripRepoPaths(req.WorkDir, harnesspkg.EffectiveStripRepoPaths(manifest))
+	if err != nil {
+		return nil, l0.TreeManifest{}, fmt.Errorf("strip repo paths: %w", err)
+	}
+	if req.HasBaseManifest && len(stripped) == 0 {
+		return stripped, req.BaseManifest, nil
+	}
+	baseManifest, err := walkWorkDir(ctx, req.WorkDir, format)
+	if err != nil {
+		return nil, l0.TreeManifest{}, fmt.Errorf("walk base worktree: %w", err)
+	}
+	return stripped, baseManifest, nil
+}
+
+func (d *BrokeredDelegateDriver) runIsolationMode(
+	execCtx context.Context, cancel context.CancelFunc,
+	manifest schemas.HarnessManifest, req harnesspkg.ExecuteRequest,
+) (harnesspkg.ExecuteResult, error) {
+	switch manifest.IsolationMode {
+	case schemas.HarnessIsolationModeContainerUDSProxy:
+		return d.executeModeA(execCtx, cancel, manifest, req)
+	case schemas.HarnessIsolationModeHostDelegateOptIn:
+		return d.executeModeB(execCtx, manifest, req)
+	default:
+		return harnesspkg.ExecuteResult{}, fmt.Errorf("%w: unsupported isolation_mode %q",
+			ErrInvalidDriverRequest, manifest.IsolationMode)
+	}
+}
+
 func resolveManifest(req harnesspkg.ExecuteRequest) (schemas.HarnessManifest, error) {
 	if len(req.ManifestYAML) > 0 {
 		return harnesspkg.LoadManifest(req.ManifestYAML)
@@ -170,21 +190,27 @@ func resolveManifest(req harnesspkg.ExecuteRequest) (schemas.HarnessManifest, er
 func (d *BrokeredDelegateDriver) executeModeB(
 	ctx context.Context, manifest schemas.HarnessManifest, req harnesspkg.ExecuteRequest,
 ) (harnesspkg.ExecuteResult, error) {
-	var ephHome string
-	if manifest.MemoryBridge.EphemeralHome {
-		dir, err := os.MkdirTemp("", "exaix-harness-home-*")
-		if err != nil {
-			return harnesspkg.ExecuteResult{}, fmt.Errorf("create ephemeral home: %w", err)
-		}
-		if chmodErr := os.Chmod(dir, ephemeralHomePerm); chmodErr != nil {
-			_ = os.RemoveAll(dir)
-			return harnesspkg.ExecuteResult{}, fmt.Errorf("chmod ephemeral home: %w", chmodErr)
-		}
-		defer func() { _ = os.RemoveAll(dir) }()
-		ephHome = dir
+	if !manifest.MemoryBridge.EphemeralHome {
+		return harnesspkg.ExecuteResult{}, fmt.Errorf(
+			"%w: mode B requires ephemeral_home=true", ErrInvalidDriverRequest,
+		)
+	}
+	dir, err := os.MkdirTemp("", "exaix-harness-home-*")
+	if err != nil {
+		return harnesspkg.ExecuteResult{}, fmt.Errorf("create ephemeral home: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if chmodErr := os.Chmod(dir, ephemeralHomePerm); chmodErr != nil {
+		return harnesspkg.ExecuteResult{}, fmt.Errorf("chmod ephemeral home: %w", chmodErr)
+	}
+	if mkErr := os.Mkdir(filepath.Join(dir, "tmp"), ephemeralHomePerm); mkErr != nil {
+		return harnesspkg.ExecuteResult{}, fmt.Errorf("create ephemeral tmpdir: %w", mkErr)
 	}
 
-	env := buildScrubbedModeBEnv(d.cfg.HostEnv(), ephHome, req.AuthEnv)
+	env, err := buildScrubbedModeBEnv(d.cfg.HostEnv(), dir, req.AuthEnv)
+	if err != nil {
+		return harnesspkg.ExecuteResult{}, err
+	}
 	return runHarnessCommand(ctx, manifest, req.WorkDir, req.Prompt, manifest.Binary, manifest.Args, env)
 }
 
@@ -207,7 +233,7 @@ func runHarnessCommand(
 	case schemas.HarnessTransportACP:
 		return runACPCommand(ctx, cmd, workDir, prompt, &stderrBuf)
 	case schemas.HarnessTransportCLIExec:
-		return runCLIExecCommand(cmd, manifest, prompt, &stderrBuf)
+		return runCLIExecCommand(ctx, cmd, manifest, prompt, &stderrBuf)
 	default:
 		return harnesspkg.ExecuteResult{}, fmt.Errorf("%w: unsupported transport %q",
 			ErrInvalidDriverRequest, manifest.Transport)
@@ -231,6 +257,9 @@ func runACPCommand(
 
 	outcome, acpErr := runACPSession(ctx, stdinPipe, stdoutPipe, workDir, prompt)
 	_ = stdinPipe.Close()
+	if acpErr != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
 	waitErr := cmd.Wait()
 
 	res := harnesspkg.ExecuteResult{
@@ -239,15 +268,22 @@ func runACPCommand(
 		ACPErrorMessage: outcome.ErrorMessage,
 		ExitCode:        extractExitCode(waitErr),
 	}
-	if acpErr != nil && ctx.Err() == nil && waitErr == nil {
+	if ctx.Err() != nil {
+		return res, ctx.Err()
+	}
+	if acpErr != nil {
 		return res, acpErr
 	}
 	return res, nil
 }
 
 func runCLIExecCommand(
-	cmd *exec.Cmd, manifest schemas.HarnessManifest, prompt string, stderrBuf *limitedBuffer,
+	ctx context.Context, cmd *exec.Cmd, manifest schemas.HarnessManifest, prompt string, stderrBuf *limitedBuffer,
 ) (harnesspkg.ExecuteResult, error) {
+	if manifest.PromptDelivery == schemas.HarnessPromptDeliveryFile {
+		return harnesspkg.ExecuteResult{}, fmt.Errorf("%w: prompt_delivery=file is not supported",
+			ErrInvalidDriverRequest)
+	}
 	var stdoutBuf limitedBuffer
 	stdoutBuf.limit = maxCapturedOutputBytes
 	cmd.Stdout = &stdoutBuf
@@ -255,11 +291,20 @@ func runCLIExecCommand(
 		cmd.Stdin = strings.NewReader(prompt)
 	}
 	runErr := cmd.Run()
-	return harnesspkg.ExecuteResult{
+	res := harnesspkg.ExecuteResult{
 		ExitCode: extractExitCode(runErr),
 		Stdout:   stdoutBuf.String(),
 		Stderr:   stderrBuf.String(),
-	}, nil
+	}
+	if ctx.Err() != nil {
+		return res, ctx.Err()
+	}
+	if runErr != nil {
+		if _, isExit := errors.AsType[*exec.ExitError](runErr); !isExit {
+			return res, runErr
+		}
+	}
+	return res, nil
 }
 
 func extractExitCode(err error) int {
@@ -273,15 +318,21 @@ func extractExitCode(err error) int {
 }
 
 // buildScrubbedModeBEnv constructs a minimal child environment for Mode B host delegates.
-// It uses a strict baseline allowlist, explicitly strips EXAIX_CLIENT_TOKEN, all EXA_*,
-// and undeclared host provider keys, injects ephemeral HOME/XDG_* directories, and passes
-// operator-configured authEnv entries directly without reading or hashing any auth files.
-func buildScrubbedModeBEnv(hostEnv []string, ephemeralHome string, authEnv map[string]string) []string {
+// It uses a strict baseline allowlist, explicitly strips EXAIX_CLIENT_TOKEN, all EXA_* and EXAIX_*,
+// and undeclared host provider keys, validates and merges operator-configured authEnv entries before
+// authoritative ephemeral HOME/XDG_*/TMPDIR directories.
+func buildScrubbedModeBEnv(hostEnv []string, ephemeralHome string, authEnv map[string]string) ([]string, error) {
 	merged := make(map[string]string)
 	for _, entry := range hostEnv {
 		k, v, ok := strings.Cut(entry, "=")
 		if !ok || !isAllowedModeBHostEnvKey(k) {
 			continue
+		}
+		merged[k] = v
+	}
+	for k, v := range authEnv {
+		if err := validateAuthEnvEntry(k, v); err != nil {
+			return nil, err
 		}
 		merged[k] = v
 	}
@@ -293,12 +344,6 @@ func buildScrubbedModeBEnv(hostEnv []string, ephemeralHome string, authEnv map[s
 		merged["XDG_STATE_HOME"] = filepath.Join(ephemeralHome, ".local", "state")
 		merged["TMPDIR"] = filepath.Join(ephemeralHome, "tmp")
 	}
-	for k, v := range authEnv {
-		if k == "" || isForbiddenExaixEnvKey(k) {
-			continue
-		}
-		merged[k] = v
-	}
 
 	keys := make([]string, 0, len(merged))
 	for k := range merged {
@@ -309,7 +354,53 @@ func buildScrubbedModeBEnv(hostEnv []string, ephemeralHome string, authEnv map[s
 	for _, k := range keys {
 		out = append(out, k+"="+merged[k])
 	}
-	return out
+	return out, nil
+}
+
+func validateAuthEnvEntry(key, value string) error {
+	if !isValidEnvName(key) {
+		return fmt.Errorf("%w: invalid authEnv key %q", ErrInvalidDriverRequest, key)
+	}
+	if strings.ContainsAny(value, "\x00\r\n") {
+		return fmt.Errorf("%w: invalid control character in authEnv value for %q", ErrInvalidDriverRequest, key)
+	}
+	if isForbiddenAuthEnvKey(key) {
+		return fmt.Errorf("%w: forbidden authEnv key %q", ErrInvalidDriverRequest, key)
+	}
+	return nil
+}
+
+func isValidEnvName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := range len(name) {
+		c := name[i]
+		isLetter := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 && !isLetter {
+			return false
+		}
+		if !isLetter && !isDigit {
+			return false
+		}
+	}
+	return true
+}
+
+func isForbiddenAuthEnvKey(key string) bool {
+	if isForbiddenExaixEnvKey(key) {
+		return true
+	}
+	upper := strings.ToUpper(key)
+	switch {
+	case upper == "HOME" || upper == "TMPDIR" || upper == envKeyPATH:
+		return true
+	case strings.HasPrefix(upper, "LD_") || strings.HasPrefix(upper, "DYLD_") || strings.HasPrefix(upper, "XDG_"):
+		return true
+	default:
+		return false
+	}
 }
 
 func isAllowedModeBHostEnvKey(key string) bool {
@@ -317,7 +408,7 @@ func isAllowedModeBHostEnvKey(key string) bool {
 		return false
 	}
 	switch key {
-	case "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "USER", "LOGNAME", "SHELL":
+	case envKeyPATH, "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "USER", "LOGNAME", "SHELL":
 		return true
 	default:
 		return false
@@ -326,7 +417,7 @@ func isAllowedModeBHostEnvKey(key string) bool {
 
 func isForbiddenExaixEnvKey(key string) bool {
 	upper := strings.ToUpper(key)
-	return upper == "EXAIX_CLIENT_TOKEN" || strings.HasPrefix(upper, "EXA_")
+	return upper == "EXAIX_CLIENT_TOKEN" || strings.HasPrefix(upper, "EXA_") || strings.HasPrefix(upper, "EXAIX_")
 }
 
 func (d *BrokeredDelegateDriver) inspectPostExitScope(

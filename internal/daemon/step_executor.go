@@ -502,19 +502,25 @@ type harnessStepInput struct {
 }
 
 func (s *stepExecutor) executeHarnessStep(ctx context.Context, in harnessStepInput) (StepOutcome, error) {
+	taint := schemas.HandoverTaintNone
+	if in.runCtx.taint == DependencyTaintLocalOnly ||
+		in.runCtx.classification == leaf.DataClassificationRestricted {
+		taint = schemas.HandoverTaintLocalOnly
+	}
 	req := harness.ExecuteRequest{
-		AttemptID:       in.prepared.AttemptID(),
-		Manifest:        *s.cfg.HarnessManifest,
-		WorkDir:         in.execWS.WorkDir(),
-		IPCDir:          in.prepared.Workspace().IPCDir(),
-		Prompt:          in.spec.Prompt,
-		Timeout:         time.Duration(in.runCtx.timeoutMS) * time.Millisecond,
-		Delegates:       in.runCtx.snapshot.Config.Delegates,
-		ObjectFormat:    in.runCtx.format,
-		BaseManifest:    in.base.Manifest,
-		HasBaseManifest: true,
-		StepPlan:        in.runCtx.binding.step,
-		IgnoreCheck:     s.cfg.IgnoreCheck,
+		AttemptID:        in.prepared.AttemptID(),
+		Manifest:         *s.cfg.HarnessManifest,
+		WorkDir:          in.execWS.WorkDir(),
+		IPCDir:           in.prepared.Workspace().IPCDir(),
+		Prompt:           in.spec.Prompt,
+		Timeout:          time.Duration(in.runCtx.timeoutMS) * time.Millisecond,
+		Delegates:        in.runCtx.snapshot.Config.Delegates,
+		ObjectFormat:     in.runCtx.format,
+		BaseManifest:     in.base.Manifest,
+		HasBaseManifest:  true,
+		StepPlan:         in.runCtx.binding.step,
+		IgnoreCheck:      s.cfg.IgnoreCheck,
+		SensitivityTaint: taint,
 	}
 	res, err := s.cfg.HarnessDriver.Execute(ctx, req)
 	if res.LeakAborted {
@@ -527,20 +533,20 @@ func (s *stepExecutor) executeHarnessStep(ctx context.Context, in harnessStepInp
 }
 
 func (s *stepExecutor) parkHarnessLeakAbort(ctx context.Context, in harnessStepInput) (StepOutcome, error) {
-	// Fail-closed leak park: never retry or hand over on SSE secret abort.
+	// Fail-closed leak park: never retry or hand over on SSE secret abort, and release the workspace.
+	releaseErr := in.prepared.releaseWorkspace()
 	if parkErr := s.park(ctx, in.runID, parkReasonSSESecretAborted, in.grant); parkErr != nil {
-		_ = in.prepared.releaseWorkspace()
 		return StepOutcome{}, parkErr
+	}
+	if releaseErr != nil {
+		return StepOutcome{}, releaseErr
 	}
 	return StepOutcome{
 		Base:          in.base,
 		AttemptID:     in.prepared.AttemptID(),
 		Round:         in.runCtx.round,
 		Quarantined:   true,
-		Held:          true,
 		RefusalReason: parkReasonSSESecretAborted,
-		Workspace:     in.prepared.Workspace(),
-		Proof:         in.prepared.Proof(),
 	}, nil
 }
 
@@ -548,7 +554,7 @@ func (s *stepExecutor) failHarnessError(
 	ctx context.Context, in harnessStepInput, err error,
 ) (StepOutcome, error) {
 	reason := AttemptReasonAttemptFailed
-	if err.Error() == parkReasonDelegatesDisabled {
+	if errors.Is(err, harness.ErrDelegatesDisabled) {
 		reason = parkReasonDelegatesDisabled
 	} else if errors.Is(err, attempt.ErrUnsupportedProfile) {
 		reason = attempt.ErrUnsupportedProfile.Error()
@@ -571,6 +577,12 @@ func (s *stepExecutor) finishHarnessOutcome(
 		stepPlan: in.runCtx.binding.step, prepared: in.prepared, base: in.base, format: in.runCtx.format,
 		portalRef: in.runCtx.portalRef, runBase: in.runCtx.runBase,
 		approvedPaths: approvedPlanPaths(in.runCtx.binding.plan),
+	}
+	if res.ExitCode != 0 || res.ACPErrorCode != 0 {
+		return s.failAccepted(ctx, state, AttemptReasonAttemptFailed)
+	}
+	if l0.CheckCandidateMarkers(in.base.Manifest, res.Candidate) != nil {
+		return s.failAccepted(ctx, state, parkReasonUnsupportedTreeEntry)
 	}
 	outcome := StepOutcome{
 		Base:          in.base,
@@ -595,6 +607,12 @@ func (s *stepExecutor) finishHarnessOutcome(
 	}
 	if tampered {
 		return s.finishCompletedTamper(state)
+	}
+	if len(res.ScopeDecision.IgnoredMoves) > 0 {
+		return s.failAccepted(ctx, state, parkReasonMoveIgnored)
+	}
+	if _, err := l0.TreeObjectOID(l0.WithoutIgnored(res.Candidate, res.ScopeDecision.IgnoredDropped)); err != nil {
+		return s.failAccepted(ctx, state, parkReasonUnsupportedTreeEntry)
 	}
 	if err := s.recordScopeFlags(ctx, in.runID, in.step, res.ScopeDecision); err != nil {
 		_ = in.prepared.releaseWorkspace()

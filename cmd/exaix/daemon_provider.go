@@ -43,6 +43,7 @@ const (
 // daemonProvider is the opened provider route and the selection that chose it.
 type daemonProvider struct {
 	broker    daemon.ProviderBroker
+	sender    *egress.Sender
 	selection l0.ProviderSelection
 	routePlan l0.ProviderRoutePlan
 }
@@ -94,6 +95,7 @@ func openDaemonProviderWithSource(
 		cfg.CurrentGeneration = func() string { return source().Generation }
 	}
 	var mock *l0.MockProvider
+	var sender *egress.Sender
 	if selection.Provider == leaf.ProviderMock {
 		selection, mock, err = openMockProvider(selection, root, logger)
 		cfg.Selection = selection
@@ -105,7 +107,8 @@ func openDaemonProviderWithSource(
 			openRouterCfg.APIKeyEnv,
 		)
 		senderOpts.Logger = logger
-		cfg.Sender, err = egress.NewSender(senderOpts)
+		sender, err = egress.NewSender(senderOpts)
+		cfg.Sender = sender
 	}
 	if err != nil {
 		return daemonProvider{}, err
@@ -125,7 +128,7 @@ func openDaemonProviderWithSource(
 	if err != nil {
 		return daemonProvider{}, err
 	}
-	return daemonProvider{broker: broker, selection: selection, routePlan: plan}, nil
+	return daemonProvider{broker: broker, sender: sender, selection: selection, routePlan: plan}, nil
 }
 
 // warnEnvironmentCredentials logs the names of remote provider keys that are set in the boot environment.

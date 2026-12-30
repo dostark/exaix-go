@@ -15,6 +15,7 @@ import (
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/egress"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -153,10 +154,10 @@ func openDaemonPlanning(
 	root string, startup l1.StartupConfig, selection l0.ProviderSelection,
 	routePlan l0.ProviderRoutePlan,
 	configSource func() daemon.PlanningConfigSnapshot, journal *checkpointedJournal, provider daemon.ProviderBroker,
-	portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
+	sender *egress.Sender, portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
 ) (daemonPlanning, error) {
 	return openDaemonPlanningWith(openDaemonAttempts,
-		root, startup, selection, routePlan, configSource, journal, provider, portal, ownerUID, logger)
+		root, startup, selection, routePlan, configSource, journal, provider, sender, portal, ownerUID, logger)
 }
 
 //nolint:revive,funlen,gocognit,gocyclo // Composition root wiring keeps dependencies explicit.
@@ -165,7 +166,7 @@ func openDaemonPlanningWith(
 	root string, startup l1.StartupConfig, selection l0.ProviderSelection,
 	routePlan l0.ProviderRoutePlan,
 	configSource func() daemon.PlanningConfigSnapshot, journal *checkpointedJournal, provider daemon.ProviderBroker,
-	portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
+	sender *egress.Sender, portal *daemonPortalAdapter, ownerUID uint32, logger *slog.Logger,
 ) (daemonPlanning, error) {
 	if configSource == nil {
 		configSource = daemon.StaticPlanningConfig(startup)
@@ -289,7 +290,7 @@ func openDaemonPlanningWith(
 		Journal: journal, Runs: runs, Blueprints: agents, Config: configSource,
 		Git: portal, Broker: portal.broker, ActivePortals: portal.broker, IgnoreCheck: ignoreCheck, Lease: e.lease,
 		Attempts: coordinator, Runtime: reclaimer, TreeRuntime: treeRuntime, RunDepsRoot: runDepsRoot,
-		Parks: parks, CommandRunner: commandRuntime.runner,
+		Parks: parks, CommandRunner: commandRuntime.runner, Sender: sender,
 		ProviderSelection: selection, Image: image, Clock: time.Now, NewID: newUUIDv4, Logger: logger,
 		ContextWindow: continuationCfg.ContextWindow, BudgetPolicy: continuationCfg.BudgetPolicy,
 		Skills: continuationCfg.Skills, Recovery: continuation, Dependencies: dependencyGate,

@@ -190,8 +190,8 @@ func TestOpenDaemonPlanningAcceptsCheckpointerDecorator(t *testing.T) {
 	}
 	startup := l1.StartupConfig{Config: schemas.Config{Paths: cfg.Paths}}
 	planning, err := openDaemonPlanning(
-		root, startup, l0.ProviderSelection{}, l0.ProviderRoutePlan{}, nil, decorated, nil, testPortalAdapter(t), 0,
-		slog.New(slog.DiscardHandler),
+		root, startup, l0.ProviderSelection{}, l0.ProviderRoutePlan{}, nil,
+		decorated, nil, nil, testPortalAdapter(t), 0, slog.New(slog.DiscardHandler),
 	)
 	if err != nil {
 		t.Fatalf("openDaemonPlanning with decorated journal = %v", err)

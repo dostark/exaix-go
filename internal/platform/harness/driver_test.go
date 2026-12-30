@@ -28,12 +28,14 @@ import (
 const (
 	testModeADigestImage = "registry.example/harness@sha256:" +
 		"1111111111111111111111111111111111111111111111111111111111111111"
-	testHelperEnvMode    = "EXAIX_TEST_HARNESS_HELPER_MODE"
-	testHelperWritePath  = "EXAIX_TEST_HARNESS_WRITE_PATH"
-	testHelperDumpEnv    = "EXAIX_TEST_HARNESS_DUMP_ENV"
-	testHelperDumpArgs   = "EXAIX_TEST_HARNESS_DUMP_ARGS"
-	testHelperTriggerSSE = "EXAIX_TEST_HARNESS_TRIGGER_SSE"
-	testHelperToken      = "EXAIX_TEST_HARNESS_TOKEN"
+	testHelperEnvMode    = "TEST_HARNESS_HELPER_MODE"
+	testHelperWritePath  = "TEST_HARNESS_WRITE_PATH"
+	testHelperDumpEnv    = "TEST_HARNESS_DUMP_ENV"
+	testHelperDumpArgs   = "TEST_HARNESS_DUMP_ARGS"
+	testHelperTriggerSSE = "TEST_HARNESS_TRIGGER_SSE"
+	testHelperToken      = "TEST_HARNESS_TOKEN"
+	testHelperACPCase    = "TEST_HARNESS_ACP_CASE"
+	testHelperCheckTmp   = "TEST_HARNESS_CHECK_TMP"
 )
 
 // TestHelperHarnessProcess acts as a deterministic fake ACP, cli_exec, or podman child process.
@@ -45,6 +47,10 @@ func TestHelperHarnessProcess(t *testing.T) {
 	switch mode {
 	case "acp":
 		runHelperACP(t)
+	case "acp_hang":
+		select {}
+	case "cli_hang":
+		select {}
 	case "cli_exec":
 		runHelperCLIExec(t)
 	case "fake_podman":
@@ -57,6 +63,7 @@ func TestHelperHarnessProcess(t *testing.T) {
 
 func runHelperACP(t *testing.T) {
 	t.Helper()
+	acpCase := os.Getenv(testHelperACPCase)
 	dec := json.NewDecoder(os.Stdin)
 	enc := json.NewEncoder(os.Stdout)
 	for {
@@ -74,11 +81,9 @@ func runHelperACP(t *testing.T) {
 		}
 		switch req.Method {
 		case "initialize":
-			_ = enc.Encode(map[string]any{
-				"jsonrpc": "2.0",
-				"id":      req.ID,
-				"result":  map[string]any{"protocolVersion": 1},
-			})
+			if handleHelperACPInitialize(enc, acpCase, req.ID) {
+				return
+			}
 		case "session/new":
 			_ = enc.Encode(map[string]any{
 				"jsonrpc": "2.0",
@@ -86,6 +91,14 @@ func runHelperACP(t *testing.T) {
 				"result":  map[string]any{"sessionId": "sess-test-1"},
 			})
 		case "session/prompt":
+			if acpCase == "bad_prompt_result" {
+				_ = enc.Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result":  "not-an-object",
+				})
+				return
+			}
 			helperPerformSideEffects()
 			_ = enc.Encode(map[string]any{
 				"jsonrpc": "2.0",
@@ -100,6 +113,45 @@ func runHelperACP(t *testing.T) {
 				"error":   map[string]any{"code": -32601, "message": "method not found"},
 			})
 		}
+	}
+}
+
+func handleHelperACPInitialize(enc *json.Encoder, acpCase string, reqID int) (stop bool) {
+	switch acpCase {
+	case "id_collision":
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      reqID,
+			"method":  "fs/read_text_file",
+			"params":  map[string]any{"path": "README.md"},
+		})
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      reqID,
+			"result":  map[string]any{"protocolVersion": 1},
+		})
+		return false
+	case "wrong_jsonrpc":
+		_ = enc.Encode(map[string]any{"jsonrpc": "1.0", "id": reqID, "result": map[string]any{"protocolVersion": 1}})
+		return true
+	case "empty_response":
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID})
+		return true
+	case "both_result_and_error":
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      reqID,
+			"result":  map[string]any{"protocolVersion": 1},
+			"error":   map[string]any{"code": -32000, "message": "conflict"},
+		})
+		return true
+	case "oversized_and_stay_alive":
+		oversized := `{"jsonrpc":"2.0","id":1,"result":"` + strings.Repeat("a", (1<<20)+128) + `"}` + "\n"
+		_, _ = os.Stdout.WriteString(oversized)
+		select {}
+	default:
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"protocolVersion": 1}})
+		return false
 	}
 }
 
@@ -150,6 +202,15 @@ func helperPerformSideEffects() {
 	if dumpPath := os.Getenv(testHelperDumpEnv); dumpPath != "" {
 		raw, _ := json.Marshal(os.Environ())
 		_ = os.WriteFile(dumpPath, raw, 0o600)
+	}
+	if checkTmp := os.Getenv(testHelperCheckTmp); checkTmp != "" {
+		tmpDir := os.Getenv("TMPDIR")
+		info, err := os.Stat(tmpDir)
+		status := "missing"
+		if err == nil && info.IsDir() {
+			status = "ok:" + tmpDir
+		}
+		_ = os.WriteFile(checkTmp, []byte(status), 0o600)
 	}
 	if rel := os.Getenv(testHelperWritePath); rel != "" {
 		full := filepath.Join(".", rel)
@@ -499,6 +560,325 @@ func TestBrokeredDelegateDriverQuarantinesOutOfScopeEdit(t *testing.T) {
 	}
 }
 
+func TestFixBrokeredDelegateDriverTimeoutAndSpawnError(t *testing.T) {
+	bin, args := testSelfBinaryArgs()
+	driver := NewBrokeredDelegateDriver(DriverConfig{})
+
+	t.Run("acp timeout returns DeadlineExceeded", func(t *testing.T) {
+		manifest := schemas.HarnessManifest{
+			SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+			ID:             "timeout-acp",
+			Kind:           schemas.HarnessKindCLIDelegate,
+			Transport:      schemas.HarnessTransportACP,
+			IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+			Binary:         bin,
+			Args:           args,
+			PromptDelivery: schemas.HarnessPromptDeliveryACPSession,
+			MemoryBridge:   schemas.HarnessMemoryBridge{EphemeralHome: true},
+			BillingMode:    schemas.HarnessBillingModeSubscription,
+		}
+		_, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+			AttemptID:    "attempt-acp-timeout",
+			Manifest:     manifest,
+			WorkDir:      t.TempDir(),
+			Prompt:       "hang",
+			Timeout:      150 * time.Millisecond,
+			Delegates:    schemas.DelegatesConfig{Enabled: true},
+			ObjectFormat: l0.GitObjectFormatSHA1,
+			StepPlan:     testStepPlanForFile("src/a.txt"),
+			AuthEnv:      map[string]string{"HELPER_MODE_PLACEHOLDER": "unused", testHelperEnvMode: "acp_hang"},
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("ACP timeout err = %v, want context.DeadlineExceeded", err)
+		}
+	})
+
+	t.Run("cli_exec timeout returns DeadlineExceeded", func(t *testing.T) {
+		manifest := schemas.HarnessManifest{
+			SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+			ID:             "timeout-cli",
+			Kind:           schemas.HarnessKindCLIDelegate,
+			Transport:      schemas.HarnessTransportCLIExec,
+			IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+			Binary:         bin,
+			Args:           args,
+			PromptDelivery: schemas.HarnessPromptDeliveryStdin,
+			MemoryBridge:   schemas.HarnessMemoryBridge{EphemeralHome: true},
+			BillingMode:    schemas.HarnessBillingModeSubscription,
+		}
+		_, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+			AttemptID:    "attempt-cli-timeout",
+			Manifest:     manifest,
+			WorkDir:      t.TempDir(),
+			Prompt:       "hang",
+			Timeout:      150 * time.Millisecond,
+			Delegates:    schemas.DelegatesConfig{Enabled: true},
+			ObjectFormat: l0.GitObjectFormatSHA1,
+			StepPlan:     testStepPlanForFile("src/a.txt"),
+			AuthEnv:      map[string]string{testHelperEnvMode: "cli_hang"},
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("cli_exec timeout err = %v, want context.DeadlineExceeded", err)
+		}
+	})
+
+	t.Run("cli_exec spawn error propagates", func(t *testing.T) {
+		manifest := schemas.HarnessManifest{
+			SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+			ID:             "missing-cli",
+			Kind:           schemas.HarnessKindCLIDelegate,
+			Transport:      schemas.HarnessTransportCLIExec,
+			IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+			Binary:         filepath.Join(t.TempDir(), "does-not-exist"),
+			PromptDelivery: schemas.HarnessPromptDeliveryStdin,
+			MemoryBridge:   schemas.HarnessMemoryBridge{EphemeralHome: true},
+			BillingMode:    schemas.HarnessBillingModeSubscription,
+		}
+		_, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+			AttemptID:    "attempt-cli-enoent",
+			Manifest:     manifest,
+			WorkDir:      t.TempDir(),
+			Prompt:       "hello",
+			Timeout:      5 * time.Second,
+			Delegates:    schemas.DelegatesConfig{Enabled: true},
+			ObjectFormat: l0.GitObjectFormatSHA1,
+			StepPlan:     testStepPlanForFile("src/a.txt"),
+		})
+		if err == nil {
+			t.Fatalf("expected spawn error for missing binary, got nil")
+		}
+	})
+}
+
+func TestFixACPProtocolFramingAndAbortNoHang(t *testing.T) {
+	bin, args := testSelfBinaryArgs()
+	driver := NewBrokeredDelegateDriver(DriverConfig{})
+	newManifest := func() schemas.HarnessManifest {
+		return schemas.HarnessManifest{
+			SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+			ID:             "acp-framing",
+			Kind:           schemas.HarnessKindCLIDelegate,
+			Transport:      schemas.HarnessTransportACP,
+			IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+			Binary:         bin,
+			Args:           args,
+			PromptDelivery: schemas.HarnessPromptDeliveryACPSession,
+			MemoryBridge:   schemas.HarnessMemoryBridge{EphemeralHome: true},
+			BillingMode:    schemas.HarnessBillingModeSubscription,
+		}
+	}
+
+	t.Run("ignores child request with colliding id", func(t *testing.T) {
+		res, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+			AttemptID:    "attempt-acp-collision",
+			Manifest:     newManifest(),
+			WorkDir:      t.TempDir(),
+			Prompt:       "hello",
+			Timeout:      5 * time.Second,
+			Delegates:    schemas.DelegatesConfig{Enabled: true},
+			ObjectFormat: l0.GitObjectFormatSHA1,
+			StepPlan:     testStepPlanForFile("src/a.txt"),
+			AuthEnv: map[string]string{
+				testHelperEnvMode: "acp",
+				testHelperACPCase: "id_collision",
+			},
+		})
+		if err != nil {
+			t.Fatalf("id_collision err = %v, want nil", err)
+		}
+		if res.ExitCode != 0 {
+			t.Fatalf("id_collision ExitCode = %d, want 0", res.ExitCode)
+		}
+	})
+
+	for _, badCase := range []string{
+		"wrong_jsonrpc",
+		"empty_response",
+		"both_result_and_error",
+		"bad_prompt_result",
+		"oversized_and_stay_alive",
+	} {
+		t.Run(badCase, func(t *testing.T) {
+			start := time.Now()
+			_, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+				AttemptID:    "attempt-acp-" + badCase,
+				Manifest:     newManifest(),
+				WorkDir:      t.TempDir(),
+				Prompt:       "hello",
+				Timeout:      5 * time.Second,
+				Delegates:    schemas.DelegatesConfig{Enabled: true},
+				ObjectFormat: l0.GitObjectFormatSHA1,
+				StepPlan:     testStepPlanForFile("src/a.txt"),
+				AuthEnv: map[string]string{
+					testHelperEnvMode: "acp",
+					testHelperACPCase: badCase,
+				},
+			})
+			if !errors.Is(err, ErrACPProtocol) {
+				t.Fatalf("%s err = %v, want ErrACPProtocol", badCase, err)
+			}
+			if elapsed := time.Since(start); elapsed > 3*time.Second {
+				t.Fatalf("%s took %v, expected immediate abort without hang", badCase, elapsed)
+			}
+		})
+	}
+}
+
+func TestFixModeBAuthEnvEphemeralHomeAndPromptDelivery(t *testing.T) {
+	bin, args := testSelfBinaryArgs()
+	driver := NewBrokeredDelegateDriver(DriverConfig{})
+	baseManifest := schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             "mode-b-validation",
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportCLIExec,
+		IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+		Binary:         bin,
+		Args:           args,
+		PromptDelivery: schemas.HarnessPromptDeliveryStdin,
+		MemoryBridge:   schemas.HarnessMemoryBridge{EphemeralHome: true},
+		BillingMode:    schemas.HarnessBillingModeSubscription,
+	}
+
+	for _, badKey := range []string{
+		"HOME", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES",
+		"EXAIX_CLIENT_TOKEN", "EXAIX_FOO", "EXA_BAR",
+		"XDG_CONFIG_HOME", "TMPDIR", "PATH", "BAD=KEY",
+	} {
+		t.Run("rejects authEnv key "+badKey, func(t *testing.T) {
+			_, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+				AttemptID:    "attempt-bad-auth",
+				Manifest:     baseManifest,
+				WorkDir:      t.TempDir(),
+				Prompt:       "hello",
+				Timeout:      5 * time.Second,
+				Delegates:    schemas.DelegatesConfig{Enabled: true},
+				ObjectFormat: l0.GitObjectFormatSHA1,
+				StepPlan:     testStepPlanForFile("src/a.txt"),
+				AuthEnv:      map[string]string{badKey: "evil"},
+			})
+			if !errors.Is(err, ErrInvalidDriverRequest) {
+				t.Fatalf("AuthEnv[%q] err = %v, want ErrInvalidDriverRequest", badKey, err)
+			}
+		})
+	}
+
+	t.Run("refuses mode B without ephemeral_home", func(t *testing.T) {
+		noEph := baseManifest
+		noEph.MemoryBridge.EphemeralHome = false
+		_, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+			AttemptID:    "attempt-no-eph",
+			Manifest:     noEph,
+			WorkDir:      t.TempDir(),
+			Prompt:       "hello",
+			Timeout:      5 * time.Second,
+			Delegates:    schemas.DelegatesConfig{Enabled: true},
+			ObjectFormat: l0.GitObjectFormatSHA1,
+			StepPlan:     testStepPlanForFile("src/a.txt"),
+		})
+		if !errors.Is(err, ErrInvalidDriverRequest) {
+			t.Fatalf("ephemeral_home=false err = %v, want ErrInvalidDriverRequest", err)
+		}
+	})
+
+	t.Run("refuses cli_exec prompt_delivery=file", func(t *testing.T) {
+		fileDelivery := baseManifest
+		fileDelivery.PromptDelivery = schemas.HarnessPromptDeliveryFile
+		_, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+			AttemptID:    "attempt-file-delivery",
+			Manifest:     fileDelivery,
+			WorkDir:      t.TempDir(),
+			Prompt:       "hello",
+			Timeout:      5 * time.Second,
+			Delegates:    schemas.DelegatesConfig{Enabled: true},
+			ObjectFormat: l0.GitObjectFormatSHA1,
+			StepPlan:     testStepPlanForFile("src/a.txt"),
+		})
+		if !errors.Is(err, ErrInvalidDriverRequest) {
+			t.Fatalf("prompt_delivery=file err = %v, want ErrInvalidDriverRequest", err)
+		}
+	})
+
+	t.Run("creates TMPDIR inside ephemeral home", func(t *testing.T) {
+		tmpCheckFile := filepath.Join(t.TempDir(), "tmp-check.txt")
+		_, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+			AttemptID:    "attempt-tmpdir",
+			Manifest:     baseManifest,
+			WorkDir:      t.TempDir(),
+			Prompt:       "hello",
+			Timeout:      5 * time.Second,
+			Delegates:    schemas.DelegatesConfig{Enabled: true},
+			ObjectFormat: l0.GitObjectFormatSHA1,
+			StepPlan:     testStepPlanForFile("src/a.txt"),
+			AuthEnv: map[string]string{
+				testHelperEnvMode:  "cli_exec",
+				testHelperCheckTmp: tmpCheckFile,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Execute tmpdir check: %v", err)
+		}
+		raw, readErr := os.ReadFile(tmpCheckFile)
+		if readErr != nil || !strings.HasPrefix(string(raw), "ok:") {
+			t.Fatalf("TMPDIR check = %q (err=%v), want ok:<dir>", string(raw), readErr)
+		}
+	})
+}
+
+func TestFixPreStripBaseManifestNoFalseOutOfScope(t *testing.T) {
+	workDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workDir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, ".claude", "settings.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-walk workDir BEFORE StripRepoPaths, matching StepExecutor passing in.base.Manifest.
+	baseManifest, err := walkWorkDir(t.Context(), workDir, l0.GitObjectFormatSHA1)
+	if err != nil {
+		t.Fatalf("walkWorkDir: %v", err)
+	}
+
+	bin, args := testSelfBinaryArgs()
+	driver := NewBrokeredDelegateDriver(DriverConfig{})
+	manifest := schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             "prestrip-check",
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportCLIExec,
+		IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+		Binary:         bin,
+		Args:           args,
+		PromptDelivery: schemas.HarnessPromptDeliveryStdin,
+		MemoryBridge:   schemas.HarnessMemoryBridge{EphemeralHome: true},
+		BillingMode:    schemas.HarnessBillingModeSubscription,
+	}
+
+	res, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+		AttemptID:       "attempt-prestrip-1",
+		Manifest:        manifest,
+		WorkDir:         workDir,
+		Prompt:          "edit in scope",
+		Timeout:         15 * time.Second,
+		Delegates:       schemas.DelegatesConfig{Enabled: true},
+		ObjectFormat:    l0.GitObjectFormatSHA1,
+		BaseManifest:    baseManifest,
+		HasBaseManifest: true,
+		StepPlan:        testStepPlanForFile("src/a.txt"),
+		AuthEnv: map[string]string{
+			testHelperEnvMode:   "cli_exec",
+			testHelperWritePath: "src/a.txt",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if res.Quarantined || len(res.ScopeDecision.Outside) != 0 {
+		t.Fatalf("pre-strip falsely quarantined in-scope edit: quarantined=%v outside=%+v",
+			res.Quarantined, res.ScopeDecision.Outside)
+	}
+}
+
 type staticTestCredentialResolver struct {
 	secret string
 }
@@ -533,29 +913,20 @@ func TestBrokeredDelegateDriverModeAContainerLaunchAndLeakAbort(t *testing.T) {
 		t.Fatalf("NewSender: %v", err)
 	}
 
-	fakePodmanScript := filepath.Join(t.TempDir(), "podman")
-	selfBin := os.Args[0]
-	// Write a tiny wrapper executable only if needed; better: pass PodmanBinary = selfBin with PodmanExtraArgs.
-	_ = fakePodmanScript
-
 	hostExaix := filepath.Join(t.TempDir(), "exaix")
 	if writeErr := os.WriteFile(hostExaix, []byte("fake-exaix-binary"), 0o755); writeErr != nil {
 		t.Fatal(writeErr)
 	}
 
+	fakePodman := writeFakePodmanScriptForTest(
+		t, argsDump, "", filepath.Join(ipcDir, egress.ProxySocketName), "attempt-token-1",
+	)
 	driver := NewBrokeredDelegateDriver(DriverConfig{
-		Sender:          sender,
-		HostExecutable:  hostExaix,
-		PodmanBinary:    selfBin,
-		PodmanPrefixArg: "-test.run=^TestHelperHarnessProcess$",
+		Sender:         sender,
+		HostExecutable: hostExaix,
+		PodmanBinary:   fakePodman,
 		HostEnv: func() []string {
-			return []string{
-				"PATH=" + os.Getenv("PATH"),
-				testHelperEnvMode + "=fake_podman",
-				testHelperDumpArgs + "=" + argsDump,
-				testHelperTriggerSSE + "=" + filepath.Join(ipcDir, egress.ProxySocketName),
-				testHelperToken + "=attempt-token-1",
-			}
+			return []string{"PATH=" + os.Getenv("PATH")}
 		},
 	})
 
@@ -611,7 +982,11 @@ func TestBrokeredDelegateDriverModeAContainerLaunchAndLeakAbort(t *testing.T) {
 	}
 	joined := strings.Join(gotArgs, " ")
 	for _, want := range []string{
+		"--entrypoint=",
+		"--pull=never",
+		"--ipc=none",
 		"--network=none",
+		"--pids-limit=256",
 		testModeADigestImage,
 		hostExaix + ":" + attempt.ContainerExecutable + ":ro",
 		attempt.ContainerExecutable,
@@ -624,4 +999,30 @@ func TestBrokeredDelegateDriverModeAContainerLaunchAndLeakAbort(t *testing.T) {
 			t.Fatalf("podman args %q missing %q", joined, want)
 		}
 	}
+}
+
+func writeFakePodmanScriptForTest(t *testing.T, argsDump, envDump, triggerSSE, token string) string {
+	t.Helper()
+	script := filepath.Join(t.TempDir(), "fake-podman.sh")
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\n")
+	b.WriteString("exec env ")
+	b.WriteString(testHelperEnvMode + "=fake_podman ")
+	if argsDump != "" {
+		b.WriteString(testHelperDumpArgs + "=" + argsDump + " ")
+	}
+	if envDump != "" {
+		b.WriteString(testHelperDumpEnv + "=" + envDump + " ")
+	}
+	if triggerSSE != "" {
+		b.WriteString(testHelperTriggerSSE + "=" + triggerSSE + " ")
+	}
+	if token != "" {
+		b.WriteString(testHelperToken + "=" + token + " ")
+	}
+	b.WriteString(os.Args[0] + " -test.run=^TestHelperHarnessProcess$ \"$@\"\n")
+	if err := os.WriteFile(script, []byte(b.String()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return script
 }

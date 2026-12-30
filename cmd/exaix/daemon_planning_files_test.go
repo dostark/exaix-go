@@ -240,7 +240,7 @@ func (s *planningSetup) open() (daemonPlanning, error) {
 		attempts, s.root, s.startup,
 		l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock", ID: "mock"},
 		l0.ProviderRoutePlan{},
-		s.config, s.journal, nil, s.portal, s.owner, s.logger,
+		s.config, s.journal, nil, nil, s.portal, s.owner, s.logger,
 	)
 }
 
