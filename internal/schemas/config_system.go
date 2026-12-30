@@ -1,6 +1,13 @@
 package schemas
 
-import "github.com/dostark/exaix-go/internal/leaf"
+import (
+	"path"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/dostark/exaix-go/internal/leaf"
+)
 
 const (
 	// Config keys.
@@ -8,12 +15,14 @@ const (
 	keyRoot     = "root"
 	keyLogLevel = "log_level"
 	keyAllowNet = "allow_net"
+	keyDeps     = "deps"
 
 	// Defaults.
 	defaultSystemRoot          = "."
 	defaultWorkspaceSchemaVer  = "1.6.0"
 	defaultPathWorkspace       = "Workspace"
 	defaultPathRuntime         = ".exa"
+	defaultPathDeps            = ".exa-deps"
 	defaultPathMemory          = "Memory"
 	defaultPathPortals         = "Portals"
 	defaultPathBlueprints      = "Blueprints"
@@ -35,6 +44,10 @@ const (
 
 	// Patterns.
 	allowNetEntryPattern = `^[\w.-]+(:\d+)?$`
+
+	// Denied mount segments.
+	exaPathSegment  = ".exa"
+	daemonSocketSeg = "daemon.sock"
 )
 
 // VerificationConfig holds the [verification] configuration block.
@@ -99,7 +112,7 @@ func decodeSystemConfig(val Value, base Path, issues []Issue) (SystemConfig, []I
 
 func defaultPathsConfig() PathsConfig {
 	return PathsConfig{
-		Workspace: defaultPathWorkspace, Runtime: defaultPathRuntime, Memory: defaultPathMemory,
+		Workspace: defaultPathWorkspace, Runtime: defaultPathRuntime, Deps: defaultPathDeps, Memory: defaultPathMemory,
 		Portals: defaultPathPortals, Blueprints: defaultPathBlueprints, Active: defaultPathActive,
 		Archive: defaultPathArchive, Plans: defaultPathPlans, Requests: defaultPathRequests,
 		Rejected: defaultPathRejected, Agents: defaultPathAgents, Flows: defaultPathFlows,
@@ -112,7 +125,7 @@ func defaultPathsConfig() PathsConfig {
 
 func decodePathsConfig(val Value, fallback PathsConfig, base Path, issues []Issue) (PathsConfig, []Issue) {
 	known := []string{
-		"workspace", "runtime", keyMemory, keyPortals, "blueprints", "active", "archive",
+		"workspace", "runtime", keyDeps, keyMemory, keyPortals, "blueprints", "active", "archive",
 		"plans", "requests", "rejected", "agents", keyFlows, "waitStates",
 		"memoryProjects", "memoryExecution", "memoryIndex", "memorySkills",
 		"memoryPending", "memoryTasks", "memoryGlobal",
@@ -129,6 +142,7 @@ func decodePathsConfig(val Value, fallback PathsConfig, base Path, issues []Issu
 	}{
 		{"workspace", &out.Workspace},
 		{"runtime", &out.Runtime},
+		{keyDeps, &out.Deps},
 		{keyMemory, &out.Memory},
 		{keyPortals, &out.Portals},
 		{"blueprints", &out.Blueprints},
@@ -151,7 +165,35 @@ func decodePathsConfig(val Value, fallback PathsConfig, base Path, issues []Issu
 	for _, t := range targets {
 		*t.dst, issues = optionalStringDefault(kept, t.key, *t.dst, base, issues)
 	}
+	if !validDepsConfigPath(out.Deps) {
+		issues = append(issues, Issue{
+			Path: base.Append(KeySeg(keyDeps)), Code: IssueInvalidValue,
+			Message: "paths.deps must be a clean relative path outside .exa and daemon.sock",
+		})
+	}
 	return out, issues
+}
+
+// validDepsConfigPath reports whether raw is a clean, local, portable path whose segments are not denied mount names.
+func validDepsConfigPath(raw string) bool {
+	if raw == "" || raw == "." || !utf8.ValidString(raw) || strings.ContainsAny(raw, "\\:") {
+		return false
+	}
+	if path.Clean(raw) != raw {
+		return false
+	}
+	for _, r := range raw {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	for part := range strings.SplitSeq(raw, "/") {
+		if part == "" || part == "." || part == ".." ||
+			part == exaPathSegment || part == daemonSocketSeg {
+			return false
+		}
+	}
+	return true
 }
 
 // SystemConfig holds the [system] configuration block.
@@ -168,6 +210,7 @@ type SystemConfig struct {
 type PathsConfig struct {
 	Workspace       string
 	Runtime         string
+	Deps            string
 	Memory          string
 	Portals         string
 	Blueprints      string

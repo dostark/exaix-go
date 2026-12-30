@@ -13,6 +13,7 @@ import (
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -24,6 +25,8 @@ const (
 	validationFileMode   = 0o600
 	validationExecMode   = 0o700
 	runDepsDirMode       = 0o700
+	depsDeniedExa        = ".exa"
+	depsDeniedSocket     = "daemon.sock"
 )
 
 var errValidationDepsRoot = errors.New("validation_deps_root_invalid")
@@ -96,6 +99,40 @@ func makeValidationDir(path string) error {
 	return os.Chmod(path, validationDirMode)
 }
 
+// ensureRunDepsRoot creates and validates the configured directory that holds retained per-run dependency caches.
+func ensureRunDepsRoot(root string, paths schemas.PathsConfig) (string, error) {
+	configured := paths.Deps
+	if root == "" || configured == "" {
+		return "", nil
+	}
+	if !validRunDepsConfigPath(configured) {
+		return "", errValidationDepsRoot
+	}
+	resolved, _, err := platform.EnsureLocalDir(root, configured)
+	if err != nil {
+		return "", errValidationDepsRoot
+	}
+	if err := validateValidationDepsRoot(resolved); err != nil {
+		return "", err
+	}
+	return resolved, nil
+}
+
+// validRunDepsConfigPath reports whether configured is a clean local relative path outside the denied mount names.
+func validRunDepsConfigPath(configured string) bool {
+	if configured == "" || filepath.IsAbs(configured) || filepath.Clean(configured) != configured ||
+		strings.ContainsAny(configured, "\\:\x00") {
+		return false
+	}
+	for part := range strings.SplitSeq(configured, "/") {
+		if part == "" || part == "." || part == ".." ||
+			part == depsDeniedExa || part == depsDeniedSocket {
+			return false
+		}
+	}
+	return true
+}
+
 // ensureRunDepsDir returns one run-scoped owner-only dependency cache directory.
 func ensureRunDepsDir(depsRoot string, runID leaf.RunID) (string, error) {
 	if _, parseErr := leaf.ParseRunID(string(runID)); parseErr != nil {
@@ -130,7 +167,7 @@ func ensureRunDepsDir(depsRoot string, runID leaf.RunID) (string, error) {
 
 func validateValidationDepsRoot(depsRoot string) error {
 	if depsRoot == "" || !filepath.IsAbs(depsRoot) || filepath.Clean(depsRoot) != depsRoot ||
-		strings.ContainsRune(depsRoot, 0) {
+		strings.ContainsRune(depsRoot, 0) || deniedDepsPathSegment(depsRoot) {
 		return errValidationDepsRoot
 	}
 	resolvedRoot, err := filepath.EvalSymlinks(depsRoot)
@@ -142,6 +179,16 @@ func validateValidationDepsRoot(depsRoot string) error {
 		return errValidationDepsRoot
 	}
 	return nil
+}
+
+// deniedDepsPathSegment reports whether path contains a denied .exa or daemon.sock segment.
+func deniedDepsPathSegment(depsPath string) bool {
+	for part := range strings.SplitSeq(filepath.ToSlash(depsPath), "/") {
+		if part == depsDeniedExa || part == depsDeniedSocket {
+			return true
+		}
+	}
+	return false
 }
 
 func ensureDepsRunEntry(root *os.Root, name string) error {

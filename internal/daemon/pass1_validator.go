@@ -189,8 +189,11 @@ func (s *StepScheduler) finalizePlanRun(
 		return false, nil
 	}
 	gate, err := s.openPortal(ctx, runID, grant, progress)
-	if err != nil || gate == portalClosed {
-		return gate != portalClosed, err
+	if err != nil {
+		return false, err
+	}
+	if gate == portalClosed {
+		return true, nil
 	}
 	directory, err := s.cfg.Runs(runID)
 	if err != nil {

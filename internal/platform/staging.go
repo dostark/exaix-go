@@ -44,6 +44,8 @@ const (
 	ipcDirName        = "ipc"
 	depsDirName       = "deps"
 	workerSocketName  = "worker.sock"
+	exaDirName        = ".exa"
+	daemonSocketName  = "daemon.sock"
 
 	artifactEntryScanLimit = 2
 
@@ -128,7 +130,8 @@ func prepareExecuteWorkspace(
 }
 
 func validateExternalDepsDir(depsDir string) error {
-	if depsDir == "" || !filepath.IsAbs(depsDir) || filepath.Clean(depsDir) != depsDir {
+	if depsDir == "" || !filepath.IsAbs(depsDir) || filepath.Clean(depsDir) != depsDir ||
+		deniedDepsPath(depsDir) {
 		return ErrAttemptWorkspace
 	}
 	resolved, err := filepath.EvalSymlinks(depsDir)
@@ -140,6 +143,16 @@ func validateExternalDepsDir(depsDir string) error {
 		return ErrAttemptWorkspace
 	}
 	return nil
+}
+
+// deniedDepsPath reports whether path contains a denied .exa or daemon.sock segment.
+func deniedDepsPath(p string) bool {
+	for part := range strings.SplitSeq(p, string(filepath.Separator)) {
+		if part == exaDirName || part == daemonSocketName {
+			return true
+		}
+	}
+	return false
 }
 
 func validateExecutionFiles(files map[string][]byte) error {

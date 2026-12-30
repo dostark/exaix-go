@@ -346,6 +346,26 @@ func TestConfigSubSchemasAndRefinements(t *testing.T) {
 				"[system]\nroot=\"/w\"\n[paths]\nflows=\"Flows\"\n", "paths.flows", IssueCustom,
 			},
 			{
+				"deps inside .exa", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\ndeps=\".exa/deps\"\n", "paths.deps", IssueInvalidValue,
+			},
+			{
+				"deps traversal", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\ndeps=\"../escape\"\n", "paths.deps", IssueInvalidValue,
+			},
+			{
+				"deps absolute", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\ndeps=\"/cache\"\n", "paths.deps", IssueInvalidValue,
+			},
+			{
+				"deps unclean", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\ndeps=\"cache//deps\"\n", "paths.deps", IssueInvalidValue,
+			},
+			{
+				"deps daemon socket", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\ndeps=\"cache/daemon.sock\"\n", "paths.deps", IssueInvalidValue,
+			},
+			{
 				"response calls below turn cap", "config.ConfigSchema",
 				"[system]\nroot=\"/w\"\n[tools]\nmax_calls_per_turn=8\nmax_response_calls=4\n",
 				"tools.max_response_calls", IssueCustom,
@@ -373,6 +393,23 @@ func TestConfigSubSchemasAndRefinements(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestPathsDepsConfigDefaultsAndAcceptsLocalPaths(t *testing.T) {
+	t.Parallel()
+	defaults := mustDecodeConfig(t, []byte("[system]\nroot = \"/w\"\n"))
+	if defaults.Paths.Deps != defaultPathDeps {
+		t.Fatalf("default paths.deps = %q, want %q", defaults.Paths.Deps, defaultPathDeps)
+	}
+	if defaultPathDeps == defaultPathRuntime || strings.HasPrefix(defaultPathDeps+"/", defaultPathRuntime+"/") {
+		t.Fatalf("default paths.deps %q lies under paths.runtime %q", defaultPathDeps, defaultPathRuntime)
+	}
+	for _, configured := range []string{"cache/deps", "deps-cache", ".exa-deps/run"} {
+		cfg := mustDecodeConfig(t, []byte("[system]\nroot = \"/w\"\n[paths]\ndeps = \""+configured+"\"\n"))
+		if cfg.Paths.Deps != configured {
+			t.Fatalf("paths.deps = %q, want %q", cfg.Paths.Deps, configured)
+		}
+	}
 }
 
 func assertConfigSubSchemaDefaults(t *testing.T) {

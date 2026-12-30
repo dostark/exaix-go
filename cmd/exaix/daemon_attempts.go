@@ -82,14 +82,10 @@ func openDaemonAttemptSeams(
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, err.Error())
 		return nil
 	}
-	depsRoot := ""
-	if root != "" && startup.Config.Paths.Runtime != "" {
-		resolved, _, depsErr := platform.EnsureLocalDir(root, startup.Config.Paths.Runtime, "deps")
-		if depsErr != nil {
-			logger.Warn(recordAttemptsUnavailable, daemonFieldReason, "deps_root_invalid")
-			return nil
-		}
-		depsRoot = resolved
+	depsRoot, depsErr := ensureRunDepsRoot(root, startup.Config.Paths)
+	if depsErr != nil {
+		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, "deps_root_invalid")
+		return nil
 	}
 	return &daemon.AttemptSeams{
 		Runtime: &daemonWorkerRuntime{adapter: adapter, logger: logger},

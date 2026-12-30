@@ -257,13 +257,9 @@ func openDaemonPlanningWith(
 	if err != nil {
 		return failed(err)
 	}
-	runDepsRoot := ""
-	if startup.Config.Paths.Runtime != "" {
-		resolved, _, depsErr := platform.EnsureLocalDir(root, startup.Config.Paths.Runtime, "deps")
-		if depsErr != nil {
-			return failed(depsErr)
-		}
-		runDepsRoot = resolved
+	runDepsRoot, depsErr := ensureRunDepsRoot(root, startup.Config.Paths)
+	if depsErr != nil {
+		return failed(depsErr)
 	}
 	reclaimer, _ := attempts.Runtime.(daemon.AttemptReclaimer)
 	treeRuntime, _ := attempts.Runtime.(daemon.ValidationTreeRuntime)

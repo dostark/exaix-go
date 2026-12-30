@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -459,6 +460,79 @@ func TestFixValidateMountsRequiresAllowedDepsRoot(t *testing.T) {
 			}
 			if !tc.wantError && err != nil {
 				t.Fatalf("ValidateMounts = %v, want nil", err)
+			}
+		})
+	}
+}
+
+//nolint:gocognit // The test checks the accepted layout, command run and both refused paths together.
+func TestFixDefaultDepsConfigLayoutPassesMountValidation(t *testing.T) {
+	cfg, err := schemas.DecodeConfig([]byte("[system]\nroot = \".\"\n"), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	if cfg.Paths.Runtime != ".exa" || cfg.Paths.Deps != ".exa-deps" {
+		t.Fatalf("default paths runtime=%q deps=%q, want .exa/.exa-deps",
+			cfg.Paths.Runtime, cfg.Paths.Deps)
+	}
+	root := resolvedTempDir(t)
+	depsRoot, _, err := platform.EnsureLocalDir(root, cfg.Paths.Deps)
+	if err != nil {
+		t.Fatalf("EnsureLocalDir: %v", err)
+	}
+	cacheDir := mkdirOwner(t, filepath.Join(depsRoot, "run-default-deps"))
+	fx := newWorkerFixture(t, "")
+	mounts := append(slices.Clone(fx.mounts), attempt.MountSpec{
+		Source: cacheDir, Target: attempt.ContainerDepsDir, ReadOnly: true,
+	})
+	if err := oci.ValidateMounts(fx.root, mounts, fx.executable, fx.seccompProfile, "", depsRoot); err != nil {
+		t.Fatalf("ValidateMounts(default deps layout) = %v, want nil", err)
+	}
+	workRoot := resolvedTempDir(t)
+	spec := oci.CommandRunSpec{
+		CommandID: commandTestID, Command: []string{"go", "test", "./..."},
+		WorkRoot: workRoot, WorkDir: workRoot, DepsRoot: depsRoot, DepsDir: cacheDir,
+		Config: commandRunConfig(),
+	}
+	runner, adapter := newCommandRunner(t, nil)
+	if _, err := adapter.RunCommand(t.Context(), spec); err != nil {
+		t.Fatalf("RunCommand(default deps layout) = %v, want nil", err)
+	}
+	if len(runner.calls) == 0 {
+		t.Fatal("accepted command did not reach the runner")
+	}
+
+	runtimeDeps := filepath.Join(root, cfg.Paths.Runtime, "deps")
+	if err := os.MkdirAll(runtimeDeps, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runtimeCache := mkdirOwner(t, filepath.Join(runtimeDeps, "run-default-deps"))
+	sockRoot := resolvedTempDir(t)
+	sockCache := mkdirOwner(t, filepath.Join(sockRoot, "cache"))
+	listenSocket(t, filepath.Join(sockRoot, "daemon.sock"))
+	for name, refused := range map[string]struct {
+		source, allowed string
+	}{
+		"runtime .exa deps":    {source: runtimeCache, allowed: runtimeDeps},
+		"daemon.sock ancestor": {source: sockCache, allowed: sockRoot},
+	} {
+		t.Run(name, func(t *testing.T) {
+			refusedMounts := append(slices.Clone(fx.mounts), attempt.MountSpec{
+				Source: refused.source, Target: attempt.ContainerDepsDir, ReadOnly: true,
+			})
+			if mountErr := oci.ValidateMounts(
+				fx.root, refusedMounts, fx.executable, fx.seccompProfile, "", refused.allowed,
+			); !errors.Is(mountErr, oci.ErrMountRefused) {
+				t.Fatalf("ValidateMounts(%s) = %v, want ErrMountRefused", name, mountErr)
+			}
+			badRunner, badAdapter := newCommandRunner(t, nil)
+			badSpec := spec
+			badSpec.DepsRoot, badSpec.DepsDir = refused.allowed, refused.source
+			if _, runErr := badAdapter.RunCommand(t.Context(), badSpec); !errors.Is(runErr, oci.ErrMountRefused) {
+				t.Fatalf("RunCommand(%s) = %v, want ErrMountRefused", name, runErr)
+			}
+			if len(badRunner.calls) != 0 {
+				t.Fatalf("refused command reached runner: %+v", badRunner.calls)
 			}
 		})
 	}

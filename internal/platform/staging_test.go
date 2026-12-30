@@ -506,6 +506,177 @@ func TestExecuteStepWorkspaceAssetValidation(t *testing.T) {
 	}
 }
 
+//nolint:gocognit // The table checks every external deps path validation dimension together.
+func TestPrepareExecuteWorkspaceWithDepsValidatesExternalDepsDir(t *testing.T) {
+	executable := executionTestExecutable(t)
+	files := executionTestFiles(t)
+	cases := []struct {
+		name  string
+		setup func(t *testing.T) string
+		valid bool
+	}{
+		{name: "valid owner only", valid: true, setup: func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(stagingResolvedTempDir(t), "deps")
+			mustDo(t, os.Mkdir(dir, 0o700))
+			return dir
+		}},
+		{name: "relative", setup: func(*testing.T) string { return "deps" }},
+		{name: "unclean", setup: func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(stagingResolvedTempDir(t), "deps")
+			mustDo(t, os.Mkdir(dir, 0o700))
+			return dir + "/."
+		}},
+		{name: "missing", setup: func(t *testing.T) string {
+			t.Helper()
+			return filepath.Join(stagingResolvedTempDir(t), "missing")
+		}},
+		{name: "symlink", setup: func(t *testing.T) string {
+			t.Helper()
+			root := stagingResolvedTempDir(t)
+			target := filepath.Join(root, "target")
+			mustDo(t, os.Mkdir(target, 0o700))
+			link := filepath.Join(root, "link")
+			mustDo(t, os.Symlink(target, link))
+			return link
+		}},
+		{name: "mode 0600", setup: func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(stagingResolvedTempDir(t), "deps")
+			mustDo(t, os.Mkdir(dir, 0o700))
+			mustDo(t, os.Chmod(dir, 0o600))
+			return dir
+		}},
+		{name: "mode 0777", setup: func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(stagingResolvedTempDir(t), "deps")
+			mustDo(t, os.Mkdir(dir, 0o700))
+			mustDo(t, os.Chmod(dir, 0o777))
+			return dir
+		}},
+		{name: "regular file", setup: func(t *testing.T) string {
+			t.Helper()
+			path := filepath.Join(stagingResolvedTempDir(t), "deps")
+			mustDo(t, os.WriteFile(path, []byte("x"), 0o700))
+			return path
+		}},
+		{name: "exa path", setup: func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(stagingResolvedTempDir(t), exaDirSegment, "deps")
+			mustDo(t, os.MkdirAll(dir, 0o700))
+			return dir
+		}},
+		{name: "daemon socket path", setup: func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(stagingResolvedTempDir(t), "deps", "daemon.sock")
+			mustDo(t, os.MkdirAll(dir, 0o700))
+			return dir
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := tc.setup(t)
+			tmp := stagingResolvedTempDir(t)
+			t.Setenv("TMPDIR", tmp)
+			ws, err := platform.PrepareExecuteWorkspaceWithDeps(
+				stagingAttemptID, stagingToken, files, executable, 30*time.Second, deps,
+			)
+			if tc.valid {
+				if err != nil {
+					t.Fatalf("PrepareExecuteWorkspaceWithDeps: %v", err)
+				}
+				t.Cleanup(func() { _, _ = ws.Release(false) })
+				if ws.DepsDir() != deps {
+					t.Fatalf("DepsDir() = %q, want %q", ws.DepsDir(), deps)
+				}
+				internalDeps := filepath.Join(workspaceRoot(ws), "deps")
+				if _, statErr := os.Lstat(internalDeps); !errors.Is(statErr, fs.ErrNotExist) {
+					t.Fatalf("internal deps directory exists with external deps: %v", statErr)
+				}
+				return
+			}
+			if !errors.Is(err, platform.ErrAttemptWorkspace) {
+				if ws != nil {
+					_, _ = ws.Release(false)
+				}
+				t.Fatalf("error = %v, want ErrAttemptWorkspace", err)
+			}
+			if left, _ := os.ReadDir(tmp); len(left) != 0 {
+				t.Fatalf("a refused workspace left %d entries", len(left))
+			}
+		})
+	}
+}
+
+func TestPrepareExecuteWorkspaceWithDepsRefusesAttemptDirectoryOverlap(t *testing.T) {
+	deps := filepath.Join(stagingResolvedTempDir(t), "deps")
+	mustDo(t, os.Mkdir(deps, 0o700))
+	tmp := filepath.Join(deps, "tmp")
+	mustDo(t, os.Mkdir(tmp, 0o700))
+	t.Setenv("TMPDIR", tmp)
+	ws, err := platform.PrepareExecuteWorkspaceWithDeps(
+		stagingAttemptID, stagingToken, executionTestFiles(t), executionTestExecutable(t),
+		30*time.Second, deps,
+	)
+	if !errors.Is(err, platform.ErrAttemptWorkspace) {
+		if ws != nil {
+			_, _ = ws.Release(false)
+		}
+		t.Fatalf("error = %v, want ErrAttemptWorkspace for attempt dir inside deps", err)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Fatalf("overlap refusal left %d entries in %s", len(left), tmp)
+	}
+}
+
+func TestPrepareExecuteWorkspaceWithDepsRetainsExternalCacheAcrossRelease(t *testing.T) {
+	deps := filepath.Join(stagingResolvedTempDir(t), "deps")
+	mustDo(t, os.Mkdir(deps, 0o700))
+	marker := filepath.Join(deps, "go", "modcache", "marker")
+	mustDo(t, os.MkdirAll(filepath.Dir(marker), 0o700))
+	mustDo(t, os.WriteFile(marker, []byte("cached"), 0o600))
+	ws, err := platform.PrepareExecuteWorkspaceWithDeps(
+		stagingAttemptID, stagingToken, executionTestFiles(t), executionTestExecutable(t),
+		30*time.Second, deps,
+	)
+	if err != nil {
+		t.Fatalf("PrepareExecuteWorkspaceWithDeps: %v", err)
+	}
+	if ws.DepsDir() != deps {
+		t.Fatalf("DepsDir() = %q, want %q", ws.DepsDir(), deps)
+	}
+	root := workspaceRoot(ws)
+	if _, statErr := os.Lstat(filepath.Join(root, "deps")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("internal deps directory exists with external deps: %v", statErr)
+	}
+	if dir, releaseErr := ws.Release(false); releaseErr != nil || dir != "" {
+		t.Fatalf("Release(false) = %q, %v", dir, releaseErr)
+	}
+	if _, statErr := os.Lstat(root); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("attempt root remains after release: %v", statErr)
+	}
+	if raw, readErr := os.ReadFile(marker); readErr != nil || string(raw) != "cached" {
+		t.Fatalf("external deps cache after release = %q, %v", raw, readErr)
+	}
+	wantMode(t, deps, modeOwnerDir)
+}
+
+func TestPrepareExecuteWorkspaceCreatesInternalDepsWithoutExternalCache(t *testing.T) {
+	ws, err := platform.PrepareExecuteWorkspace(
+		stagingAttemptID, stagingToken, executionTestFiles(t), executionTestExecutable(t), 30*time.Second,
+	)
+	if err != nil {
+		t.Fatalf("PrepareExecuteWorkspace: %v", err)
+	}
+	t.Cleanup(func() { _, _ = ws.Release(false) })
+	want := filepath.Join(workspaceRoot(ws), "deps")
+	if ws.DepsDir() != want {
+		t.Fatalf("DepsDir() = %q, want %q", ws.DepsDir(), want)
+	}
+	wantMode(t, want, modeOwnerDir)
+}
+
 func prepareResultWorkspace(t *testing.T) (ws *platform.AttemptWorkspace, digest string) {
 	t.Helper()
 	var err error

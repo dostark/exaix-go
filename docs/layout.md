@@ -251,7 +251,10 @@ the pass and waits for it to exit. The recovery facet then expires. It permits r
 with writer-owned temporary names.
 
 `internal/platform` also owns the execute-step workspace and work tree. `PrepareExecuteWorkspace`
-adds the owned `work` directory with mode `0700` to an attempt root. `WriteWorkTreeEntry` writes
+adds the owned `work` directory with mode `0700` to an attempt root, and
+`PrepareExecuteWorkspaceWithDeps` uses an external owner-only dependency cache instead of an
+internal `deps` directory. The daemon retains one cache directory per run under
+`<root>/<paths.deps>` (default `.exa-deps`), outside `<paths.runtime>`. `WriteWorkTreeEntry` writes
 validated entries below a rooted `os.Root` without following links and uses temporary files and
 rename for regular files. `WalkWorkTree` walks with `Lstat`, refuses special files, hard links and
 unsafe modes, normalizes tree entry modes, and bounds entries, bytes and `.gitignore` content.

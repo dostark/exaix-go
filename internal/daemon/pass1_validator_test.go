@@ -330,6 +330,7 @@ type pass1Fixture struct {
 	broker    *pass1FakeBroker
 	trees     *pass1FakeTrees
 	runner    *pass1FakeRunner
+	portals   *executorPortals
 	commit    l0.GitOID
 	treeOID   l0.GitOID
 	receipt   l1.EffectIntentReceipt
@@ -463,7 +464,8 @@ func newPass1FixtureWithFiles(
 	}
 	fixture = &pass1Fixture{
 		f: f, state: state, progress: progress, executor: executor, scheduler: scheduler,
-		broker: brokerFake, trees: trees, runner: runner, commit: commitOID, treeOID: treeOID,
+		broker: brokerFake, trees: trees, runner: runner, portals: portals,
+		commit: commitOID, treeOID: treeOID,
 		receipts: receipts, baseManif: baseManifest, candManif: candManifest,
 	}
 	fixture.setFinalEffect(t, 1, 1, l0.GitOID(pass1BaseSHA),
@@ -1037,6 +1039,34 @@ func TestFixPass1UsesApprovedPrefetchCacheWithoutNewPrefetch(t *testing.T) {
 		}
 		if raw := p.trees.tree.depsFiles[depMarker]; !strings.Contains(raw, "dep.example/v1") {
 			t.Fatalf("approved cache changed during validation: %q", raw)
+		}
+	})
+}
+
+func TestFixPass1PortalWaitDoesNotParkVerificationUnported(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPass1Fixture(t, "", callCommitOptions{source: "package main\nfunc main() { println(\"fixed\") }\n"})
+		onCommit := p.executor.onCommit
+		p.executor.onCommit = func(ctx context.Context, call schedulerCommitCall) (daemon.CommitStepOutcome, error) {
+			outcome, err := onCommit(ctx, call)
+			p.portals.mu.Lock()
+			p.portals.binding.InstanceID = portalInstanceOld
+			p.portals.mu.Unlock()
+			return outcome, err
+		}
+		p.run(t)
+		if state := lastParkRunState(p.f); state != leaf.RunStateExecuting {
+			t.Fatalf("run state = %q, want executing", state)
+		}
+		if rows := p.f.journal.rowsOf(daemon.EventExecutionPortalWaiting); len(rows) != 1 {
+			t.Fatalf("portal waiting rows = %d, want 1", len(rows))
+		}
+		if records := p.f.records(daemon.RecordRunParked); len(records) != 0 {
+			t.Fatalf("park records = %v, want none", records)
+		}
+		if p.runner.calls != 0 || p.trees.calls != 0 || len(p.broker.mergeCalls) != 0 {
+			t.Fatalf("trees=%d validator=%d merge=%d, want none",
+				p.trees.calls, p.runner.calls, len(p.broker.mergeCalls))
 		}
 	})
 }

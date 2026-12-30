@@ -22,6 +22,7 @@ const (
 // goOnlyLeafPaths lists the settings of a shared section that the reference implementation does not have.
 func goOnlyLeafPaths() []string {
 	return []string{
+		"paths.deps",
 		"tools.maxfilebytes",
 		"tools.runcommand.timeoutms",
 		"tools.runcommand.stalltimeoutms",

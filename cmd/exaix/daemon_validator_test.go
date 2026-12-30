@@ -19,6 +19,7 @@ import (
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 var (
@@ -263,6 +264,78 @@ func cmdValidationTaskFiles(t *testing.T) map[string][]byte {
 	return map[string][]byte{
 		attempt.ExecutionTaskPath:   raw,
 		attempt.ExecutionPromptPath: []byte("execute the step"),
+	}
+}
+
+//nolint:gocognit,gocyclo // The test checks the default, custom and refused dependency cache paths together.
+func TestFixRunDepsRootUsesConfiguredDepsPath(t *testing.T) {
+	defaultCfg, err := schemas.DecodeConfig([]byte("[system]\nroot = \".\"\n"), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	if defaultCfg.Paths.Runtime != ".exa" || defaultCfg.Paths.Deps != ".exa-deps" {
+		t.Fatalf("default paths runtime=%q deps=%q, want .exa/.exa-deps",
+			defaultCfg.Paths.Runtime, defaultCfg.Paths.Deps)
+	}
+	root := resolvedTempDir(t)
+	depsRoot, err := ensureRunDepsRoot(root, defaultCfg.Paths)
+	if err != nil {
+		t.Fatalf("ensureRunDepsRoot default: %v", err)
+	}
+	want := filepath.Join(root, ".exa-deps")
+	if depsRoot != want {
+		t.Fatalf("default deps root = %q, want %q", depsRoot, want)
+	}
+	if strings.HasPrefix(depsRoot, filepath.Join(root, defaultCfg.Paths.Runtime)+string(os.PathSeparator)) {
+		t.Fatalf("default deps root %q lies under the runtime directory", depsRoot)
+	}
+	cacheDir, err := ensureRunDepsDir(depsRoot, "run-default-deps")
+	if err != nil {
+		t.Fatalf("ensureRunDepsDir: %v", err)
+	}
+	if cacheDir != filepath.Join(want, "run-default-deps") {
+		t.Fatalf("run deps dir = %q, want under %q", cacheDir, want)
+	}
+	info, err := os.Stat(cacheDir)
+	if err != nil || info.Mode().Perm() != runDepsDirMode {
+		t.Fatalf("run deps dir stat = %+v, %v; want mode %o", info, err, runDepsDirMode)
+	}
+
+	customRoot := resolvedTempDir(t)
+	customCfg := defaultCfg
+	customCfg.Paths.Deps = "cache/deps"
+	customDeps, err := ensureRunDepsRoot(customRoot, customCfg.Paths)
+	if err != nil {
+		t.Fatalf("ensureRunDepsRoot custom: %v", err)
+	}
+	if customDeps != filepath.Join(customRoot, "cache", "deps") {
+		t.Fatalf("custom deps root = %q, want %q", customDeps, filepath.Join(customRoot, "cache", "deps"))
+	}
+
+	target := resolvedTempDir(t)
+	invalid := map[string]string{
+		"unclean":       "cache//deps",
+		"traversal":     "../escape",
+		"absolute":      "/tmp/deps",
+		"exa":           ".exa/deps",
+		"daemon socket": "cache/daemon.sock",
+		"symlink":       "linked",
+		"backslash":     `cache\deps`,
+	}
+	for name, configured := range invalid {
+		t.Run(name, func(t *testing.T) {
+			testRoot := resolvedTempDir(t)
+			if name == "symlink" {
+				if linkErr := os.Symlink(target, filepath.Join(testRoot, "linked")); linkErr != nil {
+					t.Fatal(linkErr)
+				}
+			}
+			paths := defaultCfg.Paths
+			paths.Deps = configured
+			if _, depsErr := ensureRunDepsRoot(testRoot, paths); depsErr == nil {
+				t.Fatalf("ensureRunDepsRoot(%q) succeeded, want refusal", configured)
+			}
+		})
 	}
 }
 
