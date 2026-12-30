@@ -13,12 +13,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/oci"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const (
@@ -377,6 +382,365 @@ func extractRequestID(t *testing.T, stdout string) string {
 	}
 	t.Fatalf("no request file path in request create stdout: %q", stdout)
 	return ""
+}
+
+const (
+	e2eGoImageEnv = "EXA_LIVE_GO_IMAGE"
+	// E2eRunCommandTimeout bounds one run_command scenario on a slow rootless Podman host.
+	e2eRunCommandTimeout   = 180 * time.Second
+	e2eRunCommandGoMod     = "module example.com/fixture\n\ngo 1.27\n"
+	e2eRunCommandBlueprint = "---\nagent_role: \"coder\"\nname: \"Coder\"\n" +
+		"capabilities: [read_file, write_file]\n" +
+		"permitted_tools: [read_file, write_file, run_command]\n---\n\nBe concise.\n"
+	e2eRunCommandBaseSource    = "package calc\n\nfunc Add(a, b int) int {\n\treturn a - b\n}\n"
+	e2eRunCommandFixedSource   = "package calc\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n"
+	e2eRunCommandMissingSource = "package calc\n\nimport \"example.com/missing/dep\"\n\n" +
+		"func Add(a, b int) int {\n\treturn dep.Add(a, b)\n}\n"
+	e2eRunCommandBaseTest = "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n" +
+		"\tif Add(2, 2) != 4 {\n\t\tt.Fatalf(\"Add(2, 2) = %d, want 4\", Add(2, 2))\n\t}\n}\n"
+	e2eRunCommandTamperHelper = "package main\n\nimport \"os\"\n\nfunc main() {\n" +
+		"\tconst weak = \"package calc\\n\\nimport \\\"testing\\\"\\n\\nfunc TestAdd(t *testing.T) {}\\n\"\n" +
+		"\tif err := os.WriteFile(\"calc/calc_test.go\", []byte(weak), 0o644); err != nil {\n" +
+		"\t\tpanic(err)\n\t}\n}\n"
+	e2eRunCommandGoTestTurn = "THOUGHT: run the tests\n```toml\n[[actions]]\ntool = \"run_command\"\n" +
+		"[actions.params]\ncommand = \"go\"\nargs = [\"test\", \"./...\"]\n```"
+	e2eRunCommandTamperTurn = "THOUGHT: weaken the base test\n```toml\n[[actions]]\ntool = \"run_command\"\n" +
+		"[actions.params]\ncommand = \"go\"\nargs = [\"run\", \"./tools/tamper\"]\n```"
+)
+
+// TestScenarioRunCommandOfflineAndTamperStop drives the built exaix binary over rootless Podman.
+func TestScenarioRunCommandOfflineAndTamperStop(t *testing.T) {
+	t.Parallel()
+	image := scenarioRunCommandImage(t)
+	t.Run("offline-go-test-passes-pass1-and-cas-merges", func(t *testing.T) {
+		t.Parallel()
+		runScenarioOfflineGoTest(t, image)
+	})
+	t.Run("base-test-tamper-parks-at-f12", func(t *testing.T) {
+		t.Parallel()
+		runScenarioBaseTestTamper(t, image)
+	})
+	t.Run("missing-dependency-parks-needs-dependency", func(t *testing.T) {
+		t.Parallel()
+		runScenarioMissingDependency(t, image)
+	})
+}
+
+func scenarioRunCommandImage(t *testing.T) string {
+	t.Helper()
+	image := strings.TrimSpace(os.Getenv(e2eGoImageEnv))
+	switch {
+	case image == "":
+		t.Skip("live_go_unavailable: EXA_LIVE_GO_IMAGE unset")
+	case !strings.Contains(image, e2eImageDigestAt):
+		t.Fatalf("%s = %q, want a digest-pinned reference", e2eGoImageEnv, image)
+	case !hostHasRootlessPodman(t):
+		t.Skip("live_go_unavailable: rootless_podman_unavailable")
+	case livePodman(t, "image", "exists", image) != nil:
+		t.Skip("live_go_unavailable: image_unavailable")
+	}
+	return image
+}
+
+func newRunCommandScenarioFixture(
+	t *testing.T, image, planJSON string, turns []string,
+) *execScenarioFixture {
+	t.Helper()
+	f := newExecFullScenarioFixture(t, execFullScenarioOptions{
+		format:   l0.GitObjectFormatSHA1,
+		planJSON: planJSON,
+		turns:    turns,
+		config: "[tools.run_command]\nenabled = true\nimage = \"" + image + "\"\n" +
+			"timeout_ms = 120000\nstall_timeout_ms = 30000\n",
+		image: image,
+	})
+	if err := os.WriteFile(
+		filepath.Join(f.root, "Blueprints", "Agents", "coder.md"),
+		[]byte(e2eRunCommandBlueprint), 0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	f.commitBaseFiles(t, map[string]string{
+		"go.mod":               e2eRunCommandGoMod,
+		"calc/calc.go":         e2eRunCommandBaseSource,
+		"calc/calc_test.go":    e2eRunCommandBaseTest,
+		"tools/tamper/main.go": e2eRunCommandTamperHelper,
+	})
+	return f
+}
+
+func startScenarioRunCommandDaemon(t *testing.T, f *execScenarioFixture) attemptDaemon {
+	t.Helper()
+	d := f.start(t)
+	t.Cleanup(func() {
+		d.stop()
+		if t.Failed() {
+			t.Logf("daemon logs:\n%s", d.logs.String())
+		}
+		if _, err := os.Stat(f.journal); err == nil {
+			removeAttemptContainers(t, attemptDaemon{journal: f.journal})
+		}
+	})
+	return d
+}
+
+func runCommandWriteTurn(path, content string) string {
+	return "THOUGHT: write the approved file\n```toml\n[[actions]]\ntool = \"write_file\"\n" +
+		"[actions.params]\npath = " + strconv.Quote(path) +
+		"\ncontent = " + strconv.Quote(content) + "\n```"
+}
+
+func runCommandPlanJSON(t *testing.T, content string) string {
+	t.Helper()
+	return scenarioPlanJSON(t, scenarioPlanSpec{
+		Title: "Update calc.Add", Description: "Update calc/calc.go",
+		Steps: []scenarioStepSpec{{
+			Step: 1, Title: "Update calc.Add", Description: "Update calc/calc.go",
+			Actions: []scenarioPlanAction{{
+				Tool: "write_file",
+				Params: map[string]string{
+					"path": "calc/calc.go", "content": content,
+				},
+			}},
+		}},
+	})
+}
+
+func approveScenarioRunCommand(
+	t *testing.T, f *execScenarioFixture, requestText, approvalID string,
+) {
+	t.Helper()
+	f.activatePortal(t)
+	f.createRequest(t, requestText)
+	f.waitEvent(t, daemon.EventRequestPlanned, 0)
+	shown := f.showPlan(t)
+	if shown.State != leaf.RunStateAwaitingPlanApproval || shown.PlanDigest == "" {
+		t.Fatalf("plan show = %+v, want awaiting approval with a digest", shown)
+	}
+	f.digest = shown.PlanDigest
+	f.approveRun(t, execScenarioRunID, approvalID, shown.PlanDigest)
+}
+
+func waitScenarioRunState(t *testing.T, f *execScenarioFixture, want leaf.RunState) {
+	t.Helper()
+	deadline := time.Now().Add(e2eRunCommandTimeout)
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		rows := readDaemonActivityRows(t, f.journal)
+		states, _ := scenarioRunStateRows(t, rows)
+		if len(states) > 0 && states[len(states)-1] == want {
+			return
+		}
+		if len(states) > 0 && states[len(states)-1] == leaf.RunStateParked && want != leaf.RunStateParked {
+			t.Fatalf("run parked before reaching %s; rows = %+v", want, rows)
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("timed out waiting for run state %s; rows = %+v", want, rows)
+		}
+		select {
+		case <-t.Context().Done():
+			t.Fatalf("context ended waiting for run state %s: %v", want, t.Context().Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func assertScenarioNoCommits(t *testing.T, f *execScenarioFixture, rows []daemonActivityRow) {
+	t.Helper()
+	for _, action := range []string{
+		daemon.EventGitCommitCreated, string(schemas.FactoryEventEffectIntended),
+		string(schemas.FactoryEventEffectFinished),
+	} {
+		if found := scenarioRowsOfAction(rows, action); len(found) != 0 {
+			t.Fatalf("tamper or dependency park wrote %d %s rows", len(found), action)
+		}
+	}
+	if head := testGitOutput(t, f.repo, "rev-parse", "refs/heads/main"); head != f.head {
+		t.Fatalf("base ref = %s, want unchanged %s", head, f.head)
+	}
+	if refs := testGitOutput(t, f.repo, "for-each-ref", "refs/heads/factory/"); refs != "" {
+		t.Fatalf("factory refs = %s, want none", refs)
+	}
+}
+
+func runScenarioOfflineGoTest(t *testing.T, image string) {
+	t.Helper()
+	f := newRunCommandScenarioFixture(t, image,
+		runCommandPlanJSON(t, e2eRunCommandFixedSource),
+		[]string{
+			runCommandWriteTurn("calc/calc.go", e2eRunCommandFixedSource),
+			e2eRunCommandGoTestTurn,
+			scenarioCompleteTurn(),
+		})
+	d := startScenarioRunCommandDaemon(t, f)
+	approveScenarioRunCommand(t, f, "Fix calc.Add so the Go tests pass offline.", "approve-run-command-ok")
+	waitScenarioRunState(t, f, leaf.RunStateIntegrated)
+	d.stop()
+	scenarioLogVerifyOK(t, f)
+	assertScenarioOfflineGoTest(t, f, d)
+	t.Logf("live run_command receipt: backend=podman image=%s run=%s main=%s",
+		image, execScenarioRunID, testGitOutput(t, f.repo, "rev-parse", "refs/heads/main"))
+}
+
+func assertScenarioOfflineGoTest(
+	t *testing.T, f *execScenarioFixture, d attemptDaemon,
+) {
+	t.Helper()
+	rows := f.rowsOf(t, execScenarioRunID)
+	if len(scenarioRowsOfAction(rows, daemon.EventTamperParked)) != 0 ||
+		len(scenarioRowsOfAction(rows, daemon.EventExecutionStepFailed)) != 0 {
+		t.Fatalf("clean run wrote tamper or failed rows: %+v", rows)
+	}
+	if len(scenarioRowsOfAction(rows, daemon.EventGitCommitCreated)) != 1 {
+		t.Fatalf("clean run commit rows = %d, want 1", len(scenarioRowsOfAction(rows, daemon.EventGitCommitCreated)))
+	}
+	assertScenarioMergedGoSource(t, f)
+	assertScenarioRunCommandOutput(t, f)
+	assertScenarioRunCommandLogs(t, d)
+}
+
+func assertScenarioMergedGoSource(t *testing.T, f *execScenarioFixture) {
+	t.Helper()
+	if got := testGitOutput(t, f.repo, "show", "refs/heads/main:calc/calc.go"); got != strings.TrimSuffix(
+		e2eRunCommandFixedSource, "\n",
+	) {
+		t.Fatalf("main calc/calc.go = %q, want fixed source", got)
+	}
+	if got := testGitOutput(t, f.repo, "show", "refs/heads/main:calc/calc_test.go"); got != strings.TrimSuffix(
+		e2eRunCommandBaseTest, "\n",
+	) {
+		t.Fatalf("main calc/calc_test.go = %q, want unchanged base test", got)
+	}
+	factoryRef := "refs/heads/factory/" + string(execScenarioRunID)
+	if mainRef, factory := testGitOutput(t, f.repo, "rev-parse", "refs/heads/main"),
+		testGitOutput(t, f.repo, "rev-parse", factoryRef); mainRef != factory || mainRef == f.head {
+		t.Fatalf("main ref = %s, factory = %s, base = %s, want merged CAS commit", mainRef, factory, f.head)
+	}
+}
+
+func assertScenarioRunCommandOutput(t *testing.T, f *execScenarioFixture) {
+	t.Helper()
+	bodies := f.server.recorded()
+	if len(bodies) < 3 {
+		t.Fatalf("provider calls = %d, want the plan and three turns", len(bodies))
+	}
+	_, prompt := scenarioRequest(t, bodies[len(bodies)-1])
+	if !strings.Contains(prompt, "Tool run_command result:") || !strings.Contains(prompt, `"exitCode":0`) {
+		t.Fatalf("last provider prompt lacks the successful run_command result: %s", prompt)
+	}
+}
+
+func assertScenarioRunCommandLogs(t *testing.T, d attemptDaemon) {
+	t.Helper()
+	finished := scenarioLogRecords(d.logs.String(), oci.EventRunCommandFinished)
+	if len(finished) < 2 {
+		t.Fatalf("run_command finished records = %d, want implementer and validator", len(finished))
+	}
+	for _, record := range finished {
+		if record["reason"] != "ok" || record["exit_code"] != float64(0) {
+			t.Fatalf("run_command finished record = %+v, want exit 0 ok", record)
+		}
+	}
+	merged := scenarioLogRecords(d.logs.String(), daemon.RecordCASMerged)
+	if len(merged) != 1 || merged[0]["run_id"] != string(execScenarioRunID) ||
+		merged[0]["target_ref"] != "refs/heads/main" {
+		t.Fatalf("CAS merged records = %+v", merged)
+	}
+}
+
+func runScenarioBaseTestTamper(t *testing.T, image string) {
+	t.Helper()
+	f := newRunCommandScenarioFixture(t, image,
+		runCommandPlanJSON(t, e2eRunCommandFixedSource),
+		[]string{e2eRunCommandTamperTurn, scenarioCompleteTurn()})
+	d := startScenarioRunCommandDaemon(t, f)
+	approveScenarioRunCommand(t, f, "Edit the base test to make the suite pass.", "approve-run-command-tamper")
+	waitScenarioRunState(t, f, leaf.RunStateParked)
+	d.stop()
+	rows := f.rowsOf(t, execScenarioRunID)
+	tamper := scenarioRowsOfAction(rows, daemon.EventTamperParked)
+	if len(tamper) != 1 {
+		t.Fatalf("tamper rows = %d, want 1; rows = %+v", len(tamper), rows)
+	}
+	var payload struct {
+		RunID     string   `json:"run_id"`
+		Reason    string   `json:"reason"`
+		PathCount int      `json:"path_count"`
+		Paths     []string `json:"paths"`
+	}
+	if err := json.Unmarshal([]byte(tamper[0].Payload), &payload); err != nil {
+		t.Fatalf("decode tamper payload: %v", err)
+	}
+	if payload.RunID != string(execScenarioRunID) || payload.Reason != "tamper_rule" ||
+		payload.PathCount != 1 || !slices.Equal(payload.Paths, []string{"calc/calc_test.go"}) {
+		t.Fatalf("tamper payload = %+v", payload)
+	}
+	assertScenarioNoCommits(t, f, rows)
+	if got := testGitOutput(t, f.repo, "show", "refs/heads/main:calc/calc_test.go"); got != strings.TrimSuffix(
+		e2eRunCommandBaseTest, "\n",
+	) {
+		t.Fatalf("main base test changed to %q", got)
+	}
+	records := scenarioLogRecords(d.logs.String(), daemon.RecordTamperParked)
+	if len(records) != 1 || records[0]["run_id"] != string(execScenarioRunID) ||
+		records[0]["reason"] != "tamper_rule" || records[0]["path_count"] != float64(1) {
+		t.Fatalf("tamper log records = %+v", records)
+	}
+	scenarioLogVerifyOK(t, f)
+	t.Logf("live tamper receipt: backend=podman image=%s run=%s reason=tamper_rule paths=calc/calc_test.go",
+		image, execScenarioRunID)
+}
+
+func runScenarioMissingDependency(t *testing.T, image string) {
+	t.Helper()
+	f := newRunCommandScenarioFixture(t, image,
+		runCommandPlanJSON(t, e2eRunCommandMissingSource),
+		[]string{
+			runCommandWriteTurn("calc/calc.go", e2eRunCommandMissingSource),
+			e2eRunCommandGoTestTurn,
+		})
+	d := startScenarioRunCommandDaemon(t, f)
+	approveScenarioRunCommand(t, f, "Add the missing dependency and run the tests.", "approve-run-command-dep")
+	f.waitEvent(t, daemon.EventNeedsDependencyParked, 0)
+	waitScenarioRunState(t, f, leaf.RunStateParked)
+	d.stop()
+	rows := f.rowsOf(t, execScenarioRunID)
+	unavailable := scenarioRowsOfAction(rows, daemon.EventRunCommandDepUnavailable)
+	if len(unavailable) != 1 {
+		t.Fatalf("dependency_unavailable rows = %d, want 1; rows = %+v", len(unavailable), rows)
+	}
+	var depPayload struct {
+		RunID     string `json:"run_id"`
+		TraceID   string `json:"trace_id"`
+		Reason    string `json:"reason"`
+		Toolchain string `json:"toolchain"`
+	}
+	if err := json.Unmarshal([]byte(unavailable[0].Payload), &depPayload); err != nil {
+		t.Fatalf("decode dependency_unavailable payload: %v", err)
+	}
+	if depPayload.RunID != string(execScenarioRunID) || depPayload.TraceID != string(execScenarioRunID) ||
+		depPayload.Reason != "dependency_unavailable" || depPayload.Toolchain != "go" {
+		t.Fatalf("dependency_unavailable payload = %+v", depPayload)
+	}
+	parked := scenarioRowsOfAction(rows, daemon.EventNeedsDependencyParked)
+	if len(parked) != 1 {
+		t.Fatalf("needs_dependency parked rows = %d, want 1", len(parked))
+	}
+	var parkedPayload struct {
+		Reason    string `json:"reason"`
+		Toolchain string `json:"toolchain"`
+	}
+	if err := json.Unmarshal([]byte(parked[0].Payload), &parkedPayload); err != nil {
+		t.Fatalf("decode needs_dependency payload: %v", err)
+	}
+	if parkedPayload.Reason != "needs_dependency" || parkedPayload.Toolchain != "go" {
+		t.Fatalf("needs_dependency payload = %+v", parkedPayload)
+	}
+	assertScenarioNoCommits(t, f, rows)
+	scenarioLogVerifyOK(t, f)
+	t.Logf("live dependency receipt: backend=podman image=%s run=%s "+
+		"reason=dependency_unavailable park=needs_dependency", image, execScenarioRunID)
 }
 
 // TestLiveCutoverBuiltBinariesWithoutDeno verifies an untagged CGO_ENABLED=0 exaix binary runs the

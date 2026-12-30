@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -69,7 +70,7 @@ func (a *Adapter) RunCommand(ctx context.Context, spec CommandRunSpec) (CommandR
 	if err != nil {
 		return CommandRunResult{}, err
 	}
-	if mountErr := validateCommandMounts(spec); mountErr != nil {
+	if mountErr := a.validateCommandMounts(ctx, spec); mountErr != nil {
 		return CommandRunResult{}, mountErr
 	}
 	workLimit, err := parseCommandSize(spec.Config.WorkDiskLimit)
@@ -107,7 +108,7 @@ func (a *Adapter) RunCommand(ctx context.Context, spec CommandRunSpec) (CommandR
 		Truncated: raw.StdoutCut || raw.StderrCut,
 	}
 	cleanupErr := a.cleanupCommandContainer(ctx, spec.CommandID)
-	diskErr := enforceWorkDiskLimit(ctx, spec.WorkDir, workLimit)
+	diskErr := a.enforceWorkDiskLimit(ctx, spec.WorkDir, workLimit)
 	finalErr := errors.Join(runErr, cleanupErr, diskErr)
 	logger.Info(EventRunCommandFinished,
 		commandFieldCommandID, spec.CommandID,
@@ -223,31 +224,79 @@ func commandWorkdir(cwd string) (string, error) {
 	return commandWorkDir + commandWorkSubdirSeparator + canonical, nil
 }
 
-func validateCommandMounts(spec CommandRunSpec) error {
-	if err := validateCommandWorkRoot(spec.WorkRoot); err != nil {
-		return err
-	}
-	if err := validateCommandWorkDir(spec.WorkRoot, spec.WorkDir); err != nil {
-		return err
-	}
-	return validateDepsSource(spec.DepsDir, spec.WorkDir, spec.DepsRoot)
+func (a *Adapter) validateCommandMounts(ctx context.Context, spec CommandRunSpec) error {
+	return validateCommandMounts(spec, func(path string) (bool, error) {
+		denied, err := inspectDeniedAncestor(path)
+		if err == nil {
+			return denied, nil
+		}
+		if !errors.Is(err, os.ErrPermission) {
+			return false, err
+		}
+		return a.deniedTreeThroughNamespace(ctx, path)
+	})
 }
 
-func validateCommandWorkRoot(root string) error {
+func validateCommandMounts(spec CommandRunSpec, tree deniedTreeCheck) error {
+	if err := validateCommandWorkRoot(spec.WorkRoot, tree); err != nil {
+		return err
+	}
+	if err := validateCommandWorkDir(spec.WorkRoot, spec.WorkDir, tree); err != nil {
+		return err
+	}
+	return validateDepsSource(spec.DepsDir, spec.WorkDir, spec.DepsRoot, tree)
+}
+
+func validateCommandWorkRoot(root string, tree deniedTreeCheck) error {
 	if !cleanAbsPath(root) || !resolvedPath(root) || root == string(filepath.Separator) ||
-		deniedSource(root) || deniedAncestor(root) || !kindMatches(root, mountKindDir) {
+		deniedSource(root) || treeHasDenied(tree, root) || !kindMatches(root, mountKindDir) {
 		return mountRefused(mountReasonUnsafePath)
 	}
 	return nil
 }
 
-func validateCommandWorkDir(root, workDir string) error {
+func validateCommandWorkDir(root, workDir string, tree deniedTreeCheck) error {
 	if !cleanAbsPath(workDir) || !resolvedPath(workDir) || workDir == string(filepath.Separator) ||
 		(workDir != root && !insideRoot(root, workDir)) ||
-		deniedSource(workDir) || deniedAncestor(workDir) || !kindMatches(workDir, mountKindDir) {
+		deniedSource(workDir) || treeHasDenied(tree, workDir) || !kindMatches(workDir, mountKindDir) {
 		return mountRefused(mountReasonUnsafePath)
 	}
 	return nil
+}
+
+func deniedTreeArgv(findPath, dir string) ([]string, error) {
+	if !cleanAbsPath(findPath) || !cleanAbsPath(dir) {
+		return nil, ErrMountRefused
+	}
+	return []string{
+		stagingUnshareArg, findPath, dir,
+		"(", "-name", exaDirName, "-o", "-name", daemonSocketName, ")",
+		"-print", "-quit",
+	}, nil
+}
+
+func (a *Adapter) deniedTreeThroughNamespace(ctx context.Context, dir string) (bool, error) {
+	findPath, ok := ResolveTrustedBinary(stagingHelperFind, DefaultTrustedDirs())
+	if !ok {
+		return false, errStagingHelperUnavailable
+	}
+	args, err := deniedTreeArgv(findPath, dir)
+	if err != nil {
+		return false, err
+	}
+	cleanCtx, cancel := context.WithTimeout(ctx, attempt.DefaultCleanupTimeout)
+	defer cancel()
+	raw, runErr := a.run(cleanCtx, ProcessRequest{
+		Executable:     string(attempt.BackendPodman),
+		Args:           args,
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: MaxProcessOutputBytes,
+		Timeout:        attempt.DefaultCleanupTimeout,
+	})
+	if runErr != nil || raw.ExitCode != 0 {
+		return false, ErrStagingInspection
+	}
+	return strings.TrimSpace(raw.Stdout) != "", nil
 }
 
 func buildCommandRunArgs(
@@ -293,11 +342,99 @@ func (a *Adapter) cleanupCommandContainer(ctx context.Context, commandID string)
 	return nil
 }
 
+var errWorkTreeUnreadable = errors.New("work_tree_unreadable")
+
+func (a *Adapter) enforceWorkDiskLimit(ctx context.Context, workDir string, limitBytes int64) error {
+	err := enforceWorkDiskLimit(ctx, workDir, limitBytes)
+	if err == nil || !errors.Is(err, errWorkTreeUnreadable) {
+		return err
+	}
+	return a.enforceWorkDiskLimitThroughNamespace(ctx, workDir, limitBytes)
+}
+
+func (a *Adapter) enforceWorkDiskLimitThroughNamespace(
+	ctx context.Context, workDir string, limitBytes int64,
+) error {
+	findPath, ok := ResolveTrustedBinary(stagingHelperFind, DefaultTrustedDirs())
+	if !ok {
+		return ErrWorkDiskLimit
+	}
+	args, err := workDiskArgv(findPath, workDir)
+	if err != nil {
+		return ErrWorkDiskLimit
+	}
+	cleanCtx, cancel := context.WithTimeout(ctx, attempt.DefaultCleanupTimeout)
+	defer cancel()
+	raw, runErr := a.run(cleanCtx, ProcessRequest{
+		Executable:     string(attempt.BackendPodman),
+		Args:           args,
+		Environment:    a.hostEnvCopy(),
+		MaxOutputBytes: MaxProcessOutputBytes,
+		Timeout:        attempt.DefaultCleanupTimeout,
+	})
+	if runErr != nil || raw.ExitCode != 0 || raw.StdoutCut {
+		return ErrWorkDiskLimit
+	}
+	return parseWorkDiskListing(raw.Stdout, limitBytes)
+}
+
+func workDiskArgv(findPath, workDir string) ([]string, error) {
+	if !cleanAbsPath(findPath) || !cleanAbsPath(workDir) {
+		return nil, ErrMountRefused
+	}
+	return []string{
+		stagingUnshareArg, findPath, workDir, "-xdev", "-printf", `%y|%n|%s` + "\n",
+	}, nil
+}
+
+func parseWorkDiskListing(output string, limitBytes int64) error {
+	var total int64
+	for line := range strings.SplitSeq(output, "\n") {
+		size, err := parseWorkDiskLine(line)
+		if err != nil {
+			return err
+		}
+		total += size
+		if total > limitBytes {
+			return ErrWorkDiskLimit
+		}
+	}
+	return nil
+}
+
+func parseWorkDiskLine(line string) (int64, error) {
+	if line == "" {
+		return 0, nil
+	}
+	kind, rest, ok := strings.Cut(line, "|")
+	if !ok {
+		return 0, platform.ErrUnsupportedTreeEntry
+	}
+	if kind == "d" {
+		return 0, nil
+	}
+	if kind != "f" && kind != "l" {
+		return 0, platform.ErrUnsupportedTreeEntry
+	}
+	linksText, sizeText, ok := strings.Cut(rest, "|")
+	if !ok || linksText != "1" {
+		return 0, platform.ErrUnsupportedTreeEntry
+	}
+	size, err := strconv.ParseInt(sizeText, commandDecimalBase, 64)
+	if err != nil || size < 0 {
+		return 0, ErrWorkDiskLimit
+	}
+	return size, nil
+}
+
 func enforceWorkDiskLimit(ctx context.Context, workDir string, limitBytes int64) error {
 	walkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attempt.DefaultCleanupTimeout)
 	defer cancel()
 	root, err := os.OpenRoot(workDir)
 	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return errWorkTreeUnreadable
+		}
 		return ErrWorkDiskLimit
 	}
 	defer func() { _ = root.Close() }()

@@ -63,6 +63,26 @@ func checkReactResponseCase(t *testing.T, tt reactResponseCase) {
 	assertReactActions(t, got.Actions, tt.wantActions)
 }
 
+func TestParseReActResponseRunCommandOptions(t *testing.T) {
+	t.Parallel()
+	const response = "```toml\n[[actions]]\ntool = \"run_command\"\n[actions.params]\n" +
+		"command = \"go\"\nargs = [\"test\", \"./...\"]\n```"
+	disabled := ParseReActResponse(response)
+	if len(disabled.Actions) != 0 || len(disabled.ParseErrors) != 1 ||
+		disabled.ParseErrors[0] != reactToolValidationMessage() {
+		t.Fatalf("disabled response = %+v, want one unsupported-tool error", disabled)
+	}
+	enabled := ParseReActResponse(response, CoreExecutionOptions{RunCommandEnabled: true})
+	if len(enabled.ParseErrors) != 0 || len(enabled.Actions) != 1 {
+		t.Fatalf("enabled response = %+v, want one run_command action", enabled)
+	}
+	want := reactAction("run_command", nil,
+		testToolParam("args", `["test","./..."]`),
+		testToolParam("command", `"go"`),
+	)
+	assertReactActions(t, enabled.Actions, []ReactAction{want})
+}
+
 func checkNullReactParams(t *testing.T) {
 	t.Helper()
 	actionValue := schemas.Value{

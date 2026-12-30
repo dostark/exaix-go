@@ -132,12 +132,12 @@ type ExecutionPromptError struct {
 // Error returns the refusal reason.
 func (e *ExecutionPromptError) Error() string { return e.Reason }
 
-func reactToolValidationMessage() string {
-	return "tool must be one of " + strings.Join(CoreExecutionToolNames(), ", ")
+func reactToolValidationMessage(options ...CoreExecutionOptions) string {
+	return "tool must be one of " + strings.Join(CoreExecutionToolNames(options...), ", ")
 }
 
 // ParseReActResponse parses one model reply into its thought, validated actions and completion flag.
-func ParseReActResponse(response string) ReactResponse {
+func ParseReActResponse(response string, options ...CoreExecutionOptions) ReactResponse {
 	thought, present := reactThought(response)
 	var actions []ReactAction
 	var parseErrors []string
@@ -160,7 +160,7 @@ func ParseReActResponse(response string) ReactResponse {
 			continue
 		}
 		for _, rawAction := range rawActions.Items {
-			action, ok := parseReactActionValue(rawAction, &parseErrors)
+			action, ok := parseReactActionValue(rawAction, &parseErrors, options...)
 			if ok {
 				actions = append(actions, action)
 			}
@@ -265,7 +265,9 @@ func tomlStringEnd(text string, start int) int {
 	return len(text)
 }
 
-func parseReactActionValue(value schemas.Value, parseErrors *[]string) (ReactAction, bool) {
+func parseReactActionValue(
+	value schemas.Value, parseErrors *[]string, options ...CoreExecutionOptions,
+) (ReactAction, bool) {
 	if value.Kind != schemas.KindMap {
 		*parseErrors = append(*parseErrors, "ReAct action is not an object")
 		return ReactAction{}, false
@@ -274,11 +276,11 @@ func parseReactActionValue(value schemas.Value, parseErrors *[]string) (ReactAct
 	tool := ""
 	toolValue, hasTool := value.Fields[reactActionToolKey]
 	if !hasTool || toolValue.Kind != schemas.KindString {
-		issues = append(issues, reactToolValidationMessage())
+		issues = append(issues, reactToolValidationMessage(options...))
 	} else {
 		tool = toolValue.Text
-		if _, ok := coreExecutionToolByName(tool); !ok {
-			issues = append(issues, reactToolValidationMessage())
+		if _, ok := coreExecutionToolByNameFor(tool, options); !ok {
+			issues = append(issues, reactToolValidationMessage(options...))
 		}
 	}
 	params := ToolParams{}

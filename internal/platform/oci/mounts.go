@@ -239,7 +239,7 @@ func validateMountedSource(
 		return nil
 	}
 	if mounted.Target == attempt.ContainerDepsDir {
-		if err := validateDepsSource(source, attemptRoot, depsRoot); err != nil {
+		if err := validateDepsSource(source, attemptRoot, depsRoot, deniedAncestorFailClosed); err != nil {
 			return err
 		}
 		if depsOverlapsMounts(source, ordered, mounted.Target) {
@@ -256,16 +256,27 @@ func validateMountedSource(
 	return nil
 }
 
-func validateDepsSource(source, protectedRoot, allowedDepsRoot string) error {
+type deniedTreeCheck func(path string) (bool, error)
+
+func deniedAncestorFailClosed(path string) (bool, error) { return deniedAncestor(path), nil }
+
+func treeHasDenied(tree deniedTreeCheck, path string) bool {
+	denied, err := tree(path)
+	return denied || err != nil
+}
+
+func validateDepsSource(
+	source, protectedRoot, allowedDepsRoot string, tree deniedTreeCheck,
+) error {
 	if !cleanAbsPath(source) || !resolvedPath(source) || source == string(filepath.Separator) ||
 		source == attempt.ContainerStagingDir || source == attempt.ContainerDepsDir ||
 		!kindMatches(source, mountKindDir) {
 		return mountRefused(mountReasonUnsafePath)
 	}
-	if deniedSource(source) || deniedAncestor(source) {
+	if deniedSource(source) || treeHasDenied(tree, source) {
 		return mountRefused(mountReasonDenied)
 	}
-	if err := validateAllowedDepsRoot(source, allowedDepsRoot); err != nil {
+	if err := validateAllowedDepsRoot(source, allowedDepsRoot, tree); err != nil {
 		return err
 	}
 	return validateDepsOutsideRoot(source, protectedRoot)
@@ -284,10 +295,10 @@ func validateDepsOutsideRoot(source, protectedRoot string) error {
 	return nil
 }
 
-func validateAllowedDepsRoot(source, allowedDepsRoot string) error {
+func validateAllowedDepsRoot(source, allowedDepsRoot string, tree deniedTreeCheck) error {
 	if allowedDepsRoot == "" || !cleanAbsPath(allowedDepsRoot) || !resolvedPath(allowedDepsRoot) ||
 		allowedDepsRoot == string(filepath.Separator) || !kindMatches(allowedDepsRoot, mountKindDir) ||
-		deniedSource(allowedDepsRoot) || deniedAncestor(allowedDepsRoot) {
+		deniedSource(allowedDepsRoot) || treeHasDenied(tree, allowedDepsRoot) {
 		return mountRefused(mountReasonOutsideRoot)
 	}
 	if source != allowedDepsRoot && !insideRoot(allowedDepsRoot, source) {
@@ -302,8 +313,16 @@ type deniedAncestorWalk struct {
 }
 
 func deniedAncestor(p string) bool {
+	denied, err := inspectDeniedAncestor(p)
+	return denied || err != nil
+}
+
+// inspectDeniedAncestor reports whether the tree below p contains a denied name and returns an access
+// error when the caller cannot read p. A caller with a namespace helper can use that error to inspect
+// a tree that the container UID owns.
+func inspectDeniedAncestor(p string) (bool, error) {
 	if p == string(filepath.Separator) {
-		return true
+		return true, nil
 	}
 	walk := deniedAncestorWalk{
 		remaining: maxDeniedAncestorEntries,
@@ -312,30 +331,31 @@ func deniedAncestor(p string) bool {
 	return walk.containsDenied(p, 0)
 }
 
-func (w *deniedAncestorWalk) containsDenied(dir string, depth int) bool {
+func (w *deniedAncestorWalk) containsDenied(dir string, depth int) (bool, error) {
 	if depth > maxDeniedAncestorDepth {
-		return true
+		return true, nil
 	}
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return true
+		return false, err
 	}
 	if !w.enter(resolved) {
-		return false
+		return false, nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return true
+		return false, err
 	}
 	for _, entry := range entries {
 		if !w.claimEntry() || deniedAncestorName(entry.Name()) {
-			return true
+			return true, nil
 		}
-		if w.childContainsDenied(dir, entry, depth) {
-			return true
+		denied, childErr := w.childContainsDenied(dir, entry, depth)
+		if childErr != nil || denied {
+			return denied, childErr
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (w *deniedAncestorWalk) enter(resolved string) bool {
@@ -354,31 +374,33 @@ func (w *deniedAncestorWalk) claimEntry() bool {
 	return true
 }
 
-func (w *deniedAncestorWalk) childContainsDenied(dir string, entry fs.DirEntry, depth int) bool {
+func (w *deniedAncestorWalk) childContainsDenied(
+	dir string, entry fs.DirEntry, depth int,
+) (bool, error) {
 	child := filepath.Join(dir, entry.Name())
 	if entry.Type()&fs.ModeSymlink != 0 {
 		return w.symlinkContainsDenied(child, depth)
 	}
 	if !entry.IsDir() {
-		return false
+		return false, nil
 	}
 	return w.containsDenied(child, depth+1)
 }
 
-func (w *deniedAncestorWalk) symlinkContainsDenied(path string, depth int) bool {
+func (w *deniedAncestorWalk) symlinkContainsDenied(path string, depth int) (bool, error) {
 	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return false
+		return false, nil //nolint:nilerr // A dangling symlink cannot reach a denied target.
 	}
 	if deniedAncestorName(filepath.Base(target)) {
-		return true
+		return true, nil
 	}
 	info, err := os.Stat(target)
 	if err != nil {
-		return true
+		return false, err
 	}
 	if !info.IsDir() {
-		return false
+		return false, nil
 	}
 	return w.containsDenied(target, depth+1)
 }

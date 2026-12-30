@@ -229,7 +229,7 @@ func (t *daemonValidationTree) HandOver(ctx context.Context) error {
 	if t == nil || t.runtime == nil {
 		return errValidationDepsRoot
 	}
-	if err := t.runtime.HandOverWork(ctx, t.dir); err != nil {
+	if err := t.runtime.HandOverWork(ctx, t.work); err != nil {
 		return err
 	}
 	if t.externalDeps {
@@ -250,7 +250,7 @@ func (t *daemonValidationTree) Reclaim(ctx context.Context) error {
 			return err
 		}
 	}
-	return t.runtime.ReclaimWork(ctx, t.dir)
+	return t.runtime.ReclaimWork(ctx, t.work)
 }
 
 // Release closes the tree handle and removes the temporary tree without removing an external cache.

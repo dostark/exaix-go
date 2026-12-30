@@ -45,7 +45,7 @@ func (l *reactLoop) runNativeCall(id string, action l0.ReactAction) l0.ToolResul
 		call := l0.ProviderToolCall{ID: id, Name: action.Tool, Input: action.Params}
 		result = executeCoreTool(l.ctx, l.executor, call)
 	}
-	canonical, err := l0.CanonicalizeCoreExecutionCall(action.Tool, action.Params)
+	canonical, err := l0.CanonicalizeCoreExecutionCall(action.Tool, action.Params, l.executor.options)
 	if err != nil {
 		canonical = l0.CanonicalizedToolCall{Name: action.Tool, Params: action.Params}
 	}

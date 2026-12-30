@@ -320,6 +320,7 @@ type executionContext struct {
 	portalRef      broker.PortalRef
 	format         l0.GitObjectFormat
 	baseCommit     l0.GitOID
+	runBase        l0.GitOID
 	classification leaf.DataClassification
 	taint          DependencyTaint
 }
@@ -364,12 +365,40 @@ func (s *stepExecutor) prepareRunContext(
 		}
 		return executionContext{}, "", err
 	}
+	runBase, err := trustedRunBaseOID(format, binding.run.Repository.BaseSHA, progress, baseCommit)
+	if err != nil {
+		return executionContext{}, "", &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
 	classification, taint := dependencyTrust(snapshot.Config.Portals, portalRef.Alias)
 	return executionContext{
 		binding: binding, snapshot: snapshot, round: round, timeoutMS: timeoutMS,
-		portalRef: portalRef, format: format, baseCommit: baseCommit,
+		portalRef: portalRef, format: format, baseCommit: baseCommit, runBase: runBase,
 		classification: classification, taint: taint,
 	}, "", nil
+}
+
+func trustedRunBaseOID(
+	format l0.GitObjectFormat, baseRevision string, progress l1.StepProgress, resolved l0.GitOID,
+) (l0.GitOID, error) {
+	placeholder := strings.Repeat("0", zeroRevisionLength)
+	if baseRevision == placeholder || baseRevision == string(l0.ZeroGitOID(format)) {
+		if progress.ExportedBase != "" {
+			baseOID, err := l0.ParseGitOID(format, progress.ExportedBase)
+			if err != nil || baseOID == l0.ZeroGitOID(format) {
+				return "", errors.New("exported base oid invalid")
+			}
+			return baseOID, nil
+		}
+		if resolved == l0.ZeroGitOID(format) {
+			return "", errors.New("base oid invalid")
+		}
+		return resolved, nil
+	}
+	baseOID, err := l0.ParseGitOID(format, baseRevision)
+	if err != nil || baseOID == l0.ZeroGitOID(format) || baseOID != resolved {
+		return "", errors.New("base oid invalid")
+	}
+	return baseOID, nil
 }
 
 // prepareAttempt waits while another attempt, such as a planning attempt, holds the single slot.
@@ -433,6 +462,8 @@ func (s *stepExecutor) exportAndExecute(
 	return s.finishExecution(ctx, stepAttemptState{
 		runID: runID, step: step, round: runCtx.round, grant: grant, stepPlan: runCtx.binding.step,
 		prepared: prepared, base: base, format: runCtx.format, response: response,
+		portalRef: runCtx.portalRef, runBase: runCtx.runBase,
+		approvedPaths: approvedPlanPaths(runCtx.binding.plan),
 	})
 }
 
@@ -1048,15 +1079,18 @@ func executionMaxIterations(value float64) (int, error) {
 }
 
 type stepAttemptState struct {
-	runID    leaf.RunID
-	step     int
-	round    int
-	grant    schemas.ApprovalGrant
-	stepPlan schemas.PlanStep
-	prepared *PreparedAttempt
-	base     l0.BaseExport
-	format   l0.GitObjectFormat
-	response AttemptRunResponse
+	runID         leaf.RunID
+	step          int
+	round         int
+	grant         schemas.ApprovalGrant
+	stepPlan      schemas.PlanStep
+	prepared      *PreparedAttempt
+	base          l0.BaseExport
+	format        l0.GitObjectFormat
+	response      AttemptRunResponse
+	portalRef     broker.PortalRef
+	runBase       l0.GitOID
+	approvedPaths []string
 }
 
 func (s *stepExecutor) finishExecution(ctx context.Context, state stepAttemptState) (StepOutcome, error) {
@@ -1115,24 +1149,41 @@ func (s *stepExecutor) finishFailedAttempt(ctx context.Context, state stepAttemp
 	return StepOutcome{Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round}, nil
 }
 
-func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAttemptState) (StepOutcome, error) {
+func (s *stepExecutor) completedStepResult(
+	ctx context.Context, state stepAttemptState,
+) (ExecutionWorkspace, attempt.StepResult, bool) {
 	report, hasReport := state.prepared.Report()
 	if !hasReport || report.StepResultSHA256 == "" {
-		return s.failAccepted(ctx, state, AttemptReasonStepResultMismatch)
+		return nil, attempt.StepResult{}, false
 	}
 	execWS, ok := state.prepared.Workspace().(ExecutionWorkspace)
 	if !ok {
-		return s.failAccepted(ctx, state, AttemptReasonStepResultMismatch)
+		return nil, attempt.StepResult{}, false
 	}
 	result, err := execWS.OpenStepResult(
 		ctx, state.prepared.Proof(), string(report.StepResultSHA256),
 	)
 	if err != nil || result.Outcome != stepResultOutcomeCompleted {
+		return nil, attempt.StepResult{}, false
+	}
+	return execWS, result, true
+}
+
+func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAttemptState) (StepOutcome, error) {
+	execWS, result, validResult := s.completedStepResult(ctx, state)
+	if !validResult {
 		return s.failAccepted(ctx, state, AttemptReasonStepResultMismatch)
 	}
 	candidate, reason := walkCandidate(ctx, execWS, state)
 	if reason != "" {
 		return s.failAccepted(ctx, state, reason)
+	}
+	tampered, tamperErr := s.checkCompletedTamper(ctx, state, candidate)
+	if tamperErr != nil {
+		return s.failAccepted(ctx, state, parkReasonExportFailed)
+	}
+	if tampered {
+		return s.finishCompletedTamper(state)
 	}
 	decision, kept, err := s.checkCandidateScope(ctx, state.base.Manifest, candidate, state.stepPlan)
 	if err != nil {
@@ -1164,6 +1215,69 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 		return StepOutcome{}, err
 	}
 	return outcome, nil
+}
+
+func (s *stepExecutor) checkCompletedTamper(
+	ctx context.Context, state stepAttemptState, candidate l0.TreeManifest,
+) (bool, error) {
+	changes, err := l0.DiffTrees(state.base.Manifest, candidate)
+	if err != nil {
+		return false, err
+	}
+	basePaths := manifestFilePaths(state.base.Manifest)
+	baseChanges := changesOnBasePaths(basePaths, changes)
+	if l0.CheckProtectedPaths(basePaths, baseChanges, state.approvedPaths) == nil {
+		return false, nil
+	}
+	if state.runBase != "" && state.runBase != state.base.Commit {
+		baseExport, exportErr := s.cfg.Broker.ExportBase(
+			ctx, state.portalRef, state.runBase, discardTreeSink{},
+		)
+		if exportErr != nil {
+			return false, exportErr
+		}
+		basePaths = manifestFilePaths(baseExport.Manifest)
+		baseChanges = changesOnBasePaths(basePaths, changes)
+	}
+	if l0.CheckProtectedPaths(basePaths, baseChanges, state.approvedPaths) == nil {
+		return false, nil
+	}
+	if err := appendTamperParked(ctx, s.cfg.ExecutionRuntime, s.cfg.Parks, tamperParkRequest{
+		RunID: state.runID, Grant: state.grant, Step: state.step, Round: state.round,
+		BasePaths: basePaths, Changes: baseChanges, Approved: state.approvedPaths,
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func changesOnBasePaths(basePaths []string, changes []l0.TreeChange) []l0.TreeChange {
+	base := make(map[string]struct{}, len(basePaths))
+	for _, path := range basePaths {
+		base[path] = struct{}{}
+	}
+	filtered := make([]l0.TreeChange, 0, len(changes))
+	for _, change := range changes {
+		path, ok := l0.CanonicalWorkPath(change.Path)
+		if !ok {
+			continue
+		}
+		if _, exists := base[path]; !exists {
+			continue
+		}
+		filtered = append(filtered, change)
+	}
+	return filtered
+}
+
+func (s *stepExecutor) finishCompletedTamper(state stepAttemptState) (StepOutcome, error) {
+	if err := state.prepared.releaseWorkspace(); err != nil {
+		return StepOutcome{}, err
+	}
+	return StepOutcome{
+		Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round,
+		RefusalReason: parkReasonTamperRule,
+	}, nil
 }
 
 // walkCandidate returns the full work tree of a finished attempt, or the reason to refuse it.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
@@ -217,7 +218,7 @@ func (s *StepScheduler) finalizePlanRun(
 	if candidate == "" {
 		candidate = l0.GitOID(progress.Head)
 	}
-	oids, err := s.finalizationOIDs(ctx, portalRef, run, grant, candidate)
+	oids, err := s.finalizationOIDs(ctx, portalRef, run, grant, progress, candidate)
 	if err != nil {
 		return true, s.cfg.Parks.ParkStepRun(ctx, runID, PlanReasonApprovalBindingMissing, grant, nil)
 	}
@@ -387,7 +388,7 @@ type finalizationOIDSet struct {
 
 func (s *StepScheduler) finalizationOIDs(
 	ctx context.Context, portalRef broker.PortalRef, run schemas.Run,
-	grant schemas.ApprovalGrant, candidate l0.GitOID,
+	grant schemas.ApprovalGrant, progress l1.StepProgress, candidate l0.GitOID,
 ) (finalizationOIDSet, error) {
 	git, err := s.cfg.Git.Git(portalRef)
 	if err != nil || git == nil {
@@ -400,19 +401,39 @@ func (s *StepScheduler) finalizationOIDs(
 	if grant.BaseRevision != run.Repository.BaseSHA {
 		return finalizationOIDSet{}, errors.New("base revision mismatch")
 	}
-	baseOID, err := l0.ParseGitOID(format, run.Repository.BaseSHA)
-	if err != nil || baseOID == l0.ZeroGitOID(format) {
-		return finalizationOIDSet{}, errors.New("base oid invalid")
-	}
-	grantBase, err := l0.ParseGitOID(format, grant.BaseRevision)
-	if err != nil || grantBase != baseOID {
-		return finalizationOIDSet{}, errors.New("grant base mismatch")
+	baseOID, err := finalizationBaseOID(format, run.Repository.BaseSHA, grant.BaseRevision, progress)
+	if err != nil {
+		return finalizationOIDSet{}, err
 	}
 	candidateOID, err := l0.ParseGitOID(format, string(candidate))
 	if err != nil || candidateOID == l0.ZeroGitOID(format) {
 		return finalizationOIDSet{}, errors.New("candidate oid invalid")
 	}
 	return finalizationOIDSet{format: format, base: baseOID, candidate: candidateOID}, nil
+}
+
+// finalizationBaseOID returns the trusted base commit of one run. A real request admission writes the
+// null placeholder as BaseSHA; the first exported base commit in durable progress binds that placeholder.
+func finalizationBaseOID(
+	format l0.GitObjectFormat, baseRevision, grantRevision string, progress l1.StepProgress,
+) (l0.GitOID, error) {
+	placeholder := strings.Repeat("0", zeroRevisionLength)
+	if baseRevision == placeholder || baseRevision == string(l0.ZeroGitOID(format)) {
+		baseOID, err := l0.ParseGitOID(format, progress.ExportedBase)
+		if err != nil || baseOID == l0.ZeroGitOID(format) {
+			return "", errors.New("exported base oid invalid")
+		}
+		return baseOID, nil
+	}
+	baseOID, err := l0.ParseGitOID(format, baseRevision)
+	if err != nil || baseOID == l0.ZeroGitOID(format) {
+		return "", errors.New("base oid invalid")
+	}
+	grantBase, err := l0.ParseGitOID(format, grantRevision)
+	if err != nil || grantBase != baseOID {
+		return "", errors.New("grant base mismatch")
+	}
+	return baseOID, nil
 }
 
 func readPlanForFinalization(
@@ -539,31 +560,47 @@ func tamperedPaths(
 	return paths, total
 }
 
+type tamperParkRequest struct {
+	RunID     leaf.RunID
+	Grant     schemas.ApprovalGrant
+	Step      int
+	Round     int
+	BasePaths []string
+	Changes   []l0.TreeChange
+	Approved  []string
+}
+
 func (s *StepScheduler) parkTamper(
 	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
 	progress l1.StepProgress, basePaths []string, changes []l0.TreeChange, approved []string,
 ) (bool, error) {
-	paths, total := tamperedPaths(basePaths, changes, approved)
-	round := committedRound(progress)
-	payload := tamperParkedPayload{
-		RunID: runID, TraceID: string(runID), Step: progress.Committed,
-		Round: round, Reason: parkReasonTamperRule,
-		PathCount: total, Paths: paths,
-	}
-	if err := appendExecutionRow(ctx, s.cfg.Journal, s.cfg.Clock, s.cfg.NewID, runID,
-		EventTamperParked, payload); err != nil {
-		return false, err
-	}
-	s.cfg.Logger.Warn(RecordTamperParked,
-		fieldRunID, string(runID), fieldTraceIDValue, string(runID),
-		fieldStep, progress.Committed, fieldRound, round,
-		fieldReasonCode, parkReasonTamperRule, fieldPathCount, total, fieldPaths, paths)
-	if err := s.cfg.Parks.ParkStepRun(
-		ctx, runID, parkReasonTamperRule, grant, nil,
-	); err != nil {
+	if err := appendTamperParked(ctx, s.cfg.ExecutionRuntime, s.cfg.Parks, tamperParkRequest{
+		RunID: runID, Grant: grant, Step: progress.Committed, Round: committedRound(progress),
+		BasePaths: basePaths, Changes: changes, Approved: approved,
+	}); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+func appendTamperParked(
+	ctx context.Context, rt ExecutionRuntime, parks *ParkWriter, req tamperParkRequest,
+) error {
+	paths, total := tamperedPaths(req.BasePaths, req.Changes, req.Approved)
+	payload := tamperParkedPayload{
+		RunID: req.RunID, TraceID: string(req.RunID), Step: req.Step,
+		Round: req.Round, Reason: parkReasonTamperRule,
+		PathCount: total, Paths: paths,
+	}
+	if err := appendExecutionRow(ctx, rt.Journal, rt.Clock, rt.NewID, req.RunID,
+		EventTamperParked, payload); err != nil {
+		return err
+	}
+	rt.Logger.Warn(RecordTamperParked,
+		fieldRunID, string(req.RunID), fieldTraceIDValue, string(req.RunID),
+		fieldStep, req.Step, fieldRound, req.Round,
+		fieldReasonCode, parkReasonTamperRule, fieldPathCount, total, fieldPaths, paths)
+	return parks.ParkStepRun(ctx, req.RunID, parkReasonTamperRule, req.Grant, nil)
 }
 
 func (s *StepScheduler) restoreProtectedBase(

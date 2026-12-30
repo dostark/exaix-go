@@ -238,14 +238,14 @@ func TestFixDaemonValidationTreeHandsOverAndReclaimsApprovedCache(t *testing.T) 
 	if err := tree.Reclaim(t.Context()); err != nil {
 		t.Fatalf("Reclaim: %v", err)
 	}
-	root := filepath.Dir(tree.WorkDir())
+	workDir := tree.WorkDir()
 	if err := tree.Release(); err != nil {
 		t.Fatalf("Release: %v", err)
 	}
 	ops := runtime.snapshot()
 	want := []string{
-		"handover:" + root, "handover:" + cacheDir,
-		"reclaim:" + cacheDir, "reclaim:" + root,
+		"handover:" + workDir, "handover:" + cacheDir,
+		"reclaim:" + cacheDir, "reclaim:" + workDir,
 	}
 	if !slices.Equal(ops, want) {
 		t.Fatalf("runtime operations = %v, want %v", ops, want)

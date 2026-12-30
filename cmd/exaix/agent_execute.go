@@ -350,7 +350,7 @@ func (l *reactLoop) handleResponse(
 	if l.task.NativeReplay != "" {
 		return l.handleNativeResponse(round)
 	}
-	parsed := l0.ParseReActResponse(round.Content)
+	parsed := l0.ParseReActResponse(round.Content, l.executor.options)
 	l.pending = appendExecutionParseErrors(l.pending, iteration, parsed.ParseErrors)
 	if parsed.Thought != "" {
 		l.addHistory(execRoleThought, parsed.Thought)
@@ -378,7 +378,7 @@ func (l *reactLoop) handleResponse(
 func (l *reactLoop) executeActions(actions []l0.ReactAction) (bool, *attempt.StepResult) {
 	allSucceeded := true
 	for _, action := range actions {
-		canonical, err := l0.CanonicalizeCoreExecutionCall(action.Tool, action.Params)
+		canonical, err := l0.CanonicalizeCoreExecutionCall(action.Tool, action.Params, l.executor.options)
 		if err != nil {
 			result := l.finish(execOutcomeFailed, fmt.Sprintf(coreToolUnsupportedFmt, action.Tool))
 			return false, &result

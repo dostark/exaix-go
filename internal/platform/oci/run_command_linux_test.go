@@ -643,6 +643,85 @@ func TestRunCommandEnforcesWorkDiskLimit(t *testing.T) {
 	}
 }
 
+func newHandoverTestRunner(
+	t *testing.T, listing, denied string,
+) (*fakeRunner, *oci.Adapter) {
+	t.Helper()
+	runner := &fakeRunner{}
+	runner.runFn = func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
+		if len(req.Args) == 0 {
+			return oci.RawProcessOutput{}, nil
+		}
+		switch req.Args[0] {
+		case "info":
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: podmanInfoJSON}, nil
+		case "run":
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: "ok"}, nil
+		case "rm":
+			return oci.RawProcessOutput{ExitCode: 0}, nil
+		case "inspect":
+			return oci.RawProcessOutput{ExitCode: 1, Stderr: "Error: no such object"}, nil
+		case "unshare":
+			if slices.Contains(req.Args, "-printf") {
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: listing}, nil
+			}
+			return oci.RawProcessOutput{ExitCode: 0, Stdout: denied}, nil
+		default:
+			return oci.RawProcessOutput{}, errors.New("unexpected podman subcommand")
+		}
+	}
+	adapter, err := oci.NewAdapter(runner.Run, attempt.BackendPodman)
+	if err != nil {
+		t.Fatalf("NewAdapter: %v", err)
+	}
+	return runner, adapter
+}
+
+func newLockedCommandSpec(t *testing.T) oci.CommandRunSpec {
+	t.Helper()
+	spec := newCommandSpec(t)
+	if err := os.Chmod(spec.WorkDir, 0o111); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(spec.WorkDir, 0o700) })
+	return spec
+}
+
+func TestRunCommandUsesNamespaceCheckForHandedOverTrees(t *testing.T) {
+	t.Run("clean tree within limit", func(t *testing.T) {
+		spec := newLockedCommandSpec(t)
+		runner, adapter := newHandoverTestRunner(t, "f|1|10\n", "")
+		result, err := adapter.RunCommand(t.Context(), spec)
+		if err != nil || result.Stdout != "ok" {
+			t.Fatalf("RunCommand = %+v, %v", result, err)
+		}
+		unshare := 0
+		for _, call := range runner.calls {
+			if len(call.Args) > 1 && call.Args[0] == "unshare" &&
+				slices.Contains(call.Args, "-printf") {
+				unshare++
+			}
+		}
+		if unshare == 0 {
+			t.Fatal("handed-over tree did not reach the namespace disk check")
+		}
+	})
+	t.Run("denied name refuses mount", func(t *testing.T) {
+		spec := newLockedCommandSpec(t)
+		_, adapter := newHandoverTestRunner(t, "f|1|10\n", "/work/.exa\n")
+		if _, err := adapter.RunCommand(t.Context(), spec); !errors.Is(err, oci.ErrMountRefused) {
+			t.Fatalf("RunCommand error = %v, want ErrMountRefused", err)
+		}
+	})
+	t.Run("oversized tree refuses", func(t *testing.T) {
+		spec := newLockedCommandSpec(t)
+		_, adapter := newHandoverTestRunner(t, "f|1|99999999\n", "")
+		if _, err := adapter.RunCommand(t.Context(), spec); !errors.Is(err, oci.ErrWorkDiskLimit) {
+			t.Fatalf("RunCommand error = %v, want ErrWorkDiskLimit", err)
+		}
+	})
+}
+
 func TestRunCommandCleansUpOnTimeoutAndStall(t *testing.T) {
 	cases := []struct {
 		name    string
