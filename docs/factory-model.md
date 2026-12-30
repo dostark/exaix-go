@@ -590,9 +590,12 @@ registry origin. It then commits one single-use grant for the run, step, toolcha
 occurrence, appends `run_command.dependency_approved` and moves `Parked → Executing` in one
 `JournalTx` before the host prefetch. A journal failure or duplicate grant calls no prefetcher. A
 failed prefetch keeps the grant and returns `dependency_prefetch_failed` without a repeated side
-effect. On success the daemon reruns the command. Refusal reasons are `needs_dependency_not_pending`,
-`dependency_local_only_refused`, `dependency_egress_denied`, `dependency_manifest_refused`,
-`dependency_already_approved` and `dependency_prefetch_failed`.
+effect. On success the daemon reruns the command. Approval works only while the parked attempt
+waits in the same daemon process; a daemon restart discards the pending approval state, and
+`dependency.approve` then refuses with `needs_dependency_not_pending`. Refusal reasons are
+`needs_dependency_not_pending`, `dependency_local_only_refused`, `dependency_egress_denied`,
+`dependency_manifest_refused`, `manifest_escape_refused`, `dependency_already_approved` and
+`dependency_prefetch_failed`.
 
 ### Text-mode ReAct core rules
 
@@ -807,7 +810,7 @@ The security row count is exact per park reason:
 | Broker unknown-outcome branch | The earlier effect row plus one park `result.Security` row | Effect row: `outcome_unknown`, `effect outcome is unknown`, `effect_ref=<effect-id>`. Park row: `outcome_unknown`, `run parked for an unknown effect outcome`, no `effect_ref`. |
 | `effect_failed` with nil caller | Zero rows | None. |
 | `effect_failed` on reconciled failure | One caller row | `denied`, `reconciliation receipt settled the effect`, `effect_ref=<effect-id>`. |
-| `tamper_rule` with nil caller | Zero rows | None; the separate `execution.tamper_parked` row records the paths. |
+| `tamper_rule` with nil caller | One `result.Security` row | `denied`, `run parked after tamper detection`, no `effect_ref`. |
 | Any other blocked park reason with nil caller | Zero rows | None. |
 
 ### Pass-1 validation and local CAS merge
@@ -835,10 +838,11 @@ or `EXA_ATTEMPT_TOKEN`. A non-zero exit or run error logs `execution.pass1_faile
 stdout and stderr, and parks `validation_failed`.
 
 A passing result calls `Broker.MergeLocal`. The merge verifies the committed effect-intent receipt
-through `IntentVerifier`, binds the full intent digest and ordered preconditions to
-`expected_base_sha`, the candidate tree and factory head, base ref, effect step and round, portal
-generation and repository, and requires the expected base to match or be an ancestor of the
-candidate. It advances the base ref from `refs/heads/factory/<run-id>` with `gitport.Port.UpdateRef`
+through `IntentVerifier`. The receipt binds the full intent digest, the ordered preconditions,
+`expected_base_sha`, the candidate tree and factory head, the factory `target_ref`, effect ID, step
+and round, portal generation, repository and `plan_digest` validity, and requires the expected base
+to match or be an ancestor of the candidate. `BaseRef` is validated separately and is not an intent
+field. It advances the base ref from `refs/heads/factory/<run-id>` with `gitport.Port.UpdateRef`
 compare-and-swap. A moved base logs `execution.cas_rejected` with `target_ref`, `expected_base_sha`,
 `observed_ref_sha` and `reason`, and parks `base_moved` without overwriting the target ref. An
 unknown update outcome logs `execution.cas_outcome_unknown` and parks `effect_reconciliation_required`.

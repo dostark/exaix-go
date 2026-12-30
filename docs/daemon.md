@@ -335,10 +335,13 @@ served only in state `ready`, and the daemon refuses a non-owner peer with `unau
 The daemon verifies that the run is parked at `needs_dependency` with the matching escalation and
 toolchain, checks the dependency manifests and the pinned registry egress binding, then commits
 one single-use grant, the `run_command.dependency_approved` row and the `Parked → Executing`
-transition before the host prefetch. A successful reply carries `ok` and the run ID as `trace_id`.
-Refusals carry `reason`: `needs_dependency_not_pending`, `dependency_local_only_refused`,
-`dependency_egress_denied`, `dependency_manifest_refused`, `dependency_already_approved`,
-`dependency_prefetch_failed`, `bad_request`, `unauthorized`, `not_ready` or `stopping`.
+transition before the host prefetch. Approval works only while the parked attempt waits in the
+same daemon process; a daemon restart discards the pending approval state, and a later
+`dependency.approve` refuses with `needs_dependency_not_pending`. A successful reply carries `ok`
+and the run ID as `trace_id`. Refusals carry `reason`: `needs_dependency_not_pending`,
+`dependency_local_only_refused`, `dependency_egress_denied`, `dependency_manifest_refused`,
+`manifest_escape_refused`, `dependency_already_approved`, `dependency_prefetch_failed`,
+`bad_request`, `unauthorized`, `not_ready` or `stopping`.
 [Attempt isolation](attempt-isolation.md#dependency-prefetch-and-retained-cache) lists the
 manifest, egress and cache rules.
 
@@ -374,7 +377,7 @@ An execution error parks the run once. The `run.parked` record and the escalatio
 | `effect_reconciliation_required` | The state of a Git effect or a local CAS merge cannot be read or settled, or its slot cannot be removed |
 | `approval_binding_missing` | The approval, the stored plan or the portal binding of the run is missing, damaged or no longer valid |
 | `verification_unported` | The plan finished, but command execution or Pass-1 finalization is not configured, for example with `[tools.run_command] enabled = false` |
-| `needs_dependency` | A command reported a missing dependency. Approve it with `dependency.approve` on `daemon.sock`; the run resumes after the host prefetch |
+| `needs_dependency` | A command reported a missing dependency. Approve it with `dependency.approve` on `daemon.sock` while the parked attempt waits in the same daemon process; the run resumes after the host prefetch. A daemon restart discards the pending approval state, and approval then refuses with `needs_dependency_not_pending` |
 | `tamper_rule` | An edit, deletion or new protected configuration path violated the immutable protected paths. The run makes no commit and the escalation kind is `tamper_detected` |
 | `validation_failed` | Pass-1 base-test validation could not run or exited non-zero. The record `execution.pass1_failed` gives bounded output |
 | `base_moved` | The base ref moved before the local CAS merge. The merge did not overwrite it. The record `execution.cas_rejected` gives the expected and observed refs |

@@ -263,13 +263,15 @@ as `effect_preconditions_mismatch` otherwise. Commit failures return `commit_fai
 `commit_message_invalid` or `commit_date_invalid`. No error or log record carries a host path.
 
 `Broker.MergeLocal` advances the run base ref from `refs/heads/factory/<run-id>` with
-`git update-ref` compare-and-swap under the verified effect-intent receipt. It binds the full intent
-digest and ordered preconditions to `expected_base_sha`, the candidate tree and factory head, base
-ref, effect step and round, portal generation and repository. For a later step or round the
-expected base must match or be an ancestor of the candidate. A moved target ref refuses `base_moved`
-without overwriting the competing head; a cancelled or unreadable ref outcome returns
-`commit_outcome_unknown`. The daemon logs `execution.cas_merged`, `execution.cas_rejected` or
-`execution.cas_outcome_unknown` and parks an unknown outcome at `effect_reconciliation_required`.
+`git update-ref` compare-and-swap under the verified effect-intent receipt. Through
+`validateLocalMergeIntent`, it binds the full intent digest, the ordered preconditions,
+`expected_base_sha`, the candidate tree and factory head, the factory `target_ref`, effect ID, step
+and round, portal generation, repository and `plan_digest` validity. For a later step or round the
+expected base must match or be an ancestor of the candidate. `BaseRef` is validated separately as a
+ref name and is not an intent field. A moved target ref refuses `base_moved` without overwriting the
+competing head; a cancelled or unreadable ref outcome returns `commit_outcome_unknown`. The daemon
+logs `execution.cas_merged`, `execution.cas_rejected` or `execution.cas_outcome_unknown` and parks
+an unknown outcome at `effect_reconciliation_required`.
 
 ## Refusal reasons
 

@@ -34,9 +34,10 @@ SHA-256 generation. `l1.LoadConfigFile` keeps the redacted projection used by
 
 `[paths]` holds the workspace-relative directories. `paths.deps` names the directory that
 holds one retained dependency cache per run and defaults to `.exa-deps`. The value must be a
-clean relative path outside `.exa`. Decode rejects an empty or `.` value, an absolute path, a
-path that is not clean, traversal segments, control characters, a backslash, a colon and any
-`.exa` or `daemon.sock` segment. The daemon creates `<root>/<paths.deps>/<run-id>` with mode
+clean relative path outside `paths.runtime` and `.exa`. Decode rejects an empty or `.` value, an
+absolute path, a path that is not clean, traversal segments, control characters, a backslash, a
+colon, any `.exa` or `daemon.sock` segment, and a value equal to, inside or an ancestor of
+`paths.runtime`. The daemon creates `<root>/<paths.deps>/<run-id>` with mode
 `0700` and mounts it read-only as `/deps` in command containers and Pass-1 validation
 containers. It keeps the cache for the run and does not remove it at validation release.
 [Attempt isolation](attempt-isolation.md#dependency-prefetch-and-retained-cache) owns the
@@ -408,7 +409,7 @@ A changed value applies to the next step attempt after a [reload](#durable-overr
 | --- | --- | --- | --- |
 | `agents.max_iterations` | `10` | `1` to `100` | Maximum model turns of one step. A fractional value parks the run with `execution_config_invalid` before the step runs. |
 | `agents.timeout_sec` | `60` | `1` to `300` | Attempt timeout in seconds. A value below `5` parks the run with `attempt_timeout` before an attempt starts. |
-| `agents.inject_aci_docs` | `false` | boolean | Adds guidance for each file tool to the prompt. |
+| `agents.inject_aci_docs` | `false` | boolean | Adds guidance for each offered execution tool, including `run_command` when enabled, to the prompt. |
 | `agents.aci_doc_prompt_max_chars` | `12000` | `1000` to `50000` | Maximum characters of that guidance. Guidance for one tool that does not fit is left out whole. |
 | `react.temperature` | `0.1` | `0` to `2` | Temperature of each model turn. |
 | `react.max_tokens` | `8192` | `100` to `100000`, integer | Maximum response tokens of each model turn. |

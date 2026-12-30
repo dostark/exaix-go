@@ -75,13 +75,14 @@ const (
 	runCommandRequiresParam = "run_command requires 'command' string param"
 )
 
-// CoreExecutionOptions selects optional core execution tools.
+// CoreExecutionOptions selects optional core execution tools. Pass one value; more than one entry
+// refuses the optional tools.
 type CoreExecutionOptions struct {
 	RunCommandEnabled bool
 }
 
 func runCommandOptionEnabled(options []CoreExecutionOptions) bool {
-	return len(options) > 0 && options[0].RunCommandEnabled
+	return len(options) == 1 && options[0].RunCommandEnabled
 }
 
 // ErrUnsupportedExecutionTool reports a plan or call naming a tool outside the core execution offer.
@@ -329,8 +330,9 @@ func ValidateCoreExecutionAction(action schemas.PlanAction, options ...CoreExecu
 	return nil
 }
 
-// ValidateCoreExecutionPlan validates the steps, action tools and writes of a persisted plan for the core offer.
-func ValidateCoreExecutionPlan(plan schemas.Plan, options ...CoreExecutionOptions) error {
+// ValidateCoreExecutionPlan validates the steps, action tools and writes of a persisted plan for the
+// fixed ten core file tools. It refuses run_command plan actions.
+func ValidateCoreExecutionPlan(plan schemas.Plan) error {
 	if !plan.Steps.IsSet() || len(plan.Steps.Value) == 0 {
 		return &PlanApprovalError{Reason: PlanApprovalReasonUnsupportedExecutionPlan}
 	}
@@ -346,7 +348,7 @@ func ValidateCoreExecutionPlan(plan schemas.Plan, options ...CoreExecutionOption
 			continue
 		}
 		for _, action := range step.Actions.Value {
-			if err := validatePersistedAction(action, options); err != nil {
+			if err := validatePersistedAction(action); err != nil {
 				return err
 			}
 		}
@@ -354,11 +356,11 @@ func ValidateCoreExecutionPlan(plan schemas.Plan, options ...CoreExecutionOption
 	return nil
 }
 
-func validatePersistedAction(action schemas.PlanAction, options []CoreExecutionOptions) error {
-	if err := ValidateCoreExecutionAction(action, options...); err != nil {
+func validatePersistedAction(action schemas.PlanAction) error {
+	if err := ValidateCoreExecutionAction(action); err != nil {
 		return err
 	}
-	return validatePlanWriteWith(action, options...)
+	return validatePlanWriteWith(action)
 }
 
 // CanonicalizeCoreExecutionCall canonicalizes a core tool name and its parameter aliases.

@@ -2125,6 +2125,7 @@ func TestCompletedStepBaseTestTamperParksF12(t *testing.T) {
 		payload["reason"] != "tamper_rule" || payload["path_count"] != float64(1) {
 		t.Fatalf("tamper payload = %v", payload)
 	}
+	assertTamperSecurityRow(t, f.f.journal)
 	if len(f.f.journal.rowsOf(daemon.EventGitCommitCreated)) != 0 ||
 		len(f.f.journal.rowsOf(string(schemas.FactoryEventEffectIntended))) != 0 {
 		t.Fatal("tamper park wrote a commit or effect intent")

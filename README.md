@@ -145,7 +145,9 @@ parks at `base_moved` without overwriting the ref. Without `run_command` wired, 
   merge and commit rules.
 
 Known limits: `run_command` uses an explicit argument vector and no shell. A run parked at
-`needs_dependency` resumes after owner approval; other parks do not resume. Real container isolation
+`needs_dependency` resumes after owner approval only while the parked attempt waits in the same
+daemon process; a daemon restart discards the pending approval state and approval refuses with
+`needs_dependency_not_pending`. Other parks do not resume. Real container isolation
 of a step is proven only by a receipt of the [live test](docs/tooling.md#attempt-runs) on your host. A
 skipped test is no proof.
 

@@ -639,7 +639,9 @@ The daemon derives the data classification and `local_only` taint from the trust
 configuration. A `hybrid` portal maps to `restricted` and a `local_only` taint. A missing,
 duplicate or invalid portal entry fails closed as `local_only`. A tainted request refuses approval
 with `dependency_local_only_refused`. Otherwise the owner sends `dependency.approve` on
-`daemon.sock` with `run_id` and `toolchain` (`go`, `node` or `python`).
+`daemon.sock` with `run_id` and `toolchain` (`go`, `node` or `python`). Approval works only while
+the parked attempt waits in the same daemon process; a daemon restart discards the pending
+approval state, and a later `dependency.approve` refuses with `needs_dependency_not_pending`.
 
 Before any prefetch, the daemon checks the parked state, validates each dependency manifest (at
 most 1 MiB) through the manifest escape checks, and authorizes the pinned registry origin through
@@ -672,8 +674,8 @@ prefetch.
 
 The `dependency.approve` refusal reasons are `needs_dependency_not_pending`,
 `dependency_local_only_refused`, `dependency_egress_denied`, `dependency_manifest_refused`,
-`dependency_already_approved` and `dependency_prefetch_failed`, plus `bad_request`, `unauthorized`,
-`not_ready` and `stopping`.
+`manifest_escape_refused`, `dependency_already_approved` and `dependency_prefetch_failed`, plus
+`bad_request`, `unauthorized`, `not_ready` and `stopping`.
 
 ### Pass-1 validation
 

@@ -699,6 +699,35 @@ func TestRunCommandToolGateNamesAndSchema(t *testing.T) {
 	if cwd, ok := runCommand.Parameters.Properties["cwd"]; !ok || cwd.Type != schemaTypeString {
 		t.Errorf("run_command cwd property = %+v, want string", cwd)
 	}
+	assertCoreToolsRefuseMultipleOptions(t, enabled)
+}
+
+func assertCoreToolsRefuseMultipleOptions(t *testing.T, enabled CoreExecutionOptions) {
+	t.Helper()
+	disabled := CoreExecutionOptions{RunCommandEnabled: false}
+	for _, tc := range multipleCoreOptions(enabled, disabled) {
+		if names := CoreExecutionToolNames(tc.options...); slices.Contains(names, string(leaf.ToolRunCommand)) {
+			t.Errorf("%s: CoreExecutionToolNames = %v, must not include run_command", tc.name, names)
+		}
+		if tools := CoreExecutionTools(tc.options...); slices.ContainsFunc(
+			tools, func(tool Tool) bool { return tool.Name == string(leaf.ToolRunCommand) },
+		) {
+			t.Errorf("%s: CoreExecutionTools must not include run_command", tc.name)
+		}
+	}
+}
+
+type multipleCoreOptionCase struct {
+	name    string
+	options []CoreExecutionOptions
+}
+
+func multipleCoreOptions(enabled, disabled CoreExecutionOptions) []multipleCoreOptionCase {
+	return []multipleCoreOptionCase{
+		{"enabled then disabled", []CoreExecutionOptions{enabled, disabled}},
+		{"disabled then enabled", []CoreExecutionOptions{disabled, enabled}},
+		{"two enabled", []CoreExecutionOptions{enabled, enabled}},
+	}
 }
 
 func TestRunCommandToolGateValidation(t *testing.T) {
@@ -715,10 +744,7 @@ func TestRunCommandToolGateValidation(t *testing.T) {
 	}
 	plan := testCorePlan(testPlanStep(1, toolName))
 	if err := ValidateCoreExecutionPlan(plan); !errors.Is(err, ErrUnsupportedExecutionTool) {
-		t.Errorf("default run_command plan error = %v, want ErrUnsupportedExecutionTool", err)
-	}
-	if err := ValidateCoreExecutionPlan(plan, enabled); err != nil {
-		t.Errorf("enabled run_command plan error = %v, want nil", err)
+		t.Errorf("run_command plan error = %v, want ErrUnsupportedExecutionTool", err)
 	}
 	params := ToolParams{testToolParam("command", `"go"`), testToolParam("args", `["test"]`)}
 	_, defaultErr := CanonicalizeCoreExecutionCall(toolName, params)
@@ -737,6 +763,27 @@ func TestRunCommandToolGateValidation(t *testing.T) {
 		toolName, ToolParams{testToolParam("command", `"go"`)}, enabled,
 	); invalid || msg != "" {
 		t.Errorf("run_command present command = (%q, %v), want accepted", msg, invalid)
+	}
+	assertCoreActionRefusesMultipleOptions(t, enabled, toolName, action, params)
+}
+
+func assertCoreActionRefusesMultipleOptions(
+	t *testing.T, enabled CoreExecutionOptions, toolName string, action schemas.PlanAction, params ToolParams,
+) {
+	t.Helper()
+	disabled := CoreExecutionOptions{RunCommandEnabled: false}
+	for _, tc := range multipleCoreOptions(enabled, disabled) {
+		if err := ValidateCoreExecutionAction(action, tc.options...); !errors.Is(err, ErrUnsupportedExecutionTool) {
+			t.Errorf("%s: run_command action error = %v, want ErrUnsupportedExecutionTool", tc.name, err)
+		}
+		if _, err := CanonicalizeCoreExecutionCall(toolName, params, tc.options...); !errors.Is(
+			err, ErrUnsupportedExecutionTool,
+		) {
+			t.Errorf("%s: run_command canonicalize error = %v, want ErrUnsupportedExecutionTool", tc.name, err)
+		}
+		if msg, invalid := CoreExecutionToolParamError(toolName, nil, tc.options...); invalid || msg != "" {
+			t.Errorf("%s: run_command missing command = (%q, %v), want no match", tc.name, msg, invalid)
+		}
 	}
 }
 

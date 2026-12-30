@@ -80,8 +80,8 @@ func validatePlanWrite(action schemas.PlanAction) error {
 	return validatePlanWriteWith(action)
 }
 
-func validatePlanWriteWith(action schemas.PlanAction, options ...CoreExecutionOptions) error {
-	_, _, err := planActionWrite(action, options...)
+func validatePlanWriteWith(action schemas.PlanAction) error {
+	_, _, err := planActionWrite(action)
 	if err == nil {
 		return nil
 	}
@@ -92,9 +92,9 @@ func validatePlanWriteWith(action schemas.PlanAction, options ...CoreExecutionOp
 }
 
 func planActionWrite(
-	action schemas.PlanAction, options ...CoreExecutionOptions,
+	action schemas.PlanAction,
 ) (call ExecutionWriteCall, ok bool, err error) {
-	if ValidateCoreExecutionAction(action, options...) != nil {
+	if ValidateCoreExecutionAction(action) != nil {
 		return call, false, &PlanApprovalError{Reason: PlanApprovalReasonUnsupportedExecutionTool}
 	}
 	if !IsExecutionWriteTool(CanonicalizeToolName(action.Tool)) {

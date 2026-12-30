@@ -500,6 +500,22 @@ func (p *pass1Fixture) run(t *testing.T) {
 	}
 }
 
+func assertTamperSecurityRow(t *testing.T, journal *planJournal) {
+	t.Helper()
+	rows := journal.rowsOf(l1.JournalActionSecurityEvaluated)
+	if len(rows) != 1 {
+		t.Fatalf("security rows = %d, want 1", len(rows))
+	}
+	event, err := schemas.DecodeSecurityEvent(rows[0].Payload, schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("decode security event: %v", err)
+	}
+	if event.Outcome != schemas.SecurityOutcomeDenied ||
+		event.Cause != "run parked after tamper detection" || event.EffectRef.IsSet() {
+		t.Fatalf("security event = %+v, want denied tamper park without effect_ref", event)
+	}
+}
+
 //nolint:gocognit,gocyclo // The test checks tamper park, events, tree cleanup and zero merges together.
 func TestPass1TamperParksAndBlocksMerge(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -523,6 +539,10 @@ func TestPass1TamperParksAndBlocksMerge(t *testing.T) {
 		paths, ok := payload["paths"].([]any)
 		if !ok || len(paths) != 1 || paths[0] != "pkg/a_test.go" {
 			t.Fatalf("tamper paths = %v, want pkg/a_test.go", payload["paths"])
+		}
+		assertTamperSecurityRow(t, p.f.journal)
+		if len(p.f.journal.rowsOf(daemon.EventGitCommitCreated)) != 0 {
+			t.Fatal("tamper park wrote git.commit.created rows")
 		}
 		if len(p.broker.mergeCalls) != 0 {
 			t.Fatalf("merge calls = %d, want none on tamper", len(p.broker.mergeCalls))
