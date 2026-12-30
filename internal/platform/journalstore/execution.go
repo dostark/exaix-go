@@ -508,6 +508,7 @@ func applyCommitPayload(progress *l1.StepProgress, payload commitCreatedPayload)
 		return errors.New("commit step is out of order")
 	}
 	progress.Committed = payload.Step
+	progress.CommittedRound = payload.Round
 	progress.Round = payload.Round
 	progress.Head = payload.Commit
 	progress.Tree = payload.Tree

@@ -184,6 +184,12 @@ func (g portPortalGit) TreeOIDOfCommit(ctx context.Context, _ broker.PortalRef, 
 	return g.port.TreeOIDOfCommit(ctx, commit)
 }
 
+func (g portPortalGit) IsAncestor(
+	ctx context.Context, _ broker.PortalRef, ancestor, descendant l0.GitOID,
+) (bool, error) {
+	return g.port.IsAncestor(ctx, ancestor, descendant)
+}
+
 func (g portPortalGit) HashBlob(
 	ctx context.Context, _ broker.PortalRef, size int64, r io.Reader,
 ) (l0.GitOID, error) {
@@ -753,6 +759,33 @@ func checkTreeOIDVectors(t *testing.T, format l0.GitObjectFormat) {
 	gotTree, err := l0.TreeObjectOID(manifest)
 	if err != nil || string(gotTree) != rootTree {
 		t.Fatalf("TreeObjectOID = %q, %v, want %q", gotTree, err, rootTree)
+	}
+}
+
+func TestIsAncestorBothFormats(t *testing.T) {
+	for _, format := range []l0.GitObjectFormat{l0.GitObjectFormatSHA1, l0.GitObjectFormatSHA256} {
+		t.Run(string(format), func(t *testing.T) {
+			dir := newRealRepo(t, format)
+			writeRepoFile(t, dir, "a.txt", "one\n", 0o644)
+			first := l0.GitOID(commitRepo(t, dir, "first"))
+			writeRepoFile(t, dir, "a.txt", "two\n", 0o644)
+			second := l0.GitOID(commitRepo(t, dir, "second"))
+			port := realPort(t, dir)
+			ok, err := port.IsAncestor(t.Context(), first, second)
+			if err != nil || !ok {
+				t.Fatalf("IsAncestor(first, second) = %v, %v; want true", ok, err)
+			}
+			ok, err = port.IsAncestor(t.Context(), second, first)
+			if err != nil || ok {
+				t.Fatalf("IsAncestor(second, first) = %v, %v; want false", ok, err)
+			}
+			if _, err = port.IsAncestor(t.Context(), l0.GitOID("bad"), second); err == nil {
+				t.Fatal("IsAncestor accepted an invalid OID")
+			}
+			if _, err = port.IsAncestor(t.Context(), first, l0.ZeroGitOID(format)); err == nil {
+				t.Fatal("IsAncestor accepted a zero OID")
+			}
+		})
 	}
 }
 

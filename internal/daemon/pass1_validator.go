@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/broker"
@@ -20,27 +21,48 @@ const (
 	EventTamperParked = "execution.tamper_parked"
 	// EventCASRejected records one local CAS merge refusal because the base ref moved.
 	EventCASRejected = "execution.cas_rejected"
+	// EventCASOutcomeUnknown records one local CAS merge with an unknown ref outcome.
+	EventCASOutcomeUnknown = "execution.cas_outcome_unknown"
 	// RecordTamperParked names the warn log record of one F12 tamper park.
 	RecordTamperParked = "execution.tamper_parked"
 	// RecordCASRejected names the warn log record of one local CAS merge refusal.
 	RecordCASRejected = "execution.cas_rejected"
+	// RecordCASOutcomeUnknown names the warn log record of one unknown local CAS merge outcome.
+	RecordCASOutcomeUnknown = "execution.cas_outcome_unknown"
+	// RecordCASMerged names the info log record of one accepted local CAS merge.
+	RecordCASMerged = "execution.cas_merged"
 	// RecordPass1Failed names the warn log record of one failed Pass-1 validation.
 	RecordPass1Failed = "execution.pass1_failed"
+	// RecordValidationCleanupFailed names the warn log record of one validation tree cleanup failure.
+	RecordValidationCleanupFailed = "execution.validation_cleanup_failed"
 
 	parkReasonTamperRule       = "tamper_rule"
 	parkReasonValidationFailed = "validation_failed"
 	parkReasonBaseMoved        = "base_moved"
+	parkReasonOutcomeUnknown   = "commit_outcome_unknown"
 
-	pass1ValidatorProgram = "go"
-	pass1ValidatorTestArg = "test"
-	pass1ValidatorPackage = "./..."
-	tamperPathReportLimit = 20
-	fieldTargetRef        = "target_ref"
-	fieldExpectedBaseSHA  = "expected_base_sha"
-	fieldObservedRefSHA   = "observed_ref_sha"
-	fieldPaths            = "paths"
-	fieldObjectFormat     = "object_format"
+	pass1ValidatorProgram  = "go"
+	pass1ValidatorTestArg  = "test"
+	pass1ValidatorPackage  = "./..."
+	tamperPathReportLimit  = 20
+	pass1ErrorLogMaxBytes  = 512
+	pass1OutputLogMaxBytes = 2048
+	fieldTargetRef         = "target_ref"
+	fieldExpectedBaseSHA   = "expected_base_sha"
+	fieldObservedRefSHA    = "observed_ref_sha"
+	fieldPaths             = "paths"
+	fieldObjectFormat      = "object_format"
+	fieldFinalizationError = "error"
+	fieldStdout            = "stdout"
+	fieldStderr            = "stderr"
+	fieldCommit            = "commit"
 )
+
+// ValidationTreeRuntime hands a validation tree to the container UID and reclaims it before removal.
+type ValidationTreeRuntime interface {
+	HandOverWork(ctx context.Context, dir string) error
+	ReclaimWork(ctx context.Context, dir string) error
+}
 
 // ValidationTree is a fresh host-side validation tree for one Pass-1 container run.
 type ValidationTree interface {
@@ -50,12 +72,14 @@ type ValidationTree interface {
 	DepsDir() string
 	CandidateSink() broker.BaseTreeSink
 	BaseSink() broker.BaseTreeSink
+	HandOver(ctx context.Context) error
+	Reclaim(ctx context.Context) error
 	Release() error
 }
 
-// ValidationTreeFactory prepares one fresh host-side validation tree.
+// ValidationTreeFactory prepares one fresh host-side validation tree for one run.
 type ValidationTreeFactory interface {
-	PrepareValidationTree(ctx context.Context, validationID string) (ValidationTree, error)
+	PrepareValidationTree(ctx context.Context, validationID string, runID leaf.RunID) (ValidationTree, error)
 }
 
 // FinalizationBroker exports Git trees and merges the verified candidate onto the base ref.
@@ -91,6 +115,16 @@ type casRejectedPayload struct {
 	TargetRef       string     `json:"target_ref"`
 	ExpectedBaseSHA string     `json:"expected_base_sha"`
 	ObservedRefSHA  string     `json:"observed_ref_sha"`
+	Reason          string     `json:"reason"`
+}
+
+type casOutcomeUnknownPayload struct {
+	RunID           leaf.RunID `json:"run_id"`
+	TraceID         string     `json:"trace_id"`
+	Step            int        `json:"step"`
+	Round           int        `json:"round"`
+	TargetRef       string     `json:"target_ref"`
+	ExpectedBaseSHA string     `json:"expected_base_sha"`
 	Reason          string     `json:"reason"`
 }
 
@@ -138,17 +172,25 @@ func (s *StepScheduler) pass1Config() (schemas.RunCommandConfig, bool) {
 	return cfg, true
 }
 
+func committedRound(progress l1.StepProgress) int {
+	if progress.CommittedRound > 0 {
+		return progress.CommittedRound
+	}
+	return progress.Round
+}
+
 //nolint:gocognit,gocyclo // Finalization checks binding, F12, Pass-1 validation and CAS in order.
 func (s *StepScheduler) finalizePlanRun(
 	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
 	progress l1.StepProgress, candidate l0.GitOID, provided l1.EffectIntentReceipt,
 ) (bool, error) {
+	runCfg, pass1Enabled := s.pass1Config()
+	if !pass1Enabled {
+		return false, nil
+	}
 	gate, err := s.openPortal(ctx, runID, grant, progress)
 	if err != nil || gate == portalClosed {
-		if err != nil {
-			return false, err
-		}
-		return true, nil
+		return gate != portalClosed, err
 	}
 	directory, err := s.cfg.Runs(runID)
 	if err != nil {
@@ -158,7 +200,7 @@ func (s *StepScheduler) finalizePlanRun(
 	if err != nil {
 		return true, s.cfg.Parks.ParkStepRun(ctx, runID, PlanReasonApprovalBindingMissing, grant, nil)
 	}
-	plan, err := readPlanForFinalization(ctx, directory)
+	plan, err := readPlanForFinalization(ctx, directory, grant.PlanDigest)
 	if err != nil {
 		return true, s.cfg.Parks.ParkStepRun(ctx, runID, PlanReasonApprovalBindingMissing, grant, nil)
 	}
@@ -169,12 +211,15 @@ func (s *StepScheduler) finalizePlanRun(
 		}
 		return true, s.cfg.Parks.ParkStepRun(ctx, runID, PlanReasonApprovalBindingMissing, grant, nil)
 	}
-	oids, err := s.finalizationOIDs(ctx, portalRef, run, progress, candidate)
+	if candidate == "" {
+		candidate = l0.GitOID(progress.Head)
+	}
+	oids, err := s.finalizationOIDs(ctx, portalRef, run, grant, candidate)
 	if err != nil {
 		return true, s.cfg.Parks.ParkStepRun(ctx, runID, PlanReasonApprovalBindingMissing, grant, nil)
 	}
 	format, baseOID, candidateOID := oids.format, oids.base, oids.candidate
-	runCfg, pass1Enabled := s.pass1Config()
+	step, round := progress.Committed, committedRound(progress)
 	baseExport, err := s.cfg.Broker.ExportBase(ctx, portalRef, baseOID, discardTreeSink{})
 	if err != nil {
 		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonExportFailed, grant, nil)
@@ -192,27 +237,13 @@ func (s *StepScheduler) finalizePlanRun(
 	if tamperErr := l0.CheckProtectedPaths(basePaths, changes, approved); tamperErr != nil {
 		return s.parkTamper(ctx, runID, grant, progress, basePaths, changes, approved)
 	}
-	if !pass1Enabled {
-		return false, nil
-	}
-	treeID, err := s.cfg.NewID()
-	if err != nil {
-		return false, err
-	}
-	tree, err := s.cfg.ValidatorTrees.PrepareValidationTree(ctx, treeID)
-	if err != nil || tree == nil {
-		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonExportFailed, grant, nil)
-	}
-	defer func() { _ = tree.Release() }()
-	if _, err = s.cfg.Broker.ExportBase(ctx, portalRef, candidateOID, tree.CandidateSink()); err != nil {
-		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonExportFailed, grant, nil)
-	}
-	if restoreErr := s.restoreProtectedBase(ctx, portalRef, baseOID, tree, basePaths, approved); restoreErr != nil {
-		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonExportFailed, grant, nil)
-	}
-	failed, passErr := s.runPass1Validator(ctx, runID, grant, progress, tree, runCfg, format)
-	if failed || passErr != nil {
-		return failed, passErr
+	handled, err := s.executeValidationTree(ctx, validationTreeRun{
+		runID: runID, grant: grant, progress: progress, portalRef: portalRef,
+		baseOID: baseOID, candidateOID: candidateOID, basePaths: basePaths,
+		approved: approved, format: format, cfg: runCfg,
+	})
+	if handled || err != nil {
+		return handled, err
 	}
 	receipt, found, err := s.finalMergeReceipt(ctx, runID, progress, provided)
 	if err != nil {
@@ -221,23 +252,116 @@ func (s *StepScheduler) finalizePlanRun(
 	if !found {
 		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonEffectReconciliation, grant, nil)
 	}
-	_, mergeErr := s.cfg.Broker.MergeLocal(ctx, broker.LocalMergeRequest{
+	intent, intentDigest, err := loadFinalEffectIntent(ctx, directory, runID, step, round, receipt)
+	if err != nil {
+		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonEffectReconciliation, grant, nil)
+	}
+	result, mergeErr := s.cfg.Broker.MergeLocal(ctx, broker.LocalMergeRequest{
 		RunID: runID, Portal: portalRef, BaseRef: run.Repository.BaseRef,
-		ExpectedBase: baseOID, Candidate: candidateOID, IntentReceipt: receipt,
+		ExpectedBase: baseOID, Candidate: candidateOID,
+		Step: step, Round: round, Intent: intent, IntentDigest: intentDigest,
+		IntentReceipt: receipt,
 	})
 	if mergeErr != nil {
-		if errors.Is(mergeErr, broker.ErrBaseMoved) {
-			return s.parkBaseMoved(ctx, runID, grant, progress, run, baseOID, mergeErr)
-		}
-		if ctx.Err() != nil {
-			return false, ctx.Err()
-		}
-		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonEffectFailed, grant, nil)
+		return s.handleMergeError(ctx, runID, grant, progress, run, baseOID, mergeErr)
 	}
+	s.cfg.Logger.Info(RecordCASMerged,
+		fieldRunID, string(runID), fieldTraceIDValue, string(runID),
+		fieldStep, step, fieldRound, round,
+		fieldTargetRef, result.TargetRef, fieldCommit, string(result.Commit))
 	if err := s.markRunIntegrated(ctx, runID, directory); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+func (s *StepScheduler) handleMergeError(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	progress l1.StepProgress, run schemas.Run, expected l0.GitOID, mergeErr error,
+) (bool, error) {
+	if errors.Is(mergeErr, broker.ErrBaseMoved) {
+		return s.parkBaseMoved(ctx, runID, grant, progress, run, expected, mergeErr)
+	}
+	if isFinalizationOutcomeUnknown(mergeErr) {
+		return s.parkFinalizationOutcomeUnknown(ctx, runID, grant, progress, run, expected)
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonEffectFailed, grant, nil)
+}
+
+type validationTreeRun struct {
+	runID        leaf.RunID
+	grant        schemas.ApprovalGrant
+	progress     l1.StepProgress
+	portalRef    broker.PortalRef
+	baseOID      l0.GitOID
+	candidateOID l0.GitOID
+	basePaths    []string
+	approved     []string
+	format       l0.GitObjectFormat
+	cfg          schemas.RunCommandConfig
+}
+
+//nolint:gocognit,gocyclo // The validation tree lifecycle checks export, restore, handover, reclaim and cleanup.
+func (s *StepScheduler) executeValidationTree(
+	ctx context.Context, run validationTreeRun,
+) (handled bool, retErr error) {
+	treeID, err := s.cfg.NewID()
+	if err != nil {
+		return false, err
+	}
+	tree, err := s.cfg.ValidatorTrees.PrepareValidationTree(ctx, treeID, run.runID)
+	if err != nil || tree == nil {
+		return true, s.cfg.Parks.ParkStepRun(ctx, run.runID, parkReasonExportFailed, run.grant, nil)
+	}
+	released := false
+	defer func() {
+		if released {
+			return
+		}
+		if cleanupErr := tree.Release(); cleanupErr != nil {
+			s.logValidationCleanupFailed(run.runID, cleanupErr)
+			if retErr == nil && !handled {
+				handled, retErr = false, cleanupErr
+			}
+		}
+	}()
+	if _, err = s.cfg.Broker.ExportBase(ctx, run.portalRef, run.candidateOID, tree.CandidateSink()); err != nil {
+		return true, s.cfg.Parks.ParkStepRun(ctx, run.runID, parkReasonExportFailed, run.grant, nil)
+	}
+	if restoreErr := s.restoreProtectedBase(
+		ctx, run.portalRef, run.baseOID, tree, run.basePaths, run.approved,
+	); restoreErr != nil {
+		return true, s.cfg.Parks.ParkStepRun(ctx, run.runID, parkReasonExportFailed, run.grant, nil)
+	}
+	if handOverErr := tree.HandOver(ctx); handOverErr != nil {
+		return true, s.cfg.Parks.ParkStepRun(ctx, run.runID, parkReasonExportFailed, run.grant, nil)
+	}
+	failed, passErr := s.runPass1Validator(ctx, run.runID, run.grant, run.progress, tree, run.cfg, run.format)
+	reclaimErr := tree.Reclaim(context.WithoutCancel(ctx))
+	if reclaimErr != nil {
+		s.logValidationReclaimFailed(run.runID, reclaimErr)
+	}
+	if failed || passErr != nil {
+		return failed, passErr
+	}
+	if reclaimErr != nil {
+		return true, s.cfg.Parks.ParkStepRun(ctx, run.runID, parkReasonExportFailed, run.grant, nil)
+	}
+	releaseErr := tree.Release()
+	released = true
+	if releaseErr != nil {
+		s.logValidationCleanupFailed(run.runID, releaseErr)
+		return false, releaseErr
+	}
+	return false, nil
+}
+
+func isFinalizationOutcomeUnknown(err error) bool {
+	return errors.Is(err, broker.ErrCommitOutcomeUnknown) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func (s *StepScheduler) finalizationPortalRef(
@@ -260,7 +384,7 @@ type finalizationOIDSet struct {
 
 func (s *StepScheduler) finalizationOIDs(
 	ctx context.Context, portalRef broker.PortalRef, run schemas.Run,
-	progress l1.StepProgress, candidate l0.GitOID,
+	grant schemas.ApprovalGrant, candidate l0.GitOID,
 ) (finalizationOIDSet, error) {
 	git, err := s.cfg.Git.Git(portalRef)
 	if err != nil || git == nil {
@@ -270,26 +394,27 @@ func (s *StepScheduler) finalizationOIDs(
 	if err != nil {
 		return finalizationOIDSet{}, err
 	}
-	baseSQL := progress.ExportedBase
-	if baseSQL == "" {
-		baseSQL = run.Repository.BaseSHA
+	if grant.BaseRevision != run.Repository.BaseSHA {
+		return finalizationOIDSet{}, errors.New("base revision mismatch")
 	}
-	baseOID, err := l0.ParseGitOID(format, baseSQL)
+	baseOID, err := l0.ParseGitOID(format, run.Repository.BaseSHA)
 	if err != nil || baseOID == l0.ZeroGitOID(format) {
 		return finalizationOIDSet{}, errors.New("base oid invalid")
 	}
-	candidateText := string(candidate)
-	if candidateText == "" {
-		candidateText = progress.Head
+	grantBase, err := l0.ParseGitOID(format, grant.BaseRevision)
+	if err != nil || grantBase != baseOID {
+		return finalizationOIDSet{}, errors.New("grant base mismatch")
 	}
-	candidateOID, err := l0.ParseGitOID(format, candidateText)
+	candidateOID, err := l0.ParseGitOID(format, string(candidate))
 	if err != nil || candidateOID == l0.ZeroGitOID(format) {
 		return finalizationOIDSet{}, errors.New("candidate oid invalid")
 	}
 	return finalizationOIDSet{format: format, base: baseOID, candidate: candidateOID}, nil
 }
 
-func readPlanForFinalization(ctx context.Context, directory *l1.RunDirectory) (schemas.Plan, error) {
+func readPlanForFinalization(
+	ctx context.Context, directory *l1.RunDirectory, digest leaf.Digest,
+) (schemas.Plan, error) {
 	slot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
 	if err != nil {
 		return schemas.Plan{}, err
@@ -298,11 +423,57 @@ func readPlanForFinalization(ctx context.Context, directory *l1.RunDirectory) (s
 	if err != nil {
 		return schemas.Plan{}, err
 	}
+	if PlanReplyDigest(raw) != digest {
+		return schemas.Plan{}, errors.New("plan digest mismatch")
+	}
 	plan, err := schemas.DecodePlan(raw, schemas.DefaultLimits())
-	if err != nil || !plan.Steps.IsSet() || len(plan.Steps.Value) == 0 {
+	if err != nil {
+		return schemas.Plan{}, errors.New("plan invalid")
+	}
+	if err := l0.ValidateCoreExecutionPlan(plan); err != nil {
+		return schemas.Plan{}, err
+	}
+	if !plan.Steps.IsSet() || len(plan.Steps.Value) == 0 {
 		return schemas.Plan{}, errors.New("plan invalid")
 	}
 	return plan, nil
+}
+
+func loadFinalEffectIntent(
+	ctx context.Context, directory *l1.RunDirectory, runID leaf.RunID,
+	step, round int, receipt l1.EffectIntentReceipt,
+) (schemas.EffectIntent, leaf.Digest, error) {
+	effectID, err := l1.EffectID(runID, step, round)
+	if err != nil {
+		return schemas.EffectIntent{}, "", err
+	}
+	if receipt.RunID != runID || receipt.EffectID != effectID {
+		return schemas.EffectIntent{}, "", errors.New("effect receipt mismatch")
+	}
+	if _, digestErr := leaf.ParseDigest(string(receipt.IntentDigest)); digestErr != nil {
+		return schemas.EffectIntent{}, "", digestErr
+	}
+	slot, err := l1.NewRunSlot(l1.RunSlotEffect, string(effectID))
+	if err != nil {
+		return schemas.EffectIntent{}, "", err
+	}
+	raw, err := directory.ReadRunContent(ctx, slot)
+	if err != nil {
+		return schemas.EffectIntent{}, "", err
+	}
+	digest := PlanReplyDigest(raw)
+	if digest != receipt.IntentDigest {
+		return schemas.EffectIntent{}, "", errors.New("effect intent digest mismatch")
+	}
+	intent, err := schemas.DecodeEffectIntent(raw, schemas.DefaultLimits())
+	if err != nil || intent.RunID != runID || intent.EffectID != effectID {
+		return schemas.EffectIntent{}, "", errors.New("effect intent invalid")
+	}
+	operationID, err := l1.OperationID(runID, step, round)
+	if err != nil || intent.OperationID != operationID || receipt.OperationID != string(operationID) {
+		return schemas.EffectIntent{}, "", errors.New("effect intent operation mismatch")
+	}
+	return intent, digest, nil
 }
 
 func manifestFilePaths(manifest l0.TreeManifest) []string {
@@ -348,7 +519,9 @@ func protectedPathsOf(basePaths, approved []string) map[string]struct{} {
 	return protected
 }
 
-func tamperedPaths(basePaths []string, changes []l0.TreeChange, approved []string) []string {
+func tamperedPaths(
+	basePaths []string, changes []l0.TreeChange, approved []string,
+) (reported []string, total int) {
 	paths := make([]string, 0)
 	for _, change := range changes {
 		if l0.CheckProtectedPaths(basePaths, []l0.TreeChange{change}, approved) != nil {
@@ -356,21 +529,23 @@ func tamperedPaths(basePaths []string, changes []l0.TreeChange, approved []strin
 		}
 	}
 	slices.Sort(paths)
+	total = len(paths)
 	if len(paths) > tamperPathReportLimit {
 		paths = paths[:tamperPathReportLimit]
 	}
-	return paths
+	return paths, total
 }
 
 func (s *StepScheduler) parkTamper(
 	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
 	progress l1.StepProgress, basePaths []string, changes []l0.TreeChange, approved []string,
 ) (bool, error) {
-	paths := tamperedPaths(basePaths, changes, approved)
+	paths, total := tamperedPaths(basePaths, changes, approved)
+	round := committedRound(progress)
 	payload := tamperParkedPayload{
 		RunID: runID, TraceID: string(runID), Step: progress.Committed,
-		Round: progress.Round, Reason: parkReasonTamperRule,
-		PathCount: len(paths), Paths: paths,
+		Round: round, Reason: parkReasonTamperRule,
+		PathCount: total, Paths: paths,
 	}
 	if err := appendExecutionRow(ctx, s.cfg.Journal, s.cfg.Clock, s.cfg.NewID, runID,
 		EventTamperParked, payload); err != nil {
@@ -378,8 +553,8 @@ func (s *StepScheduler) parkTamper(
 	}
 	s.cfg.Logger.Warn(RecordTamperParked,
 		fieldRunID, string(runID), fieldTraceIDValue, string(runID),
-		fieldStep, progress.Committed, fieldRound, progress.Round,
-		fieldReasonCode, parkReasonTamperRule, fieldPathCount, len(paths), fieldPaths, paths)
+		fieldStep, progress.Committed, fieldRound, round,
+		fieldReasonCode, parkReasonTamperRule, fieldPathCount, total, fieldPaths, paths)
 	if err := s.cfg.Parks.ParkStepRun(
 		ctx, runID, parkReasonTamperRule, grant, nil,
 	); err != nil {
@@ -423,17 +598,37 @@ func (s *StepScheduler) runPass1Validator(
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	s.cfg.Logger.Warn(RecordPass1Failed,
+	round := committedRound(progress)
+	attrs := []any{
 		fieldRunID, string(runID), fieldTraceIDValue, string(runID),
-		fieldStep, progress.Committed, fieldRound, progress.Round,
+		fieldStep, progress.Committed, fieldRound, round,
 		fieldExitCode, result.ExitCode, fieldTruncated, result.Truncated,
-		fieldObjectFormat, string(format))
+		fieldObjectFormat, string(format),
+		fieldStdout, boundedLogText(result.Stdout, pass1OutputLogMaxBytes),
+		fieldStderr, boundedLogText(result.Stderr, pass1OutputLogMaxBytes),
+	}
+	if runErr != nil {
+		attrs = append(attrs, fieldFinalizationError,
+			boundedLogText(runErr.Error(), pass1ErrorLogMaxBytes))
+	}
+	s.cfg.Logger.Warn(RecordPass1Failed, attrs...)
 	if err := s.cfg.Parks.ParkStepRun(
 		ctx, runID, parkReasonValidationFailed, grant, nil,
 	); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+func boundedLogText(raw string, limit int) string {
+	if len(raw) <= limit {
+		return raw
+	}
+	cut := limit
+	for cut > 0 && !utf8.ValidString(raw[:cut]) {
+		cut--
+	}
+	return raw[:cut] + "..."
 }
 
 func (s *StepScheduler) finalMergeReceipt(
@@ -443,10 +638,11 @@ func (s *StepScheduler) finalMergeReceipt(
 	if provided.RunID != "" && provided.EffectID != "" {
 		return provided, true, nil
 	}
-	if s.cfg.Receipts == nil || progress.Committed <= 0 || progress.Round <= 0 {
+	round := committedRound(progress)
+	if s.cfg.Receipts == nil || progress.Committed <= 0 || round <= 0 {
 		return l1.EffectIntentReceipt{}, false, nil
 	}
-	effectID, err := l1.EffectID(runID, progress.Committed, progress.Round)
+	effectID, err := l1.EffectID(runID, progress.Committed, round)
 	if err != nil {
 		return l1.EffectIntentReceipt{}, false, err
 	}
@@ -464,8 +660,9 @@ func (s *StepScheduler) parkBaseMoved(
 		targetRef = moved.TargetRef
 		observed = string(moved.Observed)
 	}
+	round := committedRound(progress)
 	payload := casRejectedPayload{
-		RunID: runID, TraceID: string(runID), Step: progress.Committed, Round: progress.Round,
+		RunID: runID, TraceID: string(runID), Step: progress.Committed, Round: round,
 		TargetRef: targetRef, ExpectedBaseSHA: string(expected), ObservedRefSHA: observed,
 		Reason: parkReasonBaseMoved,
 	}
@@ -475,7 +672,7 @@ func (s *StepScheduler) parkBaseMoved(
 	}
 	s.cfg.Logger.Warn(RecordCASRejected,
 		fieldRunID, string(runID), fieldTraceIDValue, string(runID),
-		fieldStep, progress.Committed, fieldRound, progress.Round,
+		fieldStep, progress.Committed, fieldRound, round,
 		fieldTargetRef, targetRef, fieldExpectedBaseSHA, string(expected),
 		fieldObservedRefSHA, observed, fieldReasonCode, parkReasonBaseMoved)
 	if err := s.cfg.Parks.ParkStepRun(
@@ -484,6 +681,45 @@ func (s *StepScheduler) parkBaseMoved(
 		return false, err
 	}
 	return true, nil
+}
+
+func (s *StepScheduler) parkFinalizationOutcomeUnknown(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	progress l1.StepProgress, run schemas.Run, expected l0.GitOID,
+) (bool, error) {
+	targetRef := "refs/heads/" + run.Repository.BaseRef
+	round := committedRound(progress)
+	payload := casOutcomeUnknownPayload{
+		RunID: runID, TraceID: string(runID), Step: progress.Committed, Round: round,
+		TargetRef: targetRef, ExpectedBaseSHA: string(expected), Reason: parkReasonOutcomeUnknown,
+	}
+	if err := appendExecutionRow(ctx, s.cfg.Journal, s.cfg.Clock, s.cfg.NewID, runID,
+		EventCASOutcomeUnknown, payload); err != nil {
+		return false, err
+	}
+	s.cfg.Logger.Warn(RecordCASOutcomeUnknown,
+		fieldRunID, string(runID), fieldTraceIDValue, string(runID),
+		fieldStep, progress.Committed, fieldRound, round,
+		fieldTargetRef, targetRef, fieldExpectedBaseSHA, string(expected),
+		fieldReasonCode, parkReasonOutcomeUnknown)
+	if err := s.cfg.Parks.ParkStepRun(
+		ctx, runID, parkReasonEffectReconciliation, grant, nil,
+	); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *StepScheduler) logValidationCleanupFailed(runID leaf.RunID, err error) {
+	s.cfg.Logger.Warn(RecordValidationCleanupFailed,
+		fieldRunID, string(runID), fieldReasonCode, "release_failed",
+		fieldFinalizationError, boundedLogText(err.Error(), pass1ErrorLogMaxBytes))
+}
+
+func (s *StepScheduler) logValidationReclaimFailed(runID leaf.RunID, err error) {
+	s.cfg.Logger.Warn(RecordValidationCleanupFailed,
+		fieldRunID, string(runID), fieldReasonCode, "reclaim_failed",
+		fieldFinalizationError, boundedLogText(err.Error(), pass1ErrorLogMaxBytes))
 }
 
 func (s *StepScheduler) markRunIntegrated(

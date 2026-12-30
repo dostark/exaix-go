@@ -37,6 +37,8 @@ type executionResources struct {
 	Lease             l1.EffectLease
 	Attempts          *daemon.AttemptCoordinator
 	Runtime           daemon.AttemptReclaimer
+	TreeRuntime       daemon.ValidationTreeRuntime
+	RunDepsRoot       string
 	Parks             *daemon.ParkWriter
 	CommandRunner     daemon.CommandRunner
 	ProviderSelection l0.ProviderSelection
@@ -83,6 +85,14 @@ func openExecution(res executionResources) (daemonExecution, error) {
 			return daemonExecution{}, err
 		}
 	}
+	finalizer, ok := res.Broker.(daemon.FinalizationBroker)
+	if !ok {
+		return daemonExecution{}, daemon.ErrInvalidStartup
+	}
+	receipts, ok := res.Journal.(daemon.EffectReceiptReader)
+	if !ok {
+		return daemonExecution{}, daemon.ErrInvalidStartup
+	}
 	var scheduler *daemon.StepScheduler
 	handoff, err := daemon.NewExecutionHandoff(daemon.ExecutionHandoffConfig{
 		ExecutionRuntime: rt, Approvals: res.Journal, Scanner: res.Journal,
@@ -111,13 +121,10 @@ func openExecution(res executionResources) (daemonExecution, error) {
 		ExecutionRuntime: rt, Parks: parks, State: res.Journal, Progress: res.Journal,
 		Handoff: handoff, Executor: executor, Runtime: res.Runtime,
 		Portals: res.Journal, ActivePortals: res.ActivePortals, Git: res.Git,
-		Config: res.Config, ValidatorTrees: daemonValidationTrees{}, CommandRunner: res.CommandRunner,
-	}
-	if finalizer, ok := res.Broker.(daemon.FinalizationBroker); ok {
-		schedulerCfg.Broker = finalizer
-	}
-	if receipts, ok := res.Journal.(daemon.EffectReceiptReader); ok {
-		schedulerCfg.Receipts = receipts
+		Config:         res.Config,
+		ValidatorTrees: daemonValidationTrees{depsRoot: res.RunDepsRoot, runtime: res.TreeRuntime},
+		CommandRunner:  res.CommandRunner,
+		Broker:         finalizer, Receipts: receipts,
 	}
 	scheduler, err = daemon.NewStepScheduler(schedulerCfg)
 	if err != nil {

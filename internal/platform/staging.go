@@ -74,6 +74,7 @@ type AttemptWorkspace struct {
 	agentSHA   leaf.Digest
 	attemptID  string
 	work       bool
+	depsDir    string
 	root       *os.Root
 	logger     *slog.Logger
 }
@@ -90,11 +91,31 @@ type executeWorkspace struct {
 	executable string
 	timeout    time.Duration
 	work       bool
+	depsDir    string
 }
 
 // PrepareExecuteWorkspace prepares one execute-step attempt workspace with the owned /work directory.
 func PrepareExecuteWorkspace(
 	attemptID, token string, files map[string][]byte, executable string, timeout time.Duration,
+) (*AttemptWorkspace, error) {
+	return prepareExecuteWorkspace(attemptID, token, files, executable, timeout, "")
+}
+
+// PrepareExecuteWorkspaceWithDeps prepares one execute-step attempt workspace with an external
+// owner-only dependency cache directory that outlives the attempt directory.
+func PrepareExecuteWorkspaceWithDeps(
+	attemptID, token string, files map[string][]byte, executable string, timeout time.Duration,
+	depsDir string,
+) (*AttemptWorkspace, error) {
+	if err := validateExternalDepsDir(depsDir); err != nil {
+		return nil, err
+	}
+	return prepareExecuteWorkspace(attemptID, token, files, executable, timeout, depsDir)
+}
+
+func prepareExecuteWorkspace(
+	attemptID, token string, files map[string][]byte, executable string, timeout time.Duration,
+	depsDir string,
 ) (*AttemptWorkspace, error) {
 	if !filepath.IsAbs(executable) || timeout < attempt.MinAttemptTimeout || timeout > attempt.MaxAttemptTimeout {
 		return nil, ErrAttemptWorkspace
@@ -103,7 +124,22 @@ func PrepareExecuteWorkspace(
 		return nil, err
 	}
 	return prepareAttemptWorkspace(attemptID, token, files, attempt.DefaultAssetPolicy(),
-		executeWorkspace{executable: executable, timeout: timeout, work: true})
+		executeWorkspace{executable: executable, timeout: timeout, work: true, depsDir: depsDir})
+}
+
+func validateExternalDepsDir(depsDir string) error {
+	if depsDir == "" || !filepath.IsAbs(depsDir) || filepath.Clean(depsDir) != depsDir {
+		return ErrAttemptWorkspace
+	}
+	resolved, err := filepath.EvalSymlinks(depsDir)
+	if err != nil || resolved != depsDir {
+		return ErrAttemptWorkspace
+	}
+	info, err := os.Lstat(depsDir)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != stagingDirMode {
+		return ErrAttemptWorkspace
+	}
+	return nil
 }
 
 func validateExecutionFiles(files map[string][]byte) error {
@@ -149,7 +185,7 @@ func prepareAttemptWorkspace(
 	if err != nil {
 		return nil, ErrAttemptWorkspace
 	}
-	ws, err := openAttemptDir(created, attemptID, executable, execute.work)
+	ws, err := openAttemptDir(created, attemptID, executable, execute)
 	if err != nil {
 		_ = os.RemoveAll(created)
 		return nil, err
@@ -190,9 +226,15 @@ func resolvedExecutable() (string, error) {
 	return resolved, nil
 }
 
-func openAttemptDir(created, attemptID, executable string, work bool) (*AttemptWorkspace, error) {
+func openAttemptDir(created, attemptID, executable string, execute executeWorkspace) (*AttemptWorkspace, error) {
 	dir, err := filepath.EvalSymlinks(created)
 	if err != nil || slices.Contains(strings.Split(dir, string(filepath.Separator)), ".exa") {
+		return nil, ErrAttemptWorkspace
+	}
+	if execute.depsDir != "" && pathWithin(dir, execute.depsDir) {
+		return nil, ErrAttemptWorkspace
+	}
+	if execute.depsDir != "" && pathWithin(execute.depsDir, dir) {
 		return nil, ErrAttemptWorkspace
 	}
 	if err = os.Chmod(dir, attemptDirMode); err != nil {
@@ -207,12 +249,17 @@ func openAttemptDir(created, attemptID, executable string, work bool) (*AttemptW
 		return nil, ErrAttemptWorkspace
 	}
 	return &AttemptWorkspace{
-		dir: dir, executable: executable, attemptID: attemptID, work: work, root: root,
-		logger: slog.New(slog.DiscardHandler),
+		dir: dir, executable: executable, attemptID: attemptID, work: execute.work,
+		depsDir: execute.depsDir, root: root, logger: slog.New(slog.DiscardHandler),
 	}, nil
 }
 
-func stageDirectories(work bool) []struct {
+func pathWithin(root, candidate string) bool {
+	rel, err := filepath.Rel(root, candidate)
+	return err == nil && rel != "." && !strings.HasPrefix(rel, "..") && filepath.IsLocal(rel)
+}
+
+func stageDirectories(work, externalDeps bool) []struct {
 	name string
 	mode fs.FileMode
 } {
@@ -229,16 +276,18 @@ func stageDirectories(work bool) []struct {
 			name string
 			mode fs.FileMode
 		}{workDirName, stagingDirMode})
-		dirs = append(dirs, struct {
-			name string
-			mode fs.FileMode
-		}{depsDirName, stagingDirMode})
+		if !externalDeps {
+			dirs = append(dirs, struct {
+				name string
+				mode fs.FileMode
+			}{depsDirName, stagingDirMode})
+		}
 	}
 	return dirs
 }
 
 func (ws *AttemptWorkspace) stage(rels []string, files map[string][]byte, token string, timeout time.Duration) error {
-	for _, dir := range stageDirectories(ws.work) {
+	for _, dir := range stageDirectories(ws.work, ws.depsDir != "") {
 		if err := ws.mkdirOwner(dir.name, dir.mode); err != nil {
 			return err
 		}
@@ -357,6 +406,9 @@ func (ws *AttemptWorkspace) WorkDir() string {
 func (ws *AttemptWorkspace) DepsDir() string {
 	if !ws.work {
 		return ""
+	}
+	if ws.depsDir != "" {
+		return ws.depsDir
 	}
 	return filepath.Join(ws.dir, depsDirName)
 }

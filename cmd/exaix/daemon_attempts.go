@@ -82,12 +82,23 @@ func openDaemonAttemptSeams(
 		logger.Warn(recordAttemptsUnavailable, daemonFieldReason, err.Error())
 		return nil
 	}
+	depsRoot := ""
+	if root != "" && startup.Config.Paths.Runtime != "" {
+		resolved, _, depsErr := platform.EnsureLocalDir(root, startup.Config.Paths.Runtime, "deps")
+		if depsErr != nil {
+			logger.Warn(recordAttemptsUnavailable, daemonFieldReason, "deps_root_invalid")
+			return nil
+		}
+		depsRoot = resolved
+	}
 	return &daemon.AttemptSeams{
-		Runtime:    &daemonWorkerRuntime{adapter: adapter, logger: logger},
-		Assets:     daemonAttemptAssets{blueprintsDir: workspacePath(root, startup.Config.Paths.Blueprints)},
-		Workspaces: daemonAttemptWorkspaces{logger: logger, executable: executable},
-		Channels:   daemonAttemptChannels{logger: logger},
-		NewToken:   newAttemptToken,
+		Runtime: &daemonWorkerRuntime{adapter: adapter, logger: logger},
+		Assets:  daemonAttemptAssets{blueprintsDir: workspacePath(root, startup.Config.Paths.Blueprints)},
+		Workspaces: daemonAttemptWorkspaces{
+			logger: logger, executable: executable, depsRoot: depsRoot,
+		},
+		Channels: daemonAttemptChannels{logger: logger},
+		NewToken: newAttemptToken,
 	}
 }
 
@@ -383,6 +394,7 @@ func stageSkill(
 type daemonAttemptWorkspaces struct {
 	logger     *slog.Logger
 	executable string
+	depsRoot   string
 }
 
 func (w daemonAttemptWorkspaces) Prepare(
@@ -390,11 +402,21 @@ func (w daemonAttemptWorkspaces) Prepare(
 ) (daemon.AttemptWorkspace, error) {
 	var ws *platform.AttemptWorkspace
 	var err error
-	if identity.Task == daemon.AttemptTaskExecuteStep {
+	switch {
+	case identity.Task == daemon.AttemptTaskExecuteStep && w.depsRoot != "":
+		depsDir, depsErr := ensureRunDepsDir(w.depsRoot, identity.RunID)
+		if depsErr != nil {
+			return nil, depsErr
+		}
+		ws, err = platform.PrepareExecuteWorkspaceWithDeps(
+			identity.AttemptID, identity.Token, assets.Files, w.executable,
+			identity.CompletionTimeout, depsDir,
+		)
+	case identity.Task == daemon.AttemptTaskExecuteStep:
 		ws, err = platform.PrepareExecuteWorkspace(
 			identity.AttemptID, identity.Token, assets.Files, w.executable, identity.CompletionTimeout,
 		)
-	} else {
+	default:
 		ws, err = platform.PrepareAttemptWorkspace(
 			identity.AttemptID, identity.Token, assets.Files, attempt.DefaultAssetPolicy(),
 		)

@@ -36,6 +36,7 @@ type PortalGit interface {
 	ReadBlobs(ctx context.Context, ref PortalRef, oids []l0.GitOID, visit BlobVisitor) error
 	ReadRef(ctx context.Context, ref PortalRef, name string) (l0.GitOID, bool, error)
 	TreeOIDOfCommit(ctx context.Context, ref PortalRef, commit l0.GitOID) (l0.GitOID, error)
+	IsAncestor(ctx context.Context, ref PortalRef, ancestor, descendant l0.GitOID) (bool, error)
 	HashBlob(ctx context.Context, ref PortalRef, size int64, r io.Reader) (l0.GitOID, error)
 	WriteTree(ctx context.Context, ref PortalRef, entries []l0.GitTreeEntry) (l0.GitOID, error)
 	CommitTree(ctx context.Context, ref PortalRef, req GitCommitInput) (l0.GitOID, error)

@@ -196,6 +196,7 @@ var ErrStepNotPending = errors.New("step_not_pending")
 // StepProgress is the durable execution progress of one run.
 type StepProgress struct {
 	Committed             int
+	CommittedRound        int
 	Round                 int
 	Head                  string
 	Tree                  string

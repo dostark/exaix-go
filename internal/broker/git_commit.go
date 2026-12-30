@@ -66,6 +66,10 @@ type LocalMergeRequest struct {
 	BaseRef       string
 	ExpectedBase  l0.GitOID
 	Candidate     l0.GitOID
+	Step          int
+	Round         int
+	Intent        schemas.EffectIntent
+	IntentDigest  leaf.Digest
 	IntentReceipt l1.EffectIntentReceipt
 }
 
@@ -270,6 +274,9 @@ func (b *Broker) MergeLocal(ctx context.Context, req LocalMergeRequest) (LocalMe
 	if err != nil {
 		return LocalMergeResult{}, ErrEffectPreconditionsMismatch
 	}
+	if intentErr := validateLocalMergeIntent(ctx, git, req, format, candidate); intentErr != nil {
+		return LocalMergeResult{}, intentErr
+	}
 	if err := requireFactoryCommit(ctx, git, req.Portal, req.RunID, candidate); err != nil {
 		return LocalMergeResult{}, err
 	}
@@ -298,8 +305,12 @@ func localMergeTargetRef(raw string) (string, error) {
 	return commitHeadsPrefix + raw, nil
 }
 
+//nolint:gocyclo // Field validation checks every request identity and portal field.
 func validateLocalMergeFields(req LocalMergeRequest, targetRef string) error {
 	if _, err := leaf.ParseRunID(string(req.RunID)); err != nil {
+		return ErrEffectPreconditionsMismatch
+	}
+	if req.Step < 1 || req.Round < 1 {
 		return ErrEffectPreconditionsMismatch
 	}
 	if req.Portal.Alias == "" || req.Portal.Generation == 0 || req.Portal.RepositoryID == "" {
@@ -312,10 +323,134 @@ func validateLocalMergeFields(req LocalMergeRequest, targetRef string) error {
 		req.IntentReceipt.RunID != req.RunID {
 		return ErrEffectPreconditionsMismatch
 	}
+	if _, err := leaf.ParseDigest(string(req.IntentDigest)); err != nil {
+		return ErrEffectPreconditionsMismatch
+	}
+	parsedRun, step, round, err := l1.ParseEffectID(req.IntentReceipt.EffectID)
+	if err != nil || parsedRun != req.RunID || step != req.Step || round != req.Round {
+		return ErrEffectPreconditionsMismatch
+	}
 	if !strings.HasPrefix(targetRef, "refs/") {
 		return ErrEffectPreconditionsMismatch
 	}
 	return nil
+}
+
+//nolint:gocognit,gocyclo // Local merge binding checks the intent digest, identity and all preconditions.
+func validateLocalMergeIntent(
+	ctx context.Context, git PortalGit, req LocalMergeRequest, format l0.GitObjectFormat, candidate l0.GitOID,
+) error {
+	raw, err := schemas.EncodeEffectIntent(req.Intent)
+	if err != nil {
+		return ErrEffectPreconditionsMismatch
+	}
+	digest := digestBytes(raw)
+	if digest != req.IntentDigest || req.IntentReceipt.IntentDigest != digest ||
+		req.IntentReceipt.RunID != req.RunID || req.IntentReceipt.EffectID != req.Intent.EffectID ||
+		req.Intent.RunID != req.RunID {
+		return ErrEffectPreconditionsMismatch
+	}
+	if req.Intent.Kind != leaf.EffectKindRefUpdate {
+		return ErrEffectPreconditionsMismatch
+	}
+	parsedRun, step, round, err := l1.ParseEffectID(req.Intent.EffectID)
+	if err != nil || parsedRun != req.RunID || step != req.Step || round != req.Round {
+		return ErrEffectPreconditionsMismatch
+	}
+	expectedOperation, err := l1.OperationID(parsedRun, step, round)
+	if err != nil || req.Intent.OperationID != expectedOperation ||
+		req.IntentReceipt.OperationID != string(expectedOperation) {
+		return ErrEffectPreconditionsMismatch
+	}
+	values, ok := localMergePreconditions(req.Intent)
+	if !ok {
+		return ErrEffectPreconditionsMismatch
+	}
+	baseCommit, err := l0.ParseGitOID(format, values["base_commit"])
+	if err != nil || baseCommit == l0.ZeroGitOID(format) {
+		return ErrEffectPreconditionsMismatch
+	}
+	treeOID, err := l0.ParseGitOID(format, values["candidate_tree_oid"])
+	if err != nil || treeOID == l0.ZeroGitOID(format) {
+		return ErrEffectPreconditionsMismatch
+	}
+	oldRef, err := l0.ParseGitOID(format, values["expected_old_ref"])
+	if err != nil {
+		return ErrEffectPreconditionsMismatch
+	}
+	expectedBase, err := l0.ParseGitOID(format, string(req.ExpectedBase))
+	if err != nil || expectedBase == l0.ZeroGitOID(format) {
+		return ErrEffectPreconditionsMismatch
+	}
+	if bindErr := validateLocalMergeBaseBinding(
+		ctx, git, req, format, baseCommit, oldRef, expectedBase,
+	); bindErr != nil {
+		return bindErr
+	}
+	if _, err := leaf.ParseDigest(values["plan_digest"]); err != nil ||
+		values["portal_generation"] != strconv.FormatUint(req.Portal.Generation, 10) ||
+		values["repository_id"] != string(req.Portal.RepositoryID) ||
+		values["target_ref"] != commitFactoryPrefix+string(req.RunID) {
+		return ErrEffectPreconditionsMismatch
+	}
+	actualTree, treeErr := git.TreeOIDOfCommit(ctx, req.Portal, candidate)
+	if treeErr != nil {
+		if errors.Is(treeErr, context.Canceled) || errors.Is(treeErr, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", ErrCommitOutcomeUnknown, treeErr)
+		}
+		return fmt.Errorf("%w: %w", ErrEffectPreconditionsMismatch, treeErr)
+	}
+	if actualTree != treeOID {
+		return ErrEffectPreconditionsMismatch
+	}
+	return nil
+}
+
+func validateLocalMergeBaseBinding(
+	ctx context.Context, git PortalGit, req LocalMergeRequest, format l0.GitObjectFormat,
+	baseCommit, oldRef, expectedBase l0.GitOID,
+) error {
+	if req.Step == 1 && req.Round == 1 {
+		if baseCommit != expectedBase || oldRef != l0.ZeroGitOID(format) {
+			return ErrEffectPreconditionsMismatch
+		}
+		return nil
+	}
+	if oldRef == l0.ZeroGitOID(format) || oldRef != baseCommit {
+		return ErrEffectPreconditionsMismatch
+	}
+	if baseCommit == expectedBase {
+		return nil
+	}
+	ancestor, ancestorErr := git.IsAncestor(ctx, req.Portal, expectedBase, req.Candidate)
+	if ancestorErr != nil {
+		if errors.Is(ancestorErr, context.Canceled) || errors.Is(ancestorErr, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", ErrCommitOutcomeUnknown, ancestorErr)
+		}
+		return fmt.Errorf("%w: %w", ErrEffectPreconditionsMismatch, ancestorErr)
+	}
+	if !ancestor {
+		return ErrEffectPreconditionsMismatch
+	}
+	return nil
+}
+
+func localMergePreconditions(intent schemas.EffectIntent) (map[string]string, bool) {
+	expected := []string{
+		"base_commit", "candidate_tree_oid", "expected_old_ref", "plan_digest",
+		"portal_generation", "repository_id", "target_ref",
+	}
+	if len(intent.Preconditions) != commitPreconditionN {
+		return nil, false
+	}
+	values := make(map[string]string, commitPreconditionN)
+	for index, name := range expected {
+		if intent.Preconditions[index].Name != name {
+			return nil, false
+		}
+		values[name] = intent.Preconditions[index].Value
+	}
+	return values, true
 }
 
 func validateLocalMergeOIDs(format l0.GitObjectFormat, req LocalMergeRequest) error {

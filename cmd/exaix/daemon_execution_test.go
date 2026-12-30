@@ -78,6 +78,12 @@ func (wiringBroker) CommitStep(
 	return broker.CommitResult{}, errors.New("unexpected commit")
 }
 
+func (wiringBroker) MergeLocal(
+	context.Context, broker.LocalMergeRequest,
+) (broker.LocalMergeResult, error) {
+	return broker.LocalMergeResult{}, errors.New("unexpected merge")
+}
+
 type wiringLease struct{}
 
 func (wiringLease) Hold(ctx context.Context, fn func() error) error {
@@ -92,6 +98,8 @@ type wiringReclaimer struct {
 }
 
 func (r wiringReclaimer) ReclaimAttempt(context.Context, string) error { return r.err }
+func (r wiringReclaimer) HandOverWork(context.Context, string) error   { return r.err }
+func (r wiringReclaimer) ReclaimWork(context.Context, string) error    { return r.err }
 
 type wiringPortalGit struct {
 	onResolve func(ctx context.Context, ref broker.PortalRef, baseRef string) (l0.GitObjectFormat, l0.GitOID, error)
@@ -126,6 +134,12 @@ func (g *wiringPortalGit) ReadRef(context.Context, broker.PortalRef, string) (l0
 
 func (g *wiringPortalGit) TreeOIDOfCommit(context.Context, broker.PortalRef, l0.GitOID) (l0.GitOID, error) {
 	return "", nil
+}
+
+func (g *wiringPortalGit) IsAncestor(
+	context.Context, broker.PortalRef, l0.GitOID, l0.GitOID,
+) (bool, error) {
+	return true, nil
 }
 
 func (g *wiringPortalGit) HashBlob(
@@ -166,15 +180,16 @@ func (p wiringActivePortals) ActivePortal(string) (broker.PortalActivation, bool
 }
 
 type executionWiringHarness struct {
-	portals daemon.ActivePortalReader
-	setup   *planningSetup
-	store   *journalstore.Store
-	runs    daemon.RunDirectoryFactory
-	config  func() daemon.PlanningConfigSnapshot
-	coord   *daemon.AttemptCoordinator
-	git     *wiringPortalGit
-	reclaim *wiringReclaimer
-	closeFn func()
+	portals  daemon.ActivePortalReader
+	setup    *planningSetup
+	store    *journalstore.Store
+	runs     daemon.RunDirectoryFactory
+	config   func() daemon.PlanningConfigSnapshot
+	coord    *daemon.AttemptCoordinator
+	git      *wiringPortalGit
+	reclaim  *wiringReclaimer
+	depsRoot string
+	closeFn  func()
 }
 
 func newExecutionWiringHarness(t *testing.T) *executionWiringHarness {
@@ -216,7 +231,8 @@ func newExecutionWiringHarness(t *testing.T) *executionWiringHarness {
 	return &executionWiringHarness{
 		portals: wiringActivePortals{instance: seedInstanceA},
 		setup:   s, store: store, runs: runs, config: cfg, coord: coord,
-		git: &wiringPortalGit{}, reclaim: &wiringReclaimer{}, closeFn: closeFn,
+		git: &wiringPortalGit{}, reclaim: &wiringReclaimer{}, depsRoot: t.TempDir(),
+		closeFn: closeFn,
 	}
 }
 
@@ -229,6 +245,7 @@ func (h *executionWiringHarness) resources() executionResources {
 		},
 		ActivePortals: h.portals,
 		Lease:         wiringLease{}, Attempts: h.coord, Runtime: h.reclaim,
+		TreeRuntime: h.reclaim, RunDepsRoot: h.depsRoot,
 		ProviderSelection: l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock", ID: "mock"},
 		ContextWindow:     daemon.DefaultPlanningContextWindowTokens, Skills: daemonPlanSkills{},
 		Image: wiringWorkerImage, Clock: time.Now, NewID: newUUIDv4,
@@ -342,6 +359,20 @@ func TestBuiltDaemonWiresExecutionScheduler(t *testing.T) {
 					t.Fatalf("openExecution(%s) err = %v, want ErrInvalidStartup", name, err)
 				}
 			})
+		}
+	})
+
+	t.Run("openExecution requires finalization broker and effect receipt reader", func(t *testing.T) {
+		h := newExecutionWiringHarness(t)
+		res := h.resources()
+		res.Broker = struct{ daemon.BrokerPort }{wiringBroker{}}
+		if _, err := openExecution(res); !errors.Is(err, daemon.ErrInvalidStartup) {
+			t.Fatalf("openExecution without FinalizationBroker err = %v, want ErrInvalidStartup", err)
+		}
+		res = h.resources()
+		res.Journal = struct{ daemonExecutionJournal }{h.store}
+		if _, err := openExecution(res); !errors.Is(err, daemon.ErrInvalidStartup) {
+			t.Fatalf("openExecution without EffectReceiptReader err = %v, want ErrInvalidStartup", err)
 		}
 	})
 

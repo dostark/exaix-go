@@ -79,6 +79,83 @@ func TestEffectIntentReceiptReadsCommittedIntent(t *testing.T) {
 	}
 }
 
+//nolint:gocognit,gocyclo // Bounded receipt branch cases cover ordering, effects, malformed rows and IDs.
+func TestEffectIntentReceiptBranches(t *testing.T) {
+	t.Run("latest matching row wins and other effects are skipped", func(t *testing.T) {
+		const runID = leaf.RunID("run-receipt-order")
+		effect1, err := l1.EffectID(runID, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		effect2, err := l1.EffectID(runID, 2, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		firstDigest := leaf.Digest(strings.Repeat("1", testEffectDigestHexLen))
+		secondDigest := leaf.Digest(strings.Repeat("2", testEffectDigestHexLen))
+		store := createdJournal(t)
+		appendFactoryEvent(t, store, "intent-1", runID, intentEvent(effect1, firstDigest))
+		appendFactoryEvent(t, store, "intent-other", runID, intentEvent(effect2, firstDigest))
+		secondAck := appendFactoryEvent(t, store, "intent-2", runID, intentEvent(effect1, secondDigest))
+		got, found, err := store.EffectIntentReceipt(t.Context(), runID, effect1)
+		if err != nil || !found {
+			t.Fatalf("EffectIntentReceipt = %+v, %v, %v; want latest row", got, found, err)
+		}
+		if got.RowID != "intent-2" || got.IntentDigest != secondDigest ||
+			got.Sequence != secondAck.LastSequence || got.HeadHash != secondAck.HeadHash {
+			t.Fatalf("receipt = %+v, want second row %+v", got, secondAck)
+		}
+		other, found, err := store.EffectIntentReceipt(t.Context(), runID, effect2)
+		if err != nil || !found || other.RowID != "intent-other" || other.IntentDigest != firstDigest {
+			t.Fatalf("other effect receipt = %+v, %v, %v", other, found, err)
+		}
+	})
+	t.Run("malformed effect row fails closed", func(t *testing.T) {
+		const runID = leaf.RunID("run-receipt-malformed")
+		effectID, err := l1.EffectID(runID, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := createdJournal(t)
+		insertRawJournalRow(t, store, "malformed-intent", string(runID),
+			string(schemas.FactoryEventEffectIntended), "{")
+		if _, found, err := store.EffectIntentReceipt(t.Context(), runID, effectID); err == nil || found {
+			t.Fatalf("malformed row found=%v err=%v, want error", found, err)
+		}
+	})
+	t.Run("invalid identities fail closed", func(t *testing.T) {
+		const runID = leaf.RunID("run-receipt-invalid")
+		otherRun := leaf.RunID("run-receipt-other")
+		effectID, err := l1.EffectID(runID, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		otherEffect, err := l1.EffectID(otherRun, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := createdJournal(t)
+		for name, call := range map[string]struct {
+			runID    leaf.RunID
+			effectID leaf.EffectID
+		}{
+			"invalid run id":       {runID: "bad run", effectID: effectID},
+			"invalid effect id":    {runID: runID, effectID: "bad-effect"},
+			"foreign effect run":   {runID: runID, effectID: otherEffect},
+			"empty run and effect": {runID: "", effectID: ""},
+		} {
+			t.Run(name, func(t *testing.T) {
+				if _, found, callErr := store.EffectIntentReceipt(
+					t.Context(), call.runID, call.effectID,
+				); callErr == nil || found {
+					t.Fatalf("EffectIntentReceipt(%q, %q) found=%v err=%v, want error",
+						call.runID, call.effectID, found, callErr)
+				}
+			})
+		}
+	})
+}
+
 //nolint:gocognit // The verifier test checks valid, tampered and missing rows together.
 func TestVerifyEffectIntent(t *testing.T) {
 	const runID = leaf.RunID("run-verify-intent")
@@ -453,7 +530,8 @@ func TestRunStepProgressTracksCommittedRounds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if progress.Committed != 1 || progress.Round != 2 || progress.Head != execTestCommitA ||
+		if progress.Committed != 1 || progress.CommittedRound != 1 || progress.Round != 2 ||
+			progress.Head != execTestCommitA ||
 			progress.PendingStep != 2 || progress.PendingRound != 1 {
 			t.Fatalf("progress = %+v", progress)
 		}

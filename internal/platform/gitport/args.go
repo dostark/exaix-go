@@ -96,6 +96,12 @@ func catFileBatchArgs(gitDir string) []string {
 	return []string{"--git-dir=" + gitDir, "cat-file", "--batch"}
 }
 
+func isAncestorArgs(gitDir string, ancestor, descendant l0.GitOID) []string {
+	return []string{
+		"--git-dir=" + gitDir, "merge-base", "--is-ancestor", string(ancestor), string(descendant),
+	}
+}
+
 func resolveTreeArgs(gitDir string, commit l0.GitOID) []string {
 	return []string{
 		"--git-dir=" + gitDir, gitRevParseCommand, gitVerifyFlag,

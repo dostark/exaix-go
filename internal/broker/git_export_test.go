@@ -82,6 +82,12 @@ func (g *exportTestPortalGit) ReadRef(context.Context, PortalRef, string) (l0.Gi
 	return "", false, errors.New("unused ReadRef")
 }
 
+func (g *exportTestPortalGit) IsAncestor(
+	context.Context, PortalRef, l0.GitOID, l0.GitOID,
+) (bool, error) {
+	return true, nil
+}
+
 func (g *exportTestPortalGit) HashBlob(
 	context.Context, PortalRef, int64, io.Reader,
 ) (l0.GitOID, error) {

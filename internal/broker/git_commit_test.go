@@ -68,6 +68,8 @@ type commitTestPortalGit struct {
 	commitErr         error
 	updateRefErr      error
 	readRefErr        error
+	readRefErrors     map[string]error
+	isAncestor        func(ancestor, descendant l0.GitOID) (bool, error)
 }
 
 type commitHashCall struct {
@@ -116,6 +118,9 @@ func (g *commitTestPortalGit) ReadBlobs(
 func (g *commitTestPortalGit) ReadRef(_ context.Context, _ PortalRef, name string) (
 	l0.GitOID, bool, error,
 ) {
+	if err, ok := g.readRefErrors[name]; ok {
+		return "", false, err
+	}
 	if g.readRefErr != nil {
 		return "", false, g.readRefErr
 	}
@@ -131,6 +136,15 @@ func (g *commitTestPortalGit) TreeOIDOfCommit(_ context.Context, _ PortalRef, co
 		return "", errors.New("missing commit")
 	}
 	return tree, nil
+}
+
+func (g *commitTestPortalGit) IsAncestor(
+	_ context.Context, _ PortalRef, ancestor, descendant l0.GitOID,
+) (bool, error) {
+	if g.isAncestor != nil {
+		return g.isAncestor(ancestor, descendant)
+	}
+	return true, nil
 }
 
 func (g *commitTestPortalGit) HashBlob(
@@ -989,22 +1003,39 @@ func newLocalMergeRequest(f *commitFixture, candidate l0.GitOID) LocalMergeReque
 	return LocalMergeRequest{
 		RunID: f.req.RunID, Portal: f.req.Portal, BaseRef: "main",
 		ExpectedBase: f.opts.baseCommit, Candidate: candidate,
+		Step: f.req.Step, Round: f.opts.round,
+		Intent: f.req.Intent, IntentDigest: f.req.IntentDigest,
 		IntentReceipt: f.req.IntentReceipt,
 	}
+}
+
+func stageFactoryCandidate(t *testing.T, f *commitFixture, candidate l0.GitOID) localMergeCandidateTree {
+	t.Helper()
+	tree, err := l0.TreeObjectOID(f.opts.candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.git.refs[f.req.TargetRef] = candidate
+	f.git.commitTrees[candidate] = tree
+	return localMergeCandidateTree{candidate: candidate, tree: tree}
+}
+
+type localMergeCandidateTree struct {
+	candidate l0.GitOID
+	tree      l0.GitOID
 }
 
 func TestMergeLocalAdvancesBaseRefOnMatchingBaseSHA(t *testing.T) {
 	t.Parallel()
 	f := newCommitFixture(t, nil)
-	candidate := l0.GitOID(strings.Repeat("3", 40))
-	f.git.refs[f.req.TargetRef] = candidate
+	staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
 	f.git.refs["refs/heads/main"] = f.opts.baseCommit
-	result, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, candidate))
+	result, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, staged.candidate))
 	if err != nil {
 		t.Fatalf("MergeLocal: %v", err)
 	}
-	if result.TargetRef != "refs/heads/main" || result.Commit != candidate {
-		t.Fatalf("result = %+v, want refs/heads/main at %s", result, candidate)
+	if result.TargetRef != "refs/heads/main" || result.Commit != staged.candidate {
+		t.Fatalf("result = %+v, want refs/heads/main at %s", result, staged.candidate)
 	}
 	if len(f.verifier.calls) != 1 || f.verifier.calls[0] != f.req.IntentReceipt {
 		t.Fatalf("verifier calls = %+v, want one intent receipt", f.verifier.calls)
@@ -1013,22 +1044,21 @@ func TestMergeLocalAdvancesBaseRefOnMatchingBaseSHA(t *testing.T) {
 		t.Fatalf("update ref calls = %+v, want one", f.git.updateRefCalls)
 	}
 	call := f.git.updateRefCalls[0]
-	if call.name != "refs/heads/main" || call.newOID != candidate || call.oldOID != f.opts.baseCommit {
-		t.Fatalf("update ref call = %+v, want main %s -> %s", call, f.opts.baseCommit, candidate)
+	if call.name != "refs/heads/main" || call.newOID != staged.candidate || call.oldOID != f.opts.baseCommit {
+		t.Fatalf("update ref call = %+v, want main %s -> %s", call, f.opts.baseCommit, staged.candidate)
 	}
-	if f.git.refs["refs/heads/main"] != candidate {
-		t.Fatalf("base ref = %s, want %s", f.git.refs["refs/heads/main"], candidate)
+	if f.git.refs["refs/heads/main"] != staged.candidate {
+		t.Fatalf("base ref = %s, want %s", f.git.refs["refs/heads/main"], staged.candidate)
 	}
 }
 
 func TestMergeLocalRefusesMovedBaseWithoutOverwriting(t *testing.T) {
 	t.Parallel()
 	f := newCommitFixture(t, nil)
-	candidate := l0.GitOID(strings.Repeat("3", 40))
+	staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
 	other := l0.GitOID(strings.Repeat("4", 40))
-	f.git.refs[f.req.TargetRef] = candidate
 	f.git.refs["refs/heads/main"] = other
-	_, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, candidate))
+	_, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, staged.candidate))
 	if !errors.Is(err, ErrBaseMoved) || !errors.Is(err, ErrEffectPreconditionsMismatch) {
 		t.Fatalf("MergeLocal error = %v, want ErrBaseMoved and ErrEffectPreconditionsMismatch", err)
 	}
@@ -1049,10 +1079,9 @@ func TestMergeLocalRequiresVerifiedIntentReceipt(t *testing.T) {
 	t.Parallel()
 	f := newCommitFixture(t, nil)
 	f.verifier.err = errors.New("receipt mismatch")
-	candidate := l0.GitOID(strings.Repeat("3", 40))
-	f.git.refs[f.req.TargetRef] = candidate
+	staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
 	f.git.refs["refs/heads/main"] = f.opts.baseCommit
-	_, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, candidate))
+	_, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, staged.candidate))
 	if !errors.Is(err, ErrEffectPreconditionsMismatch) {
 		t.Fatalf("MergeLocal error = %v, want ErrEffectPreconditionsMismatch", err)
 	}
@@ -1063,4 +1092,300 @@ func TestMergeLocalRequiresVerifiedIntentReceipt(t *testing.T) {
 	if f.git.refs["refs/heads/main"] != f.opts.baseCommit {
 		t.Fatalf("base ref moved to %s", f.git.refs["refs/heads/main"])
 	}
+}
+
+func TestMergeLocalRefusesNilVerifier(t *testing.T) {
+	t.Parallel()
+	f := newCommitFixture(t, nil)
+	staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
+	f.broker.cfg.IntentVerifier = nil
+	_, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, staged.candidate))
+	if !errors.Is(err, ErrReceiptVerifierMissing) {
+		t.Fatalf("MergeLocal error = %v, want ErrReceiptVerifierMissing", err)
+	}
+	if f.git.objectFormatCalls != 0 || len(f.git.updateRefCalls) != 0 {
+		t.Fatal("nil verifier invoked Git")
+	}
+}
+
+func TestFixMergeLocalBindsIntentAndPreconditions(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(*commitFixture, *LocalMergeRequest){
+		"stale prior-step receipt": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Step = 2
+			r.Round = 1
+		},
+		"wrong receipt round": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Round = 2
+		},
+		"wrong run id": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.RunID = leaf.RunID("22222222-2222-4333-8444-555555555555")
+		},
+		"wrong portal generation": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Portal.Generation++
+		},
+		"wrong portal alias": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Portal.Alias = "other"
+		},
+		"wrong expected base": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.ExpectedBase = l0.GitOID(strings.Repeat("5", 40))
+		},
+		"wrong intent digest": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.IntentDigest = leaf.Digest(strings.Repeat("f", 64))
+		},
+		"wrong receipt digest": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.IntentReceipt.IntentDigest = leaf.Digest(strings.Repeat("e", 64))
+		},
+		"wrong receipt effect": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.IntentReceipt.EffectID = leaf.EffectID("effect-other-step-1-round-1")
+		},
+		"wrong intent kind": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Intent.Kind = leaf.EffectKind("other")
+		},
+		"wrong base precondition": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Intent.Preconditions[0].Value = strings.Repeat("5", 40)
+		},
+		"wrong candidate tree precondition": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Intent.Preconditions[1].Value = strings.Repeat("6", 40)
+		},
+		"wrong expected old ref precondition": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Intent.Preconditions[2].Value = strings.Repeat("7", 40)
+		},
+		"wrong plan digest precondition": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Intent.Preconditions[3].Value = strings.Repeat("e", 64)
+		},
+		"wrong generation precondition": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Intent.Preconditions[4].Value = "99"
+		},
+		"wrong repository precondition": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Intent.Preconditions[5].Value = "portal/other"
+		},
+		"wrong target ref precondition": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Intent.Preconditions[6].Value = "refs/heads/other"
+		},
+		"missing precondition": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Intent.Preconditions = r.Intent.Preconditions[:6]
+		},
+		"reordered preconditions": func(_ *commitFixture, r *LocalMergeRequest) {
+			r.Intent.Preconditions[0], r.Intent.Preconditions[1] = r.Intent.Preconditions[1], r.Intent.Preconditions[0]
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newCommitFixture(t, nil)
+			staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
+			f.git.refs["refs/heads/main"] = f.opts.baseCommit
+			req := newLocalMergeRequest(f, staged.candidate)
+			mutate(f, &req)
+			if _, err := f.broker.MergeLocal(t.Context(), req); !errors.Is(err, ErrEffectPreconditionsMismatch) {
+				t.Fatalf("MergeLocal error = %v, want ErrEffectPreconditionsMismatch", err)
+			}
+			if len(f.git.updateRefCalls) != 0 || f.git.refs["refs/heads/main"] != f.opts.baseCommit {
+				t.Fatalf("refused merge changed base ref: calls=%+v ref=%s",
+					f.git.updateRefCalls, f.git.refs["refs/heads/main"])
+			}
+		})
+	}
+}
+
+func TestFixMergeLocalBindsMultiStepExpectedBaseByAncestry(t *testing.T) {
+	t.Parallel()
+	format := l0.GitObjectFormatSHA1
+	previous := l0.GitOID(strings.Repeat("2", 40))
+	runBase := l0.GitOID(strings.Repeat("1", 40))
+	opts := defaultCommitRequestOptions(t)
+	opts.step, opts.round = 2, 1
+	opts.baseCommit = previous
+	opts.expectedOld = previous
+	f := newCommitFixture(t, func(o *commitRequestOptions) { *o = opts })
+	staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
+	f.git.refs["refs/heads/main"] = runBase
+
+	req := newLocalMergeRequest(f, staged.candidate)
+	req.ExpectedBase = runBase
+	f.git.isAncestor = func(ancestor, descendant l0.GitOID) (bool, error) {
+		return ancestor == runBase && descendant == staged.candidate, nil
+	}
+	if _, err := f.broker.MergeLocal(t.Context(), req); err != nil {
+		t.Fatalf("multi-step MergeLocal with base ancestry: %v", err)
+	}
+
+	other := newCommitFixture(t, func(o *commitRequestOptions) { *o = opts })
+	stagedOther := stageFactoryCandidate(t, other, l0.GitOID(strings.Repeat("3", 40)))
+	other.git.refs["refs/heads/main"] = runBase
+	bad := newLocalMergeRequest(other, stagedOther.candidate)
+	bad.ExpectedBase = l0.GitOID(strings.Repeat("9", 40))
+	other.git.isAncestor = func(l0.GitOID, l0.GitOID) (bool, error) { return false, nil }
+	if _, err := other.broker.MergeLocal(t.Context(), bad); !errors.Is(err, ErrEffectPreconditionsMismatch) {
+		t.Fatalf("mismatched multi-step expected base error = %v, want ErrEffectPreconditionsMismatch", err)
+	}
+	if len(other.git.updateRefCalls) != 0 {
+		t.Fatal("mismatched multi-step expected base updated the ref")
+	}
+	_ = format
+}
+
+func TestFixMergeLocalBindsCandidateTreeAndFactoryHead(t *testing.T) {
+	t.Parallel()
+	t.Run("candidate tree differs from intent", func(t *testing.T) {
+		t.Parallel()
+		f := newCommitFixture(t, nil)
+		staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
+		f.git.commitTrees[staged.candidate] = l0.GitOID(strings.Repeat("9", 40))
+		f.git.refs["refs/heads/main"] = f.opts.baseCommit
+		_, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, staged.candidate))
+		if !errors.Is(err, ErrEffectPreconditionsMismatch) {
+			t.Fatalf("MergeLocal error = %v, want ErrEffectPreconditionsMismatch", err)
+		}
+		if len(f.git.updateRefCalls) != 0 {
+			t.Fatal("candidate tree mismatch updated the base ref")
+		}
+	})
+	t.Run("factory head differs", func(t *testing.T) {
+		t.Parallel()
+		f := newCommitFixture(t, nil)
+		staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
+		f.git.refs[f.req.TargetRef] = l0.GitOID(strings.Repeat("4", 40))
+		f.git.refs["refs/heads/main"] = f.opts.baseCommit
+		_, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, staged.candidate))
+		if !errors.Is(err, ErrEffectPreconditionsMismatch) {
+			t.Fatalf("MergeLocal error = %v, want ErrEffectPreconditionsMismatch", err)
+		}
+		if len(f.git.updateRefCalls) != 0 {
+			t.Fatal("factory head mismatch updated the base ref")
+		}
+	})
+	t.Run("factory ref missing", func(t *testing.T) {
+		t.Parallel()
+		f := newCommitFixture(t, nil)
+		staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
+		delete(f.git.refs, f.req.TargetRef)
+		f.git.refs["refs/heads/main"] = f.opts.baseCommit
+		_, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, staged.candidate))
+		if !errors.Is(err, ErrEffectPreconditionsMismatch) {
+			t.Fatalf("MergeLocal error = %v, want ErrEffectPreconditionsMismatch", err)
+		}
+	})
+	t.Run("factory ref read fails", func(t *testing.T) {
+		t.Parallel()
+		f := newCommitFixture(t, nil)
+		staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
+		f.git.refs["refs/heads/main"] = f.opts.baseCommit
+		f.git.readRefErr = errors.New("read failed")
+		if _, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, staged.candidate)); err == nil {
+			t.Fatal("factory ref read failure accepted")
+		}
+	})
+}
+
+func TestFixMergeLocalValidatesFieldsAndBaseRef(t *testing.T) {
+	t.Parallel()
+	for name, baseRef := range map[string]string{
+		"empty":        "",
+		"option":       "--force",
+		"traversal":    "main..other",
+		"control":      "main\nnext",
+		"wildcard":     "main*",
+		"backslash":    `main\\next`,
+		"invalid utf8": "main\xff",
+	} {
+		t.Run("base ref "+name, func(t *testing.T) {
+			t.Parallel()
+			f := newCommitFixture(t, nil)
+			staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
+			req := newLocalMergeRequest(f, staged.candidate)
+			req.BaseRef = baseRef
+			if _, err := f.broker.MergeLocal(t.Context(), req); !errors.Is(err, ErrEffectPreconditionsMismatch) {
+				t.Fatalf("MergeLocal(%q) error = %v, want ErrEffectPreconditionsMismatch", baseRef, err)
+			}
+			if f.git.objectFormatCalls != 0 || len(f.git.updateRefCalls) != 0 {
+				t.Fatal("invalid base ref invoked Git")
+			}
+		})
+	}
+	for name, mutate := range map[string]func(*LocalMergeRequest){
+		"invalid run id":     func(r *LocalMergeRequest) { r.RunID = "" },
+		"empty base ref":     func(r *LocalMergeRequest) { r.BaseRef = "" },
+		"empty portal alias": func(r *LocalMergeRequest) { r.Portal.Alias = "" },
+		"zero generation":    func(r *LocalMergeRequest) { r.Portal.Generation = 0 },
+		"empty repository":   func(r *LocalMergeRequest) { r.Portal.RepositoryID = "" },
+		"invalid digest":     func(r *LocalMergeRequest) { r.IntentReceipt.IntentDigest = "bad" },
+		"zero step":          func(r *LocalMergeRequest) { r.Step = 0 },
+		"zero round":         func(r *LocalMergeRequest) { r.Round = 0 },
+		"invalid candidate":  func(r *LocalMergeRequest) { r.Candidate = "bad" },
+		"invalid base":       func(r *LocalMergeRequest) { r.ExpectedBase = "bad" },
+		"zero base":          func(r *LocalMergeRequest) { r.ExpectedBase = l0.ZeroGitOID(l0.GitObjectFormatSHA1) },
+		"zero candidate":     func(r *LocalMergeRequest) { r.Candidate = l0.ZeroGitOID(l0.GitObjectFormatSHA1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newCommitFixture(t, nil)
+			staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
+			f.git.refs["refs/heads/main"] = f.opts.baseCommit
+			req := newLocalMergeRequest(f, staged.candidate)
+			mutate(&req)
+			if _, err := f.broker.MergeLocal(t.Context(), req); !errors.Is(err, ErrEffectPreconditionsMismatch) {
+				t.Fatalf("MergeLocal error = %v, want ErrEffectPreconditionsMismatch", err)
+			}
+			if len(f.git.updateRefCalls) != 0 {
+				t.Fatal("invalid field updated the base ref")
+			}
+		})
+	}
+}
+
+func TestFixMergeLocalRefUpdateOutcomes(t *testing.T) {
+	t.Parallel()
+	t.Run("idempotent current equals candidate", func(t *testing.T) {
+		t.Parallel()
+		f := newCommitFixture(t, nil)
+		staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
+		f.git.refs["refs/heads/main"] = staged.candidate
+		f.git.updateRefErr = errors.New("ref moved")
+		result, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, staged.candidate))
+		if err != nil || result.TargetRef != "refs/heads/main" || result.Commit != staged.candidate {
+			t.Fatalf("MergeLocal = %+v, %v; want idempotent success", result, err)
+		}
+		if len(f.git.updateRefCalls) != 1 || f.git.updateRefCalls[0].oldOID != f.opts.baseCommit {
+			t.Fatalf("update ref calls = %+v", f.git.updateRefCalls)
+		}
+	})
+	t.Run("update ref failure with unchanged expected base", func(t *testing.T) {
+		t.Parallel()
+		f := newCommitFixture(t, nil)
+		staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
+		f.git.refs["refs/heads/main"] = f.opts.baseCommit
+		f.git.updateRefErr = errors.New("io failure")
+		_, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, staged.candidate))
+		if !errors.Is(err, ErrCommitFailed) {
+			t.Fatalf("MergeLocal error = %v, want ErrCommitFailed", err)
+		}
+		if f.git.refs["refs/heads/main"] != f.opts.baseCommit {
+			t.Fatal("failed merge changed base ref")
+		}
+	})
+	t.Run("context cancellation is outcome unknown", func(t *testing.T) {
+		t.Parallel()
+		f := newCommitFixture(t, nil)
+		staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
+		f.git.refs["refs/heads/main"] = f.opts.baseCommit
+		f.git.updateRefErr = context.Canceled
+		_, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, staged.candidate))
+		if !errors.Is(err, ErrCommitOutcomeUnknown) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("MergeLocal error = %v, want unknown outcome with context.Canceled", err)
+		}
+	})
+	t.Run("unverified ref read is outcome unknown", func(t *testing.T) {
+		t.Parallel()
+		f := newCommitFixture(t, nil)
+		staged := stageFactoryCandidate(t, f, l0.GitOID(strings.Repeat("3", 40)))
+		f.git.refs["refs/heads/main"] = f.opts.baseCommit
+		f.git.updateRefErr = errors.New("io failure")
+		f.git.readRefErrors = map[string]error{"refs/heads/main": errors.New("read failed")}
+		_, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, staged.candidate))
+		if !errors.Is(err, ErrCommitOutcomeUnknown) {
+			t.Fatalf("MergeLocal error = %v, want ErrCommitOutcomeUnknown", err)
+		}
+	})
 }

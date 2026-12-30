@@ -274,6 +274,35 @@ func (p *Port) ReadRef(ctx context.Context, name string) (l0.GitOID, bool, error
 	return oid, true, nil
 }
 
+// IsAncestor reports whether ancestor is an ancestor of descendant in the repository commit graph.
+func (p *Port) IsAncestor(ctx context.Context, ancestor, descendant l0.GitOID) (bool, error) {
+	format, err := p.ObjectFormat(ctx)
+	if err != nil {
+		return false, err
+	}
+	if ancestorErr := validateCommitOID(format, ancestor); ancestorErr != nil {
+		return false, ancestorErr
+	}
+	if descendantErr := validateCommitOID(format, descendant); descendantErr != nil {
+		return false, descendantErr
+	}
+	if ancestor == l0.ZeroGitOID(format) || descendant == l0.ZeroGitOID(format) {
+		return false, errGitOperation
+	}
+	raw, err := p.run(ctx, isAncestorArgs(p.gitDir, ancestor, descendant))
+	if err != nil {
+		return false, err
+	}
+	switch raw.ExitCode {
+	case 0:
+		return true, nil
+	case gitRefAbsentExitCode:
+		return false, nil
+	default:
+		return false, errGitOperation
+	}
+}
+
 // TreeOIDOfCommit returns the tree OID of commit.
 func (p *Port) TreeOIDOfCommit(ctx context.Context, commit l0.GitOID) (l0.GitOID, error) {
 	format, err := p.ObjectFormat(ctx)

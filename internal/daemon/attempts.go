@@ -194,6 +194,8 @@ type AttemptIdentity struct {
 	TraceID   string
 	Token     string
 	Task      string
+	// RunID binds an execute-step attempt to its run so a retained dependency cache can be reused.
+	RunID leaf.RunID
 	// CompletionTimeout is the worker budget of an execute-step attempt, and zero for every other task.
 	CompletionTimeout time.Duration
 }
@@ -565,7 +567,7 @@ func (c *AttemptCoordinator) PrepareExecution(
 	run.attemptID = attemptID
 	identity := AttemptIdentity{
 		AttemptID: attemptID, TraceID: traceID, Token: token, Task: req.Task,
-		CompletionTimeout: req.EffectiveTimeout(),
+		RunID: req.RunID, CompletionTimeout: req.EffectiveTimeout(),
 	}
 	ws, err := c.seams.Workspaces.Prepare(ctx, identity, run.assets)
 	if err != nil {
@@ -602,7 +604,7 @@ func (c *AttemptCoordinator) RunPrepared(
 	run, ws := prepared.run, prepared.workspace
 	identity := AttemptIdentity{
 		AttemptID: run.attemptID, TraceID: run.traceID, Token: token,
-		Task: run.req.Task, CompletionTimeout: run.req.EffectiveTimeout(),
+		Task: run.req.Task, RunID: run.req.RunID, CompletionTimeout: run.req.EffectiveTimeout(),
 	}
 	if err := c.seams.Runtime.HandOverStaging(ctx, ws.StagingDir()); err != nil {
 		c.release(run, ws)
@@ -784,7 +786,9 @@ func (c *AttemptCoordinator) launch(ctx context.Context, run *attemptRun) Attemp
 		return c.refuse(ctx, run, AttemptReasonIsolationUnavailable)
 	}
 	run.attemptID = attemptID
-	identity := AttemptIdentity{AttemptID: attemptID, TraceID: run.traceID, Token: token, Task: run.req.Task}
+	identity := AttemptIdentity{
+		AttemptID: attemptID, TraceID: run.traceID, Token: token, Task: run.req.Task, RunID: run.req.RunID,
+	}
 	if run.req.Task == AttemptTaskExecuteStep {
 		identity.CompletionTimeout = run.req.EffectiveTimeout()
 	}

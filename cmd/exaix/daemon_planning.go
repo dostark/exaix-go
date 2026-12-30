@@ -257,13 +257,23 @@ func openDaemonPlanningWith(
 	if err != nil {
 		return failed(err)
 	}
+	runDepsRoot := ""
+	if startup.Config.Paths.Runtime != "" {
+		resolved, _, depsErr := platform.EnsureLocalDir(root, startup.Config.Paths.Runtime, "deps")
+		if depsErr != nil {
+			return failed(depsErr)
+		}
+		runDepsRoot = resolved
+	}
 	reclaimer, _ := attempts.Runtime.(daemon.AttemptReclaimer)
+	treeRuntime, _ := attempts.Runtime.(daemon.ValidationTreeRuntime)
 	continuationCfg := planningConfig(startup, selection, routePlan, configSource, os.LookupEnv)
 	continuationCfg.Skills = daemonPlanSkills{source: skills}
 	execution, err := openExecution(executionResources{
 		Journal: journal, Runs: runs, Blueprints: agents, Config: configSource,
 		Git: portal, Broker: portal.broker, ActivePortals: portal.broker, IgnoreCheck: ignoreCheck, Lease: e.lease,
-		Attempts: coordinator, Runtime: reclaimer, Parks: parks, CommandRunner: commandRuntime.runner,
+		Attempts: coordinator, Runtime: reclaimer, TreeRuntime: treeRuntime, RunDepsRoot: runDepsRoot,
+		Parks: parks, CommandRunner: commandRuntime.runner,
 		ProviderSelection: selection, Image: image, Clock: time.Now, NewID: newUUIDv4, Logger: logger,
 		ContextWindow: continuationCfg.ContextWindow, BudgetPolicy: continuationCfg.BudgetPolicy,
 		Skills: continuationCfg.Skills,

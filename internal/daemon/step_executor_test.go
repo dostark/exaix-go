@@ -79,6 +79,12 @@ func (g *executorPortalGit) TreeOIDOfCommit(context.Context, broker.PortalRef, l
 	return "", nil
 }
 
+func (g *executorPortalGit) IsAncestor(
+	context.Context, broker.PortalRef, l0.GitOID, l0.GitOID,
+) (bool, error) {
+	return true, nil
+}
+
 func (g *executorPortalGit) HashBlob(
 	context.Context, broker.PortalRef, int64, io.Reader,
 ) (l0.GitOID, error) {

@@ -419,6 +419,21 @@ func (p portalGitPort) TreeOIDOfCommit(
 	return oid, nil
 }
 
+func (p portalGitPort) IsAncestor(
+	ctx context.Context, ref broker.PortalRef, ancestor, descendant l0.GitOID,
+) (bool, error) {
+	var ok bool
+	err := p.runCall(ctx, ref, func(ctx context.Context, port *gitport.Port) error {
+		var ancestorErr error
+		ok, ancestorErr = port.IsAncestor(ctx, ancestor, descendant)
+		return ancestorErr
+	})
+	if err != nil {
+		return false, err
+	}
+	return ok, nil
+}
+
 func (p portalGitPort) HashBlob(
 	ctx context.Context, ref broker.PortalRef, size int64, r io.Reader,
 ) (l0.GitOID, error) {

@@ -6,10 +6,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
 )
 
@@ -17,19 +19,36 @@ const (
 	validationTempPrefix = "exaix-validation-"
 	validationWorkDir    = "work"
 	validationDepsDir    = "deps"
-	validationRootMode   = 0o711
-	validationDirMode    = 0o755
+	validationRootMode   = 0o700
+	validationDirMode    = 0o700
+	validationFileMode   = 0o600
+	validationExecMode   = 0o700
+	runDepsDirMode       = 0o700
 )
 
-// daemonValidationTrees prepares fresh validation trees for Pass-1 validation.
-type daemonValidationTrees struct{}
+var errValidationDepsRoot = errors.New("validation_deps_root_invalid")
 
-// PrepareValidationTree creates a fresh host validation tree with work and deps directories.
-func (daemonValidationTrees) PrepareValidationTree(
-	ctx context.Context, _ string,
+// daemonValidationTrees prepares fresh validation trees for Pass-1 validation.
+type daemonValidationTrees struct {
+	depsRoot string
+	runtime  daemon.ValidationTreeRuntime
+}
+
+// PrepareValidationTree creates a fresh host validation tree with owner-only permissions.
+// It mounts the retained run dependency cache when one exists and never deletes that cache.
+func (f daemonValidationTrees) PrepareValidationTree(
+	ctx context.Context, _ string, runID leaf.RunID,
 ) (daemon.ValidationTree, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	externalDeps := ""
+	if f.depsRoot != "" {
+		deps, err := ensureRunDepsDir(f.depsRoot, runID)
+		if err != nil {
+			return nil, err
+		}
+		externalDeps = deps
 	}
 	dir, err := os.MkdirTemp("", validationTempPrefix)
 	if err != nil {
@@ -40,30 +59,34 @@ func (daemonValidationTrees) PrepareValidationTree(
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	if resolved != dir {
-		_ = os.RemoveAll(dir)
-		dir = resolved
-	}
+	// Use the resolved directory in place. Removing the created path would delete the live tree.
+	dir = resolved
 	if err = os.Chmod(dir, validationRootMode); err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
 	work := filepath.Join(dir, validationWorkDir)
-	deps := filepath.Join(dir, validationDepsDir)
+	deps := externalDeps
 	if err = makeValidationDir(work); err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	if err = makeValidationDir(deps); err != nil {
-		_ = os.RemoveAll(dir)
-		return nil, err
+	if deps == "" {
+		deps = filepath.Join(dir, validationDepsDir)
+		if err = makeValidationDir(deps); err != nil {
+			_ = os.RemoveAll(dir)
+			return nil, err
+		}
 	}
 	root, err := os.OpenRoot(work)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	return &daemonValidationTree{dir: dir, work: work, deps: deps, root: root}, nil
+	return &daemonValidationTree{
+		dir: dir, work: work, deps: deps, root: root,
+		externalDeps: externalDeps != "", runtime: f.runtime,
+	}, nil
 }
 
 func makeValidationDir(path string) error {
@@ -73,12 +96,72 @@ func makeValidationDir(path string) error {
 	return os.Chmod(path, validationDirMode)
 }
 
+// ensureRunDepsDir returns one run-scoped owner-only dependency cache directory.
+func ensureRunDepsDir(depsRoot string, runID leaf.RunID) (string, error) {
+	if _, parseErr := leaf.ParseRunID(string(runID)); parseErr != nil {
+		return "", errValidationDepsRoot
+	}
+	if rootErr := validateValidationDepsRoot(depsRoot); rootErr != nil {
+		return "", rootErr
+	}
+	root, openErr := os.OpenRoot(depsRoot)
+	if openErr != nil {
+		return "", errValidationDepsRoot
+	}
+	defer func() { _ = root.Close() }()
+	name := string(runID)
+	if entryErr := ensureDepsRunEntry(root, name); entryErr != nil {
+		return "", entryErr
+	}
+	info, statErr := root.Lstat(name)
+	if statErr != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return "", errValidationDepsRoot
+	}
+	if chmodErr := root.Chmod(name, runDepsDirMode); chmodErr != nil {
+		return "", errValidationDepsRoot
+	}
+	dir := filepath.Join(depsRoot, name)
+	resolvedDir, evalErr := filepath.EvalSymlinks(dir)
+	if evalErr != nil || resolvedDir != dir {
+		return "", errValidationDepsRoot
+	}
+	return dir, nil
+}
+
+func validateValidationDepsRoot(depsRoot string) error {
+	if depsRoot == "" || !filepath.IsAbs(depsRoot) || filepath.Clean(depsRoot) != depsRoot ||
+		strings.ContainsRune(depsRoot, 0) {
+		return errValidationDepsRoot
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(depsRoot)
+	if err != nil || resolvedRoot != depsRoot {
+		return errValidationDepsRoot
+	}
+	info, err := os.Lstat(depsRoot)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return errValidationDepsRoot
+	}
+	return nil
+}
+
+func ensureDepsRunEntry(root *os.Root, name string) error {
+	if _, statErr := root.Lstat(name); !errors.Is(statErr, fs.ErrNotExist) {
+		return nil
+	}
+	if mkErr := root.Mkdir(name, runDepsDirMode); mkErr != nil && !errors.Is(mkErr, fs.ErrExist) {
+		return errValidationDepsRoot
+	}
+	return nil
+}
+
 // daemonValidationTree owns one temporary validation tree.
 type daemonValidationTree struct {
-	dir  string
-	work string
-	deps string
-	root *os.Root
+	dir          string
+	work         string
+	deps         string
+	root         *os.Root
+	externalDeps bool
+	runtime      daemon.ValidationTreeRuntime
 }
 
 func (t *daemonValidationTree) WorkRoot() string { return t.work }
@@ -94,7 +177,36 @@ func (t *daemonValidationTree) BaseSink() broker.BaseTreeSink {
 	return validationTreeSink{root: t.root, overwrite: true}
 }
 
-// Release closes the tree handle and removes the temporary tree.
+// HandOver gives the validation tree and external dependency cache to the container UID.
+func (t *daemonValidationTree) HandOver(ctx context.Context) error {
+	if t == nil || t.runtime == nil {
+		return errValidationDepsRoot
+	}
+	if err := t.runtime.HandOverWork(ctx, t.dir); err != nil {
+		return err
+	}
+	if t.externalDeps {
+		if err := t.runtime.HandOverWork(ctx, t.deps); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Reclaim returns the validation tree and external dependency cache to the daemon user.
+func (t *daemonValidationTree) Reclaim(ctx context.Context) error {
+	if t == nil || t.runtime == nil {
+		return errValidationDepsRoot
+	}
+	if t.externalDeps {
+		if err := t.runtime.ReclaimWork(ctx, t.deps); err != nil {
+			return err
+		}
+	}
+	return t.runtime.ReclaimWork(ctx, t.dir)
+}
+
+// Release closes the tree handle and removes the temporary tree without removing an external cache.
 func (t *daemonValidationTree) Release() error {
 	if t == nil {
 		return nil
@@ -129,7 +241,33 @@ func (s validationTreeSink) WriteEntry(
 			return err
 		}
 	}
-	return platform.WriteWorkTreeEntry(ctx, s.root, entry, content)
+	if err := platform.WriteWorkTreeEntry(ctx, s.root, entry, content); err != nil {
+		return err
+	}
+	return restrictValidationEntry(s.root, entry)
+}
+
+func restrictValidationEntry(root *os.Root, entry l0.TreeEntry) error {
+	parts := strings.Split(entry.Path, "/")
+	for index := range len(parts) - 1 {
+		dir := strings.Join(parts[:index+1], "/")
+		if err := root.Chmod(dir, validationDirMode); err != nil {
+			return platform.ErrUnsupportedTreeEntry
+		}
+	}
+	if entry.Kind == l0.TreeEntryKindSymlink {
+		return nil
+	}
+	mode := os.FileMode(validationFileMode)
+	if entry.Kind == l0.TreeEntryKindDir {
+		mode = validationDirMode
+	} else if entry.Mode&0o111 != 0 {
+		mode = validationExecMode
+	}
+	if err := root.Chmod(entry.Path, mode); err != nil {
+		return platform.ErrUnsupportedTreeEntry
+	}
+	return nil
 }
 
 func removeValidationTarget(root *os.Root, path string) error {

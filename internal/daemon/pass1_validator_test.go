@@ -23,6 +23,7 @@ import (
 
 const (
 	pass1BaseSHA      = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	pass1StepCommit   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	pass1CandidateSHA = "dddddddddddddddddddddddddddddddddddddddd"
 	pass1Image        = "docker.io/library/golang@sha256:" +
 		"1111111111111111111111111111111111111111111111111111111111111111"
@@ -66,37 +67,53 @@ func pass1Manifest(t *testing.T, files map[string]string) l0.TreeManifest {
 	return l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1, Entries: entries}
 }
 
+type pass1ExportEntry struct {
+	export l0.BaseExport
+	files  map[string]string
+}
+
 type pass1FakeBroker struct {
-	base          l0.BaseExport
-	candidate     l0.BaseExport
-	content       map[l0.GitOID]map[string]string
+	exports       map[l0.GitOID]pass1ExportEntry
 	mergeErr      error
 	mergeCalls    []broker.LocalMergeRequest
 	mergedBaseRef l0.GitOID
 }
 
+func newPass1FakeBroker() *pass1FakeBroker {
+	return &pass1FakeBroker{exports: map[l0.GitOID]pass1ExportEntry{}}
+}
+
+func (b *pass1FakeBroker) addExport(t *testing.T, commit l0.GitOID, files map[string]string) l0.BaseExport {
+	t.Helper()
+	manifest := pass1Manifest(t, files)
+	treeOID, err := l0.TreeObjectOID(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	export := l0.BaseExport{
+		Commit: commit, TreeOID: treeOID,
+		ObjectFormat: l0.GitObjectFormatSHA1, Manifest: manifest,
+	}
+	b.exports[commit] = pass1ExportEntry{export: export, files: files}
+	return export
+}
+
 func (b *pass1FakeBroker) ExportBase(
 	ctx context.Context, _ broker.PortalRef, commit l0.GitOID, sink broker.BaseTreeSink,
 ) (l0.BaseExport, error) {
-	var export l0.BaseExport
-	switch commit {
-	case l0.GitOID(pass1BaseSHA):
-		export = b.base
-	case l0.GitOID(pass1CandidateSHA):
-		export = b.candidate
-	default:
+	entry, ok := b.exports[commit]
+	if !ok {
 		return l0.BaseExport{}, broker.ErrExportFailed
 	}
-	files := b.content[commit]
-	for _, entry := range export.Manifest.Entries {
-		body := files[entry.Path]
-		if err := sink.WriteEntry(ctx, entry, func(emit func([]byte) error) error {
+	for _, treeEntry := range entry.export.Manifest.Entries {
+		body := entry.files[treeEntry.Path]
+		if err := sink.WriteEntry(ctx, treeEntry, func(emit func([]byte) error) error {
 			return emit([]byte(body))
 		}); err != nil {
 			return l0.BaseExport{}, err
 		}
 	}
-	return export, nil
+	return entry.export, nil
 }
 
 func (b *pass1FakeBroker) MergeLocal(
@@ -140,14 +157,27 @@ type pass1FakeTree struct {
 	baseRestored  []string
 	released      bool
 	releaseCalls  int
+	releaseErr    error
 	candidateRuns int
 	baseRuns      int
+	handOverCalls int
+	reclaimCalls  int
+	handOverErr   error
+	reclaimErr    error
+	events        []string
+	depsDir       string
+	depsFiles     map[string]string
 }
 
 func (t *pass1FakeTree) WorkRoot() string { return "/validation/work" }
 func (t *pass1FakeTree) WorkDir() string  { return "/validation/work" }
-func (t *pass1FakeTree) DepsRoot() string { return "/validation/deps" }
-func (t *pass1FakeTree) DepsDir() string  { return "/validation/deps" }
+func (t *pass1FakeTree) DepsRoot() string {
+	if t.depsDir != "" {
+		return t.depsDir
+	}
+	return "/validation/deps"
+}
+func (t *pass1FakeTree) DepsDir() string { return t.DepsRoot() }
 func (t *pass1FakeTree) CandidateSink() broker.BaseTreeSink {
 	t.mu.Lock()
 	t.candidateRuns++
@@ -162,12 +192,35 @@ func (t *pass1FakeTree) BaseSink() broker.BaseTreeSink {
 	return pass1OverwriteSink{tree: t}
 }
 
+func (t *pass1FakeTree) HandOver(context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.handOverCalls++
+	t.events = append(t.events, "handover")
+	return t.handOverErr
+}
+
+func (t *pass1FakeTree) Reclaim(context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.reclaimCalls++
+	t.events = append(t.events, "reclaim")
+	return t.reclaimErr
+}
+
 func (t *pass1FakeTree) Release() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.released = true
 	t.releaseCalls++
-	return nil
+	t.events = append(t.events, "release")
+	return t.releaseErr
+}
+
+func (t *pass1FakeTree) snapshot() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]string(nil), t.events...)
 }
 
 func (t *pass1FakeTree) content(path string) string {
@@ -204,28 +257,40 @@ func (s pass1OverwriteSink) WriteEntry(
 }
 
 type pass1FakeReceipts struct {
-	receipt l1.EffectIntentReceipt
-	found   bool
-	err     error
+	receipt   l1.EffectIntentReceipt
+	found     bool
+	err       error
+	byEffect  map[leaf.EffectID]l1.EffectIntentReceipt
+	requested []leaf.EffectID
 }
 
-func (r pass1FakeReceipts) EffectIntentReceipt(
-	context.Context, leaf.RunID, leaf.EffectID,
+func (r *pass1FakeReceipts) EffectIntentReceipt(
+	_ context.Context, _ leaf.RunID, effectID leaf.EffectID,
 ) (l1.EffectIntentReceipt, bool, error) {
-	return r.receipt, r.found, r.err
+	r.requested = append(r.requested, effectID)
+	if r.err != nil {
+		return l1.EffectIntentReceipt{}, false, r.err
+	}
+	if r.byEffect != nil {
+		receipt, ok := r.byEffect[effectID]
+		return receipt, ok, nil
+	}
+	return r.receipt, r.found, nil
 }
 
 type pass1FakeTrees struct {
 	tree  *pass1FakeTree
 	calls int
 	id    string
+	runID leaf.RunID
 }
 
 func (f *pass1FakeTrees) PrepareValidationTree(
-	_ context.Context, id string,
+	_ context.Context, id string, runID leaf.RunID,
 ) (daemon.ValidationTree, error) {
 	f.calls++
 	f.id = id
+	f.runID = runID
 	if f.tree == nil {
 		f.tree = &pass1FakeTree{}
 	}
@@ -268,8 +333,36 @@ type pass1Fixture struct {
 	commit    l0.GitOID
 	treeOID   l0.GitOID
 	receipt   l1.EffectIntentReceipt
+	receipts  *pass1FakeReceipts
 	baseManif l0.TreeManifest
 	candManif l0.TreeManifest
+}
+
+func (p *pass1Fixture) setFinalEffect(
+	t *testing.T, step, round int, baseCommit, expectedOld l0.GitOID, candManifest l0.TreeManifest,
+) {
+	t.Helper()
+	grant := p.f.grant(p.f.grantSlots()[0])
+	treeOID, err := l0.TreeObjectOID(candManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	effect := makeEffectIntent(
+		t, planRunIDValue, step, round, grant, l0.GitObjectFormatSHA1,
+		baseCommit, treeOID, expectedOld, "2026-03-04T05:06:07Z",
+	)
+	p.f.publish(l1.RunSlotEffect, string(effect.effectID), effect.raw)
+	receipt := l1.EffectIntentReceipt{
+		RowID: "row-1", Sequence: 1, HeadHash: strings.Repeat("e", 64),
+		RunID: planRunIDValue, EffectID: effect.effectID,
+		OperationID: string(effect.intent.OperationID), IntentDigest: effect.digest,
+	}
+	p.receipt = receipt
+	p.receipts.receipt = receipt
+	p.receipts.found = true
+	p.receipts.err = nil
+	p.receipts.byEffect = nil
+	p.receipts.requested = nil
 }
 
 func newPass1Fixture(
@@ -284,6 +377,13 @@ func newPass1Fixture(
 	if commit.source != "" {
 		candidateFiles["src/main.go"] = commit.source
 	}
+	return newPass1FixtureWithFiles(t, baseFiles, candidateFiles)
+}
+
+func newPass1FixtureWithFiles(
+	t *testing.T, baseFiles, candidateFiles map[string]string,
+) *pass1Fixture {
+	t.Helper()
 	f := newPlanFixture(t, func(s *planFixtureSpec) {
 		s.repository = schemas.RunRepository{
 			ID: "portal/" + planAlias, BaseRef: "main", BaseSHA: pass1BaseSHA,
@@ -311,55 +411,39 @@ func newPass1Fixture(
 		t.Fatal(err)
 	}
 	baseManifest := pass1Manifest(t, baseFiles)
-	brokerFake := &pass1FakeBroker{
-		base: l0.BaseExport{
-			Commit: pass1BaseSHA, TreeOID: "base-tree",
-			ObjectFormat: l0.GitObjectFormatSHA1, Manifest: baseManifest,
-		},
-		candidate: l0.BaseExport{
-			Commit: commitOID, TreeOID: treeOID,
-			ObjectFormat: l0.GitObjectFormatSHA1, Manifest: candManifest,
-		},
-		content: map[l0.GitOID]map[string]string{
-			l0.GitOID(pass1BaseSHA): baseFiles, commitOID: candidateFiles,
-		},
-	}
-	effectID, err := l1.EffectID(planRunIDValue, 1, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	operationID, err := l1.OperationID(planRunIDValue, 1, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	receipt := l1.EffectIntentReceipt{
-		RowID: "row-1", Sequence: 1, HeadHash: strings.Repeat("e", 64),
-		RunID: planRunIDValue, EffectID: effectID, OperationID: string(operationID),
-		IntentDigest: leaf.Digest(strings.Repeat("d", 64)),
+	brokerFake := newPass1FakeBroker()
+	baseExport := brokerFake.addExport(t, l0.GitOID(pass1BaseSHA), baseFiles)
+	brokerFake.addExport(t, commitOID, candidateFiles)
+	if baseExport.Manifest.ObjectFormat == "" {
+		t.Fatal("base export missing format")
 	}
 	parks := newTestParkWriter(t, f)
 	handoff := newTestHandoff(t, f, &handoffScanner{}, slog.New(slog.NewJSONHandler(f.logs, nil)))
 	runtime := newFakeRuntime()
 	portals := newExecutorPortals()
 	git := &executorGitResolver{git: &executorPortalGit{format: l0.GitObjectFormatSHA1}}
+	receipts := &pass1FakeReceipts{}
+	var fixture *pass1Fixture
 	executor := &schedulerExecutor{onCall: func(context.Context, schedulerCall) (daemon.StepOutcome, error) {
 		return daemon.StepOutcome{
-			Base:      brokerFake.base,
+			Base:      baseExport,
 			Candidate: candManifest,
 			Workspace: &fakeWorkspace{identity: daemon.AttemptIdentity{AttemptID: schedulerAttemptA}},
 		}, nil
 	}}
 	executor.onCommit = func(context.Context, schedulerCommitCall) (daemon.CommitStepOutcome, error) {
 		setProgress(progress, l1.StepProgress{
-			Committed: 1, Round: 1, Head: string(commitOID), Tree: string(treeOID),
+			Committed: 1, CommittedRound: 1, Round: 1,
+			Head: string(commitOID), Tree: string(treeOID),
 			PendingStep: 2, PendingRound: 1,
 		})
 		return daemon.CommitStepOutcome{
 			Action: l0.EffectActionExecute, Commit: commitOID, Tree: treeOID, Round: 1,
 			EffectStatus: leaf.EffectStatusSucceeded, ObservedResult: string(commitOID),
-			IntentReceipt: receipt,
+			IntentReceipt: fixture.receipt,
 			Progress: l1.StepProgress{
-				Committed: 1, Round: 1, Head: string(commitOID),
+				Committed: 1, CommittedRound: 1, Round: 1,
+				Head: string(commitOID),
 				Tree: string(treeOID), PendingStep: 2, PendingRound: 1,
 			},
 		}, nil
@@ -372,16 +456,19 @@ func newPass1Fixture(
 		Handoff: handoff, Executor: executor, Runtime: runtime,
 		Portals: portals, ActivePortals: portals, Git: git,
 		Config: f.config.Current, Broker: brokerFake, ValidatorTrees: trees, CommandRunner: runner,
-		Receipts: pass1FakeReceipts{receipt: receipt, found: true},
+		Receipts: receipts,
 	})
 	if err != nil {
 		t.Fatalf("NewStepScheduler: %v", err)
 	}
-	return &pass1Fixture{
+	fixture = &pass1Fixture{
 		f: f, state: state, progress: progress, executor: executor, scheduler: scheduler,
 		broker: brokerFake, trees: trees, runner: runner, commit: commitOID, treeOID: treeOID,
-		receipt: receipt, baseManif: baseManifest, candManif: candManifest,
+		receipts: receipts, baseManif: baseManifest, candManif: candManifest,
 	}
+	fixture.setFinalEffect(t, 1, 1, l0.GitOID(pass1BaseSHA),
+		l0.ZeroGitOID(l0.GitObjectFormatSHA1), candManifest)
+	return fixture
 }
 
 type callCommitOptions struct {
@@ -487,7 +574,7 @@ func TestPass1RestoredBaseTestsCatchRegression(t *testing.T) {
 	})
 }
 
-//nolint:gocognit // The test checks clean validation, merge inputs, base ref and state together.
+//nolint:gocognit,gocyclo // The test checks clean validation, merge inputs, base ref and state together.
 func TestPass1CleanEditPassesAndMergesViaCAS(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPass1Fixture(t, "", callCommitOptions{source: "package main\nfunc main() { println(\"fixed\") }\n"})
@@ -504,6 +591,14 @@ func TestPass1CleanEditPassesAndMergesViaCAS(t *testing.T) {
 		if !p.trees.tree.released || p.trees.tree.releaseCalls != 1 {
 			t.Fatalf("validation tree released=%v calls=%d", p.trees.tree.released, p.trees.tree.releaseCalls)
 		}
+		if p.trees.tree.handOverCalls != 1 || p.trees.tree.reclaimCalls != 1 {
+			t.Fatalf("validation tree handover=%d reclaim=%d, want 1 each",
+				p.trees.tree.handOverCalls, p.trees.tree.reclaimCalls)
+		}
+		if events := p.trees.tree.snapshot(); !slices.Equal(events,
+			[]string{"handover", "reclaim", "release"}) {
+			t.Fatalf("validation tree lifecycle = %v, want handover, reclaim, release", events)
+		}
 		if len(p.broker.mergeCalls) != 1 {
 			t.Fatalf("merge calls = %d, want 1", len(p.broker.mergeCalls))
 		}
@@ -518,6 +613,12 @@ func TestPass1CleanEditPassesAndMergesViaCAS(t *testing.T) {
 		}
 		if len(p.f.journal.rowsOf(daemon.EventCASRejected)) != 0 {
 			t.Fatal("clean merge wrote a CAS rejection row")
+		}
+		mergedRecords := p.f.records(daemon.RecordCASMerged)
+		if len(mergedRecords) != 1 ||
+			mergedRecords[0]["target_ref"] != "refs/heads/"+merge.BaseRef ||
+			mergedRecords[0]["commit"] != string(p.commit) {
+			t.Fatalf("CAS merged records = %v", mergedRecords)
 		}
 	})
 }
@@ -596,6 +697,364 @@ func TestPass1RecoveryFinishMergesViaCAS(t *testing.T) {
 		}
 		if p.runner.calls != 1 {
 			t.Fatalf("validator calls = %d, want 1", p.runner.calls)
+		}
+	})
+}
+
+//nolint:gocognit // The test checks both committed-step shapes and every tamper assertion together.
+func TestFixPass1UsesTrustedRunBaseAcrossStepsAndRounds(t *testing.T) {
+	cases := []struct {
+		name           string
+		step, round    int
+		committed      int
+		committedRound int
+	}{
+		{name: "two step run", step: 2, round: 1, committed: 2, committedRound: 1},
+		{name: "repair round", step: 1, round: 2, committed: 1, committedRound: 2},
+	}
+	baseFiles := map[string]string{
+		"src/main.go": pass1BaseSource, "pkg/a_test.go": pass1BaseTest,
+	}
+	stepOneFiles := map[string]string{
+		"src/main.go": pass1BaseSource, "pkg/a_test.go": "package pkg\n// weakened\n",
+	}
+	candidateFiles := map[string]string{
+		"src/main.go":   "package main\nfunc main() { println(\"fixed\") }\n",
+		"pkg/a_test.go": "package pkg\n// weakened\n",
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := newPass1FixtureWithFiles(t, baseFiles, candidateFiles)
+				p.broker.addExport(t, l0.GitOID(pass1StepCommit), stepOneFiles)
+				setProgress(p.progress, l1.StepProgress{
+					Committed: tc.committed, CommittedRound: tc.committedRound, Round: tc.round,
+					Head: string(p.commit), Tree: string(p.treeOID),
+					ExportedBase: pass1StepCommit, PendingStep: tc.committed + 1, PendingRound: 1,
+				})
+				p.setFinalEffect(t, tc.step, tc.round, l0.GitOID(pass1StepCommit),
+					l0.GitOID(pass1StepCommit), p.candManif)
+				p.run(t)
+				if state := lastParkRunState(p.f); state != leaf.RunStateParked {
+					t.Fatalf("run state = %q, want parked for tamper", state)
+				}
+				escalation, err := schemas.DecodeEscalation(
+					mustEscalation(t, p.f, "tamper_rule"), schemas.DefaultLimits())
+				if err != nil || escalation.Kind != leaf.EscalationKindTamperDetected {
+					t.Fatalf("escalation = %+v, %v", escalation, err)
+				}
+				rows := p.f.journal.rowsOf(daemon.EventTamperParked)
+				if len(rows) != 1 {
+					t.Fatalf("tamper rows = %d, want 1", len(rows))
+				}
+				payload := decodeRowPayload(t, rows[0])
+				if paths, ok := payload["paths"].([]any); !ok || len(paths) != 1 ||
+					paths[0] != "pkg/a_test.go" {
+					t.Fatalf("tamper paths = %v, want pkg/a_test.go", payload["paths"])
+				}
+				if len(p.broker.mergeCalls) != 0 || p.runner.calls != 0 {
+					t.Fatalf("merge=%d validator=%d, want none after tamper",
+						len(p.broker.mergeCalls), p.runner.calls)
+				}
+			})
+		})
+	}
+}
+
+func TestFixPass1RejectsTamperedPlanSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPass1Fixture(t, "package pkg\n// weakened\n", callCommitOptions{})
+		tampered := schemas.Plan{
+			Description: "Change the test.",
+			Steps: schemas.Set([]schemas.PlanStep{{
+				Step: 1, Title: "Edit", Description: "Edit test.",
+				Actions: schemas.Set([]schemas.PlanAction{{
+					Tool: "write_file",
+					Params: map[string]schemas.Value{
+						"path":    {Kind: schemas.KindString, Text: "pkg/a_test.go"},
+						"content": {Kind: schemas.KindString, Text: "package pkg\n// weakened\n"},
+					},
+				}}),
+			}}),
+		}
+		p.f.replaceSlot(l1.RunSlotPlan, daemon.PlanSlotItem, p.f.encodePlan(tampered))
+		p.run(t)
+		if state := lastParkRunState(p.f); state != leaf.RunStateParked {
+			t.Fatalf("run state = %q, want parked", state)
+		}
+		escalation, err := schemas.DecodeEscalation(
+			mustEscalation(t, p.f, "approval_binding_missing"), schemas.DefaultLimits())
+		if err != nil || escalation.Context != "approval_binding_missing" {
+			t.Fatalf("escalation = %+v, %v", escalation, err)
+		}
+		if len(p.broker.mergeCalls) != 0 || p.runner.calls != 0 || p.trees.calls != 0 {
+			t.Fatalf("merge=%d validator=%d trees=%d, want none",
+				len(p.broker.mergeCalls), p.runner.calls, p.trees.calls)
+		}
+	})
+}
+
+func TestFixPass1FinalMergeReceiptUsesCommittedRound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPass1Fixture(t, "", callCommitOptions{source: "package main\nfunc main() { println(\"fixed\") }\n"})
+		setProgress(p.progress, l1.StepProgress{
+			Committed: 1, CommittedRound: 1, Round: 2,
+			Head: string(p.commit), Tree: string(p.treeOID),
+			PendingStep: 2, PendingRound: 1,
+		})
+		effectID, err := l1.EffectID(planRunIDValue, 1, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.receipts.byEffect = map[leaf.EffectID]l1.EffectIntentReceipt{effectID: p.receipt}
+		p.run(t)
+		if state := lastParkRunState(p.f); state != leaf.RunStateIntegrated {
+			t.Fatalf("run state = %q, want integrated", state)
+		}
+		if !slices.Equal(p.receipts.requested, []leaf.EffectID{effectID}) {
+			t.Fatalf("receipt requests = %v, want %s", p.receipts.requested, effectID)
+		}
+		if len(p.broker.mergeCalls) != 1 || p.runner.calls != 1 {
+			t.Fatalf("merge=%d validator=%d, want 1 each",
+				len(p.broker.mergeCalls), p.runner.calls)
+		}
+	})
+}
+
+func TestFixPass1MissingReceiptParksReconciliation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPass1Fixture(t, "", callCommitOptions{source: "package main\nfunc main() { println(\"fixed\") }\n"})
+		setProgress(p.progress, l1.StepProgress{
+			Committed: 1, CommittedRound: 1, Round: 1,
+			Head: string(p.commit), Tree: string(p.treeOID),
+			PendingStep: 2, PendingRound: 1,
+		})
+		p.receipts.found = false
+		p.receipts.receipt = l1.EffectIntentReceipt{}
+		p.run(t)
+		if state := lastParkRunState(p.f); state != leaf.RunStateParked {
+			t.Fatalf("run state = %q, want parked", state)
+		}
+		escalation, err := schemas.DecodeEscalation(
+			mustEscalation(t, p.f, "effect_reconciliation_required"), schemas.DefaultLimits())
+		if err != nil || escalation.Kind != leaf.EscalationKindOutcomeUnknown {
+			t.Fatalf("escalation = %+v, %v", escalation, err)
+		}
+		security := p.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)
+		if len(security) != 1 {
+			t.Fatalf("security rows = %d, want 1", len(security))
+		}
+		assertSecurityRow(t, security[0], schemas.SecurityOutcomeUnknown,
+			"run parked for an unknown effect outcome", "")
+		if len(p.broker.mergeCalls) != 0 {
+			t.Fatalf("merge calls = %d, want none without a receipt", len(p.broker.mergeCalls))
+		}
+	})
+}
+
+func TestFixPass1RunErrorLogsErrorAndBoundedOutput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPass1Fixture(t, "", callCommitOptions{source: "package main\nfunc main() { println(\"fixed\") }\n"})
+		longStderr := "stderr-observed" + strings.Repeat("e", 20000)
+		p.runner.onRun = func(daemon.CommandRunSpec) (daemon.CommandRunResult, error) {
+			return daemon.CommandRunResult{
+				ExitCode: 1, Stdout: "stdout-observed", Stderr: longStderr,
+			}, errors.New("runner exploded")
+		}
+		p.run(t)
+		if state := lastParkRunState(p.f); state != leaf.RunStateParked {
+			t.Fatalf("run state = %q, want parked", state)
+		}
+		records := p.f.records(daemon.RecordPass1Failed)
+		if len(records) != 1 {
+			t.Fatalf("pass1 failed records = %d, want 1", len(records))
+		}
+		record := records[0]
+		if record["exit_code"] != float64(1) {
+			t.Fatalf("exit_code = %v, want 1", record["exit_code"])
+		}
+		errValue, _ := record["error"].(string)
+		if !strings.Contains(errValue, "runner exploded") {
+			t.Fatalf("error attribute = %q, want runner error", errValue)
+		}
+		stdout, _ := record["stdout"].(string)
+		if !strings.Contains(stdout, "stdout-observed") {
+			t.Fatalf("stdout = %q, want observed stdout", stdout)
+		}
+		stderr, _ := record["stderr"].(string)
+		if !strings.Contains(stderr, "stderr-observed") || len(stderr) >= len(longStderr) {
+			t.Fatalf("stderr = %q, want bounded observed stderr", stderr)
+		}
+	})
+}
+
+func TestFixPass1NonBaseMovedMergeFailureParksEffectFailed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPass1Fixture(t, "", callCommitOptions{source: "package main\nfunc main() { println(\"fixed\") }\n"})
+		p.broker.mergeErr = errors.New("git io failure")
+		p.run(t)
+		if state := lastParkRunState(p.f); state != leaf.RunStateParked {
+			t.Fatalf("run state = %q, want parked", state)
+		}
+		if _, err := schemas.DecodeEscalation(
+			mustEscalation(t, p.f, "effect_failed"), schemas.DefaultLimits()); err != nil {
+			t.Fatalf("escalation: %v", err)
+		}
+		if len(p.f.journal.rowsOf(daemon.EventCASOutcomeUnknown)) != 0 {
+			t.Fatal("non-unknown failure wrote an outcome-unknown record")
+		}
+		if len(p.broker.mergeCalls) != 1 {
+			t.Fatalf("merge calls = %d, want 1", len(p.broker.mergeCalls))
+		}
+	})
+}
+
+func TestFixPass1MergeOutcomeUnknownParksReconciliation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPass1Fixture(t, "", callCommitOptions{source: "package main\nfunc main() { println(\"fixed\") }\n"})
+		p.broker.mergeErr = fmt.Errorf("%w: %w", broker.ErrCommitOutcomeUnknown, errors.New("ref read failed"))
+		p.run(t)
+		if state := lastParkRunState(p.f); state != leaf.RunStateParked {
+			t.Fatalf("run state = %q, want parked", state)
+		}
+		escalation, err := schemas.DecodeEscalation(
+			mustEscalation(t, p.f, "effect_reconciliation_required"), schemas.DefaultLimits())
+		if err != nil || escalation.Kind != leaf.EscalationKindOutcomeUnknown {
+			t.Fatalf("escalation = %+v, %v", escalation, err)
+		}
+		rows := p.f.journal.rowsOf(daemon.EventCASOutcomeUnknown)
+		if len(rows) != 1 {
+			t.Fatalf("CAS outcome-unknown rows = %d, want 1", len(rows))
+		}
+		payload := decodeRowPayload(t, rows[0])
+		if payload["reason"] != "commit_outcome_unknown" ||
+			payload["expected_base_sha"] != pass1BaseSHA {
+			t.Fatalf("CAS outcome-unknown payload = %v", payload)
+		}
+		records := p.f.records(daemon.RecordCASOutcomeUnknown)
+		if len(records) != 1 || records[0]["reason"] != "commit_outcome_unknown" {
+			t.Fatalf("CAS outcome-unknown records = %v", records)
+		}
+		security := p.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)
+		if len(security) != 1 {
+			t.Fatalf("security rows = %d, want 1", len(security))
+		}
+		assertSecurityRow(t, security[0], schemas.SecurityOutcomeUnknown,
+			"run parked for an unknown effect outcome", "")
+	})
+}
+
+func TestFixPass1RunCommandDisabledParksLegacyVerification(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPass1Fixture(t, "", callCommitOptions{source: "package main\nfunc main() { println(\"fixed\") }\n"})
+		p.f.config.set(func(snap *daemon.PlanningConfigSnapshot) {
+			snap.Config.Tools.RunCommand.Enabled = false
+		})
+		p.run(t)
+		if state := lastParkRunState(p.f); state != leaf.RunStateParked {
+			t.Fatalf("run state = %q, want parked", state)
+		}
+		if _, err := schemas.DecodeEscalation(
+			mustEscalation(t, p.f, "verification_unported"), schemas.DefaultLimits()); err != nil {
+			t.Fatalf("escalation: %v", err)
+		}
+		if p.trees.calls != 0 || p.runner.calls != 0 || len(p.broker.mergeCalls) != 0 {
+			t.Fatalf("trees=%d validator=%d merge=%d, want none",
+				p.trees.calls, p.runner.calls, len(p.broker.mergeCalls))
+		}
+	})
+}
+
+func TestFixPass1TamperPathCountUsesTotalBeforeTruncation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const tamperFiles = 25
+		baseFiles := map[string]string{"src/main.go": pass1BaseSource}
+		candidateFiles := map[string]string{"src/main.go": pass1BaseSource}
+		for index := range tamperFiles {
+			name := fmt.Sprintf("pkg/t%02d_test.go", index)
+			baseFiles[name] = pass1BaseTest
+			candidateFiles[name] = "package pkg\n// weakened\n"
+		}
+		p := newPass1FixtureWithFiles(t, baseFiles, candidateFiles)
+		p.run(t)
+		if state := lastParkRunState(p.f); state != leaf.RunStateParked {
+			t.Fatalf("run state = %q, want parked", state)
+		}
+		rows := p.f.journal.rowsOf(daemon.EventTamperParked)
+		if len(rows) != 1 {
+			t.Fatalf("tamper rows = %d, want 1", len(rows))
+		}
+		payload := decodeRowPayload(t, rows[0])
+		paths, ok := payload["paths"].([]any)
+		if !ok || len(paths) != 20 {
+			t.Fatalf("reported paths = %v, want 20 capped paths", payload["paths"])
+		}
+		if payload["path_count"] != float64(tamperFiles) {
+			t.Fatalf("path_count = %v, want %d", payload["path_count"], tamperFiles)
+		}
+		records := p.f.records(daemon.RecordTamperParked)
+		if len(records) != 1 || records[0]["path_count"] != float64(tamperFiles) {
+			t.Fatalf("tamper records = %v", records)
+		}
+	})
+}
+
+//nolint:gocognit // The fixture test proves the validator mounts the approved cache and performs one run.
+func TestFixPass1UsesApprovedPrefetchCacheWithoutNewPrefetch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPass1Fixture(t, "", callCommitOptions{source: "package main\nfunc main() { println(\"fixed\") }\n"})
+		cacheDir := "/run/deps/" + string(planRunIDValue)
+		depMarker := "go/modcache/dep@v1/go.mod"
+		p.trees.tree = &pass1FakeTree{
+			depsDir: cacheDir,
+			depsFiles: map[string]string{
+				depMarker: "module dep.example/v1\n",
+			},
+		}
+		observedDeps := ""
+		p.runner.onRun = func(spec daemon.CommandRunSpec) (daemon.CommandRunResult, error) {
+			observedDeps = spec.DepsDir
+			if spec.DepsDir != cacheDir || spec.DepsRoot != cacheDir {
+				t.Errorf("validator deps = %q/%q, want approved cache %q",
+					spec.DepsRoot, spec.DepsDir, cacheDir)
+			}
+			if raw := p.trees.tree.depsFiles[depMarker]; !strings.Contains(raw, "dep.example/v1") {
+				t.Errorf("validator cache content = %q, want prefetched dependency", raw)
+			}
+			return daemon.CommandRunResult{ExitCode: 0}, nil
+		}
+		p.run(t)
+		if state := lastParkRunState(p.f); state != leaf.RunStateIntegrated {
+			t.Fatalf("run state = %q, want integrated", state)
+		}
+		if p.trees.runID != planRunIDValue || observedDeps != cacheDir {
+			t.Fatalf("tree run=%q deps=%q, want %q/%q",
+				p.trees.runID, observedDeps, planRunIDValue, cacheDir)
+		}
+		if p.runner.calls != 1 || len(p.broker.mergeCalls) != 1 {
+			t.Fatalf("validator=%d merge=%d, want 1 each",
+				p.runner.calls, len(p.broker.mergeCalls))
+		}
+		if raw := p.trees.tree.depsFiles[depMarker]; !strings.Contains(raw, "dep.example/v1") {
+			t.Fatalf("approved cache changed during validation: %q", raw)
+		}
+	})
+}
+
+func TestFixPass1CleanupErrorIsRecordedAndBlocksMerge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPass1Fixture(t, "", callCommitOptions{source: "package main\nfunc main() { println(\"fixed\") }\n"})
+		p.trees.tree = &pass1FakeTree{releaseErr: errors.New("release exploded")}
+		p.run(t)
+		records := p.f.records(daemon.RecordValidationCleanupFailed)
+		if len(records) != 1 || records[0]["run_id"] != planRunIDValue {
+			t.Fatalf("cleanup failure records = %v", records)
+		}
+		if len(p.broker.mergeCalls) != 0 {
+			t.Fatalf("merge calls = %d, want none after cleanup failure", len(p.broker.mergeCalls))
+		}
+		if state := lastParkRunState(p.f); state == leaf.RunStateIntegrated {
+			t.Fatal("run integrated despite validation cleanup failure")
 		}
 	})
 }
