@@ -204,6 +204,35 @@ linters:
               desc: "internal/broker must not import syscall."
             - pkg: io/ioutil
               desc: "internal/broker must not import host packages."
+        harness:
+          list-mode: strict
+          files:
+            - "**/internal/harness/**"
+          allow:
+            - $gostd
+            - github.com/dostark/exaix-go/internal/leaf
+            - github.com/dostark/exaix-go/internal/schemas
+            - github.com/dostark/exaix-go/internal/core/l0
+            - github.com/dostark/exaix-go/internal/harness
+          deny:
+            - pkg: os$
+              desc: "internal/harness must not import host packages."
+            - pkg: os/
+              desc: "internal/harness must not import host packages."
+            - pkg: net$
+              desc: "internal/harness must not open network connections."
+            - pkg: net/
+              desc: "internal/harness must not open network connections."
+            - pkg: database/sql
+              desc: "internal/harness must not import database/sql."
+            - pkg: syscall
+              desc: "internal/harness must not import syscall."
+            - pkg: io/ioutil
+              desc: "internal/harness must not import host packages."
+            - pkg: github.com/dostark/exaix-go/internal/platform
+              desc: "internal/harness must not import internal/platform."
+            - pkg: modernc.org/sqlite
+              desc: "internal/harness does not import the SQLite driver."
         daemon:
           list-mode: strict
           files:
@@ -216,6 +245,7 @@ linters:
             - github.com/dostark/exaix-go/internal/core/l1
             - github.com/dostark/exaix-go/internal/attempt
             - github.com/dostark/exaix-go/internal/broker
+            - github.com/dostark/exaix-go/internal/harness
             - github.com/dostark/exaix-go/internal/daemon
           deny:
             - pkg: os
@@ -438,11 +468,11 @@ linters:
         linters:
           - forbidigo
         text: (Write to an injected writer|Use log/slog|Layer 1 takes the clock)
-      - path-except: ^(internal/core/l1|internal/attempt|internal/broker|internal/daemon)/[^/]+\.go$
+      - path-except: ^(internal/core/l1|internal/attempt|internal/broker|internal/daemon|internal/harness)/[^/]+\.go$
         linters:
           - forbidigo
         text: Layer 1 takes the clock
-      - path: ^(internal/core/l1|internal/attempt|internal/broker|internal/daemon)/[^/]+_test\.go$
+      - path: ^(internal/core/l1|internal/attempt|internal/broker|internal/daemon|internal/harness)/[^/]+_test\.go$
         linters:
           - forbidigo
         text: Layer 1 takes the clock

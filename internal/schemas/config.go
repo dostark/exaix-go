@@ -81,6 +81,7 @@ const (
 	keyUI                = "ui"
 	keyCostTracking      = "cost_tracking"
 	keyHealth            = "health"
+	keyDelegates         = "delegates"
 
 	// Defaults.
 	defaultFlowPathStale = "Flows"
@@ -142,6 +143,29 @@ type Config struct {
 	Tokenizer           TokenizerConfig
 	Execution           ExecutionConfig
 	React               ReactConfig
+	Delegates           DelegatesConfig
+}
+
+// DelegatesConfig holds the [delegates] section for opt-in Mode B host delegation.
+type DelegatesConfig struct {
+	Enabled bool
+}
+
+func defaultDelegatesConfig() DelegatesConfig {
+	return DelegatesConfig{Enabled: false}
+}
+
+func decodeDelegatesConfig(
+	val Value, fallback DelegatesConfig, base Path, issues []Issue,
+) (DelegatesConfig, []Issue) {
+	kept, kIssues := decodeObjectKeys(val, []string{keyEnabled}, UnknownKeysStrict, base)
+	issues = append(issues, kIssues...)
+	if val.Kind != KindMap {
+		return fallback, issues
+	}
+	out := fallback
+	out.Enabled, issues = optionalBool(kept, keyEnabled, out.Enabled, base, issues)
+	return out, issues
 }
 
 // DecodeConfig decodes a TOML Exaix configuration file under limits.
@@ -195,7 +219,7 @@ func configKnownKeys() []string {
 		keyFlow, "max_flow_retry_cost_usd", "request_analysis", "rate_limiting", keyGit,
 		keyProviderStrategy, keyPolicySection, keyRouting, keyModelRegistry, keySessionDelegate, keyCliDelegate,
 		keyGuardrail, keyHitl, "providers", "mock", keyUI, keyCostTracking, keyHealth,
-		"portal_knowledge", keyDogfood, "tokenizer", "execution", keyPlanning, keyReact,
+		"portal_knowledge", keyDogfood, "tokenizer", "execution", keyPlanning, keyReact, keyDelegates,
 	}
 }
 
@@ -273,6 +297,7 @@ func defaultConfig() Config {
 		Tokenizer:        defaultTokenizerConfig(),
 		Execution:        defaultExecutionConfig(),
 		React:            defaultReactConfig(),
+		Delegates:        defaultDelegatesConfig(),
 	}
 }
 
@@ -328,6 +353,7 @@ func decodeGateConfig(kept map[string]Value, out *Config, base Path, issues []Is
 	out.Tokenizer, issues = decodeConfigBlock(kept, keyTokenizer, out.Tokenizer, base, issues, decodeTokenizerConfig)
 	out.Execution, issues = decodeConfigBlock(kept, keyExecution, out.Execution, base, issues, decodeExecutionConfig)
 	out.React, issues = decodeConfigBlock(kept, keyReact, out.React, base, issues, decodeReactConfig)
+	out.Delegates, issues = decodeConfigBlock(kept, keyDelegates, out.Delegates, base, issues, decodeDelegatesConfig)
 	return issues
 }
 
