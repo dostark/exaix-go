@@ -419,6 +419,21 @@ func (p portalGitPort) TreeOIDOfCommit(
 	return oid, nil
 }
 
+func (p portalGitPort) DiffSummary(
+	ctx context.Context, ref broker.PortalRef, baseA, baseB l0.GitOID,
+) ([]l0.DriftNoticeEntry, error) {
+	var entries []l0.DriftNoticeEntry
+	err := p.runCall(ctx, ref, func(ctx context.Context, port *gitport.Port) error {
+		var diffErr error
+		entries, diffErr = port.DiffSummary(ctx, baseA, baseB)
+		return diffErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
 func (p portalGitPort) IsAncestor(
 	ctx context.Context, ref broker.PortalRef, ancestor, descendant l0.GitOID,
 ) (bool, error) {

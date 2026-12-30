@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -122,11 +123,12 @@ type RunDirectoryFactory func(runID leaf.RunID) (*l1.RunDirectory, error)
 
 // RunControllerConfig carries the trusted controller dependencies.
 type RunControllerConfig struct {
-	Files    RequestFileStore
-	Journal  RunJournal
-	Runs     RunDirectoryFactory
-	Continue func(ctx context.Context, admitted AdmittedIngress) error
-	Gate     *IntakeGate
+	Files       RequestFileStore
+	Journal     RunJournal
+	Runs        RunDirectoryFactory
+	Submissions l1.PortalSubmissionReader
+	Continue    func(ctx context.Context, admitted AdmittedIngress) error
+	Gate        *IntakeGate
 	// Replacer replaces a held request file for Clarify; nil refuses every clarify operation.
 	Replacer func(ctx context.Context, name string, data []byte, expected leaf.Digest) error
 	// OwnerUID is the only peer UID that Clarify serves.
@@ -258,7 +260,14 @@ func (c *RunController) admitFile(ctx context.Context, name string, raw []byte) 
 		Model: c.cfg.Model, Blueprint: c.cfg.Blueprint, WorkflowVer: c.cfg.WorkflowVer,
 	}
 	if parsed.Frontmatter.Portal != nil && *parsed.Frontmatter.Portal != "" {
-		facts.Portal = &l0.PortalTarget{Alias: *parsed.Frontmatter.Portal}
+		target := &l0.PortalTarget{Alias: *parsed.Frontmatter.Portal}
+		baseSHA, refusal := c.submittedPortalBase(ctx, parsed, name, *parsed.Frontmatter.Portal)
+		if refusal != "" {
+			c.refuse(ctx, name, parsed.Frontmatter.TraceID, EventRequestInvalid, refusal)
+			return
+		}
+		target.BaseSHA = baseSHA
+		facts.Portal = target
 	}
 	admitted, err := l0.BuildAdmittedRun(parsed, facts)
 	if err != nil || c.cfg.Gate == nil {
@@ -278,6 +287,30 @@ func (c *RunController) admitFile(ctx context.Context, name string, raw []byte) 
 		}
 	}
 	c.admitScreened(ctx, admitted, parsed, name, raw, screened)
+}
+
+// submittedPortalBase returns the verified base commit of a portal submission. A missing or
+// malformed stamping refuses the request with portal_binding_missing.
+func (c *RunController) submittedPortalBase(
+	ctx context.Context, parsed l0.ParsedRequestFile, name, alias string,
+) (baseSHA, refusal string) {
+	if c.cfg.Submissions == nil {
+		return "", l0.AdmitReasonPortalBindingMissing
+	}
+	runID, err := l0.AdmittedRunID(parsed.Frontmatter.TraceID)
+	if err != nil {
+		return "", l0.AdmitReasonInvalidRequest
+	}
+	submission, found, err := c.cfg.Submissions.PortalSubmissionByTrace(ctx, string(runID))
+	if err != nil || !found {
+		return "", l0.AdmitReasonPortalBindingMissing
+	}
+	requestID := leaf.RequestID(strings.TrimSuffix(name, ".md"))
+	if submission.Alias != alias || submission.TraceID != string(runID) ||
+		submission.RequestID != string(requestID) || submission.SubmittedBaseSHA == "" {
+		return "", l0.AdmitReasonPortalBindingMissing
+	}
+	return submission.SubmittedBaseSHA, ""
 }
 
 // reuseOrScreen returns the stored slots of an attempt whose admission rolled back, or screens the request.

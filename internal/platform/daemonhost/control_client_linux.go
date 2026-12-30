@@ -154,6 +154,15 @@ func (c *Client) PlanRevise(
 	}, daemon.PlanControlDeadline)
 }
 
+// RunReverify asks the daemon to re-verify the changed factory branch tree of one run.
+func (c *Client) RunReverify(
+	ctx context.Context, runID leaf.RunID, requestID string,
+) (daemon.ControlResponse, error) {
+	return c.exchangeRequest(ctx, daemon.ControlRequest{
+		Op: daemon.ControlOpRunReverify, RunID: runID, RequestID: requestID,
+	}, daemon.ReverifyControlDeadline)
+}
+
 // RunAttempt sends one attempt.run request and waits for the attempt deadline.
 func (c *Client) RunAttempt(ctx context.Context, req daemon.AttemptRunRequest) (daemon.ControlResponse, error) {
 	return c.exchangeRequest(ctx, daemon.ControlRequest{

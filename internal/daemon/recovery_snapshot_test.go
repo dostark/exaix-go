@@ -497,11 +497,13 @@ func TestRecoveryHandoverValidatesAndLeavesPhase270Path(t *testing.T) {
 		daemon.RecoveryReasonHandoverDeferred)
 }
 
-func newPass1VerifyingFixture(t *testing.T, runnerExit int) *pass1Fixture {
+func newPass1VerifyingFixture(
+	t *testing.T, runnerExit int, options ...func(*daemon.StepSchedulerConfig),
+) *pass1Fixture {
 	t.Helper()
 	p := newPass1Fixture(t, "", callCommitOptions{
 		source: "package main\nfunc main() { println(\"fixed\") }\n",
-	})
+	}, options...)
 	publishRecoveryAdmission(t, p.f, recoveryRequestSource(p.f.run.RunID))
 	runRaw, err := p.f.directory().ReadRunContent(
 		t.Context(), l1.RunSlot{Kind: l1.RunSlotRun, Item: "definition"},

@@ -215,9 +215,7 @@ func newPlanningController(
 func TestRunControllerHappyPathJournalsTransitionsBeforeView(t *testing.T) {
 	journal := newRecordingAdmissionJournal()
 	views := &viewSpy{seen: make(chan struct{}), journal: journal}
-	attempts := &fakePlanAttempts{reply: []byte(
-		`{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`,
-	)}
+	attempts := &fakePlanAttempts{reply: []byte(validPlanReply)}
 	controller := newPlanningController(t, journal, views, attempts)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -362,8 +360,10 @@ func newRecordingAdmissionJournal() *admissionJournal {
 // the model wrote. A request without a subject gives frontmatter without one. The body heading keeps the plan's
 // own name, as the frozen PlanWriter does.
 func TestPlanViewKeepsRequestSubject(t *testing.T) {
-	reply := `{"subject":"Model subject","description":"Do it.",` +
-		`"steps":[{"step":1,"title":"One","description":"First."}]}`
+	reply := `{"envelope":{"schema_version":1,"outcome":"code_delivery","summary":"Do it.",` +
+		`"criteria":[],"subtasks":[{"id":"s1","tier":"workhorse","owned_globs":[],"goal":"One"}]},` +
+		`"plan":{"subject":"Model subject","description":"Do it.",` +
+		`"steps":[{"step":1,"title":"One","description":"First."}]}}`
 	for name, test := range map[string]struct{ request, want string }{
 		"request subject": {
 			request: "---\ntrace_id: " + planningTraceID +

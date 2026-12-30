@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -169,15 +170,98 @@ func (s *StepScheduler) recoverVerifying(ctx context.Context, runID leaf.RunID) 
 	if !s.finalizationReady() {
 		return s.parkRecoveryRun(ctx, runID, grant, parkReasonVerificationUnported)
 	}
-	return s.finishRecoveredVerification(ctx, runID, grant, progress)
+	resolved, err := s.reverifiedVerificationCandidate(ctx, runID, grant, progress)
+	if err != nil || resolved.parked {
+		return err
+	}
+	return s.finishRecoveredVerification(ctx, runID, grant, resolved.progress, resolved.candidate)
+}
+
+type reverifiedCandidate struct {
+	progress  l1.StepProgress
+	candidate l0.GitOID
+	parked    bool
+}
+
+func (s *StepScheduler) reverifiedVerificationCandidate(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, progress l1.StepProgress,
+) (reverifiedCandidate, error) {
+	if s.cfg.Reverified == nil {
+		return reverifiedCandidate{progress: progress, candidate: l0.GitOID(progress.Head)}, nil
+	}
+	state, found, err := s.cfg.Reverified.RunTreeReverifiedByRun(ctx, runID)
+	if err != nil {
+		return reverifiedCandidate{}, err
+	}
+	if !found {
+		return reverifiedCandidate{progress: progress, candidate: l0.GitOID(progress.Head)}, nil
+	}
+	portalRef, bound, err := s.finalizationPortalRef(ctx, runID, grant)
+	if err != nil {
+		return reverifiedCandidate{}, err
+	}
+	if !bound {
+		return reverifiedCandidate{parked: true},
+			s.parkRecoveryRun(ctx, runID, grant, PlanReasonApprovalBindingMissing)
+	}
+	head, tree, err := s.reverifiedBranchTree(ctx, runID, portalRef, state)
+	if err != nil {
+		if ctx.Err() != nil {
+			return reverifiedCandidate{}, err
+		}
+		return reverifiedCandidate{parked: true},
+			s.parkRecoveryRun(ctx, runID, grant, parkReasonValidationFailed)
+	}
+	if string(tree) != state.NewTreeHash {
+		return reverifiedCandidate{parked: true},
+			s.parkRecoveryRun(ctx, runID, grant, parkReasonTamperRule)
+	}
+	progress.Tree = state.NewTreeHash
+	return reverifiedCandidate{progress: progress, candidate: head}, nil
+}
+
+func (s *StepScheduler) reverifiedBranchTree(
+	ctx context.Context, runID leaf.RunID, portalRef broker.PortalRef,
+	state l1.RunTreeReverifiedState,
+) (headOID, treeOID l0.GitOID, err error) {
+	git, err := s.cfg.Git.Git(portalRef)
+	if err != nil {
+		return "", "", err
+	}
+	if git == nil {
+		return "", "", errors.New("git unavailable")
+	}
+	format, err := git.ObjectFormat(ctx, portalRef)
+	if err != nil {
+		return "", "", err
+	}
+	expected, err := l0.ParseGitOID(format, state.NewTreeHash)
+	if err != nil || expected == l0.ZeroGitOID(format) {
+		return "", "", errors.New("reverified tree oid invalid")
+	}
+	head, found, err := git.ReadRef(ctx, portalRef, effectTargetRefPrefix+string(runID))
+	if err != nil {
+		return "", "", err
+	}
+	if !found {
+		return "", "", errors.New("reverified factory branch missing")
+	}
+	if _, oidErr := l0.ParseGitOID(format, string(head)); oidErr != nil ||
+		head == l0.ZeroGitOID(format) {
+		return "", "", errors.New("reverified head oid invalid")
+	}
+	tree, err := git.TreeOIDOfCommit(ctx, portalRef, head)
+	if err != nil {
+		return "", "", err
+	}
+	return head, tree, nil
 }
 
 func (s *StepScheduler) finishRecoveredVerification(
-	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, progress l1.StepProgress,
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	progress l1.StepProgress, candidate l0.GitOID,
 ) error {
-	handled, err := s.runFinalization(
-		ctx, runID, grant, progress, l0.GitOID(progress.Head), l1.EffectIntentReceipt{}, false,
-	)
+	handled, err := s.runFinalization(ctx, runID, grant, progress, candidate, l1.EffectIntentReceipt{}, false)
 	if err != nil {
 		s.failRun(ctx, runID, grant, err)
 		if ctx.Err() != nil {

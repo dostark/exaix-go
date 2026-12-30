@@ -65,7 +65,9 @@ func recoveryTokens(context.Context, string) (*l0.PlanTokenSummary, error) {
 func recoveryAttempt(context.Context, daemon.PlanAttemptSpec) (daemon.PlanAttemptResult, error) {
 	return daemon.PlanAttemptResult{
 		Category: daemon.AttemptCategoryCompleted,
-		Reply:    []byte(`{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`),
+		Reply: []byte(`{"envelope":{"schema_version":1,"outcome":"code_delivery","summary":"Plan",` +
+			`"criteria":[],"subtasks":[{"id":"s1","tier":"workhorse","owned_globs":[],"goal":"One"}]},` +
+			`"plan":{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}}`),
 	}, nil
 }
 
@@ -103,7 +105,7 @@ func publishRecoveryRequestSlots(
 	t.Helper()
 	source := []byte("---\ntrace_id: " + string(runID) + "\nagent_role: coder\n---\n\nDo it.\n")
 	requestBytes, err := schemas.EncodeFactoryRequest(schemas.FactoryRequest{
-		RequestID: requestID, Deliverable: leaf.DeliverablePlan, Objective: "Do it.",
+		RequestID: requestID, Deliverable: leaf.DeliverableCodeChange, Objective: "Do it.",
 		Scope: schemas.RequestScope{},
 		Ingress: schemas.IngressProvenance{
 			Source: leaf.IngressLocal, SourceRef: string(requestID) + ".md",

@@ -30,7 +30,7 @@ const (
 func seedPlanRun(t *testing.T, s *planningSetup, runs daemon.RunDirectoryFactory) leaf.Digest {
 	t.Helper()
 	run, err := schemas.EncodeRun(schemas.Run{
-		RunID: planControllerRunID, RequestID: planControllerRequest, Deliverable: leaf.DeliverablePlan,
+		RunID: planControllerRunID, RequestID: planControllerRequest, Deliverable: leaf.DeliverableCodeChange,
 		Requester:     schemas.RunRequesterClaim{Subject: "local-operator"},
 		Agent:         schemas.RunAgent{Blueprint: "coder", Model: "mock", Version: "1.0.0"},
 		Repository:    schemas.RunRepository{ID: "portal/app", BaseRef: "main", BaseSHA: strings.Repeat("0", 40)},

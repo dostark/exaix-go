@@ -159,6 +159,8 @@ type Startup struct {
 	PlanControl func(context.Context, ControlRequest) ControlResponse
 	// DependencyControl serves dependency.approve for the owner peer.
 	DependencyControl func(context.Context, ControlRequest) ControlResponse
+	// RunReverify serves run.reverify for the owner peer.
+	RunReverify func(context.Context, ControlRequest) ControlResponse
 	// ExecutionScheduler runs approved steps serially after readiness.
 	ExecutionScheduler *StepScheduler
 	Provider           ProviderBroker

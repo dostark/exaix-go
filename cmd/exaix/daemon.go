@@ -228,6 +228,7 @@ func runDaemonOwned(
 		RequestClarify:     planning.clarifier,
 		PlanControl:        handlePlan,
 		DependencyControl:  handleDependency,
+		RunReverify:        planning.reverifyControl,
 		ExecutionScheduler: planning.execution.scheduler,
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),

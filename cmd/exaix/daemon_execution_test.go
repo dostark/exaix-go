@@ -160,6 +160,12 @@ func (g *wiringPortalGit) CommitTree(
 	return "", errors.New("unused CommitTree")
 }
 
+func (g *wiringPortalGit) DiffSummary(
+	context.Context, broker.PortalRef, l0.GitOID, l0.GitOID,
+) ([]l0.DriftNoticeEntry, error) {
+	return nil, errors.New("unused DiffSummary")
+}
+
 func (g *wiringPortalGit) UpdateRef(
 	context.Context, broker.PortalRef, string, l0.GitOID, l0.GitOID,
 ) error {
@@ -257,7 +263,7 @@ func (h *executionWiringHarness) seedApprovedRun(t *testing.T) {
 	t.Helper()
 	digest := seedPlanRun(t, h.setup, h.runs)
 	reqBytes, err := schemas.EncodeFactoryRequest(schemas.FactoryRequest{
-		RequestID: planControllerRequest, Deliverable: leaf.DeliverablePlan, Objective: "edit a file",
+		RequestID: planControllerRequest, Deliverable: leaf.DeliverableCodeChange, Objective: "edit a file",
 		Scope: schemas.RequestScope{},
 		Ingress: schemas.IngressProvenance{
 			Source: leaf.IngressLocal, SourceRef: "request.md", ExternalEventID: "request.md",

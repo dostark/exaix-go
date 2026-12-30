@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -51,8 +53,33 @@ strategy = "pattern"
 	return config
 }
 
+var portalTargetPathPattern = regexp.MustCompile(`target_path = "([^"]+)"`)
+
+func ensurePortalGitRepo(t *testing.T, config string) {
+	t.Helper()
+	for _, match := range portalTargetPathPattern.FindAllStringSubmatch(config, -1) {
+		target := match[1]
+		if _, err := os.Stat(filepath.Join(target, ".git")); err == nil {
+			continue
+		}
+		for _, args := range [][]string{
+			{"init", "-q"},
+			{"symbolic-ref", "HEAD", "refs/heads/main"},
+			{"config", "user.name", "Exaix Test"},
+			{"config", "user.email", "exaix@example.invalid"},
+			{"commit", "-q", "--allow-empty", "-m", "base"},
+		} {
+			cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", target}, args...)...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+	}
+}
+
 func startActivatedPortalDaemon(t *testing.T, root, config string) planDaemon {
 	t.Helper()
+	ensurePortalGitRepo(t, config)
 	d := startPlanDaemonConfig(t, root, config)
 	got := runExactl(t, d.binary, "portal", "activate", "docs", "--config", d.config, "-o", "json")
 	if got.code != wantOK {
@@ -121,11 +148,12 @@ func TestRequestSubmitBindsBeforePublish(t *testing.T) {
 
 func assertPortalBoundBeforeDetection(t *testing.T, d planDaemon, trace string) {
 	t.Helper()
+	expectedBase := portalConfigBaseSHA(t, d.config)
 	name := requestNameForTrace(trace)
 	bound := false
 	for _, row := range readDaemonActivityRows(t, d.journal) {
 		if row.ActionType == daemon.EventRequestPortalBound && row.TraceID == trace {
-			assertPortalBindingProvenance(t, row.Payload)
+			assertPortalBindingProvenance(t, row.Payload, expectedBase)
 			bound = true
 		}
 		if row.ActionType == daemon.EventFileDetected && row.Target != nil && filepath.Base(*row.Target) == name {
@@ -138,16 +166,35 @@ func assertPortalBoundBeforeDetection(t *testing.T, d planDaemon, trace string) 
 	t.Fatal("request detection was not recorded")
 }
 
-func assertPortalBindingProvenance(t *testing.T, raw string) {
+func assertPortalBindingProvenance(t *testing.T, raw, expectedBase string) {
 	t.Helper()
 	var payload journalstore.PortalSubmission
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 		t.Fatal(err)
 	}
 	uid, ok := daemonhost.EffectiveUID()
-	if !ok || payload.Alias != "docs" || payload.PeerUID == nil || *payload.PeerUID != uid {
-		t.Fatalf("binding provenance = %+v", payload)
+	if !ok || payload.Alias != "docs" || payload.PeerUID == nil || *payload.PeerUID != uid ||
+		payload.SubmittedBaseSHA != expectedBase {
+		t.Fatalf("binding provenance = %+v, want submitted base %s", payload, expectedBase)
 	}
+}
+
+func portalConfigBaseSHA(t *testing.T, configPath string) string {
+	t.Helper()
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := portalTargetPathPattern.FindStringSubmatch(string(raw))
+	if len(match) != 2 {
+		t.Fatalf("config %s lacks one portal target path", configPath)
+	}
+	out, err := exec.CommandContext(t.Context(), "git", "-C", match[1], "rev-parse", "refs/heads/main").
+		CombinedOutput()
+	if err != nil {
+		t.Fatalf("git rev-parse main: %v\n%s", err, out)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func TestRequestSubmitRetryAndConflict(t *testing.T) {

@@ -24,6 +24,12 @@ const (
 	RecordExecutionStepCommitFailed = "execution.step.commit_failed"
 	// RecordExecutionParkFailed is the warn log record of a park that was not written.
 	RecordExecutionParkFailed = "execution.park_failed"
+	// EventStepHandoverDeferred records a needs_handover step outcome left for the Phase 270 handover producer.
+	EventStepHandoverDeferred = "execution.step.handover_deferred"
+	// RecordStepHandoverDeferred is the log record of a needs_handover step outcome.
+	RecordStepHandoverDeferred = EventStepHandoverDeferred
+	fieldOutcomeStatus         = "status"
+	toolchainLogMaxBytes       = 64
 
 	parkReasonVerificationUnported    = "verification_unported"
 	resumeReasonStaleAttemptReclaimed = "stale_attempt_reclaimed"
@@ -73,6 +79,8 @@ type StepSchedulerConfig struct {
 	Revisions      l1.PlanRevisionReader
 	// Recovery resumes planning and renders derived plan views during startup recovery.
 	Recovery PlanningRecovery
+	// Reverified supplies the newest manual re-verify tree for a Verifying run.
+	Reverified l1.RunTreeReverifiedRunReader
 }
 
 // StepScheduler runs one execute-step attempt at a time and recovers durable runs.
@@ -555,6 +563,14 @@ type stepSelection struct {
 }
 
 func (s *StepScheduler) runStep(ctx context.Context, runID leaf.RunID) {
+	if state, stateErr := s.foldRunState(ctx, runID); stateErr == nil &&
+		state == leaf.RunStateVerifying {
+		if verifyErr := s.recoverVerifying(ctx, runID); verifyErr != nil {
+			s.logParkFailed(runID, verifyErr)
+		}
+		s.removePending(runID)
+		return
+	}
 	grant, valid, err := s.readGrant(ctx, runID)
 	if err != nil {
 		s.failRun(ctx, runID, grant, err)
@@ -766,6 +782,9 @@ func (s *StepScheduler) finishSelectedStep(
 	if selection.repair && s.startedAttemptChanged(ctx, runID, before) {
 		s.clearRepair(runID)
 	}
+	if s.handleStepOutcome(ctx, runID, grant, selection, outcome) {
+		return
+	}
 	if outcome.Quarantined || outcome.Held || outcome.Workspace == nil {
 		s.removePending(runID)
 		return
@@ -810,6 +829,82 @@ func (s *StepScheduler) finishSelectedStep(
 		return
 	}
 	s.Notify(runID)
+}
+
+// handleStepOutcome consumes a Surface A step outcome that does not commit. It reports whether it handled the outcome.
+func (s *StepScheduler) handleStepOutcome(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	selection stepSelection, outcome StepOutcome,
+) bool {
+	switch outcome.Outcome.Status {
+	case schemas.StepOutcomeStatusNeedsDependency:
+		s.handleNeedsDependencyOutcome(ctx, runID, grant, selection, outcome)
+		return true
+	case schemas.StepOutcomeStatusNeedsHandover:
+		s.handleNeedsHandoverOutcome(ctx, runID, selection, outcome)
+		return true
+	case schemas.StepOutcomeStatusBlocked:
+		if outcome.Workspace == nil || outcome.Quarantined || outcome.Held {
+			return false
+		}
+		s.parkRun(ctx, runID, grant, AttemptReasonAttemptFailed)
+		return true
+	case "", schemas.StepOutcomeStatusOK:
+		return false
+	default:
+		if outcome.Workspace == nil || outcome.Quarantined || outcome.Held {
+			return false
+		}
+		s.parkRun(ctx, runID, grant, AttemptReasonAttemptFailed)
+		return true
+	}
+}
+
+func (s *StepScheduler) handleNeedsDependencyOutcome(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	selection stepSelection, outcome StepOutcome,
+) {
+	toolchain := ""
+	if len(outcome.Outcome.RequestedDependencies) > 0 {
+		toolchain = boundedLogText(outcome.Outcome.RequestedDependencies[0], toolchainLogMaxBytes)
+	}
+	payload := needsDependencyParkedPayload{
+		RunID: runID, TraceID: string(runID), Reason: parkReasonNeedsDependency, Toolchain: toolchain,
+	}
+	if err := appendExecutionRow(ctx, s.cfg.Journal, s.cfg.Clock, s.cfg.NewID, runID,
+		EventNeedsDependencyParked, payload); err != nil {
+		s.logParkFailed(runID, err)
+	}
+	s.cfg.Logger.Warn(EventNeedsDependencyParked,
+		fieldRunID, string(runID), fieldStep, selection.step, fieldRound, selection.round,
+		fieldReasonCode, parkReasonNeedsDependency, fieldToolchain, toolchain)
+	s.parkRun(ctx, runID, grant, parkReasonNeedsDependency)
+}
+
+func (s *StepScheduler) handleNeedsHandoverOutcome(
+	ctx context.Context, runID leaf.RunID, selection stepSelection, outcome StepOutcome,
+) {
+	payload := executionStepDeferredPayload{
+		RunID: runID, Step: selection.step, Round: selection.round,
+		Status: string(schemas.StepOutcomeStatusNeedsHandover),
+	}
+	if err := appendExecutionRow(ctx, s.cfg.Journal, s.cfg.Clock, s.cfg.NewID, runID,
+		EventStepHandoverDeferred, payload); err != nil {
+		s.logParkFailed(runID, err)
+	}
+	s.cfg.Logger.Info(RecordStepHandoverDeferred,
+		fieldRunID, string(runID), fieldStep, selection.step, fieldRound, selection.round,
+		fieldOutcomeStatus, payload.Status)
+	s.removePending(runID)
+	_ = ctx
+	_ = outcome
+}
+
+type executionStepDeferredPayload struct {
+	RunID  leaf.RunID `json:"run_id"`
+	Step   int        `json:"step"`
+	Round  int        `json:"round"`
+	Status string     `json:"status"`
 }
 
 // settleCommitError returns the durable commit when the step committed despite the error.
@@ -901,6 +996,9 @@ func (s *StepScheduler) finishPlan(
 		}
 		if handled {
 			s.removePending(runID)
+			if s.hasRepairMark(runID) {
+				s.Notify(runID)
+			}
 			return
 		}
 	}
@@ -977,13 +1075,16 @@ func (s *StepScheduler) clearRepair(runID leaf.RunID) {
 
 // RequestRepair marks a run with a committed step for one repair round and wakes the worker.
 func (s *StepScheduler) RequestRepair(runID leaf.RunID) {
+	s.requestRepair(context.Background(), runID)
+}
+
+func (s *StepScheduler) requestRepair(ctx context.Context, runID leaf.RunID) {
 	if s == nil {
 		return
 	}
 	if _, err := leaf.ParseRunID(string(runID)); err != nil {
 		return
 	}
-	ctx := context.Background()
 	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
 	if err != nil || progress.Committed <= 0 {
 		return
@@ -1004,6 +1105,17 @@ func (s *StepScheduler) RequestRepair(runID leaf.RunID) {
 	s.queueLocked(runID)
 	s.mu.Unlock()
 	s.signalWake()
+}
+
+// NotifyVerifying queues one manually re-verified run for Pass-1 validation and signals the worker.
+func (s *StepScheduler) NotifyVerifying(runID leaf.RunID) {
+	if s == nil {
+		return
+	}
+	if _, err := leaf.ParseRunID(string(runID)); err != nil {
+		return
+	}
+	s.Notify(runID)
 }
 
 // Notify queues one run for execution and signals the worker.

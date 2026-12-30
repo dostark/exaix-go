@@ -186,7 +186,7 @@ func newExecFullScenarioFixture(t *testing.T, opts execFullScenarioOptions) *exe
 	plans := max(opts.plans, 1)
 	responses := make([]string, 0, plans+len(opts.turns))
 	for range plans {
-		responses = append(responses, scenarioChatReply("<content>"+opts.planJSON+"</content>"))
+		responses = append(responses, scenarioChatReply(surfaceAPlanReplyFromJSON(t, opts.planJSON)))
 	}
 	for _, turn := range opts.turns {
 		responses = append(responses, scenarioChatReply(turn))
@@ -392,7 +392,7 @@ func (f *execScenarioFixture) seedRun(t *testing.T, plan schemas.Plan) {
 			t.Fatal(err)
 		}
 		runRaw, err := schemas.EncodeRun(schemas.Run{
-			RunID: execScenarioRunID, RequestID: execScenarioRequestID, Deliverable: leaf.DeliverablePlan,
+			RunID: execScenarioRunID, RequestID: execScenarioRequestID, Deliverable: leaf.DeliverableCodeChange,
 			Requester: schemas.RunRequesterClaim{Subject: "local-operator"},
 			Agent:     schemas.RunAgent{Blueprint: "coder", Model: "local-test", Version: "1.0.0"},
 			Repository: schemas.RunRepository{
@@ -407,7 +407,7 @@ func (f *execScenarioFixture) seedRun(t *testing.T, plan schemas.Plan) {
 			"\nagent_role: coder\n---\n\nUpdate src/a.txt\n")
 		requestFile := string(execScenarioRequestID) + ".md"
 		reqRaw, err := schemas.EncodeFactoryRequest(schemas.FactoryRequest{
-			RequestID: execScenarioRequestID, Deliverable: leaf.DeliverablePlan, Objective: "Update src/a.txt",
+			RequestID: execScenarioRequestID, Deliverable: leaf.DeliverableCodeChange, Objective: "Update src/a.txt",
 			Scope: schemas.RequestScope{},
 			Ingress: schemas.IngressProvenance{
 				Source: leaf.IngressLocal, SourceRef: requestFile, ExternalEventID: requestFile,

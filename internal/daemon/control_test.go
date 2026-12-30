@@ -348,6 +348,33 @@ func TestDecodeRequestClarify(t *testing.T) {
 	}
 }
 
+func TestDecodeRunReverifyControl(t *testing.T) {
+	const runMember = `"run_id":"11111111-1111-4111-8111-111111111111"`
+	const requestMember = `"request_id":"reverify-1"`
+	valid := `{"v":1,"op":"run.reverify",` + runMember + `,` + requestMember + `}`
+	got, ok := DecodeControlRequest([]byte(valid))
+	if !ok || got.Version != ControlProtocolVersion || got.Op != ControlOpRunReverify ||
+		string(got.RunID) != "11111111-1111-4111-8111-111111111111" || got.RequestID != "reverify-1" {
+		t.Fatalf("decode run.reverify = %+v, %t", got, ok)
+	}
+	invalid := map[string]string{
+		"unknown member":    strings.TrimSuffix(valid, "}") + `,"plan_digest":"` + strings.Repeat("a", 64) + `"}`,
+		"missing run id":    `{"v":1,"op":"run.reverify",` + requestMember + `}`,
+		"missing request":   `{"v":1,"op":"run.reverify",` + runMember + `}`,
+		"empty request":     `{"v":1,"op":"run.reverify",` + runMember + `,"request_id":""}`,
+		"control request":   `{"v":1,"op":"run.reverify",` + runMember + `,"request_id":"a\u0001"}`,
+		"control run id":    `{"v":1,"op":"run.reverify","run_id":"run\n",` + requestMember + `}`,
+		"duplicate request": valid[:strings.LastIndex(valid, "}")] + `,` + requestMember + `}`,
+	}
+	for name, line := range invalid {
+		t.Run(name, func(t *testing.T) {
+			if req, accepted := DecodeControlRequest([]byte(line)); accepted {
+				t.Errorf("accepted invalid run.reverify %+v", req)
+			}
+		})
+	}
+}
+
 func TestControlAttemptRunCannotCarryPlanningTools(t *testing.T) {
 	const image = "registry.example/worker@sha256:" +
 		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

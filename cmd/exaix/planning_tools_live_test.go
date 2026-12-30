@@ -360,8 +360,10 @@ func TestLivePlanningSearchMemoryUsesStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	config := toolsSliceConfig(target, planTestImage, true)
+	ensurePortalGitRepo(t, config)
 	d := planDaemon{
-		attemptDaemon: startAttemptDaemonConfig(t, binary, root, toolsSliceConfig(target, planTestImage, true)),
+		attemptDaemon: startAttemptDaemonConfig(t, binary, root, config),
 		root:          root,
 	}
 	defer d.stop()

@@ -39,6 +39,7 @@ type daemonPlanning struct {
 	runs              daemon.RunDirectoryFactory
 	planControl       *daemon.PlanController
 	dependencyControl func(context.Context, daemon.ControlRequest) daemon.ControlResponse
+	reverifyControl   func(context.Context, daemon.ControlRequest) daemon.ControlResponse
 	execution         daemonExecution
 	lease             l1.EffectLease
 	close             func()
@@ -179,7 +180,7 @@ func openDaemonPlanningWith(
 		return failed(err)
 	}
 	requests, runs := e.requests, e.runs
-	submitter := newDaemonRequestSubmitter(requests.requestsRoot, portal.broker, journal, ownerUID, logger)
+	submitter := newDaemonRequestSubmitter(requests.requestsRoot, portal.broker, portal, journal, ownerUID, logger)
 	e.submitter = submitter
 	attempts := openAttempts(root, startup, logger)
 	e.attempts = attempts
@@ -279,6 +280,7 @@ func openDaemonPlanningWith(
 	continuationCfg.Logger = logger
 	continuationCfg.Revisions = journal
 	continuationCfg.Recovery = journal
+	continuationCfg.Git = portal
 	continuation, err := daemon.NewPlanContinuation(continuationCfg)
 	if err != nil {
 		return failed(err)
@@ -296,6 +298,17 @@ func openDaemonPlanningWith(
 		return failed(err)
 	}
 	e.execution = execution
+	if execution.scheduler != nil {
+		reverify, reverifyErr := daemon.NewRunReverifyHandler(daemon.RunReverifyConfig{
+			Journal: journal, Runs: runs, Portals: journal, Progress: journal, Git: portal,
+			Notify: execution.scheduler.NotifyVerifying, OwnerUID: ownerUID,
+			Clock: time.Now, NewID: newUUIDv4, Logger: logger,
+		})
+		if reverifyErr != nil {
+			return failed(reverifyErr)
+		}
+		e.reverifyControl = reverify.Handle
+	}
 	planControl, err := newDaemonPlanController(
 		journal, runs, requests, configSource, ownerUID, logger,
 		planControllerOptions{execution: execution, onRevised: continuation.ContinueRevision},
@@ -306,7 +319,8 @@ func openDaemonPlanningWith(
 	e.planControl = planControl
 	resources.add(planControl.Close)
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
-		Files: requests, Journal: journal, Runs: runs, Continue: continuation.ContinueAdmitted,
+		Files: requests, Journal: journal, Runs: runs, Submissions: journal,
+		Continue: continuation.ContinueAdmitted,
 		Gate:     daemon.NewIntakeGate(startup.Config.QualityGate, provider),
 		Replacer: requests.ReplaceRequestFile, OwnerUID: ownerUID,
 		TenantID: attemptSourceTenant, PrincipalID: leaf.SubjectID(planningPrincipalID),

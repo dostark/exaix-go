@@ -103,6 +103,12 @@ func (g *executorPortalGit) CommitTree(
 	return "", errors.New("unused CommitTree")
 }
 
+func (g *executorPortalGit) DiffSummary(
+	context.Context, broker.PortalRef, l0.GitOID, l0.GitOID,
+) ([]l0.DriftNoticeEntry, error) {
+	return nil, errors.New("unused DiffSummary")
+}
+
 func (g *executorPortalGit) UpdateRef(
 	context.Context, broker.PortalRef, string, l0.GitOID, l0.GitOID,
 ) error {

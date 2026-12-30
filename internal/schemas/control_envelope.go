@@ -317,7 +317,7 @@ func validOwnedGlob(glob string) bool {
 		return false
 	}
 	for part := range strings.SplitSeq(glob, "/") {
-		if part == "" || part == "." || part == ".." {
+		if part == "" || part == "." || part == ".." || isGitComponent(part) {
 			return false
 		}
 	}

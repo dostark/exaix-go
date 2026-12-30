@@ -441,6 +441,29 @@ func findSubmission(rows []l1.JournalInput, trace string) (l1.PortalSubmissionSt
 	return l1.PortalSubmissionState{}, false, nil
 }
 
+func (j *planJournal) RunTreeReverifiedByRequestID(
+	_ context.Context, requestID string,
+) (l1.RunTreeReverifiedState, bool, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.read("run_tree_reverified"); err != nil {
+		return l1.RunTreeReverifiedState{}, false, err
+	}
+	for _, row := range slices.Backward(j.rows) {
+		if row.ActionType != daemon.EventRunTreeReverified {
+			continue
+		}
+		state, err := l1.DecodeRunTreeReverifiedState(row.Payload, schemas.DefaultLimits())
+		if err != nil {
+			return l1.RunTreeReverifiedState{}, false, err
+		}
+		if state.RequestID == requestID {
+			return state, true, nil
+		}
+	}
+	return l1.RunTreeReverifiedState{}, false, nil
+}
+
 func (j *planJournal) rowsOf(action string) []l1.JournalInput {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -651,11 +674,12 @@ func (c *planConfig) set(mutate func(*daemon.PlanningConfigSnapshot)) {
 }
 
 type planFixtureSpec struct {
-	repository schemas.RunRepository
-	requestID  leaf.RequestID
-	tenant     leaf.TenantID
-	plan       schemas.Plan
-	states     []leaf.RunState
+	repository  schemas.RunRepository
+	requestID   leaf.RequestID
+	tenant      leaf.TenantID
+	deliverable leaf.DeliverableKind
+	plan        schemas.Plan
+	states      []leaf.RunState
 }
 
 type planFixture struct {
@@ -703,7 +727,8 @@ func awaitingStates() []leaf.RunState {
 func newPlanFixture(t *testing.T, edits ...func(*planFixtureSpec)) *planFixture {
 	t.Helper()
 	spec := planFixtureSpec{
-		repository: portalRepository(), requestID: planRequestID, plan: planWithTools("read_file", "patch_file"),
+		repository: portalRepository(), requestID: planRequestID,
+		deliverable: leaf.DeliverableCodeChange, plan: planWithTools("read_file", "patch_file"),
 		states: awaitingStates(),
 	}
 	for _, edit := range edits {
@@ -717,7 +742,7 @@ func newPlanFixture(t *testing.T, edits ...func(*planFixtureSpec)) *planFixture 
 		}},
 	}
 	f.run = schemas.Run{
-		RunID: planRunIDValue, RequestID: spec.requestID, Deliverable: leaf.DeliverablePlan,
+		RunID: planRunIDValue, RequestID: spec.requestID, Deliverable: spec.deliverable,
 		Requester:  schemas.RunRequesterClaim{Subject: "local-operator"},
 		Agent:      schemas.RunAgent{Blueprint: "coder", Model: "mock", Version: "1.0.0"},
 		Repository: spec.repository, WorkingBranch: "feat/request-11111111", WorkflowVersion: "1.0.0",

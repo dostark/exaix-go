@@ -99,6 +99,7 @@ func (s *schedulerState) RunEvents(_ context.Context, runID leaf.RunID) ([]schem
 type schedulerProgress struct {
 	mu       sync.Mutex
 	progress map[leaf.RunID]l1.StepProgress
+	fixCount func(leaf.RunID) int
 	err      error
 }
 
@@ -110,7 +111,10 @@ func (p *schedulerProgress) RunStepProgress(_ context.Context, runID leaf.RunID)
 	}
 	progress, ok := p.progress[runID]
 	if !ok {
-		return l1.StepProgress{PendingStep: 1, PendingRound: 1}, nil
+		progress = l1.StepProgress{PendingStep: 1, PendingRound: 1}
+	}
+	if p.fixCount != nil {
+		progress.FixIterations = p.fixCount(runID)
 	}
 	return progress, nil
 }

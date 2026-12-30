@@ -111,6 +111,7 @@ type StepOutcome struct {
 	Round         int
 	Held          bool
 	Result        attempt.StepResult
+	Outcome       schemas.StepOutcomeEnvelope
 	Workspace     AttemptWorkspace
 	Proof         attempt.RemovalProof
 }
@@ -1109,7 +1110,8 @@ func (s *stepExecutor) finishQuarantined(ctx context.Context, state stepAttemptS
 	}
 	return StepOutcome{
 		Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round, Held: true,
-		RefusalReason: reason, Workspace: state.prepared.Workspace(), Proof: state.prepared.Proof(),
+		Outcome: blockedStepOutcome(reason, state.response), RefusalReason: reason,
+		Workspace: state.prepared.Workspace(), Proof: state.prepared.Proof(),
 	}, nil
 }
 
@@ -1134,7 +1136,25 @@ func (s *stepExecutor) finishFailedAttempt(ctx context.Context, state stepAttemp
 	); err != nil {
 		return StepOutcome{}, err
 	}
-	return StepOutcome{Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round}, nil
+	return StepOutcome{
+		Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round,
+		Outcome: blockedStepOutcome(reason, state.response),
+	}, nil
+}
+
+func blockedStepOutcome(reason string, response AttemptRunResponse) schemas.StepOutcomeEnvelope {
+	envelope, err := schemas.StepOutcomeFromAttempt(
+		schemas.StepAttemptResult{Outcome: "failed"},
+		schemas.StepTerminalResponse{Category: response.Category, Reason: response.Reason},
+	)
+	if err != nil {
+		envelope = schemas.StepOutcomeEnvelope{
+			SchemaVersion: 1, Status: schemas.StepOutcomeStatusBlocked,
+			Summary: reason, ArtifactPaths: []string{}, Discoveries: []string{},
+			RequestedDependencies: []string{},
+		}
+	}
+	return envelope
 }
 
 func (s *stepExecutor) completedStepResult(
@@ -1177,10 +1197,17 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 	if err != nil {
 		return s.failAccepted(ctx, state, parkReasonExportFailed)
 	}
+	envelope, envelopeErr := schemas.StepOutcomeFromAttempt(
+		schemas.StepAttemptResult{Outcome: result.Outcome, Answer: result.Answer, Files: result.Files},
+		schemas.StepTerminalResponse{Category: state.response.Category, Reason: state.response.Reason},
+	)
+	if envelopeErr != nil {
+		return s.failAccepted(ctx, state, AttemptReasonStepResultMismatch)
+	}
 	outcome := StepOutcome{
 		Base: state.base, Candidate: candidate, ScopeDecision: decision, Changes: kept,
 		AttemptID: state.prepared.AttemptID(), Round: state.round, Result: result,
-		Workspace: state.prepared.Workspace(), Proof: state.prepared.Proof(),
+		Outcome: envelope, Workspace: state.prepared.Workspace(), Proof: state.prepared.Proof(),
 	}
 	if len(decision.Outside) > 0 {
 		held, released, err := s.quarantineHeld(
@@ -1295,6 +1322,7 @@ func (s *stepExecutor) failAccepted(
 	}
 	return StepOutcome{
 		Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round,
+		Outcome: blockedStepOutcome(reason, state.response),
 	}, nil
 }
 

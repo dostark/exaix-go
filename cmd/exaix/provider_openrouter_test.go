@@ -400,7 +400,9 @@ const (
 	builtPlanningTraceID = "11111111-1111-4111-8111-111111111111"
 	builtPlanningRequest = "---\ntrace_id: " + builtPlanningTraceID +
 		"\nagent_role: coder\nportal: docs\n---\n\nReview the docs.\n"
-	builtPlanReplyJSON    = `{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`
+	builtPlanReplyJSON = `{"envelope":{"schema_version":1,"outcome":"code_delivery","summary":"Plan",` +
+		`"criteria":[],"subtasks":[{"id":"s1","tier":"workhorse","owned_globs":[],"goal":"One"}]},` +
+		`"plan":{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}}`
 	builtBlueprintContent = "---\npermitted_tools: [read_file]\n---\n\nYou are a planner.\n"
 )
 

@@ -173,6 +173,9 @@ func (b *mockProviderBroker) replyRound(
 	reply, err := b.mock.Reply(l0.MockRequest{
 		Prompt: call.Request.Prompt, CallSite: mockCallSite(call.CallSite), Tools: call.Request.Tools,
 	})
+	if err == nil && call.Task == AttemptTaskPlan {
+		reply.Content = adaptMockPlanReply(reply.Content)
+	}
 	if call.CallSite != nil {
 		b.warnDriftOverThreshold(admitted)
 	}
@@ -266,6 +269,9 @@ func (b *mockProviderBroker) replyAdmitted(
 		return attempt.ProviderCompletion{}, b.audit.auditUnavailable(call, l0.CompatibleCallStarted)
 	}
 	reply, err := b.mock.Reply(l0.MockRequest{Prompt: call.Prompt, CallSite: mockCallSite(call.CallSite)})
+	if err == nil && call.Task == AttemptTaskPlan {
+		reply.Content = adaptMockPlanReply(reply.Content)
+	}
 	if call.CallSite != nil {
 		b.warnDriftOverThreshold(call)
 	}

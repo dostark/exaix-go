@@ -51,7 +51,8 @@ func writeAnalysisPlanFixture(t *testing.T, dir string) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	response := `<content>{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}</content>`
+	response := surfaceAPlanReplyFromJSON(t,
+		`{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`)
 	fixture := map[string]any{
 		"promptHash":    "0000000000000000",
 		"promptPreview": "",

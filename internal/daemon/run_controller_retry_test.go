@@ -24,7 +24,11 @@ const planningTraceID = "11111111-1111-4111-8111-111111111111"
 
 const retryRequest = "---\ntrace_id: " + planningTraceID + "\nagent_role: coder\n---\n\nDo it.\n"
 
-const validPlanReply = `{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`
+const validPlanBody = `{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`
+
+const validPlanReply = `{"envelope":{"schema_version":1,"outcome":"code_delivery","summary":"Do it.",` +
+	`"criteria":[],"subtasks":[{"id":"s1","tier":"workhorse","owned_globs":[],"goal":"One"}]},` +
+	`"plan":` + validPlanBody + `}`
 
 type queuedPlanAttempts struct {
 	mu      sync.Mutex

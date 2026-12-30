@@ -38,6 +38,7 @@ const (
 	keyRequestSubject              = "subject"
 	keyRequestPortal               = "portal"
 	keyRequestTargetBranch         = "target_branch"
+	keyRequestDeliverable          = "deliverable"
 	keyRequestAnalyze              = "analyze"
 	keyRequestSkills               = "skills"
 	keyRequestTags                 = "tags"
@@ -71,6 +72,8 @@ const (
 	RequestFileErrorEffortInvalid = "effort_invalid"
 	// RequestFileErrorThinkingInvalid reports a rejected thinking declaration.
 	RequestFileErrorThinkingInvalid = "thinking_invalid"
+	// RequestFileErrorDeliverableInvalid reports a rejected deliverable declaration.
+	RequestFileErrorDeliverableInvalid = "deliverable_invalid"
 )
 
 // RequestCreateInput is the trusted input of one kept request file.
@@ -306,6 +309,9 @@ func parseRequestFrontmatter(value schemas.Value) (RequestFrontmatter, []string,
 		out.Status = leaf.RequestStatusPending
 	}
 	warnings := stripMalformedLists(value, &out)
+	if err := parseDeliverable(value, &out); err != nil {
+		return RequestFrontmatter{}, nil, err
+	}
 	if err := parseEffort(value, &out); err != nil {
 		return RequestFrontmatter{}, nil, err
 	}
@@ -346,6 +352,22 @@ func stripMalformedLists(value schemas.Value, out *RequestFrontmatter) []string 
 		}
 	}
 	return warnings
+}
+
+func parseDeliverable(value schemas.Value, out *RequestFrontmatter) error {
+	field, present := value.Fields[keyRequestDeliverable]
+	if !present || field.Kind == schemas.KindNull {
+		return nil
+	}
+	if field.Kind != schemas.KindString {
+		return &RequestFileError{Category: RequestFileErrorDeliverableInvalid, Field: keyRequestDeliverable}
+	}
+	kind, err := leaf.ParseDeliverableKind(field.Text)
+	if err != nil {
+		return &RequestFileError{Category: RequestFileErrorDeliverableInvalid, Field: keyRequestDeliverable}
+	}
+	out.Deliverable = &kind
+	return nil
 }
 
 func parseEffort(value schemas.Value, out *RequestFrontmatter) error {

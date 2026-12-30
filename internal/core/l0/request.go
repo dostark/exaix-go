@@ -19,6 +19,7 @@ type RequestFrontmatter struct {
 	TraceID                  string                     `json:"trace_id,omitzero"`
 	Created                  string                     `json:"created,omitzero"`
 	Status                   leaf.RequestStatus         `json:"status,omitzero"`
+	Deliverable              *leaf.DeliverableKind      `json:"deliverable,omitzero"`
 	Priority                 string                     `json:"priority,omitzero"`
 	AgentRole                *string                    `json:"agent_role,omitzero"`
 	Flow                     *string                    `json:"flow,omitzero"`

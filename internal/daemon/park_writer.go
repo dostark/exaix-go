@@ -22,6 +22,7 @@ const (
 	parkReasonUnsupportedTreeEntry   = "unsupported_tree_entry"
 	parkReasonMoveIgnored            = "move_destination_ignored"
 	parkReasonTaskTooLarge           = "execution_task_too_large"
+	parkReasonFixLimit               = "fix_limit"
 )
 
 // ParkWriterConfig carries the shared durable park writer dependencies.
@@ -163,8 +164,16 @@ func (w *ParkWriter) buildParkEscalation(
 		return parkEscalation{}, err
 	}
 	kind := parkEscalationKind(reason)
+	raw, err := encodeEscalationRecord(schemas.Escalation{
+		EscalationID: leaf.EscalationID(id), RunID: runID, Kind: kind,
+		RequiredDecision: schemas.RequiredDecision{Gate: leaf.DecisionGatePlan},
+		Context:          reason, Options: []string{}, NotDone: []string{},
+	})
+	if err != nil {
+		return parkEscalation{}, err
+	}
 	return parkEscalation{
-		id: id, kind: kind, raw: encodeEscalation(runID, id, kind, reason),
+		id: id, kind: kind, raw: raw,
 		decisionID:     decisionID,
 		policyRevision: parkPolicyRevision(w.cfg.Config().Generation, grant),
 	}, nil
@@ -282,6 +291,8 @@ func parkEscalationKind(reason string) leaf.EscalationKind {
 		return leaf.EscalationKindOutcomeUnknown
 	case parkReasonTamperRule:
 		return leaf.EscalationKindTamperDetected
+	case parkReasonFixLimit:
+		return leaf.EscalationKindFixLimit
 	default:
 		return leaf.EscalationKindBlocked
 	}

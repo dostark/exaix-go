@@ -279,7 +279,11 @@ func TestControlEnvelopesRejectArrayCaps(t *testing.T) {
 func TestPlanEnvelopeRejectsInvalidOwnedGlobs(t *testing.T) {
 	t.Parallel()
 	body := decodeTestControlPlan(t, testControlPlanBody)
-	for _, glob := range []string{"/etc/**", "../**", "src/../**", "C:/**", `src\**`, "src//**", "src/"} {
+	badGlobs := []string{
+		"/etc/**", "../**", "src/../**", "C:/**", `src\**`, "src//**", "src/",
+		".git/**", "src/.git/config", ".GIT/**",
+	}
+	for _, glob := range badGlobs {
 		t.Run(glob, func(t *testing.T) {
 			t.Parallel()
 			doc := strings.Replace(testControlPlanEnvelope, `"internal/foo/**"`, strconv.Quote(glob), 1)

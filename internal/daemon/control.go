@@ -42,10 +42,15 @@ const (
 	ControlOpPlanReject        = "plan.reject"
 	ControlOpPlanRevise        = "plan.revise"
 	ControlOpDependencyApprove = "dependency.approve"
+	ControlOpRunReverify       = "run.reverify"
 
 	PortalControlDeadline = 10 * time.Second
 	// PlanControlDeadline bounds one plan.show or plan.approve exchange.
 	PlanControlDeadline = 10 * time.Second
+	// ReverifyControlDeadline bounds one run.reverify exchange.
+	ReverifyControlDeadline = 10 * time.Second
+	// MaxReverifyControlRequestBytes bounds one run.reverify request line.
+	MaxReverifyControlRequestBytes = 1024
 	// The worstPlanJSONEscape constant is the longest JSON encoding of one allowed feedback byte.
 	worstPlanJSONEscape = 6
 	// The planControlEnvelopeBytes constant bounds the plan request fields around feedback.
@@ -149,9 +154,10 @@ type ControlResponse struct {
 	Result  *PortalResult       `json:"result,omitempty"`
 	Attempt *AttemptRunResponse `json:"attempt,omitempty"`
 	// Round is the answered round, or the round of the listed questions.
-	Round     int               `json:"round,omitempty"`
-	Questions []ClarifyQuestion `json:"questions,omitempty"`
-	Plan      *PlanResult       `json:"plan,omitempty"`
+	Round     int                `json:"round,omitempty"`
+	Questions []ClarifyQuestion  `json:"questions,omitempty"`
+	Plan      *PlanResult        `json:"plan,omitempty"`
+	Reverify  *RunReverifyResult `json:"reverify,omitempty"`
 	// Message is the operator text of a refusal that has one.
 	Message string `json:"message,omitempty"`
 }
@@ -197,6 +203,7 @@ var controlDecoders = map[string]func([]byte) (ControlRequest, bool){
 	ControlOpPlanReject:        decodePlanReject,
 	ControlOpPlanRevise:        decodePlanRevise,
 	ControlOpDependencyApprove: decodeDependencyApprove,
+	ControlOpRunReverify:       decodeRunReverify,
 }
 
 // DecodeControlRequest decodes one control object using the fields allowed for its operation.
@@ -209,6 +216,9 @@ func DecodeControlRequest(line []byte) (ControlRequest, bool) {
 		return ControlRequest{}, false
 	}
 	if header.Op == ControlOpDependencyApprove && len(line) > MaxDependencyControlRequestBytes {
+		return ControlRequest{}, false
+	}
+	if header.Op == ControlOpRunReverify && len(line) > MaxReverifyControlRequestBytes {
 		return ControlRequest{}, false
 	}
 	decode, ok := controlDecoders[header.Op]
@@ -360,6 +370,27 @@ func ValidPlanFeedback(text string) bool {
 		}
 	}
 	return true
+}
+
+// decodeRunReverify accepts only the version, the operation, one run ID and one request ID.
+func decodeRunReverify(line []byte) (ControlRequest, bool) {
+	w, ok := decodeStrict[struct {
+		Version   int    `json:"v"`
+		Op        string `json:"op"`
+		RunID     string `json:"run_id"`
+		RequestID string `json:"request_id"`
+	}](line)
+	if !ok {
+		return ControlRequest{}, false
+	}
+	runID, runErr := leaf.ParseRunID(w.RunID)
+	requestID, requestErr := leaf.ParseRequestID(w.RequestID)
+	if runErr != nil || requestErr != nil {
+		return ControlRequest{}, false
+	}
+	return ControlRequest{
+		Version: w.Version, Op: w.Op, RunID: runID, RequestID: string(requestID),
+	}, true
 }
 
 // IsPlanControlOp reports whether the daemon recognizes an operation as a plan command.

@@ -22,7 +22,7 @@ import (
 
 const (
 	toolsTestTraceID = "run-1"
-	toolsTestPlan    = `{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`
+	toolsTestPlan    = validPlanReply
 )
 
 type toolsTestJournal struct {

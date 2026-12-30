@@ -280,6 +280,8 @@ func appendDecisionRow(t *testing.T, store *Store, rowID, action string, state a
 		input.TraceID = string(state.RunID)
 	case l1.PlanRevisionState:
 		input.TraceID = string(state.RunID)
+	case l1.RunTreeReverifiedState:
+		input.TraceID = string(state.RunID)
 	}
 	input.ActionType = action
 	input.Payload = payload

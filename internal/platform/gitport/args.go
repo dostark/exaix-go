@@ -117,6 +117,13 @@ func resolveRefArgs(gitDir, name string) []string {
 	return []string{"--git-dir=" + gitDir, gitRevParseCommand, gitVerifyFlag, gitQuietFlag, name}
 }
 
+func diffSummaryArgs(gitDir string, baseA, baseB l0.GitOID) []string {
+	return []string{
+		"--git-dir=" + gitDir, "diff", "--numstat", "-z", "--no-renames", "--no-ext-diff",
+		"--no-textconv", string(baseA), string(baseB),
+	}
+}
+
 func showObjectFormatArgs(gitDir string) []string {
 	return []string{"--git-dir=" + gitDir, gitRevParseCommand, "--show-object-format"}
 }

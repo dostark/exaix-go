@@ -252,7 +252,7 @@ func (s *StepScheduler) runFinalization(
 		return s.parkTamper(ctx, runID, grant, progress, basePaths, changes, approved)
 	}
 	handled, err := s.executeValidationTree(ctx, validationTreeRun{
-		runID: runID, grant: grant, progress: progress, portalRef: portalRef,
+		runID: runID, grant: grant, progress: progress, fixLoop: merge, portalRef: portalRef,
 		baseOID: baseOID, candidateOID: candidateOID, basePaths: basePaths,
 		approved: approved, format: format, cfg: runCfg,
 	})
@@ -338,6 +338,7 @@ type validationTreeRun struct {
 	runID        leaf.RunID
 	grant        schemas.ApprovalGrant
 	progress     l1.StepProgress
+	fixLoop      bool
 	portalRef    broker.PortalRef
 	baseOID      l0.GitOID
 	candidateOID l0.GitOID
@@ -392,7 +393,7 @@ func (s *StepScheduler) executeValidationTree(
 	if handOverErr := tree.HandOver(ctx); handOverErr != nil {
 		return true, s.cfg.Parks.ParkStepRun(ctx, run.runID, parkReasonExportFailed, run.grant, nil)
 	}
-	failed, passErr := s.runPass1Validator(ctx, run.runID, run.grant, run.progress, tree, run.cfg, run.format)
+	failed, passErr := s.runPass1Validator(ctx, run, tree)
 	reclaimErr := tree.Reclaim(context.WithoutCancel(ctx))
 	if reclaimErr == nil {
 		handoverAttempted = false
@@ -666,9 +667,9 @@ func (s *StepScheduler) restoreProtectedBase(
 }
 
 func (s *StepScheduler) runPass1Validator(
-	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
-	progress l1.StepProgress, tree ValidationTree, cfg schemas.RunCommandConfig, format l0.GitObjectFormat,
+	ctx context.Context, run validationTreeRun, tree ValidationTree,
 ) (bool, error) {
+	runID, grant, progress, format := run.runID, run.grant, run.progress, run.format
 	commandID, err := s.cfg.NewID()
 	if err != nil {
 		return false, err
@@ -678,7 +679,7 @@ func (s *StepScheduler) runPass1Validator(
 		Command:   []string{pass1ValidatorProgram, pass1ValidatorTestArg, pass1ValidatorPackage},
 		WorkRoot:  tree.WorkRoot(), WorkDir: tree.WorkDir(),
 		DepsRoot: tree.DepsRoot(), DepsDir: tree.DepsDir(),
-		WorkReadOnly: true, Config: cfg,
+		WorkReadOnly: true, Config: run.cfg,
 	}
 	result, runErr := s.cfg.CommandRunner.RunCommand(ctx, spec)
 	if runErr == nil && result.ExitCode == 0 {
@@ -701,11 +702,40 @@ func (s *StepScheduler) runPass1Validator(
 			boundedLogText(runErr.Error(), pass1ErrorLogMaxBytes))
 	}
 	s.cfg.Logger.Warn(RecordPass1Failed, attrs...)
+	if run.fixLoop {
+		return s.handleFixIteration(ctx, runID, grant, progress.Committed, round, parkReasonValidationFailed)
+	}
 	if err := s.cfg.Parks.ParkStepRun(
 		ctx, runID, parkReasonValidationFailed, grant, nil,
 	); err != nil {
 		return false, err
 	}
+	return true, nil
+}
+
+// handleFixIteration folds the run fix count from committed journal rows and either schedules one repair or
+// parks the run at the fixed F7 cap with fix_limit.
+func (s *StepScheduler) handleFixIteration(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, step, round int, reason string,
+) (bool, error) {
+	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
+	if err != nil {
+		return false, err
+	}
+	if !l0.FixIterationAllowed(progress.FixIterations) {
+		s.clearRepair(runID)
+		if parkErr := s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonFixLimit, grant, nil); parkErr != nil {
+			return false, parkErr
+		}
+		return true, nil
+	}
+	if err := appendExecutionRow(ctx, s.cfg.Journal, s.cfg.Clock, s.cfg.NewID, runID,
+		EventExecutionStepFailed, executionStepFailedPayload{
+			RunID: runID, Step: step, Round: round, Reason: reason,
+		}); err != nil {
+		return false, err
+	}
+	s.requestRepair(ctx, runID)
 	return true, nil
 }
 

@@ -63,8 +63,7 @@ func (c *PlanController) recheckApproval(ctx context.Context, tx l1.JournalTx, a
 	if err != nil {
 		return err
 	}
-	plan, err := c.recheckStoredPlan(ctx, tx, attempt)
-	if err != nil {
+	if _, err := c.recheckStoredPlan(ctx, tx, attempt); err != nil {
 		return err
 	}
 	if err := c.recheckBinding(tx, attempt); err != nil {
@@ -73,7 +72,10 @@ func (c *PlanController) recheckApproval(ctx context.Context, tx l1.JournalTx, a
 	if err := recheckGrantSlot(ctx, attempt); err != nil {
 		return err
 	}
-	return validatePlanActions(plan)
+	if attempt.stored.run.Deliverable != leaf.DeliverableCodeChange {
+		return nil
+	}
+	return validatePlanActions(attempt.plan)
 }
 
 // recheckStoredPlan reads the run definition and the plan again. A changed bound value is a conflict.
@@ -100,11 +102,16 @@ func (c *PlanController) recheckStoredPlan(
 	if err != nil {
 		return schemas.Plan{}, err
 	}
+	attempt.plan = plan
 	return plan, nil
 }
 
 // recheckBinding compares the portal submission and the configuration with the values of the grant.
 func (c *PlanController) recheckBinding(tx l1.JournalTx, attempt *approvalAttempt) error {
+	if attempt.stored.run.Deliverable != leaf.DeliverableCodeChange &&
+		isWorkspaceRepository(attempt.stored.run.Repository) {
+		return nil
+	}
 	submission, found, err := tx.PortalSubmissionByTrace(string(attempt.command.runID))
 	if err != nil {
 		return err
@@ -159,9 +166,17 @@ func (c *PlanController) appendApproval(
 			ID: id, TraceID: string(runID), Actor: daemonActor, Timestamp: attempt.approvedAt,
 		}, Event: event}
 	}
-	err = tx.AppendFactoryEvents(runID, []l1.FactoryJournalEntry{
+	entries := []l1.FactoryJournalEntry{
 		entry(attempt.ids.approved, approved), entry(attempt.ids.consumed, consumed),
-	})
+	}
+	if attempt.stored.run.Deliverable != leaf.DeliverableCodeChange {
+		completion, completionErr := c.nonCodeCompletionEntries(tx, attempt, entry)
+		if completionErr != nil {
+			return l1.PlanApprovalState{}, completionErr
+		}
+		entries = append(entries, completion...)
+	}
+	err = tx.AppendFactoryEvents(runID, entries)
 	if err != nil {
 		return l1.PlanApprovalState{}, err
 	}
@@ -200,4 +215,37 @@ func approvalInput(
 	return l1.JournalInput{
 		ID: id, TraceID: string(runID), Actor: daemonActor, ActionType: action, Payload: raw, Timestamp: at,
 	}, nil
+}
+
+func (c *PlanController) nonCodeCompletionEntries(
+	tx l1.JournalTx, attempt *approvalAttempt,
+	entry func(string, schemas.FactoryEvent) l1.FactoryJournalEntry,
+) ([]l1.FactoryJournalEntry, error) {
+	events, err := tx.RunEvents(attempt.command.runID)
+	if err != nil {
+		return nil, err
+	}
+	input, err := planGateTransitionInput(
+		attempt.stored.run, attempt.plan, attempt.stored.digest,
+		c.approver(), policyRevisionOf(attempt.binding.generation), events,
+	)
+	if err != nil {
+		return nil, err
+	}
+	result, err := l0.CompleteNonCodeRun(input)
+	if err != nil {
+		return nil, err
+	}
+	if result.Security != nil || len(result.Events) != 2 {
+		return nil, refusePlan(PlanReasonStateConflict)
+	}
+	entries := make([]l1.FactoryJournalEntry, 0, len(result.Events))
+	for _, event := range result.Events {
+		id, idErr := c.newID()
+		if idErr != nil {
+			return nil, idErr
+		}
+		entries = append(entries, entry(id, event))
+	}
+	return entries, nil
 }

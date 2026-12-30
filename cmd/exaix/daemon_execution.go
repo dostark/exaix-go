@@ -118,9 +118,13 @@ func openExecution(res executionResources) (daemonExecution, error) {
 	if err != nil {
 		return daemonExecution{}, err
 	}
+	var reverified l1.RunTreeReverifiedRunReader
+	if reader, ok := res.Journal.(l1.RunTreeReverifiedRunReader); ok {
+		reverified = reader
+	}
 	schedulerCfg := daemon.StepSchedulerConfig{
 		ExecutionRuntime: rt, Parks: parks, State: res.Journal, Progress: res.Journal,
-		Revisions: res.Journal, Recovery: res.Recovery,
+		Revisions: res.Journal, Recovery: res.Recovery, Reverified: reverified,
 		Handoff: handoff, Executor: executor, Runtime: res.Runtime,
 		Portals: res.Journal, ActivePortals: res.ActivePortals, Git: res.Git,
 		Config:         res.Config,

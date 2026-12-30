@@ -63,7 +63,7 @@ func (c *PlanContinuation) continueRevision(
 	if err != nil {
 		return err
 	}
-	return c.continuePlanning(ctx, admitted, revision, feedback)
+	return c.continuePlanning(ctx, admitted, revision, feedback, false)
 }
 
 func highestPlanRevision(runID leaf.RunID, states []l1.PlanRevisionState) (int, error) {
@@ -87,20 +87,6 @@ func (c *PlanContinuation) revisionAdmission(
 		return AdmittedIngress{}, err
 	}
 	return loaded.admitted, nil
-}
-
-func readRevisionSlot(
-	ctx context.Context, directory *l1.RunDirectory, kind, item string,
-) ([]byte, error) {
-	slot, err := l1.NewRunSlot(kind, item)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := directory.ReadRunContent(ctx, slot)
-	if err != nil {
-		return nil, err
-	}
-	return raw, nil
 }
 
 func appendRevisionFeedback(

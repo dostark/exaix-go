@@ -62,7 +62,7 @@ func (h *ExecutionHandoff) StartApprovedRun(ctx context.Context, runID leaf.RunI
 	if err != nil {
 		return err
 	}
-	transitioned, err := h.transitionRun(ctx, runID, bound.digest)
+	transitioned, err := h.transitionRun(ctx, bound)
 	if err != nil {
 		return err
 	}
@@ -83,25 +83,34 @@ func (h *ExecutionHandoff) StartApprovedRun(ctx context.Context, runID leaf.RunI
 }
 
 func (h *ExecutionHandoff) transitionRun(
-	ctx context.Context, runID leaf.RunID, planDigest leaf.Digest,
+	ctx context.Context, bound boundPlan,
 ) (bool, error) {
+	runID := bound.run.RunID
 	transitioned := false
 	_, err := h.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
 		events, readErr := tx.RunEvents(runID)
 		if readErr != nil {
 			return readErr
 		}
-		ready, stateErr := checkHandoffState(runID, events, planDigest)
+		ready, stateErr := checkHandoffState(runID, events, bound.digest)
 		if stateErr != nil || !ready {
 			return stateErr
 		}
-		event, transitionErr := l0.TransitionRunState(
-			runID, planDigest, events, leaf.RunStateExecuting,
+		input, inputErr := planGateTransitionInput(
+			bound.run, bound.plan, bound.digest, bound.approval.ApprovedBy,
+			bound.policyRevision, events,
 		)
-		if transitionErr != nil {
-			return transitionErr
+		if inputErr != nil {
+			return &HandoffRefusal{Reason: PlanReasonApprovalBindingMissing}
 		}
-		if appendErr := h.appendRunTransition(tx, runID, event); appendErr != nil {
+		result, transitionErr := l0.StartCodeExecution(input)
+		if transitionErr != nil {
+			return &HandoffRefusal{Reason: PlanReasonApprovalBindingMissing}
+		}
+		if result.Security != nil || len(result.Events) != 2 {
+			return &HandoffRefusal{Reason: PlanReasonApprovalBindingMissing}
+		}
+		if appendErr := h.appendRunTransition(tx, runID, result.Events...); appendErr != nil {
 			return appendErr
 		}
 		transitioned = true
@@ -131,25 +140,31 @@ func checkHandoffState(
 }
 
 func (h *ExecutionHandoff) appendRunTransition(
-	tx l1.JournalTx, runID leaf.RunID, event schemas.FactoryEvent,
+	tx l1.JournalTx, runID leaf.RunID, events ...schemas.FactoryEvent,
 ) error {
-	id, err := h.cfg.NewID()
-	if err != nil {
-		return err
+	entries := make([]l1.FactoryJournalEntry, 0, len(events))
+	for _, event := range events {
+		id, err := h.cfg.NewID()
+		if err != nil {
+			return err
+		}
+		entries = append(entries, l1.FactoryJournalEntry{
+			Envelope: l1.JournalEnvelope{
+				ID: id, TraceID: string(runID), Actor: handoffActor, Timestamp: h.cfg.Clock(),
+			},
+			Event: event,
+		})
 	}
-	entry := l1.FactoryJournalEntry{
-		Envelope: l1.JournalEnvelope{
-			ID: id, TraceID: string(runID), Actor: handoffActor, Timestamp: h.cfg.Clock(),
-		},
-		Event: event,
-	}
-	return tx.AppendFactoryEvents(runID, []l1.FactoryJournalEntry{entry})
+	return tx.AppendFactoryEvents(runID, entries)
 }
 
 type boundPlan struct {
-	plan      schemas.Plan
-	digest    leaf.Digest
-	requestID leaf.RequestID
+	plan           schemas.Plan
+	digest         leaf.Digest
+	requestID      leaf.RequestID
+	run            schemas.Run
+	approval       l1.PlanApprovalState
+	policyRevision string
 }
 
 func (h *ExecutionHandoff) loadBoundPlan(ctx context.Context, runID leaf.RunID) (boundPlan, error) {
@@ -185,7 +200,10 @@ func (h *ExecutionHandoff) loadBoundPlan(ctx context.Context, runID leaf.RunID) 
 	if err := l0.ValidateCoreExecutionPlan(plan); err != nil {
 		return boundPlan{}, handoffPlanRefusal(err)
 	}
-	return boundPlan{plan: plan, digest: approval.PlanDigest, requestID: run.RequestID}, nil
+	return boundPlan{
+		plan: plan, digest: approval.PlanDigest, requestID: run.RequestID,
+		run: run, approval: approval, policyRevision: grant.PolicyRevision,
+	}, nil
 }
 
 func handoffPlanRefusal(err error) error {

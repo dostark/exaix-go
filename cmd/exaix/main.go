@@ -41,6 +41,7 @@ const (
 		"       " + planApproveSyntax + "\n" +
 		"       " + planRejectSyntax + "\n" +
 		"       " + planReviseSyntax + "\n" +
+		"       " + runReverifySyntax + "\n" +
 		"       exactl config check-file <path>\n" +
 		"       " + configReloadSyntax + "\n" +
 		"       " + configGetSyntax + "\n" +
@@ -146,6 +147,7 @@ func controllerRoutes() []cliRoute {
 		{[]string{planWord, planApproveWord}, runPlanApprove},
 		{[]string{planWord, planRejectWord}, runPlanReject},
 		{[]string{planWord, planReviseWord}, runPlanRevise},
+		{[]string{runCommandWord, runReverifyWord}, runRunReverify},
 		{[]string{portalWord, "read"}, runPortalRead},
 		{[]string{portalWord, "activate"}, runPortalActivate},
 		{[]string{portalWord, "deactivate"}, runPortalDeactivate},

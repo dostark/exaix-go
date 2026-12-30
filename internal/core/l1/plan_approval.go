@@ -3,6 +3,7 @@ package l1
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -118,16 +119,17 @@ func validPlanApprovalTimestamp(raw string) bool {
 
 // PortalSubmissionState is the strict payload of one request.portal.bound row.
 type PortalSubmissionState struct {
-	Alias      string       `json:"alias"`
-	Portal     string       `json:"portal,omitempty"`
-	Generation uint64       `json:"generation"`
-	GrantID    leaf.GrantID `json:"grant_id"`
-	ExpiresAt  time.Time    `json:"expires_at"`
-	FileSHA256 leaf.Digest  `json:"file_sha256"`
-	Created    string       `json:"created,omitempty"`
-	PeerUID    *uint32      `json:"peer_uid,omitempty"`
-	RequestID  string       `json:"request_id"`
-	TraceID    string       `json:"trace_id"`
+	Alias            string       `json:"alias"`
+	Portal           string       `json:"portal,omitempty"`
+	Generation       uint64       `json:"generation"`
+	GrantID          leaf.GrantID `json:"grant_id"`
+	ExpiresAt        time.Time    `json:"expires_at"`
+	FileSHA256       leaf.Digest  `json:"file_sha256"`
+	Created          string       `json:"created,omitempty"`
+	PeerUID          *uint32      `json:"peer_uid,omitempty"`
+	RequestID        string       `json:"request_id"`
+	TraceID          string       `json:"trace_id"`
+	SubmittedBaseSHA string       `json:"submitted_base_sha,omitempty"`
 }
 
 // DecodePortalSubmissionState decodes one request.portal.bound payload under limits and strict keys.
@@ -145,6 +147,16 @@ func DecodePortalSubmissionState(
 }
 
 func validatePortalSubmissionState(state *PortalSubmissionState) error {
+	if err := normalizePortalSubmissionAlias(state); err != nil {
+		return err
+	}
+	if err := validatePortalSubmissionFields(state); err != nil {
+		return err
+	}
+	return validatePortalSubmissionBase(state)
+}
+
+func normalizePortalSubmissionAlias(state *PortalSubmissionState) error {
 	if state.Alias == "" && state.Portal == "" {
 		return invalidDecodedField(planFieldAlias)
 	}
@@ -157,6 +169,10 @@ func validatePortalSubmissionState(state *PortalSubmissionState) error {
 	if !validPortalStateAlias(state.Alias) {
 		return invalidDecodedField(planFieldAlias)
 	}
+	return nil
+}
+
+func validatePortalSubmissionFields(state *PortalSubmissionState) error {
 	if state.Generation == 0 {
 		return invalidDecodedField("generation")
 	}
@@ -176,6 +192,30 @@ func validatePortalSubmissionState(state *PortalSubmissionState) error {
 		return invalidDecodedField(planFieldTraceID)
 	}
 	return nil
+}
+
+func validatePortalSubmissionBase(state *PortalSubmissionState) error {
+	if state.SubmittedBaseSHA != "" && !validSubmittedBaseSHA(state.SubmittedBaseSHA) {
+		return invalidDecodedField("submitted_base_sha")
+	}
+	return nil
+}
+
+func validSubmittedBaseSHA(raw string) bool {
+	if len(raw) != 40 && len(raw) != 64 {
+		return false
+	}
+	zero := strings.Repeat("0", len(raw))
+	if raw == zero {
+		return false
+	}
+	for index := range len(raw) {
+		c := raw[index]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func validPortalStateAlias(alias string) bool {
@@ -216,6 +256,8 @@ type StepProgress struct {
 	ExportedBase          string // commit of the latest base export
 	EffectIntent          *schemas.EffectIntent
 	EffectStatus          leaf.EffectStatus
+	// FixIterations is the folded count of committed execution.step.failed rows of the run.
+	FixIterations int
 }
 
 // NextRound returns the next effect round of step: 1 for the next uncommitted step and

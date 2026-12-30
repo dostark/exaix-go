@@ -14,6 +14,8 @@ const (
 	planGrantOperationPrefix  = "plan.approve:"
 	localTenantID             = leaf.TenantID("local")
 	unavailablePolicyRevision = "config-generation-unavailable"
+	workspaceApprovalAlias    = "workspace"
+	workspaceApprovalGen      = uint64(1)
 )
 
 // storedPlan is the run definition and the active plan revision of one run.
@@ -143,6 +145,19 @@ func submissionMatches(submission l1.PortalSubmissionState, run schemas.Run, ali
 	return submission.Alias == alias && (submission.Portal == "" || submission.Portal == alias) &&
 		submission.Generation > 0 && submission.TraceID == string(run.RunID) &&
 		submission.RequestID == string(run.RequestID)
+}
+
+func workspaceApprovalBinding(stored storedPlan, snapshot PlanningConfigSnapshot) portalBinding {
+	validation := PlanReplyDigest([]byte("workspace\x00" + string(stored.run.Repository.ID) + "\x00" +
+		string(stored.digest)))
+	return portalBinding{
+		submission: l1.PortalSubmissionState{
+			Alias: workspaceApprovalAlias, Generation: workspaceApprovalGen,
+			RequestID: string(stored.run.RequestID), TraceID: string(stored.run.RunID),
+			SubmittedBaseSHA: stored.run.Repository.BaseSHA,
+		},
+		generation: snapshot.Generation, validation: validation,
+	}
 }
 
 func policyRevisionOf(generation string) string {

@@ -22,6 +22,7 @@ const (
 	executionStartedAction     = "execution.step.started"
 	executionExportedAction    = "execution.base.exported"
 	executionQuarantinedAction = "execution.step.quarantined"
+	executionStepFailedAction  = "execution.step.failed"
 	attemptFinishedAction      = "attempt.finished"
 	attemptQuarantinedAct      = "attempt.quarantined"
 
@@ -33,7 +34,15 @@ const (
 		"AND action_type IN (?, ?, ?, ?) ORDER BY rowid"
 	progressReasonMaxBytes   = 128
 	maxQuarantinePayloadPath = 20
+	maxFixIterationRows      = 64
 )
+
+type executionStepFailedPayload struct {
+	RunID  leaf.RunID `json:"run_id"`
+	Step   int        `json:"step"`
+	Round  int        `json:"round"`
+	Reason string     `json:"reason"`
+}
 
 type commitCreatedPayload struct {
 	RunID  string `json:"run_id"`
@@ -245,6 +254,9 @@ func (s *Store) RunStepProgress(ctx context.Context, runID leaf.RunID) (l1.StepP
 	}
 	if heldErr := s.readHeldProgress(ctx, runID, &progress); heldErr != nil {
 		return l1.StepProgress{}, heldErr
+	}
+	if fixErr := s.readFixIterations(ctx, runID, &progress); fixErr != nil {
+		return l1.StepProgress{}, fixErr
 	}
 	groups, states, err := s.readEffectProgress(ctx, runID)
 	if err != nil {
@@ -676,6 +688,38 @@ func decodeTerminalAttempt(rowID int64, action, raw string) (terminalAttempt, er
 	default:
 		return terminalAttempt{}, errors.New("unknown terminal action")
 	}
+}
+
+func (s *Store) readFixIterations(ctx context.Context, runID leaf.RunID, progress *l1.StepProgress) error {
+	rows, err := s.db.QueryContext(ctx, executionTraceRows, string(runID), executionStepFailedAction)
+	if err != nil {
+		return failure(ctx, err, StoreNotJournal)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		if progress.FixIterations >= maxFixIterationRows {
+			return failure(ctx, errors.New("too many execution.step.failed rows"), StoreNotJournal)
+		}
+		var raw string
+		if err = rows.Scan(&raw); err != nil {
+			return failure(ctx, err, StoreNotJournal)
+		}
+		var payload executionStepFailedPayload
+		if decodeErr := schemas.DecodeJSONStruct(
+			[]byte(raw), &payload, schemas.DefaultLimits(), true,
+		); decodeErr != nil {
+			return failure(ctx, decodeErr, StoreNotJournal)
+		}
+		if payload.RunID != runID || payload.Step < 1 || payload.Round < 1 ||
+			!validProgressReason(payload.Reason) {
+			return failure(ctx, errors.New("invalid execution.step.failed payload"), StoreNotJournal)
+		}
+		progress.FixIterations++
+	}
+	if err = rows.Err(); err != nil {
+		return failure(ctx, err, StoreNotJournal)
+	}
+	return nil
 }
 
 func (s *Store) readHeldProgress(ctx context.Context, runID leaf.RunID, progress *l1.StepProgress) error {

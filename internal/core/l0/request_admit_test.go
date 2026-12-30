@@ -90,13 +90,63 @@ func assertAdmittedRun(t *testing.T) {
 	}
 }
 
+const admittedBaseSHA = "0123456789abcdef0123456789abcdef01234567"
+
 func assertPortalAdmission(t *testing.T) {
 	t.Helper()
 	portal := admittedFacts()
-	portal.Portal = &PortalTarget{Alias: "docs", DefaultBranch: "main"}
+	portal.Portal = &PortalTarget{Alias: "docs", DefaultBranch: "main", BaseSHA: admittedBaseSHA}
 	bound, err := BuildAdmittedRun(admittedParsed(), portal)
-	if err != nil || bound.Run.Repository.ID != "portal/docs" || bound.Run.Repository.BaseRef != "main" {
+	if err != nil || bound.Run.Repository.ID != "portal/docs" || bound.Run.Repository.BaseRef != "main" ||
+		bound.Run.Repository.BaseSHA != admittedBaseSHA {
 		t.Fatalf("portal admission = %+v %v", bound, err)
+	}
+	missing := admittedFacts()
+	missing.Portal = &PortalTarget{Alias: "docs", DefaultBranch: "main"}
+	if _, err = BuildAdmittedRun(admittedParsed(), missing); err == nil {
+		t.Fatal("portal admission accepted a missing submitted base SHA")
+	}
+	for _, base := range []string{"", "abc", strings.Repeat("0", 40), strings.Repeat("A", 40)} {
+		facts := admittedFacts()
+		facts.Portal = &PortalTarget{Alias: "docs", DefaultBranch: "main", BaseSHA: base}
+		_, err = BuildAdmittedRun(admittedParsed(), facts)
+		var admitErr *AdmitError
+		if !errors.As(err, &admitErr) || admitErr.Reason != AdmitReasonPortalBindingMissing {
+			t.Errorf("portal base %q: got %v, want %s", base, err, AdmitReasonPortalBindingMissing)
+		}
+	}
+}
+
+func TestBuildAdmittedRunDeliverableDefaultsAndChoices(t *testing.T) {
+	t.Parallel()
+	got, err := BuildAdmittedRun(admittedParsed(), admittedFacts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.FactoryRequest.Deliverable != leaf.DeliverableCodeChange ||
+		got.Run.Deliverable != leaf.DeliverableCodeChange {
+		t.Fatalf("default deliverable = %q/%q, want code_change",
+			got.FactoryRequest.Deliverable, got.Run.Deliverable)
+	}
+	for _, kind := range []leaf.DeliverableKind{
+		leaf.DeliverablePlan, leaf.DeliverableSpecification, leaf.DeliverableBrief, leaf.DeliverableInvestigation,
+	} {
+		parsed, parseErr := ParseRequestFile("---\ntrace_id: " + admittedTraceID +
+			"\ndeliverable: " + string(kind) + "\nagent_role: coder\n---\n\nDo it.\n")
+		if parseErr != nil {
+			t.Fatalf("parse %s: %v", kind, parseErr)
+		}
+		admitted, admitErr := BuildAdmittedRun(parsed, admittedFacts())
+		if admitErr != nil || admitted.FactoryRequest.Deliverable != kind ||
+			admitted.Run.Deliverable != kind {
+			t.Fatalf("deliverable %s = %+v, %v", kind, admitted, admitErr)
+		}
+	}
+	_, parseErr := ParseRequestFile("---\ntrace_id: " + admittedTraceID +
+		"\ndeliverable: unknown\n---\n\nDo it.\n")
+	var fileErr *RequestFileError
+	if !errors.As(parseErr, &fileErr) || fileErr.Category != RequestFileErrorDeliverableInvalid {
+		t.Fatalf("invalid deliverable: got %v, want %s", parseErr, RequestFileErrorDeliverableInvalid)
 	}
 }
 

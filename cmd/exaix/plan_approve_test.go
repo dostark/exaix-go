@@ -104,7 +104,7 @@ func (f planFixture) withStore(t *testing.T, use func(*journalstore.Store, daemo
 func seedWorkspaceRun(t *testing.T, store *journalstore.Store, runs daemon.RunDirectoryFactory) {
 	t.Helper()
 	run, err := schemas.EncodeRun(schemas.Run{
-		RunID: planWorkspaceRunID, RequestID: "request-99999999", Deliverable: leaf.DeliverablePlan,
+		RunID: planWorkspaceRunID, RequestID: "request-99999999", Deliverable: leaf.DeliverableCodeChange,
 		Requester:     schemas.RunRequesterClaim{Subject: "local-operator"},
 		Agent:         schemas.RunAgent{Blueprint: "coder", Model: "mock", Version: "1.0.0"},
 		Repository:    schemas.RunRepository{ID: "workspace", BaseRef: "none", BaseSHA: strings.Repeat("0", 40)},

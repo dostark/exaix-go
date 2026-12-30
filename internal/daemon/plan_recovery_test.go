@@ -131,7 +131,7 @@ func TestRecoverPlanningAcceptsMatchingOrphanPlanSlot(t *testing.T) {
 	})
 	publishRecoveryAdmission(t, f, recoveryRequestSource(f.run.RunID))
 	appendRecoveryRevisedRow(t, f)
-	replyPlan, err := l0.ParsePlanReply(validPlanReply)
+	replyPlan, err := l0.ParsePlanReply(validPlanBody)
 	if err != nil {
 		t.Fatal(err)
 	}
