@@ -106,7 +106,7 @@ func runConfinementAdapterCases(t *testing.T, cases []confinementAdapterCase) {
 func TestConfinementRefusesInvalidUTF8(t *testing.T) {
 	t.Run("raw confined bytes denied before JSON decoding",
 		testConfinementRawInvalidUTF8Denied)
-	t.Run("invalid portal alias denied through dafnyText",
+	t.Run("invalid portal alias denied for invalid UTF-8",
 		testConfinementPortalAliasInvalidUTF8)
 	t.Run("non-confined invalid UTF-8 preserved",
 		testConfinementNonConfinedInvalidUTF8Preserved)
