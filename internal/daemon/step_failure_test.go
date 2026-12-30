@@ -29,15 +29,6 @@ type durableRun struct {
 	heldID      string
 }
 
-func (d *durableRun) ExecutingRuns(context.Context) ([]leaf.RunID, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.hidden || lastParkRunState(d.f) != leaf.RunStateExecuting {
-		return nil, nil
-	}
-	return []leaf.RunID{planRunIDValue}, nil
-}
-
 func (d *durableRun) NonTerminalRuns(context.Context) ([]leaf.RunID, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -18,54 +20,237 @@ type recoveredAdmission struct {
 	run       schemas.Run
 }
 
+type recoveredSource struct {
+	directory *l1.RunDirectory
+	raw       []byte
+	parsed    l0.ParsedRequestFile
+}
+
+type recoveredRequestRun struct {
+	request    schemas.FactoryRequest
+	run        schemas.Run
+	requestRaw []byte
+	runRaw     []byte
+}
+
+type recoveryJournalFacts struct {
+	admission l1.IngressAdmissionState
+	found     bool
+	events    []schemas.FactoryEvent
+}
+
 // loadRecoveredAdmission rebuilds one admission from the persisted request and run slots.
 func loadRecoveredAdmission(
-	ctx context.Context, runs RunDirectoryFactory, runID leaf.RunID,
+	ctx context.Context, journal RunJournal, runs RunDirectoryFactory, runID leaf.RunID,
 ) (recoveredAdmission, error) {
-	directory, err := runs(runID)
+	source, err := readRecoveredRequestSource(ctx, runs, runID)
 	if err != nil {
 		return recoveredAdmission{}, err
 	}
-	source, err := readRevisionSlot(ctx, directory, l1.RunSlotRequest, slotRequestSource)
+	content, err := readRecoveredRequestAndRun(ctx, source.directory, runID)
 	if err != nil {
 		return recoveredAdmission{}, err
 	}
-	if len(source) == 0 {
-		return recoveredAdmission{}, corruptRunContent()
-	}
-	if len(source) > schemas.MaxDocumentBytes {
-		return recoveredAdmission{}, &l1.RunDirectoryError{Category: l1.RunErrorTooLarge}
-	}
-	parsed, err := l0.ParseRequestFile(string(source))
-	if err != nil {
-		return recoveredAdmission{}, corruptRunContent()
-	}
-	requestRaw, err := readRevisionSlot(ctx, directory, l1.RunSlotRequest, "ingress")
+	facts, err := readRecoveryAdmissionJournal(ctx, journal, runID)
 	if err != nil {
 		return recoveredAdmission{}, err
 	}
-	runRaw, err := readRevisionSlot(ctx, directory, l1.RunSlotRun, runDefinitionSlotItem)
-	if err != nil {
-		return recoveredAdmission{}, err
-	}
-	request, err := schemas.DecodeFactoryRequest(requestRaw, schemas.DefaultLimits())
-	if err != nil {
-		return recoveredAdmission{}, corruptRunContent()
-	}
-	run, err := schemas.DecodeRun(runRaw, schemas.DefaultLimits())
-	if err != nil {
-		return recoveredAdmission{}, corruptRunContent()
-	}
-	if run.RunID != runID || request.RequestID != run.RequestID {
+	if !recoveredAdmissionBound(source, content, facts) {
 		return recoveredAdmission{}, corruptRunContent()
 	}
 	admitted := AdmittedIngress{
-		RunID: runID, RequestID: request.RequestID, TraceID: string(runID),
-		RequestSHA256: PlanReplyDigest(source), RequestJSON: requestRaw, RunJSON: runRaw, Parsed: parsed,
+		RunID: runID, RequestID: content.request.RequestID, TraceID: string(runID),
+		RequestSHA256: facts.admission.FileSHA256, IngressKey: string(facts.admission.IngressKey),
+		RequestJSON: content.requestRaw, RunJSON: content.runRaw, Parsed: source.parsed,
 	}
 	return recoveredAdmission{
-		admitted: admitted, directory: directory, request: request, run: run,
+		admitted: admitted, directory: source.directory, request: content.request, run: content.run,
 	}, nil
+}
+
+func readRecoveredRequestSource(
+	ctx context.Context, runs RunDirectoryFactory, runID leaf.RunID,
+) (recoveredSource, error) {
+	directory, err := runs(runID)
+	if err != nil {
+		return recoveredSource{}, err
+	}
+	raw, err := readRevisionSlot(ctx, directory, l1.RunSlotRequest, slotRequestSource)
+	if err != nil {
+		return recoveredSource{}, err
+	}
+	if len(raw) == 0 {
+		return recoveredSource{}, corruptRunContent()
+	}
+	if len(raw) > schemas.MaxDocumentBytes {
+		return recoveredSource{}, &l1.RunDirectoryError{Category: l1.RunErrorTooLarge}
+	}
+	parsed, err := l0.ParseRequestFile(string(raw))
+	if err != nil || parsed.Frontmatter.TraceID != string(runID) {
+		return recoveredSource{}, corruptRunContent()
+	}
+	return recoveredSource{directory: directory, raw: raw, parsed: parsed}, nil
+}
+
+func readRecoveredRequestAndRun(
+	ctx context.Context, directory *l1.RunDirectory, runID leaf.RunID,
+) (recoveredRequestRun, error) {
+	requestRaw, err := readRevisionSlot(ctx, directory, l1.RunSlotRequest, "ingress")
+	if err != nil {
+		return recoveredRequestRun{}, err
+	}
+	runRaw, err := readRevisionSlot(ctx, directory, l1.RunSlotRun, runDefinitionSlotItem)
+	if err != nil {
+		return recoveredRequestRun{}, err
+	}
+	request, err := schemas.DecodeFactoryRequest(requestRaw, schemas.DefaultLimits())
+	if err != nil {
+		return recoveredRequestRun{}, corruptRunContent()
+	}
+	run, err := schemas.DecodeRun(runRaw, schemas.DefaultLimits())
+	if err != nil || run.RunID != runID || run.RequestID != request.RequestID {
+		return recoveredRequestRun{}, corruptRunContent()
+	}
+	return recoveredRequestRun{
+		request: request, run: run, requestRaw: requestRaw, runRaw: runRaw,
+	}, nil
+}
+
+func readRecoveryAdmissionJournal(
+	ctx context.Context, journal RunJournal, runID leaf.RunID,
+) (recoveryJournalFacts, error) {
+	admission, found, err := journal.IngressAdmissionByRun(ctx, runID)
+	if err != nil {
+		return recoveryJournalFacts{}, err
+	}
+	var events []schemas.FactoryEvent
+	_, err = journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		read, readErr := tx.RunEvents(runID)
+		if readErr != nil {
+			return readErr
+		}
+		events = read
+		return nil
+	})
+	if err != nil {
+		return recoveryJournalFacts{}, err
+	}
+	return recoveryJournalFacts{admission: admission, found: found, events: events}, nil
+}
+
+func recoveredAdmissionBound(
+	source recoveredSource, content recoveredRequestRun, facts recoveryJournalFacts,
+) bool {
+	if !facts.found || facts.admission.RunID != content.run.RunID ||
+		facts.admission.RequestID != content.request.RequestID ||
+		facts.admission.FileSHA256 != PlanReplyDigest(source.raw) {
+		return false
+	}
+	return verifyRunDefinitionDigest(facts.events, content.run.RunID, content.runRaw) &&
+		verifyRecoveredRequest(source.parsed, content.request, content.run, facts.admission)
+}
+
+func verifyRunDefinitionDigest(
+	events []schemas.FactoryEvent, runID leaf.RunID, runRaw []byte,
+) bool {
+	expected := PlanReplyDigest(runRaw)
+	for _, event := range events {
+		if event.Type != schemas.FactoryEventRunStateChanged || event.RecordID != string(runID) ||
+			!event.RunState.IsSet() {
+			continue
+		}
+		return event.RunState.Value == leaf.RunStatePlanning && event.ContentDigest == expected
+	}
+	return false
+}
+
+func verifyRecoveredRequest(
+	parsed l0.ParsedRequestFile, request schemas.FactoryRequest,
+	run schemas.Run, admission l1.IngressAdmissionState,
+) bool {
+	return verifyRequestIdentity(request, run, admission) &&
+		verifyRequestContent(parsed, request, run) &&
+		verifyRequestIngress(request, run, admission)
+}
+
+func verifyRequestIdentity(
+	request schemas.FactoryRequest, run schemas.Run, admission l1.IngressAdmissionState,
+) bool {
+	filename := admission.RequestFile
+	if filename == "" || !strings.HasSuffix(filename, ".md") ||
+		strings.TrimSuffix(filename, ".md") != string(request.RequestID) {
+		return false
+	}
+	if request.RequestID != admission.RequestID || request.RequestID != run.RequestID {
+		return false
+	}
+	if request.SpecificationID.IsSet() || request.PhaseID.IsSet() ||
+		request.ParentRequestID.IsSet() || len(request.DependsOn) != 0 {
+		return false
+	}
+	return request.Trust == leaf.ContentTrustUntrusted
+}
+
+func verifyRequestContent(
+	parsed l0.ParsedRequestFile, request schemas.FactoryRequest, run schemas.Run,
+) bool {
+	if request.Deliverable != run.Deliverable || request.Objective != strings.TrimSpace(parsed.Body) {
+		return false
+	}
+	if request.Requester.Subject != run.Requester.Subject ||
+		request.Requester.Tenant.IsSet() != run.Requester.Tenant.IsSet() {
+		return false
+	}
+	if request.Requester.Tenant.IsSet() &&
+		request.Requester.Tenant.Value != run.Requester.Tenant.Value {
+		return false
+	}
+	var includes, excludes []string
+	if parsed.Frontmatter.Scope != nil {
+		includes, excludes = parsed.Frontmatter.Scope.Include, parsed.Frontmatter.Scope.Exclude
+	}
+	return slices.Equal(request.Scope.Includes, includes) &&
+		slices.Equal(request.Scope.Excludes, excludes)
+}
+
+func verifyRequestIngress(
+	request schemas.FactoryRequest, run schemas.Run, admission l1.IngressAdmissionState,
+) bool {
+	filename := admission.RequestFile
+	return request.Ingress.Source == leaf.IngressLocal &&
+		request.Ingress.SourceRef == filename &&
+		request.Ingress.ExternalEventID == filename &&
+		request.Ingress.SenderClaim == string(run.Requester.Subject)
+}
+
+// loadVerifiedRunDefinition reads the run definition slot and verifies its admission digest.
+func loadVerifiedRunDefinition(
+	ctx context.Context, journal RunJournal, directory *l1.RunDirectory, runID leaf.RunID,
+) ([]byte, schemas.Run, error) {
+	raw, err := readRevisionSlot(ctx, directory, l1.RunSlotRun, runDefinitionSlotItem)
+	if err != nil {
+		return nil, schemas.Run{}, err
+	}
+	run, err := schemas.DecodeRun(raw, schemas.DefaultLimits())
+	if err != nil || run.RunID != runID {
+		return nil, schemas.Run{}, corruptRunContent()
+	}
+	var events []schemas.FactoryEvent
+	_, err = journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		read, readErr := tx.RunEvents(runID)
+		if readErr != nil {
+			return readErr
+		}
+		events = read
+		return nil
+	})
+	if err != nil {
+		return nil, schemas.Run{}, err
+	}
+	if !verifyRunDefinitionDigest(events, runID, raw) {
+		return nil, schemas.Run{}, corruptRunContent()
+	}
+	return raw, run, nil
 }
 
 // RecoverPlanning resumes an interrupted planning run or pending plan revision.
@@ -73,6 +258,9 @@ func (c *PlanContinuation) RecoverPlanning(ctx context.Context, runID leaf.RunID
 	if c.cfg.Revisions == nil || c.cfg.Recovery == nil {
 		return ErrInvalidStartup
 	}
+	lock := c.runLock(runID)
+	lock.Lock()
+	defer lock.Unlock()
 	states, err := c.cfg.Revisions.PlanRevisions(ctx, runID)
 	if err != nil {
 		return err
@@ -107,7 +295,7 @@ func (c *PlanContinuation) RecoverPlanning(ctx context.Context, runID leaf.RunID
 		}
 		feedback = revised.Feedback
 	}
-	return c.ContinueRevision(ctx, runID, pending, feedback)
+	return c.continueRevision(ctx, runID, pending, feedback)
 }
 
 // RenderPlanView re-renders the derived plan view of one admitted run deterministically and atomically.
@@ -115,7 +303,7 @@ func (c *PlanContinuation) RenderPlanView(ctx context.Context, runID leaf.RunID)
 	if c.cfg.Revisions == nil || c.cfg.Recovery == nil {
 		return ErrInvalidStartup
 	}
-	loaded, err := loadRecoveredAdmission(ctx, c.cfg.Runs, runID)
+	loaded, err := loadRecoveredAdmission(ctx, c.cfg.Journal, c.cfg.Runs, runID)
 	if err != nil {
 		return err
 	}

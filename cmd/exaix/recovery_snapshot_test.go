@@ -97,7 +97,8 @@ func newRecoveryStoreSnapshot(t *testing.T) recoveryStoreSnapshot {
 }
 
 func publishRecoveryRequestSlots(
-	t *testing.T, runs daemon.RunDirectoryFactory, runID leaf.RunID, requestID leaf.RequestID,
+	t *testing.T, s *planningSetup, runs daemon.RunDirectoryFactory,
+	runID leaf.RunID, requestID leaf.RequestID,
 ) {
 	t.Helper()
 	source := []byte("---\ntrace_id: " + string(runID) + "\nagent_role: coder\n---\n\nDo it.\n")
@@ -115,6 +116,22 @@ func publishRecoveryRequestSlots(
 	}
 	publishRunSlot(t, runs, runID, l1.RunSlotRequest, "source", source)
 	publishRunSlot(t, runs, runID, l1.RunSlotRequest, "ingress", requestBytes)
+	digest := daemon.PlanReplyDigest(source)
+	payload, err := json.Marshal(map[string]any{
+		"ingress_key": string(digest), "run_id": string(runID),
+		"request_id": string(requestID), "file_sha256": string(digest),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := string(requestID) + ".md"
+	if _, err = s.journal.AppendInputs(t.Context(), []l1.JournalInput{{
+		ID: "recovery-ingress-admission", TraceID: string(runID), Actor: "system",
+		ActionType: daemon.EventFactoryIngressAdmitted, Target: &target, Payload: payload,
+		Timestamp: time.Now().UTC(),
+	}}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func newRecoveryStoreContinuation(
@@ -126,7 +143,7 @@ func newRecoveryStoreContinuation(
 	continuation, err := daemon.NewPlanContinuation(daemon.PlanContinuationConfig{
 		Journal: s.journal, Runs: runs, Blueprints: wiringBlueprintSource{},
 		Skills: recoverySkillStub{}, Attempts: recoveryAttempt, Tokens: recoveryTokens,
-		Views: files.WritePlanView, ViewWriter: files,
+		Views: files.WritePlanView,
 		Image: wiringWorkerImage, Model: "mock", PolicyRevision: "gen-1",
 		ConfigSource: fixedPlanningConfig(daemon.PlanningConfigSnapshot{Generation: "gen-1"}),
 		Clock:        time.Now, NewID: newUUIDv4, Logger: logger,
@@ -211,7 +228,7 @@ func TestDaemonStartupRecoveryReRendersSQLiteSnapshotViewDeterministically(t *te
 	snapshot := newRecoveryStoreSnapshot(t)
 	s := snapshot.setup
 	seedPlanRun(t, s, snapshot.runs)
-	publishRecoveryRequestSlots(t, snapshot.runs, planControllerRunID, planControllerRequest)
+	publishRecoveryRequestSlots(t, s, snapshot.runs, planControllerRunID, planControllerRequest)
 	continuation := newRecoveryStoreContinuation(t, s, snapshot.runs, snapshot.files, snapshot.logs)
 	scheduler := newRecoveryStoreScheduler(t, s, snapshot.runs, continuation, snapshot.logs)
 	if err := scheduler.Reconcile(t.Context()); err != nil {
@@ -243,7 +260,7 @@ func TestDaemonStartupRecoveryResumesSQLiteSnapshotRevisionBeforeSlot(t *testing
 	snapshot := newRecoveryStoreSnapshot(t)
 	s := snapshot.setup
 	digest := seedPlanRun(t, s, snapshot.runs)
-	publishRecoveryRequestSlots(t, snapshot.runs, planControllerRunID, planControllerRequest)
+	publishRecoveryRequestSlots(t, s, snapshot.runs, planControllerRunID, planControllerRequest)
 	revised, err := json.Marshal(l1.PlanRevisedState{
 		RunID: planControllerRunID, RequestID: planControllerRequest, ReplayRequestID: "revise-1",
 		PlanDigest: digest, PlanRevision: 1, RevisedBy: "uid:1000",
@@ -297,7 +314,7 @@ func TestDaemonStartupRecoveryParksCorruptSQLiteSnapshotSlot(t *testing.T) {
 	snapshot := newRecoveryStoreSnapshot(t)
 	s := snapshot.setup
 	digest := seedPlanRun(t, s, snapshot.runs)
-	publishRecoveryRequestSlots(t, snapshot.runs, planControllerRunID, planControllerRequest)
+	publishRecoveryRequestSlots(t, s, snapshot.runs, planControllerRunID, planControllerRequest)
 	appendRecoveryStoreStates(t, s.journal.Store, planControllerRunID, digest,
 		leaf.RunStateExecuting, leaf.RunStateHandover)
 	descriptor := filepath.Join(s.root, s.startup.Config.Paths.Runtime, planningRunsResource,

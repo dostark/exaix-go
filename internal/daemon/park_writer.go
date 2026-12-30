@@ -85,8 +85,12 @@ func (w *ParkWriter) parkStepRun(
 	if err != nil {
 		return err
 	}
+	digest := target.digest
+	if digest == "" {
+		digest = PlanReplyDigest(escalation.raw)
+	}
 	result, err := target.directory.ParkForEscalation(
-		ctx, target.digest, target.events, escalation.raw,
+		ctx, digest, target.events, escalation.raw,
 		leaf.DecisionID(escalation.decisionID), escalation.policyRevision,
 	)
 	if err != nil {
@@ -121,8 +125,13 @@ func (w *ParkWriter) loadParkTarget(ctx context.Context, runID leaf.RunID) (park
 		return parkTarget{}, err
 	}
 	definition, err := directory.ReadRunContent(ctx, slot)
+	var digest leaf.Digest
 	if err != nil {
-		return parkTarget{}, err
+		if !slotListRefusal(err) {
+			return parkTarget{}, err
+		}
+	} else {
+		digest = PlanReplyDigest(definition)
 	}
 	events, err := w.readRunEvents(ctx, runID)
 	if err != nil {
@@ -133,7 +142,7 @@ func (w *ParkWriter) loadParkTarget(ctx context.Context, runID leaf.RunID) (park
 		return parkTarget{}, err
 	}
 	return parkTarget{
-		directory: directory, digest: PlanReplyDigest(definition), events: events, state: state,
+		directory: directory, digest: digest, events: events, state: state,
 	}, nil
 }
 

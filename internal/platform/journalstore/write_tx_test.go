@@ -657,41 +657,6 @@ func appendRawPayloadRow(t *testing.T, store *Store, id, action string, body any
 	insertRawJournalRow(t, store, id, execTestRunID, action, string(raw))
 }
 
-func TestExecutingRunsFoldsState(t *testing.T) {
-	store := createdJournal(t)
-	sequences := map[string][]leaf.RunState{
-		"run-queued":    nil,
-		"run-planning":  {leaf.RunStatePlanning},
-		"run-awaiting":  {leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval},
-		"run-executing": {leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting},
-		"run-parked":    {leaf.RunStatePlanning, leaf.RunStateParked},
-		"run-failed": {
-			leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval,
-			leaf.RunStateExecuting, leaf.RunStateFailed,
-		},
-	}
-	for runID, states := range sequences {
-		appendRunStateEvents(t, store, runID, states...)
-	}
-	got, err := store.ExecutingRuns(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0] != "run-executing" {
-		t.Fatalf("ExecutingRuns = %v, want [run-executing]", got)
-	}
-	corrupt := createdJournal(t)
-	insertRawJournalRow(t, corrupt, "bad-state", "run-bad", string(schemas.FactoryEventRunStateChanged), "{")
-	if _, err = corrupt.ExecutingRuns(t.Context()); KindOf(err) != StoreNotJournal {
-		t.Fatalf("corrupt state error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
-	}
-	badMove := createdJournal(t)
-	appendRunStateEvents(t, badMove, "run-illegal", leaf.RunStatePlanning, leaf.RunStatePlanning)
-	if _, err = badMove.ExecutingRuns(t.Context()); err == nil {
-		t.Fatal("illegal move was accepted")
-	}
-}
-
 func TestApprovedUnexecutedRunsSelectsAwaitingRuns(t *testing.T) {
 	store := createdJournal(t)
 	awaiting := planApprovalStateForTest("run-awaiting", "replay-a", "request-a", "grant-a")

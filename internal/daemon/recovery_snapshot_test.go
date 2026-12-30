@@ -23,28 +23,6 @@ func (s *recoveryScanner) RunEvents(ctx context.Context, runID leaf.RunID) ([]sc
 	return s.f.journal.RunEvents(ctx, runID)
 }
 
-func (s *recoveryScanner) ExecutingRuns(ctx context.Context) ([]leaf.RunID, error) {
-	runs, err := s.NonTerminalRuns(ctx)
-	if err != nil {
-		return nil, err
-	}
-	executing := make([]leaf.RunID, 0, len(runs))
-	for _, runID := range runs {
-		events, eventsErr := s.RunEvents(ctx, runID)
-		if eventsErr != nil {
-			return nil, eventsErr
-		}
-		state, foldErr := l0.FoldRunState(runID, events)
-		if foldErr != nil {
-			return nil, foldErr
-		}
-		if state == leaf.RunStateExecuting {
-			executing = append(executing, runID)
-		}
-	}
-	return executing, nil
-}
-
 func (s *recoveryScanner) NonTerminalRuns(ctx context.Context) ([]leaf.RunID, error) {
 	runs := make([]leaf.RunID, 0, len(s.runs))
 	for _, runID := range s.runs {
@@ -81,6 +59,7 @@ type recoverySchedulerFixture struct {
 	runtime      *fakeRuntime
 	views        *recordingPlanViews
 	attempts     *queuedPlanAttempts
+	portals      *executorPortals
 	scheduler    *daemon.StepScheduler
 	continuation *daemon.PlanContinuation
 }
@@ -97,12 +76,13 @@ func newRecoverySchedulerFixture(t *testing.T, f *planFixture) *recoverySchedule
 	parks := newTestParkWriter(t, f)
 	handoff := newTestHandoff(t, f, &handoffScanner{},
 		slog.New(slog.NewJSONHandler(f.logs, nil)))
+	portals := newExecutorPortals()
 	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f, nil),
 		Parks:            parks, State: scanner, Progress: progress,
 		Revisions: f.journal,
 		Handoff:   handoff, Executor: executor, Runtime: runtime,
-		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(),
+		Portals: portals, ActivePortals: portals,
 		Git: &executorGitResolver{}, Recovery: continuation,
 	})
 	if err != nil {
@@ -110,7 +90,7 @@ func newRecoverySchedulerFixture(t *testing.T, f *planFixture) *recoverySchedule
 	}
 	return &recoverySchedulerFixture{
 		f: f, scanner: scanner, progress: progress, executor: executor,
-		runtime: runtime, views: views, attempts: attempts,
+		runtime: runtime, views: views, attempts: attempts, portals: portals,
 		scheduler: scheduler, continuation: continuation,
 	}
 }
@@ -143,6 +123,42 @@ func appendRecoveryState(t *testing.T, f *planFixture, state leaf.RunState) {
 	f.journal.events = append(f.journal.events, f.stateEvent(state, f.planDigest))
 }
 
+func publishRecoveryRunDefinition(
+	t *testing.T, f *planFixture, runID leaf.RunID, requestID leaf.RequestID,
+) schemas.FactoryEvent {
+	t.Helper()
+	raw, err := schemas.EncodeRun(schemas.Run{
+		RunID: runID, RequestID: requestID, Deliverable: leaf.DeliverablePlan,
+		Requester: schemas.RunRequesterClaim{Subject: "local-operator"},
+		Agent:     schemas.RunAgent{Blueprint: "coder", Model: "mock", Version: "1.0.0"},
+		Repository: schemas.RunRepository{
+			ID: "workspace", BaseRef: "none", BaseSHA: "0000000000000000000000000000000000000000",
+		},
+		WorkingBranch: "factory/" + string(runID), WorkflowVersion: "1.0.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory, err := l1.NewRunDirectory(string(runID), f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot, err := l1.NewRunSlot(l1.RunSlotRun, "definition")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = directory.PublishRunContent(t.Context(), slot, raw); err != nil {
+		t.Fatal(err)
+	}
+	digest := daemon.PlanReplyDigest(raw)
+	event, err := l0.TransitionRunState(runID, digest, nil, leaf.RunStatePlanning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.journal.events = append(f.journal.events, event)
+	return event
+}
+
 func appendPass1RecoveryVerifying(t *testing.T, p *pass1Fixture) {
 	t.Helper()
 	event := p.f.stateEvent(leaf.RunStateVerifying, p.f.planDigest)
@@ -162,18 +178,11 @@ func (o *orderedRecovery) RecoverPlanning(_ context.Context, runID leaf.RunID) e
 func (o *orderedRecovery) RenderPlanView(context.Context, leaf.RunID) error { return nil }
 
 func TestRecoveryProcessesNonTerminalRunsInOrderOnce(t *testing.T) {
-	f := newPlanFixture(t)
-	digest := daemon.PlanReplyDigest([]byte("recovery-run"))
+	f := newPlanFixture(t, func(s *planFixtureSpec) { s.states = nil })
 	runA := leaf.RunID("aaaaaaaa-0000-4000-8000-000000000001")
 	runB := leaf.RunID("bbbbbbbb-0000-4000-8000-000000000002")
-	eventA, err := l0.TransitionRunState(runA, digest, nil, leaf.RunStatePlanning)
-	if err != nil {
-		t.Fatal(err)
-	}
-	eventB, err := l0.TransitionRunState(runB, digest, nil, leaf.RunStatePlanning)
-	if err != nil {
-		t.Fatal(err)
-	}
+	eventA := publishRecoveryRunDefinition(t, f, runA, "request-aaaaaaaa")
+	eventB := publishRecoveryRunDefinition(t, f, runB, "request-bbbbbbbb")
 	state := &schedulerState{
 		runs: []leaf.RunID{runB, runA, runB},
 		events: map[leaf.RunID][]schemas.FactoryEvent{
@@ -213,9 +222,14 @@ func TestRecoveryAwaitingPlanApprovalAfterDecisionBeforeViewMove(t *testing.T) {
 		s.states = []leaf.RunState{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval}
 	})
 	publishRecoveryAdmission(t, f, recoveryRequestSource(f.run.RunID))
+	f.approved()
 	r := newRecoverySchedulerFixture(t, f)
 	r.scanner.runs = []leaf.RunID{f.run.RunID, f.run.RunID}
 	beforeEvents := recoveryStateEventsCount(f)
+	beforeUsage := recoveryUsageOf(f)
+	if beforeUsage.decisionRows != 1 || beforeUsage.grantConsumed != 1 {
+		t.Fatalf("seeded approval usage = %+v, want one decision row and one consumed grant", beforeUsage)
+	}
 
 	r.reconcile(t)
 
@@ -228,6 +242,10 @@ func TestRecoveryAwaitingPlanApprovalAfterDecisionBeforeViewMove(t *testing.T) {
 	if writes := r.views.snapshot(); len(writes) != 1 {
 		t.Fatalf("view writes = %d, want 1 for one processed run", len(writes))
 	}
+	if after := recoveryUsageOf(f); after != beforeUsage {
+		t.Fatalf("recovery changed decisions, consumptions or commits: before=%+v after=%+v",
+			beforeUsage, after)
+	}
 	assertRunRecovered(t, r.recoveredRecords(), leaf.RunStateAwaitingPlanApproval,
 		daemon.RecoveryReasonPlanValidated)
 }
@@ -239,7 +257,8 @@ func TestRecoveryPlanningAfterReviseBeforeNextPlanSlot(t *testing.T) {
 		}
 	})
 	publishRecoveryAdmission(t, f, recoveryRequestSource(f.run.RunID))
-	appendRecoveryRevisedRow(t, f, 1, "split step two")
+	appendRecoveryRevisedRow(t, f)
+	beforeUsage := recoveryUsageOf(f)
 	r := newRecoverySchedulerFixture(t, f)
 	r.attempts.replies = []daemon.PlanAttemptResult{completedReply(validPlanReply)}
 
@@ -253,6 +272,10 @@ func TestRecoveryPlanningAfterReviseBeforeNextPlanSlot(t *testing.T) {
 	}
 	if writes := r.views.snapshot(); len(writes) != 1 {
 		t.Fatalf("view writes = %d, want 1", len(writes))
+	}
+	if after := recoveryUsageOf(f); after != beforeUsage || after.decisionRows != 1 || after.commits != 0 {
+		t.Fatalf("recovery changed decisions, consumptions or commits: before=%+v after=%+v",
+			beforeUsage, after)
 	}
 	assertRunRecovered(t, r.recoveredRecords(), leaf.RunStatePlanning,
 		daemon.RecoveryReasonPlanningResumed)
@@ -287,6 +310,7 @@ func TestRecoveryExecutingAfterIntentBeforeCommitReconcilesOnce(t *testing.T) {
 	r.executor.onCall = func(context.Context, schedulerCall) (daemon.StepOutcome, error) {
 		return daemon.StepOutcome{}, nil
 	}
+	beforeUsage := recoveryUsageOf(f)
 
 	r.reconcile(t)
 
@@ -299,6 +323,10 @@ func TestRecoveryExecutingAfterIntentBeforeCommitReconcilesOnce(t *testing.T) {
 	if got := lastParkRunState(f); got != leaf.RunStateExecuting {
 		t.Fatalf("state = %q, want executing", got)
 	}
+	if after := recoveryUsageOf(f); after != beforeUsage || after.commits != 0 {
+		t.Fatalf("recovery changed decisions, consumptions or commits: before=%+v after=%+v",
+			beforeUsage, after)
+	}
 	assertRunRecovered(t, r.recoveredRecords(), leaf.RunStateExecuting,
 		daemon.RecoveryReasonExecutingResumed)
 }
@@ -310,6 +338,7 @@ func TestRecoveryExecutingMidAttemptReclaimsAndResumes(t *testing.T) {
 		AttemptID: schedulerAttemptA, AttemptStep: 1, AttemptRound: 1,
 		PendingStep: 1, PendingRound: 1,
 	}
+	beforeUsage := recoveryUsageOf(f)
 
 	r.reconcile(t)
 
@@ -326,6 +355,10 @@ func TestRecoveryExecutingMidAttemptReclaimsAndResumes(t *testing.T) {
 	}
 	if got := lastParkRunState(f); got != leaf.RunStateExecuting {
 		t.Fatalf("state = %q, want executing", got)
+	}
+	if after := recoveryUsageOf(f); after != beforeUsage || after.commits != 0 {
+		t.Fatalf("recovery changed decisions, consumptions or commits: before=%+v after=%+v",
+			beforeUsage, after)
 	}
 	assertRunRecovered(t, r.recoveredRecords(), leaf.RunStateExecuting,
 		daemon.RecoveryReasonExecutingResumed)
@@ -469,6 +502,23 @@ func newPass1VerifyingFixture(t *testing.T, runnerExit int) *pass1Fixture {
 	p := newPass1Fixture(t, "", callCommitOptions{
 		source: "package main\nfunc main() { println(\"fixed\") }\n",
 	})
+	publishRecoveryAdmission(t, p.f, recoveryRequestSource(p.f.run.RunID))
+	runRaw, err := p.f.directory().ReadRunContent(
+		t.Context(), l1.RunSlot{Kind: l1.RunSlotRun, Item: "definition"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runDigest := daemon.PlanReplyDigest(runRaw)
+	for index := range p.state.events[planRunIDValue] {
+		event := &p.state.events[planRunIDValue][index]
+		if event.Type == schemas.FactoryEventRunStateChanged &&
+			event.RecordID == string(p.f.run.RunID) && event.RunState.IsSet() &&
+			event.RunState.Value == leaf.RunStatePlanning {
+			event.ContentDigest = runDigest
+			break
+		}
+	}
 	appendPass1RecoveryVerifying(t, p)
 	setProgress(p.progress, l1.StepProgress{
 		Committed: 1, Round: 1, Head: string(p.commit), Tree: string(p.treeOID),
@@ -519,6 +569,8 @@ func TestRecoveryVerifyingFailureParksWithoutMerge(t *testing.T) {
 	); err != nil {
 		t.Fatalf("escalation: %v", err)
 	}
+	assertRunRecovered(t, p.f.records(daemon.EventRunRecovered), leaf.RunStateParked,
+		daemon.RecoveryReasonVerificationFailed)
 }
 
 func TestRecoveryViewWriteFailureKeepsAwaitingState(t *testing.T) {

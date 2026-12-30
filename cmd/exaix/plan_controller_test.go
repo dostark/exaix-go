@@ -51,7 +51,7 @@ func seedPlanRun(t *testing.T, s *planningSetup, runs daemon.RunDirectoryFactory
 		[]byte("---\ntrace_id: "+string(planControllerRunID)+"\nagent_role: coder\n---\n\nDo it.\n"))
 	publishPlanSlot(t, runs, l1.RunSlotPlan, daemon.PlanSlotItem, plan)
 	digest := daemon.PlanReplyDigest(plan)
-	seedPlanJournal(t, s, digest)
+	seedPlanJournal(t, s, digest, daemon.PlanReplyDigest(run))
 	return digest
 }
 
@@ -77,7 +77,7 @@ func publishRunSlot(
 	}
 }
 
-func seedPlanJournal(t *testing.T, s *planningSetup, digest leaf.Digest) {
+func seedPlanJournal(t *testing.T, s *planningSetup, digest, runDigest leaf.Digest) {
 	t.Helper()
 	submission, err := json.Marshal(map[string]any{
 		"alias": "app", "generation": 1, "grant_id": "grant-portal-1", "expires_at": "2030-01-01T00:00:00Z",
@@ -95,17 +95,29 @@ func seedPlanJournal(t *testing.T, s *planningSetup, digest leaf.Digest) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedPlanStates(t, s.journal, planControllerRunID, digest)
+	seedPlanStatesWithRunDigest(t, s.journal, planControllerRunID, digest, runDigest)
 }
 
 // seedPlanStates appends the state events that leave a run in awaiting_plan_approval with this plan.
 func seedPlanStates(t *testing.T, journal *checkpointedJournal, runID leaf.RunID, digest leaf.Digest) {
 	t.Helper()
+	seedPlanStatesWithRunDigest(t, journal, runID, digest, digest)
+}
+
+func seedPlanStatesWithRunDigest(
+	t *testing.T, journal *checkpointedJournal, runID leaf.RunID,
+	digest, runDigest leaf.Digest,
+) {
+	t.Helper()
 	_, err := journal.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
 		events := []schemas.FactoryEvent{}
 		entries := []l1.FactoryJournalEntry{}
 		for _, state := range []leaf.RunState{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval} {
-			event, transitionErr := l0.TransitionRunState(runID, digest, events, state)
+			eventDigest := digest
+			if state == leaf.RunStatePlanning {
+				eventDigest = runDigest
+			}
+			event, transitionErr := l0.TransitionRunState(runID, eventDigest, events, state)
 			if transitionErr != nil {
 				return transitionErr
 			}

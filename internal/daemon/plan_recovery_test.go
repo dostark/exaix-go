@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -50,7 +51,7 @@ func TestRecoverPlanningResumesPendingRevisionWithFeedback(t *testing.T) {
 		}
 	})
 	publishRecoveryAdmission(t, f, recoveryRequestSource(f.run.RunID))
-	appendRecoveryRevisedRow(t, f, 1, "split step two")
+	appendRecoveryRevisedRow(t, f)
 	views := &recordingPlanViews{}
 	attempts := &queuedPlanAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
 	cont := newRecoveryContinuation(t, f, views, attempts)
@@ -80,14 +81,14 @@ func TestRecoverPlanningResumesPendingRevisionWithFeedback(t *testing.T) {
 	}
 }
 
-func TestRecoverPlanningAdoptsOrphanPlanSlotWithoutConflict(t *testing.T) {
+func TestRecoverPlanningRefusesConflictingOrphanPlanSlot(t *testing.T) {
 	f := newPlanFixture(t, func(s *planFixtureSpec) {
 		s.states = []leaf.RunState{
 			leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStatePlanning,
 		}
 	})
 	publishRecoveryAdmission(t, f, recoveryRequestSource(f.run.RunID))
-	appendRecoveryRevisedRow(t, f, 1, "split step two")
+	appendRecoveryRevisedRow(t, f)
 	orphanPlan := schemas.Plan{
 		Description: "Orphaned plan",
 		Steps: schemas.Set([]schemas.PlanStep{{
@@ -98,8 +99,48 @@ func TestRecoverPlanningAdoptsOrphanPlanSlotWithoutConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	orphanDigest := daemon.PlanReplyDigest(orphanRaw)
 	f.publish(l1.RunSlotPlan, "plan-v2", orphanRaw)
+	views := &recordingPlanViews{}
+	attempts := &queuedPlanAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
+	cont := newRecoveryContinuation(t, f, views, attempts)
+
+	err = cont.RecoverPlanning(t.Context(), f.run.RunID)
+	if reason, ok := runContentRefusalForTest(err); !ok ||
+		reason != daemon.PlanReasonRunContentUnrecoverable {
+		t.Fatalf("RecoverPlanning error = %v, want %s", err, daemon.PlanReasonRunContentUnrecoverable)
+	}
+	states, err := recoveryPlanReader{journal: f.journal}.PlanRevisions(t.Context(), f.run.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range states {
+		if state.PlanRevision >= 2 {
+			t.Fatalf("revision committed from conflicting orphan slot: %+v", state)
+		}
+	}
+	if writes := views.snapshot(); len(writes) != 0 {
+		t.Fatalf("views written = %+v, want none", writes)
+	}
+}
+
+func TestRecoverPlanningAcceptsMatchingOrphanPlanSlot(t *testing.T) {
+	f := newPlanFixture(t, func(s *planFixtureSpec) {
+		s.states = []leaf.RunState{
+			leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStatePlanning,
+		}
+	})
+	publishRecoveryAdmission(t, f, recoveryRequestSource(f.run.RunID))
+	appendRecoveryRevisedRow(t, f)
+	replyPlan, err := l0.ParsePlanReply(validPlanReply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matchingRaw, err := schemas.EncodePlan(replyPlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matchingDigest := daemon.PlanReplyDigest(matchingRaw)
+	f.publish(l1.RunSlotPlan, "plan-v2", matchingRaw)
 	views := &recordingPlanViews{}
 	attempts := &queuedPlanAttempts{replies: []daemon.PlanAttemptResult{completedReply(validPlanReply)}}
 	cont := newRecoveryContinuation(t, f, views, attempts)
@@ -113,16 +154,12 @@ func TestRecoverPlanningAdoptsOrphanPlanSlotWithoutConflict(t *testing.T) {
 	}
 	found := false
 	for _, state := range states {
-		if state.PlanRevision == 2 && state.PlanDigest == orphanDigest {
+		if state.PlanRevision == 2 && state.PlanDigest == matchingDigest {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("revisions = %+v, want revision 2 with orphan digest %s", states, orphanDigest)
-	}
-	viewsWritten := views.snapshot()
-	if len(viewsWritten) != 1 || !strings.Contains(viewText(t, viewsWritten[0]), "Orphaned plan") {
-		t.Fatalf("view = %+v, want the orphaned plan", viewsWritten)
+		t.Fatalf("revisions = %+v, want revision 2 with digest %s", states, matchingDigest)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -105,12 +106,27 @@ func newRetryHarnessWith(
 ) retryHarness {
 	t.Helper()
 	journal := newRecordingAdmissionJournal()
+	seeded := retryAdmittedFrom(t, retryRequest)
 	journal.events = []l1.FactoryJournalEntry{{
 		Event: schemas.FactoryEvent{
 			Type: schemas.FactoryEventRunStateChanged, RecordID: planningTraceID,
-			RunState: schemas.Set(leaf.RunStatePlanning),
+			ContentDigest: daemon.PlanReplyDigest(seeded.RunJSON),
+			RunState:      schemas.Set(leaf.RunStatePlanning),
 		},
 	}}
+	admissionPayload, err := json.Marshal(map[string]any{
+		"ingress_key": seeded.IngressKey, "run_id": string(seeded.RunID),
+		"request_id": string(seeded.RequestID), "file_sha256": string(seeded.RequestSHA256),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := "request-12345678.md"
+	journal.inputs = append(journal.inputs, l1.JournalInput{
+		ID: "retry-ingress-admission", TraceID: string(seeded.RunID), Actor: "system",
+		ActionType: daemon.EventFactoryIngressAdmitted, Target: &target, Payload: admissionPayload,
+		Timestamp: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC),
+	})
 	views := &viewSpy{seen: make(chan struct{}), journal: journal}
 	attempts := &queuedPlanAttempts{replies: replies}
 	store := &memoryRunStore{files: map[string][]byte{}}

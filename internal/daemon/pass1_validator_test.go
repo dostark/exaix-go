@@ -406,7 +406,7 @@ func newPass1FixtureWithBase(
 	state := &schedulerState{
 		runs: []leaf.RunID{planRunIDValue},
 		events: map[leaf.RunID][]schemas.FactoryEvent{
-			planRunIDValue: executingStateEvents(t, planRunIDValue, f.planDigest),
+			planRunIDValue: executingStateEvents(t, f, planRunIDValue, f.planDigest),
 		},
 	}
 	progress := &schedulerProgress{progress: map[leaf.RunID]l1.StepProgress{

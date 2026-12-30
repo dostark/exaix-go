@@ -273,7 +273,6 @@ func openDaemonPlanningWith(
 	continuationCfg.Attempts = coordinator.RunPlanAttempt
 	continuationCfg.Tokens = journal.RunTokenSummary
 	continuationCfg.Views = requests.WritePlanView
-	continuationCfg.ViewWriter = requests
 	continuationCfg.Bindings = journal.PortalBinding
 	continuationCfg.BindingChecker = bindingChecker
 	continuationCfg.PortalContext = daemonPortalListingFunc(portal.broker, ownerUID)

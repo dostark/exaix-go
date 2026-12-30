@@ -16,6 +16,15 @@ const planRevisionFeedbackHeading = "\n\n---\nOperator revision feedback (apply 
 func (c *PlanContinuation) ContinueRevision(
 	ctx context.Context, runID leaf.RunID, revision int, feedback string,
 ) error {
+	lock := c.runLock(runID)
+	lock.Lock()
+	defer lock.Unlock()
+	return c.continueRevision(ctx, runID, revision, feedback)
+}
+
+func (c *PlanContinuation) continueRevision(
+	ctx context.Context, runID leaf.RunID, revision int, feedback string,
+) error {
 	if _, err := l1.PlanSlotItemForRevision(revision); err != nil {
 		return err
 	}
@@ -73,7 +82,7 @@ func highestPlanRevision(runID leaf.RunID, states []l1.PlanRevisionState) (int, 
 func (c *PlanContinuation) revisionAdmission(
 	ctx context.Context, runID leaf.RunID,
 ) (AdmittedIngress, error) {
-	loaded, err := loadRecoveredAdmission(ctx, c.cfg.Runs, runID)
+	loaded, err := loadRecoveredAdmission(ctx, c.cfg.Journal, c.cfg.Runs, runID)
 	if err != nil {
 		return AdmittedIngress{}, err
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -130,11 +131,6 @@ type SkillCatalogReader interface {
 	LoadSkills(ctx context.Context, req SkillLoadRequest) (SkillLoadResult, error)
 }
 
-// PlanViewWriter writes one rendered plan view atomically.
-type PlanViewWriter interface {
-	WritePlanView(ctx context.Context, filename string, data []byte) error
-}
-
 // PlanContinuationConfig carries the trusted planning dependencies.
 type PlanContinuationConfig struct {
 	Journal          RunJournal
@@ -145,13 +141,11 @@ type PlanContinuationConfig struct {
 	Attempts         func(ctx context.Context, spec PlanAttemptSpec) (PlanAttemptResult, error)
 	Tokens           func(ctx context.Context, traceID string) (*l0.PlanTokenSummary, error)
 	Views            func(ctx context.Context, filename string, data []byte) error
-	// ViewWriter is the atomic derived plan view store. Nil falls back to Views.
-	ViewWriter     PlanViewWriter
-	Bindings       func(ctx context.Context, digest leaf.Digest, alias string) (PortalBinding, bool, error)
-	BindingChecker func(ctx context.Context, binding PortalBinding) string
-	Image          string
-	Model          string
-	ContextWindow  int64
+	Bindings         func(ctx context.Context, digest leaf.Digest, alias string) (PortalBinding, bool, error)
+	BindingChecker   func(ctx context.Context, binding PortalBinding) string
+	Image            string
+	Model            string
+	ContextWindow    int64
 	// BudgetPolicy is the resolved prompt-budget policy. Its zero value disables enforcement.
 	BudgetPolicy l0.PromptBudgetPolicy
 	// Tokenizer counts prompt tokens. Nil uses l0.EstimateTokens.
@@ -176,6 +170,23 @@ type PlanContinuationConfig struct {
 // PlanContinuation runs the planning half of an admitted run.
 type PlanContinuation struct {
 	cfg PlanContinuationConfig
+
+	mu       sync.Mutex
+	runLocks map[leaf.RunID]*sync.Mutex
+}
+
+func (c *PlanContinuation) runLock(runID leaf.RunID) *sync.Mutex {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.runLocks == nil {
+		c.runLocks = map[leaf.RunID]*sync.Mutex{}
+	}
+	lock := c.runLocks[runID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		c.runLocks[runID] = lock
+	}
+	return lock
 }
 
 // NewPlanContinuation validates one continuation configuration.
@@ -207,6 +218,20 @@ type planPreparation struct {
 
 // ContinueAdmitted journals the config skips, plans the request and publishes the plan view.
 func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted AdmittedIngress) error {
+	lock := c.runLock(admitted.RunID)
+	lock.Lock()
+	defer lock.Unlock()
+	events, err := c.runEvents(ctx, admitted.RunID)
+	if err != nil {
+		return err
+	}
+	state, err := l0.FoldRunState(admitted.RunID, events)
+	if err != nil {
+		return err
+	}
+	if state != leaf.RunStatePlanning {
+		return nil
+	}
 	return c.continuePlanning(ctx, admitted, 1, "")
 }
 

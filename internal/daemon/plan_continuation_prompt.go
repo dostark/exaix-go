@@ -283,10 +283,10 @@ func (c *PlanContinuation) publishPlan(
 	}
 	published, err := runDir.PublishRunContent(ctx, slot, encoded)
 	if err != nil {
-		if !slotConflict(err) {
-			return "", schemas.Plan{}, err
+		if slotConflict(err) {
+			return "", schemas.Plan{}, corruptRunContent()
 		}
-		return adoptPublishedPlan(ctx, runDir, slot)
+		return "", schemas.Plan{}, err
 	}
 	stored, err := runDir.ReadRunContent(ctx, slot)
 	if err != nil {
@@ -297,21 +297,6 @@ func (c *PlanContinuation) publishPlan(
 		return "", schemas.Plan{}, &l1.RunDirectoryError{Category: l1.RunErrorCorrupt}
 	}
 	return published.Digest, storedPlan, nil
-}
-
-// adoptPublishedPlan commits the immutable plan slot left by an interrupted planning write.
-func adoptPublishedPlan(
-	ctx context.Context, runDir *l1.RunDirectory, slot l1.RunSlot,
-) (string, schemas.Plan, error) {
-	raw, err := runDir.ReadRunContent(ctx, slot)
-	if err != nil {
-		return "", schemas.Plan{}, err
-	}
-	plan, err := schemas.DecodePlan(raw, schemas.DefaultLimits())
-	if err != nil {
-		return "", schemas.Plan{}, &l1.RunDirectoryError{Category: l1.RunErrorCorrupt}
-	}
-	return string(PlanReplyDigest(raw)), plan, nil
 }
 
 func slotConflict(err error) bool {
@@ -446,22 +431,27 @@ func (c *PlanContinuation) renderPlanView(
 	if state.parsed.Frontmatter.Portal != nil {
 		portal = *state.parsed.Frontmatter.Portal
 	}
-	return l0.RenderPlanMarkdown(l0.PlanRenderInput{
+	filename, markdown, err = l0.RenderPlanMarkdown(l0.PlanRenderInput{
 		Plan: state.plan, Thought: state.thought, RequestID: string(admitted.RequestID),
 		TraceID: admitted.TraceID, AgentRole: state.run.Agent.Blueprint, Model: state.run.Agent.Model,
 		Portal: portal, TargetBranch: targetBranch, Subject: subject, CreatedAt: createdAt,
 		Usage: usage,
 	})
+	if err != nil {
+		return "", "", err
+	}
+	if _, idErr := l0.ApprovedArchiveName(string(admitted.RequestID), createdAt, 0); idErr != nil ||
+		!ValidRequestFileName(filename) {
+		return "", "", &PlanViewError{Reason: PlanViewReasonInvalidRequest}
+	}
+	return filename, markdown, nil
 }
 
 func (c *PlanContinuation) storePlanView(ctx context.Context, filename string, data []byte) error {
-	if c.cfg.ViewWriter != nil {
-		return c.cfg.ViewWriter.WritePlanView(ctx, filename, data)
+	if c.cfg.Views == nil {
+		return ErrInvalidStartup
 	}
-	if c.cfg.Views != nil {
-		return c.cfg.Views(ctx, filename, data)
-	}
-	return ErrInvalidStartup
+	return c.cfg.Views(ctx, filename, data)
 }
 
 func (c *PlanContinuation) logPlanViewWriteFailed(

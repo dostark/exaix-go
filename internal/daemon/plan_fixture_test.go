@@ -257,6 +257,39 @@ func (j *planJournal) RunEvents(_ context.Context, _ leaf.RunID) ([]schemas.Fact
 	return slices.Clone(j.events), nil
 }
 
+func decodeIngressAdmissionRows(
+	rows []l1.JournalInput, runID leaf.RunID,
+) (l1.IngressAdmissionState, bool, error) {
+	for _, row := range slices.Backward(rows) {
+		if row.ActionType != daemon.EventFactoryIngressAdmitted || row.TraceID != string(runID) {
+			continue
+		}
+		state, err := l1.DecodeIngressAdmissionState(row.Payload, schemas.DefaultLimits())
+		if err != nil {
+			return l1.IngressAdmissionState{}, false, err
+		}
+		if state.RunID != runID {
+			return l1.IngressAdmissionState{}, false, l1.ErrJournalRowMismatch
+		}
+		if row.Target != nil {
+			state.RequestFile = *row.Target
+		}
+		return state, true, nil
+	}
+	return l1.IngressAdmissionState{}, false, nil
+}
+
+func (j *planJournal) IngressAdmissionByRun(
+	_ context.Context, runID leaf.RunID,
+) (l1.IngressAdmissionState, bool, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.read("ingress_admission_by_run"); err != nil {
+		return l1.IngressAdmissionState{}, false, err
+	}
+	return decodeIngressAdmissionRows(j.rows, runID)
+}
+
 func (j *planJournal) PlanApprovalByRun(
 	_ context.Context, runID leaf.RunID,
 ) (l1.PlanApprovalState, bool, error) {
@@ -692,13 +725,21 @@ func newPlanFixture(t *testing.T, edits ...func(*planFixtureSpec)) *planFixture 
 	if spec.tenant != "" {
 		f.run.Requester.Tenant = schemas.Set(spec.tenant)
 	}
-	f.publish(l1.RunSlotRun, "definition", f.encodeRun(f.run))
+	runBytes := f.encodeRun(f.run)
+	f.publish(l1.RunSlotRun, "definition", runBytes)
+	runDigest := daemon.PlanReplyDigest(runBytes)
 	f.planBytes = f.encodePlan(spec.plan)
 	f.planDigest = daemon.PlanReplyDigest(f.planBytes)
 	f.publish(l1.RunSlotPlan, daemon.PlanSlotItem, f.planBytes)
 	f.appendPlanRevisionRow(daemon.EventPlanParsed, 1, f.planDigest)
+	seenPlanning := false
 	for _, state := range spec.states {
-		f.journal.events = append(f.journal.events, f.stateEvent(state, f.planDigest))
+		digest := f.planDigest
+		if state == leaf.RunStatePlanning && !seenPlanning {
+			digest = runDigest
+			seenPlanning = true
+		}
+		f.journal.events = append(f.journal.events, f.stateEvent(state, digest))
 	}
 	f.bindSubmission(nil)
 	f.controller = f.newController(f.controllerConfig())

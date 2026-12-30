@@ -87,11 +87,6 @@ type executionQuarantinedPayload struct {
 	Paths     []string `json:"paths"`
 }
 
-// ExecutingRuns returns the runs whose latest factory run state is Executing, sorted by run ID.
-func (s *Store) ExecutingRuns(ctx context.Context) ([]leaf.RunID, error) {
-	return s.runsWithState(ctx, string(schemas.FactoryEventRunStateChanged), leaf.RunStateExecuting)
-}
-
 // NonTerminalRuns returns the runs whose latest folded Factory state is not terminal, sorted by run ID.
 func (s *Store) NonTerminalRuns(ctx context.Context) ([]leaf.RunID, error) {
 	grouped, err := s.groupRunEvents(ctx, string(schemas.FactoryEventRunStateChanged))
@@ -143,27 +138,6 @@ func (s *Store) ApprovedUnexecutedRuns(ctx context.Context) ([]leaf.RunID, error
 			runs = append(runs, runID)
 		}
 	}
-	return runs, nil
-}
-
-func (s *Store) runsWithState(
-	ctx context.Context, action string, target leaf.RunState,
-) ([]leaf.RunID, error) {
-	grouped, err := s.groupRunEvents(ctx, action)
-	if err != nil {
-		return nil, err
-	}
-	runs := make([]leaf.RunID, 0, len(grouped))
-	for runID, events := range grouped {
-		state, foldErr := l0.FoldRunState(runID, events)
-		if foldErr != nil {
-			return nil, failure(ctx, foldErr, StoreNotJournal)
-		}
-		if state == target {
-			runs = append(runs, runID)
-		}
-	}
-	sort.Slice(runs, func(i, j int) bool { return string(runs[i]) < string(runs[j]) })
 	return runs, nil
 }
 

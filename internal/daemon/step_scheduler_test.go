@@ -29,15 +29,32 @@ const (
 	schedulerAttemptB = "bbbbbbbb-0000-4000-8000-000000000002"
 )
 
-func executingStateEvents(t *testing.T, runID leaf.RunID, digest leaf.Digest) []schemas.FactoryEvent {
+func executingStateEvents(
+	t *testing.T, f *planFixture, runID leaf.RunID, digest leaf.Digest,
+) []schemas.FactoryEvent {
 	t.Helper()
+	directory, err := l1.NewRunDirectory(string(runID), f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runRaw, err := directory.ReadRunContent(
+		t.Context(), l1.RunSlot{Kind: l1.RunSlotRun, Item: "definition"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runDigest := daemon.PlanReplyDigest(runRaw)
 	events := make([]schemas.FactoryEvent, 0, 3)
 	for _, state := range []leaf.RunState{
 		leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting,
 	} {
-		event, err := l0.TransitionRunState(runID, digest, events, state)
-		if err != nil {
-			t.Fatal(err)
+		eventDigest := digest
+		if state == leaf.RunStatePlanning {
+			eventDigest = runDigest
+		}
+		event, transitionErr := l0.TransitionRunState(runID, eventDigest, events, state)
+		if transitionErr != nil {
+			t.Fatal(transitionErr)
 		}
 		events = append(events, event)
 	}
@@ -54,7 +71,7 @@ type schedulerState struct {
 	once    sync.Once
 }
 
-func (s *schedulerState) ExecutingRuns(ctx context.Context) ([]leaf.RunID, error) {
+func (s *schedulerState) NonTerminalRuns(ctx context.Context) ([]leaf.RunID, error) {
 	if s.entered != nil {
 		s.once.Do(func() { close(s.entered) })
 	}
@@ -68,10 +85,6 @@ func (s *schedulerState) ExecutingRuns(ctx context.Context) ([]leaf.RunID, error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]leaf.RunID(nil), s.runs...), s.err
-}
-
-func (s *schedulerState) NonTerminalRuns(ctx context.Context) ([]leaf.RunID, error) {
-	return s.ExecutingRuns(ctx)
 }
 
 func (s *schedulerState) RunEvents(_ context.Context, runID leaf.RunID) ([]schemas.FactoryEvent, error) {
@@ -287,7 +300,7 @@ func newSchedulerFixture(t *testing.T, handoffErr error) *schedulerFixture {
 	state := &schedulerState{
 		runs: []leaf.RunID{planRunIDValue},
 		events: map[leaf.RunID][]schemas.FactoryEvent{
-			planRunIDValue: executingStateEvents(t, planRunIDValue, f.planDigest),
+			planRunIDValue: executingStateEvents(t, f, planRunIDValue, f.planDigest),
 		},
 	}
 	progress := &schedulerProgress{progress: map[leaf.RunID]l1.StepProgress{
@@ -414,7 +427,7 @@ func addSchedulerRun(t *testing.T, f *schedulerFixture, runID leaf.RunID) {
 	if _, err = directory.PublishRunContent(t.Context(), grantSlot, grantRaw); err != nil {
 		t.Fatal(err)
 	}
-	f.state.events[runID] = executingStateEvents(t, runID, f.f.planDigest)
+	f.state.events[runID] = executingStateEvents(t, f.f, runID, f.f.planDigest)
 	f.progress.progress[runID] = l1.StepProgress{PendingStep: 1, PendingRound: 1}
 }
 

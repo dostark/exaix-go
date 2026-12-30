@@ -95,6 +95,9 @@ func (s *service) handleReadyOp(ctx context.Context, req ControlRequest) Control
 	if refusal, refused := s.lifecycleRefusal(ctx, req.Op); refused {
 		return refusal
 	}
+	if IsPlanControlOp(req.Op) && s.recoveryPending() {
+		return s.refusePortalState(ctx, req.Op, ControlReasonNotReady)
+	}
 	switch {
 	case req.Op == ControlOpRequestSubmit && s.startup.RequestSubmit != nil:
 		return s.startup.RequestSubmit(ctx, req)

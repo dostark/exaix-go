@@ -114,6 +114,7 @@ type RequestFileStore interface {
 type RunJournal interface {
 	l1.JournalWriter
 	l1.JournalAppender
+	IngressAdmissionByRun(ctx context.Context, runID leaf.RunID) (l1.IngressAdmissionState, bool, error)
 }
 
 // RunDirectoryFactory opens the immutable store of one run.

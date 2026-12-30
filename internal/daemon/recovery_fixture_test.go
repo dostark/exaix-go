@@ -137,11 +137,19 @@ func publishRecoveryAdmission(
 	if err != nil {
 		t.Fatal(err)
 	}
+	tenant := leaf.TenantID("local")
+	if f.run.Requester.Tenant.IsSet() {
+		tenant = f.run.Requester.Tenant.Value
+	}
+	if !f.run.Requester.Tenant.IsSet() {
+		f.run.Requester.Tenant = schemas.Set(tenant)
+		f.replaceSlot(l1.RunSlotRun, "definition", f.encodeRun(f.run))
+	}
 	sum := sha256.Sum256(source)
 	admitted, err := l0.BuildAdmittedRun(parsed, l0.LocalIngressFacts{
-		TenantID: "solo-local", PrincipalID: "user-1", AdapterID: "workspace-request-watcher",
+		TenantID: tenant, PrincipalID: f.run.Requester.Subject, AdapterID: "workspace-request-watcher",
 		Filename: string(f.run.RequestID) + ".md", FileSHA256: leaf.Digest(hex.EncodeToString(sum[:])),
-		Model: "mock/model", Blueprint: "coder", WorkflowVer: "1.0.0",
+		Model: f.run.Agent.Model, Blueprint: f.run.Agent.Blueprint, WorkflowVer: f.run.WorkflowVersion,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -152,16 +160,78 @@ func publishRecoveryAdmission(
 	}
 	f.publish(l1.RunSlotRequest, "source", source)
 	f.publish(l1.RunSlotRequest, "ingress", admitted.RequestJSON)
+	recordRecoveryAdmissionRow(t, f, admitted, string(f.run.RequestID)+".md")
 }
 
-func appendRecoveryRevisedRow(
-	t *testing.T, f *planFixture, revision int, feedback string,
+func recordRecoveryAdmissionRow(
+	t *testing.T, f *planFixture, admitted l0.AdmittedRun, filename string,
 ) {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{
+		"ingress_key": admitted.IngressKey, "run_id": string(admitted.RunID),
+		"request_id":  string(admitted.FactoryRequest.RequestID),
+		"file_sha256": string(admitted.FileSHA256),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filename
+	runRaw, err := f.directory().ReadRunContent(
+		t.Context(), l1.RunSlot{Kind: l1.RunSlotRun, Item: "definition"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.journal.mu.Lock()
+	defer f.journal.mu.Unlock()
+	f.journal.rows = append(f.journal.rows, l1.JournalInput{
+		ID: "recovery-ingress-admission", TraceID: string(admitted.RunID), Actor: "system",
+		ActionType: daemon.EventFactoryIngressAdmitted, Target: &target, Payload: payload,
+		Timestamp: planClockValue(),
+	})
+	runDigest := daemon.PlanReplyDigest(runRaw)
+	for index := range f.journal.events {
+		event := &f.journal.events[index]
+		if event.Type == schemas.FactoryEventRunStateChanged && event.RecordID == string(f.run.RunID) {
+			event.ContentDigest = runDigest
+			return
+		}
+	}
+	t.Fatal("no run state event for admission digest")
+}
+
+func updateRecoveryAdmissionRow(
+	t *testing.T, f *planFixture, edit func(map[string]any),
+) {
+	t.Helper()
+	f.journal.mu.Lock()
+	defer f.journal.mu.Unlock()
+	for index := range f.journal.rows {
+		row := &f.journal.rows[index]
+		if row.ActionType != daemon.EventFactoryIngressAdmitted {
+			continue
+		}
+		payload := map[string]any{}
+		if err := json.Unmarshal(row.Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		edit(payload)
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.Payload = raw
+		return
+	}
+	t.Fatal("no ingress admission row")
+}
+
+func appendRecoveryRevisedRow(t *testing.T, f *planFixture) {
 	t.Helper()
 	state := l1.PlanRevisedState{
 		RunID: f.run.RunID, RequestID: f.run.RequestID, ReplayRequestID: "revise-request-1",
-		PlanDigest: f.planDigest, PlanRevision: revision, RevisedBy: planSubject,
-		RevisedAt: "2026-03-04T05:06:07.891Z", Feedback: feedback,
+		PlanDigest: f.planDigest, PlanRevision: 1, RevisedBy: planSubject,
+		RevisedAt: "2026-03-04T05:06:07.891Z", Feedback: "split step two",
 	}
 	raw, err := json.Marshal(state)
 	if err != nil {
@@ -173,7 +243,7 @@ func appendRecoveryRevisedRow(
 	f.journal.mu.Lock()
 	defer f.journal.mu.Unlock()
 	f.journal.rows = append(f.journal.rows, l1.JournalInput{
-		ID: "plan-revised-" + string(rune('0'+revision)), TraceID: string(f.run.RunID),
+		ID: "plan-revised-1", TraceID: string(f.run.RunID),
 		Actor: "system", ActionType: daemon.EventPlanRevised, Payload: raw,
 		Timestamp: planClockValue(),
 	})
@@ -189,7 +259,7 @@ func newRecoveryContinuation(
 		Blueprints: fakeBlueprintSource{role: "coder", content: "You are a planner."},
 		Skills:     &fakeSkills{}, Attempts: attempts.RunPlanAttempt,
 		Tokens: (fakeTokens{}).RunTokenSummary,
-		Views:  views.WritePlanView, ViewWriter: views,
+		Views:  views.WritePlanView,
 		Image: "registry.example/planner@sha256:" +
 			"1111111111111111111111111111111111111111111111111111111111111111",
 		Model: "mock/model", PolicyRevision: "gen-1",

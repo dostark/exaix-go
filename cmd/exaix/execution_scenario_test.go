@@ -403,11 +403,14 @@ func (f *execScenarioFixture) seedRun(t *testing.T, plan schemas.Plan) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		source := []byte("---\ntrace_id: " + string(execScenarioRunID) +
+			"\nagent_role: coder\n---\n\nUpdate src/a.txt\n")
+		requestFile := string(execScenarioRequestID) + ".md"
 		reqRaw, err := schemas.EncodeFactoryRequest(schemas.FactoryRequest{
 			RequestID: execScenarioRequestID, Deliverable: leaf.DeliverablePlan, Objective: "Update src/a.txt",
 			Scope: schemas.RequestScope{},
 			Ingress: schemas.IngressProvenance{
-				Source: leaf.IngressLocal, SourceRef: "request.md", ExternalEventID: "request.md",
+				Source: leaf.IngressLocal, SourceRef: requestFile, ExternalEventID: requestFile,
 				SenderClaim: "local-operator",
 			},
 			Requester: schemas.RunRequesterClaim{Subject: "local-operator"},
@@ -421,12 +424,28 @@ func (f *execScenarioFixture) seedRun(t *testing.T, plan schemas.Plan) {
 		}
 		f.digest = daemon.PlanReplyDigest(planRaw)
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotRun, "definition", runRaw)
-		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotRequest, "source",
-			[]byte("---\ntrace_id: "+string(execScenarioRunID)+"\nagent_role: coder\n---\n\nUpdate src/a.txt\n"))
+		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotRequest, "source", source)
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotRequest, "ingress", reqRaw)
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotPlan, daemon.PlanSlotItem, planRaw)
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotSkills, daemon.SkillsSlotItem, emptySkillsSlot)
-		seedPlanStates(t, newCheckpointedJournal(store, nil), execScenarioRunID, f.digest)
+		seedPlanStatesWithRunDigest(t, newCheckpointedJournal(store, nil), execScenarioRunID,
+			f.digest, daemon.PlanReplyDigest(runRaw))
+		sourceDigest := daemon.PlanReplyDigest(source)
+		admissionPayload, err := json.Marshal(map[string]any{
+			"ingress_key": string(sourceDigest), "run_id": string(execScenarioRunID),
+			"request_id": string(execScenarioRequestID), "file_sha256": string(sourceDigest),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := requestFile
+		if _, err = store.AppendInputs(t.Context(), []l1.JournalInput{{
+			ID: "scenario-ingress-admission", TraceID: string(execScenarioRunID), Actor: "system",
+			ActionType: daemon.EventFactoryIngressAdmitted, Target: &target, Payload: admissionPayload,
+			Timestamp: time.Now().UTC(),
+		}}); err != nil {
+			t.Fatal(err)
+		}
 		seedScenarioPortalBound(t, store, f.repo)
 	})
 }

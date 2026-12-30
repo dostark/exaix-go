@@ -105,6 +105,14 @@ func (j *admissionJournal) AppendInputs(_ context.Context, inputs []l1.JournalIn
 	return l1.JournalAck{Rows: len(inputs)}, nil
 }
 
+func (j *admissionJournal) IngressAdmissionByRun(
+	_ context.Context, runID leaf.RunID,
+) (l1.IngressAdmissionState, bool, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return decodeIngressAdmissionRows(j.inputs, runID)
+}
+
 func (j *admissionJournal) WithWriteTx(
 	_ context.Context, fn func(l1.JournalTx) error,
 ) (l1.JournalAck, error) {

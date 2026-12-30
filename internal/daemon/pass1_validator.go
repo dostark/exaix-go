@@ -239,7 +239,7 @@ func (s *StepScheduler) runFinalization(
 	if err != nil {
 		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonExportFailed, grant, nil)
 	}
-	if !merge && progress.Tree != "" && string(candidateExport.TreeOID) != progress.Tree {
+	if !merge && (progress.Tree == "" || string(candidateExport.TreeOID) != progress.Tree) {
 		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonValidationFailed, grant, nil)
 	}
 	changes, err := l0.DiffTrees(baseExport.Manifest, candidateExport.Manifest)

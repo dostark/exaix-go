@@ -200,7 +200,25 @@ type service struct {
 	operatorStop chan struct{}
 	stopOnce     sync.Once
 	drainOnce    sync.Once
+	recoveryOnce sync.Once
+	recoveryDone chan struct{}
 	attempts     *AttemptCoordinator
+}
+
+func (s *service) finishStartupRecovery() {
+	s.recoveryOnce.Do(func() { close(s.recoveryDone) })
+}
+
+func (s *service) recoveryPending() bool {
+	if s.recoveryDone == nil {
+		return false
+	}
+	select {
+	case <-s.recoveryDone:
+		return false
+	default:
+		return true
+	}
 }
 
 // Run executes the foreground daemon lifecycle until ctx is canceled or a fatal error occurs.
@@ -220,6 +238,10 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 		logger:       logger,
 		caps:         caps,
 		operatorStop: make(chan struct{}),
+		recoveryDone: make(chan struct{}),
+	}
+	if startup.ExecutionScheduler == nil {
+		svc.finishStartupRecovery()
 	}
 	if err := svc.attachAttempts(ctx); err != nil {
 		return "", ErrInvalidStartup
@@ -234,29 +256,35 @@ func Run(ctx context.Context, startup Startup) (StopReason, error) {
 	logProfile(logger, startup.InstanceID, svc.caps)
 	controlErrCh, cancelControl := svc.startControl(ctx)
 	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateStarting))
-	watchErrCh, cancelWatch, err := svc.startWatcher(ctx)
+	watch, err := svc.startWatcher(ctx)
 	if err != nil {
 		return svc.endStart(ctx, StopReasonWatchFailed, err, nil, nil, cancelControl, controlErrCh)
 	}
 	if err := svc.publishReady(ctx); err != nil {
 		if errors.Is(err, errStopRequested) {
 			return svc.finishLifecycle(
-				ctx, StopReasonOperator, nil, cancelWatch, watchErrCh, cancelControl, controlErrCh,
+				ctx, StopReasonOperator, nil, watch.cancel, watch.errCh, cancelControl, controlErrCh,
 			)
 		}
 		return svc.endStart(
-			ctx, StopReasonJournalFailed, err, cancelWatch, watchErrCh, cancelControl, controlErrCh,
+			ctx, StopReasonJournalFailed, err, watch.cancel, watch.errCh, cancelControl, controlErrCh,
 		)
 	}
 	logger.Info(recordDaemonState, fieldInstanceID, startup.InstanceID, fieldState, string(StateReady))
 	if stopReason, err := startExecution(ctx, startup.ExecutionScheduler); stopReason != "" {
 		return svc.finishLifecycle(
-			ctx, stopReason, err, cancelWatch, watchErrCh, cancelControl, controlErrCh,
+			ctx, stopReason, err, watch.cancel, watch.errCh, cancelControl, controlErrCh,
+		)
+	}
+	svc.finishStartupRecovery()
+	if err := watch.startController(); err != nil {
+		return svc.finishLifecycle(
+			ctx, StopReasonWatchFailed, err, watch.cancel, watch.errCh, cancelControl, controlErrCh,
 		)
 	}
 
-	reason, runErr := waitLifecycle(ctx, svc.operatorStop, controlErrCh, watchErrCh)
-	return svc.finishLifecycle(ctx, reason, runErr, cancelWatch, watchErrCh, cancelControl, controlErrCh)
+	reason, runErr := waitLifecycle(ctx, svc.operatorStop, controlErrCh, watch.errCh)
+	return svc.finishLifecycle(ctx, reason, runErr, watch.cancel, watch.errCh, cancelControl, controlErrCh)
 }
 
 // startExecution starts the scheduler and recovers durable runs. It returns a stop reason when the
@@ -529,20 +557,28 @@ func (s *service) recordStartFailed(ctx context.Context, reason string) {
 	}
 }
 
-func (s *service) startWatcher(ctx context.Context) (<-chan error, context.CancelFunc, error) {
+type watcherStartup struct {
+	errCh           <-chan error
+	cancel          context.CancelFunc
+	startController func() error
+}
+
+func (s *service) startWatcher(ctx context.Context) (watcherStartup, error) {
 	if s.startup.Watcher == nil {
-		return nil, func() {}, nil
+		return watcherStartup{
+			cancel: func() {}, startController: func() error { return nil },
+		}, nil
 	}
 	if err := s.startup.Watcher.Baseline(ctx); err != nil {
-		return nil, func() {}, err
+		return watcherStartup{}, err
 	}
 	watchCtx, cancel := context.WithCancel(ctx)
-	if s.startup.RequestController != nil {
-		s.startup.RequestController.Start(watchCtx)
-		if err := s.startup.RequestController.Reconcile(watchCtx); err != nil {
-			cancel()
-			return nil, func() {}, err
+	startController := func() error {
+		if s.startup.RequestController == nil {
+			return nil
 		}
+		s.startup.RequestController.Start(watchCtx)
+		return s.startup.RequestController.Reconcile(watchCtx)
 	}
 	errCh := make(chan error, 1)
 	go func() {
@@ -551,7 +587,7 @@ func (s *service) startWatcher(ctx context.Context) (<-chan error, context.Cance
 			return s.reportFileDetected(watchCtx, ch)
 		})
 	}()
-	return errCh, cancel, nil
+	return watcherStartup{errCh: errCh, cancel: cancel, startController: startController}, nil
 }
 
 func (s *service) reportFileDetected(ctx context.Context, ch WatchChange) error {

@@ -241,7 +241,6 @@ type StepProgressReader interface {
 // RunStateScanner lists runs by folded state and reads their transition events.
 type RunStateScanner interface {
 	RunStateReader
-	ExecutingRuns(ctx context.Context) ([]leaf.RunID, error)
 	// NonTerminalRuns lists runs whose latest folded state is not terminal, in run-ID order.
 	NonTerminalRuns(ctx context.Context) ([]leaf.RunID, error)
 }
