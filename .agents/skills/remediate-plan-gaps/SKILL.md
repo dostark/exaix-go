@@ -9,7 +9,7 @@ scope: dev
 title: "Remediate Go Plan Gaps"
 description: Close blocking 🔴 Critical and 🔒 Security gaps in a Go phase plan concisely without prose pseudo-code bloat.
 short_summary: "Close blocking 🔴 and 🔒 gaps in a Go phase plan by stating contracts/invariants concisely (no prose pseudo-code) and verifying cited Go symbols."
-version: "2.0.0"
+version: "2.0.1"
 topics: ["go", "workflow", "plan"]
 qwen_skill: remediate-plan-gaps
 ---
@@ -54,7 +54,7 @@ and do **not** bloat the plan with Markdown pseudo-code.
 
 ## Workflow
 
-1. **Ingest:** Read the plan, `## Pre-Gap Analysis`, and `exaix-go/AGENTS.md` / `docs/layout.md`.
+1. **Ingest:** Read the plan, `## Pre-Gap Analysis`, and `exaix-go/AGENTS.md` / `exaix-go/docs/layout.md`.
 2. **Batch Owner Questions:** If `### Owner Decisions` is non-empty, pause and ask the owner
    once before editing.
 3. **Remediate `🔴` and `🔒` in order:**

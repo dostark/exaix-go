@@ -9,7 +9,7 @@ scope: dev
 title: "Review Go Phase Code"
 description: Verify a completed Go phase against its parent plan and write gaps into the plan.
 short_summary: "Verify a completed Go phase against its parent plan and write gaps into the plan."
-version: "1.3.0"
+version: "1.4.0"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-code
 ---
@@ -310,6 +310,10 @@ Per new exported symbol, interface method or output field:
    `editionstub` module.
 1. Reconcile declared limitations with required outcomes. A deferral explains absence; it does
    not prove that the phase solves its problem.
+1. Catalog additions: list every consumer that mirrors the catalog (validation, dispatch,
+   prompt/ACI guidance, refusal lists and docs). For each new tool, action, option, config key,
+   refusal reason or enum value, confirm each consumer has an entry. Confirm a test covers the
+   full offered set, both default and enabled.
 
 ### Phase 2c — Module Convention Probe
 
