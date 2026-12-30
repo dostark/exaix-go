@@ -24,6 +24,10 @@ const (
 	planShowUsageLine    = "usage: exactl plan show <run-id> [--config <path>] [-o <format>]\n"
 	planApproveUsageLine = "usage: exactl plan approve <run-id> --plan-digest <digest> [--request-id <id>] " +
 		"[--config <path>] [-o <format>]\n"
+	planRejectUsageLine = "usage: exactl plan reject <run-id> --plan-digest <digest> [--request-id <id>] " +
+		"[--config <path>] [-o <format>]\n"
+	planReviseUsageLine = "usage: exactl plan revise <run-id> --plan-digest <digest> --feedback <text> " +
+		"[--request-id <id>] [--config <path>] [-o <format>]\n"
 	planTestRuntime = ".exa"
 )
 
@@ -120,7 +124,11 @@ func TestPlanCommandCLIUsageAndExitCodes(t *testing.T) {
 func assertPlanUsage(t *testing.T) {
 	t.Helper()
 	listed := controllerUsage + "\n"
-	for verb, usage := range map[string]string{"show": planShowUsageLine, "approve": planApproveUsageLine} {
+	usages := map[string]string{
+		"show": planShowUsageLine, "approve": planApproveUsageLine,
+		"reject": planRejectUsageLine, "revise": planReviseUsageLine,
+	}
+	for verb, usage := range usages {
 		if got := runPlanInProcess("plan", verb); got != (result{code: wantUsage, stderr: usage}) {
 			t.Errorf("plan %s = %+v", verb, got)
 		}
@@ -170,12 +178,33 @@ func assertPlanInvalidArguments(t *testing.T) {
 		"approve: oversized request ID": {"approve", "run", digest, long, config},
 		"approve: duplicate request ID": {"approve", "run", digest, "--request-id=a", "--request-id=a", config},
 		"approve: misspelled option":    {"approve", "run", "--digest=" + strings.Repeat("a", 64), config},
+		"approve: feedback":             {"approve", "run", digest, "--feedback=why", config},
+		"reject: no digest":             {"reject", "run", config},
+		"reject: short digest":          {"reject", "run", "--plan-digest=abc", config},
+		"reject: duplicate digest":      {"reject", "run", digest, digest, config},
+		"reject: feedback":              {"reject", "run", digest, "--feedback=why", config},
+		"reject: unknown option":        {"reject", "run", digest, "--reason=why", config},
+		"reject: bad request ID":        {"reject", "run", digest, "--request-id= a", config},
+		"revise: no digest":             {"revise", "run", "--feedback=why", config},
+		"revise: no feedback":           {"revise", "run", digest, config},
+		"revise: empty feedback":        {"revise", "run", digest, "--feedback=", config},
+		"revise: control feedback":      {"revise", "run", digest, "--feedback=a\x01", config},
+		"revise: invalid UTF-8":         {"revise", "run", digest, "--feedback=a\xff", config},
+		"revise: oversized feedback": {
+			"revise", "run", digest,
+			"--feedback=" + strings.Repeat("f", 2049), config,
+		},
+		"revise: duplicate feedback": {"revise", "run", digest, "--feedback=a", "--feedback=b", config},
+		"revise: unknown option": {
+			"revise", "run", digest, "--feedback=a", "--digest=" + strings.Repeat("a", 64), config,
+		},
+	}
+	usageByVerb := map[string]string{
+		"show": planShowUsageLine, "approve": planApproveUsageLine,
+		"reject": planRejectUsageLine, "revise": planReviseUsageLine,
 	}
 	for name, args := range cases {
-		usage := planShowUsageLine
-		if args[0] == "approve" {
-			usage = planApproveUsageLine
-		}
+		usage := usageByVerb[args[0]]
 		got := runPlanInProcess(append([]string{"plan"}, args...)...)
 		if got != (result{code: wantUsage, stderr: usage}) {
 			t.Errorf("%s = %+v", name, got)
@@ -258,19 +287,25 @@ func assertPlanDaemonAnswers(t *testing.T) {
 		return runPlanInProcess(append(append([]string{"plan"}, args...), "--config", config)...)
 	}
 	show := []string{"show", string(planControllerRunID)}
-	approve := []string{"approve", string(planControllerRunID), "--plan-digest", strings.Repeat("a", 64)}
-	t.Run("refusals", func(t *testing.T) { assertPlanRefusals(t, server, run, show, approve) })
-	t.Run("output", func(t *testing.T) { assertPlanOutput(t, server, run, show, approve) })
+	digest := strings.Repeat("a", 64)
+	approve := []string{"approve", string(planControllerRunID), "--plan-digest", digest}
+	reject := []string{"reject", string(planControllerRunID), "--plan-digest", digest}
+	revise := []string{"revise", string(planControllerRunID), "--plan-digest", digest, "--feedback", "split step two"}
+	t.Run("refusals", func(t *testing.T) { assertPlanRefusals(t, server, run, show, approve, reject, revise) })
+	t.Run("output", func(t *testing.T) { assertPlanOutput(t, server, run, show, approve, reject, revise) })
 	t.Run("approve request", func(t *testing.T) { assertPlanApproveRequest(t, server, run, approve) })
+	t.Run("reject request", func(t *testing.T) { assertPlanRejectRequest(t, server, run, reject) })
+	t.Run("revise request", func(t *testing.T) { assertPlanReviseRequest(t, server, run, revise) })
 }
 
 type planRun = func(args ...string) result
 
-func assertPlanRefusals(t *testing.T, server *planCLIServer, run planRun, show, approve []string) {
+func assertPlanRefusals(t *testing.T, server *planCLIServer, run planRun, show, approve, reject, revise []string) {
 	t.Helper()
 	codes := map[string]int{
 		daemon.PlanReasonBadRequest: wantUsage, daemon.PlanReasonNotFound: 3,
 		daemon.PlanReasonUnauthorized: 4, daemon.PlanReasonStateConflict: 4, daemon.PlanReasonStaleDigest: 4,
+		daemon.PlanReasonRevisionLimitReached: 4, daemon.PlanReasonJournalBusy: 4,
 		daemon.PlanReasonUnsupportedRepository: 4, daemon.PlanReasonApprovalBindingMissing: 4,
 		daemon.PlanReasonUnsupportedExecutionPlan: 4, daemon.PlanReasonUnsupportedExecutionTool: 4,
 		daemon.PlanReasonInvalidWriteAction: 4,
@@ -279,7 +314,7 @@ func assertPlanRefusals(t *testing.T, server *planCLIServer, run planRun, show, 
 	}
 	for reason, code := range codes {
 		server.answer(daemon.ControlResponse{Reason: reason})
-		for _, args := range [][]string{show, approve} {
+		for _, args := range [][]string{show, approve, reject, revise} {
 			if got := run(args...); got != (result{code: code, stderr: reason + "\n"}) {
 				t.Errorf("%s of %s = %+v, want code %d", args[0], reason, got, code)
 			}
@@ -298,7 +333,7 @@ func assertPlanRefusals(t *testing.T, server *planCLIServer, run planRun, show, 
 	}
 }
 
-func assertPlanOutput(t *testing.T, server *planCLIServer, run planRun, show, approve []string) {
+func assertPlanOutput(t *testing.T, server *planCLIServer, run planRun, show, approve, reject, revise []string) {
 	t.Helper()
 	full := fullPlanResult()
 	server.answer(daemon.ControlResponse{OK: true, Plan: &full})
@@ -319,7 +354,7 @@ func assertPlanOutput(t *testing.T, server *planCLIServer, run planRun, show, ap
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, verb := range [][]string{show, approve} {
+	for _, verb := range [][]string{show, approve, reject, revise} {
 		for _, format := range [][]string{nil, {"-o", "text"}, {"--output=text"}} {
 			if got := run(append(slices.Clone(verb), format...)...); got != (result{stdout: fullText}) {
 				t.Errorf("%s %q = %+v", verb[0], format, got)
@@ -348,6 +383,46 @@ func assertPlanOutput(t *testing.T, server *planCLIServer, run planRun, show, ap
 	server.answer(daemon.ControlResponse{OK: true, Plan: &daemon.PlanResult{RunID: planControllerRunID}})
 	if got := run(show...); got != (result{stdout: "run_id: " + string(planControllerRunID) + "\n"}) {
 		t.Errorf("empty members text = %+v", got)
+	}
+}
+
+func assertPlanRejectRequest(t *testing.T, server *planCLIServer, run planRun, reject []string) {
+	t.Helper()
+	full := fullPlanResult()
+	server.answer(daemon.ControlResponse{OK: true, Plan: &full})
+	before := len(server.requests())
+	if got := run(append(slices.Clone(reject), "--request-id", "reject-1")...); got.code != wantOK {
+		t.Fatalf("reject = %+v", got)
+	}
+	if got := run(reject...); got.code != wantOK {
+		t.Fatalf("reject generated = %+v", got)
+	}
+	sent := server.requests()[before:]
+	if len(sent) != 2 || sent[0].Op != daemon.ControlOpPlanReject ||
+		sent[0].RequestID != "reject-1" || sent[0].Feedback != "" ||
+		sent[0].PlanDigest != leaf.Digest(strings.Repeat("a", 64)) ||
+		!requestTracePattern.MatchString(sent[1].RequestID) {
+		t.Fatalf("sent reject requests = %+v", sent)
+	}
+}
+
+func assertPlanReviseRequest(t *testing.T, server *planCLIServer, run planRun, revise []string) {
+	t.Helper()
+	full := fullPlanResult()
+	server.answer(daemon.ControlResponse{OK: true, Plan: &full})
+	before := len(server.requests())
+	if got := run(append(slices.Clone(revise), "--request-id", "revise-1")...); got.code != wantOK {
+		t.Fatalf("revise = %+v", got)
+	}
+	if got := run(revise...); got.code != wantOK {
+		t.Fatalf("revise generated = %+v", got)
+	}
+	sent := server.requests()[before:]
+	if len(sent) != 2 || sent[0].Op != daemon.ControlOpPlanRevise ||
+		sent[0].RequestID != "revise-1" || sent[0].Feedback != "split step two" ||
+		sent[0].PlanDigest != leaf.Digest(strings.Repeat("a", 64)) ||
+		!requestTracePattern.MatchString(sent[1].RequestID) {
+		t.Fatalf("sent revise requests = %+v", sent)
 	}
 }
 

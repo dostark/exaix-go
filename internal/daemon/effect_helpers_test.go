@@ -208,6 +208,18 @@ func (r *staticApprovalReader) PlanApprovalByRequestID(
 	return r.state, r.found, r.err
 }
 
+func (*staticApprovalReader) PlanDecisionByRequestID(
+	context.Context, string,
+) (l1.PlanDecision, bool, error) {
+	return l1.PlanDecision{}, false, nil
+}
+
+func (*staticApprovalReader) PlanRevisions(
+	context.Context, leaf.RunID,
+) ([]l1.PlanRevisionState, error) {
+	return nil, nil
+}
+
 type trackingEffectLease struct {
 	inside *bool
 	calls  int

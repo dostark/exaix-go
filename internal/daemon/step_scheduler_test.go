@@ -192,7 +192,8 @@ func newCommitDelegateScheduler(
 	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(rf.f, nil),
 		Parks:            rf.parks, State: state, Progress: rf.prog,
-		Handoff: handoff, Executor: executor, Runtime: rf.h.runtime,
+		Revisions: rf.f.journal,
+		Handoff:   handoff, Executor: executor, Runtime: rf.h.runtime,
 		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 	})
 	if err != nil {
@@ -296,7 +297,8 @@ func newSchedulerFixture(t *testing.T, handoffErr error) *schedulerFixture {
 	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f, nil),
 		Parks:            parks, State: state, Progress: progress,
-		Handoff: handoff, Executor: executor, Runtime: runtime,
+		Revisions: f.journal,
+		Handoff:   handoff, Executor: executor, Runtime: runtime,
 		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 	})
 	if err != nil {
@@ -396,6 +398,7 @@ func addSchedulerRun(t *testing.T, f *schedulerFixture, runID leaf.RunID) {
 	if _, err = directory.PublishRunContent(t.Context(), planSlot, f.f.planBytes); err != nil {
 		t.Fatal(err)
 	}
+	f.f.appendPlanRevisionForRun(runID, daemon.EventPlanParsed, 1, f.f.planDigest)
 	grantSlot, err := l1.NewRunSlot(l1.RunSlotGrant, f.f.grantSlots()[0])
 	if err != nil {
 		t.Fatal(err)
@@ -1171,7 +1174,8 @@ func setPlanStepsForScheduler(t *testing.T, f *schedulerFixture, steps int) {
 		Title: schemas.Set("Scheduler plan"), Description: "Multi step plan",
 		Steps: schemas.Set(planSteps),
 	}
-	f.f.replaceSlot(l1.RunSlotPlan, daemon.PlanSlotItem, f.f.encodePlan(plan))
+	f.f.publishPlanRevision(f.f.nextPlanRevision(), plan)
+	f.f.dropSlot(l1.RunSlotPlan, daemon.PlanSlotItem)
 }
 
 func TestStartedRepairRoundResumesAfterRestart(t *testing.T) {
@@ -1610,7 +1614,8 @@ func newRealExecutorSchedulerFixture(t *testing.T) *realExecutorSchedulerFixture
 	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f.f, nil),
 		Parks:            f.parks, State: state, Progress: f.prog,
-		Handoff: handoff, Executor: f.exec, Runtime: f.h.runtime,
+		Revisions: f.f.journal,
+		Handoff:   handoff, Executor: f.exec, Runtime: f.h.runtime,
 		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 	})
 	if err != nil {
@@ -1909,7 +1914,8 @@ func TestStartupRemovesOrphanEffectSlotWithoutIntent(t *testing.T) {
 		scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 			ExecutionRuntime: testExecutionRuntime(f.f, nil),
 			Parks:            f.parks, State: state, Progress: f.prog,
-			Handoff: handoff, Executor: f.exec, Runtime: f.h.runtime,
+			Revisions: f.f.journal,
+			Handoff:   handoff, Executor: f.exec, Runtime: f.h.runtime,
 			Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 		})
 		if err != nil {
@@ -1955,7 +1961,8 @@ func TestStartupRemovesOrphanEffectSlotWithoutIntent(t *testing.T) {
 		scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 			ExecutionRuntime: testExecutionRuntime(f.f, nil),
 			Parks:            f.parks, State: state, Progress: f.prog,
-			Handoff: handoff, Executor: f.exec, Runtime: f.h.runtime,
+			Revisions: f.f.journal,
+			Handoff:   handoff, Executor: f.exec, Runtime: f.h.runtime,
 			Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 		})
 		if err != nil {
@@ -2086,7 +2093,8 @@ func TestStartupExecutingRunReconcilesEffect(t *testing.T) {
 			scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 				ExecutionRuntime: testExecutionRuntime(f.f, nil),
 				Parks:            f.parks, State: state, Progress: f.prog,
-				Handoff: handoff, Executor: f.exec, Runtime: f.h.runtime,
+				Revisions: f.f.journal,
+				Handoff:   handoff, Executor: f.exec, Runtime: f.h.runtime,
 				Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 			})
 			if err != nil {

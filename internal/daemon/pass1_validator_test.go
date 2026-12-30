@@ -465,7 +465,8 @@ func newPass1FixtureWithBase(
 	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f, nil),
 		Parks:            parks, State: state, Progress: progress,
-		Handoff: handoff, Executor: executor, Runtime: runtime,
+		Revisions: f.journal,
+		Handoff:   handoff, Executor: executor, Runtime: runtime,
 		Portals: portals, ActivePortals: portals, Git: git,
 		Config: f.config.Current, Broker: brokerFake, ValidatorTrees: trees, CommandRunner: runner,
 		Receipts: receipts,

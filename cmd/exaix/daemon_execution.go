@@ -119,7 +119,8 @@ func openExecution(res executionResources) (daemonExecution, error) {
 	}
 	schedulerCfg := daemon.StepSchedulerConfig{
 		ExecutionRuntime: rt, Parks: parks, State: res.Journal, Progress: res.Journal,
-		Handoff: handoff, Executor: executor, Runtime: res.Runtime,
+		Revisions: res.Journal,
+		Handoff:   handoff, Executor: executor, Runtime: res.Runtime,
 		Portals: res.Journal, ActivePortals: res.ActivePortals, Git: res.Git,
 		Config:         res.Config,
 		ValidatorTrees: daemonValidationTrees{depsRoot: res.RunDepsRoot, runtime: res.TreeRuntime},

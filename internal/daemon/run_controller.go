@@ -83,6 +83,7 @@ const (
 	fieldApprovedBy           = "approved_by"
 	fieldApprovalGrantID      = "approval_grant_id"
 	runDefinitionSlotItem     = "definition"
+	slotRequestSource         = "source"
 )
 
 var (
@@ -275,7 +276,7 @@ func (c *RunController) admitFile(ctx context.Context, name string, raw []byte) 
 			return
 		}
 	}
-	c.admitScreened(ctx, admitted, parsed, name, screened)
+	c.admitScreened(ctx, admitted, parsed, name, raw, screened)
 }
 
 // reuseOrScreen returns the stored slots of an attempt whose admission rolled back, or screens the request.
@@ -308,14 +309,14 @@ func (c *RunController) reuseOrScreen(
 
 func (c *RunController) admitScreened(
 	ctx context.Context, admitted l0.AdmittedRun, parsed l0.ParsedRequestFile, name string,
-	screened *screenedIntake,
+	raw []byte, screened *screenedIntake,
 ) {
 	run, err := c.cfg.Runs(admitted.RunID)
 	if err != nil {
 		c.logRefused(admitted.RunID, "run_store_unavailable")
 		return
 	}
-	if err = c.publish(ctx, run, admitted, screened); err != nil {
+	if err = c.publish(ctx, run, admitted, raw, screened); err != nil {
 		c.logRefused(admitted.RunID, "run_publish_failed")
 		return
 	}
@@ -337,8 +338,15 @@ func (c *RunController) admitScreened(
 }
 
 func (c *RunController) publish(
-	ctx context.Context, run *l1.RunDirectory, admitted l0.AdmittedRun, screened *screenedIntake,
+	ctx context.Context, run *l1.RunDirectory, admitted l0.AdmittedRun, raw []byte, screened *screenedIntake,
 ) error {
+	sourceSlot, err := l1.NewRunSlot(l1.RunSlotRequest, slotRequestSource)
+	if err != nil {
+		return err
+	}
+	if _, err = run.PublishRunContent(ctx, sourceSlot, raw); err != nil {
+		return err
+	}
 	requestSlot, err := l1.NewRunSlot(l1.RunSlotRequest, "ingress")
 	if err != nil {
 		return err

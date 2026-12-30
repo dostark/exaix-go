@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -38,6 +39,8 @@ const (
 	ControlOpRequestClarify    = "request.clarify"
 	ControlOpPlanShow          = "plan.show"
 	ControlOpPlanApprove       = "plan.approve"
+	ControlOpPlanReject        = "plan.reject"
+	ControlOpPlanRevise        = "plan.revise"
 	ControlOpDependencyApprove = "dependency.approve"
 
 	PortalControlDeadline = 10 * time.Second
@@ -114,6 +117,7 @@ type ControlRequest struct {
 	Answers     []ClarifyAnswer    `json:"answers,omitempty"`
 	RunID       leaf.RunID         `json:"run_id,omitempty"`
 	PlanDigest  leaf.Digest        `json:"plan_digest,omitempty"`
+	Feedback    string             `json:"feedback,omitempty"`
 	Toolchain   string             `json:"toolchain,omitempty"`
 	Peer        PeerIdentity       `json:"-"`
 }
@@ -186,6 +190,8 @@ var controlDecoders = map[string]func([]byte) (ControlRequest, bool){
 	ControlOpRequestClarify:    decodeRequestClarify,
 	ControlOpPlanShow:          decodePlanShow,
 	ControlOpPlanApprove:       decodePlanApprove,
+	ControlOpPlanReject:        decodePlanReject,
+	ControlOpPlanRevise:        decodePlanRevise,
 	ControlOpDependencyApprove: decodeDependencyApprove,
 }
 
@@ -294,12 +300,29 @@ func decodePlanShow(line []byte) (ControlRequest, bool) {
 
 // decodePlanApprove accepts only the version, the operation, one run ID, one plan digest and one request ID.
 func decodePlanApprove(line []byte) (ControlRequest, bool) {
+	return decodePlanDecision(line, decodePlanDecisionMode{})
+}
+
+func decodePlanReject(line []byte) (ControlRequest, bool) {
+	return decodePlanDecision(line, decodePlanDecisionMode{})
+}
+
+func decodePlanRevise(line []byte) (ControlRequest, bool) {
+	return decodePlanDecision(line, decodePlanDecisionMode{requireFeedback: true})
+}
+
+type decodePlanDecisionMode struct {
+	requireFeedback bool
+}
+
+func decodePlanDecision(line []byte, mode decodePlanDecisionMode) (ControlRequest, bool) {
 	w, ok := decodeStrict[struct {
 		Version    int    `json:"v"`
 		Op         string `json:"op"`
 		RunID      string `json:"run_id"`
 		PlanDigest string `json:"plan_digest"`
 		RequestID  string `json:"request_id"`
+		Feedback   string `json:"feedback"`
 	}](line)
 	if !ok {
 		return ControlRequest{}, false
@@ -310,13 +333,40 @@ func decodePlanApprove(line []byte) (ControlRequest, bool) {
 	if runErr != nil || digestErr != nil || requestErr != nil {
 		return ControlRequest{}, false
 	}
+	if !mode.requireFeedback && w.Feedback != "" {
+		return ControlRequest{}, false
+	}
+	if mode.requireFeedback && !ValidPlanFeedback(w.Feedback) {
+		return ControlRequest{}, false
+	}
 	return ControlRequest{
-		Version: w.Version, Op: w.Op, RunID: runID, PlanDigest: digest, RequestID: string(requestID),
+		Version: w.Version, Op: w.Op, RunID: runID, PlanDigest: digest,
+		RequestID: string(requestID), Feedback: w.Feedback,
 	}, true
 }
 
+// ValidPlanFeedback reports whether one plan revise feedback is bounded printable UTF-8 text.
+func ValidPlanFeedback(text string) bool {
+	if text == "" || len(text) > l1.MaxPlanFeedbackBytes || !utf8.ValidString(text) {
+		return false
+	}
+	for _, r := range text {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf) || r == '\u2028' || r == '\u2029' {
+			return false
+		}
+	}
+	return true
+}
+
 // IsPlanControlOp reports whether the daemon recognizes an operation as a plan command.
-func IsPlanControlOp(op string) bool { return op == ControlOpPlanShow || op == ControlOpPlanApprove }
+func IsPlanControlOp(op string) bool {
+	switch op {
+	case ControlOpPlanShow, ControlOpPlanApprove, ControlOpPlanReject, ControlOpPlanRevise:
+		return true
+	default:
+		return false
+	}
+}
 
 // decodeDependencyApprove accepts only the version, the operation, one run ID and one toolchain.
 func decodeDependencyApprove(line []byte) (ControlRequest, bool) {

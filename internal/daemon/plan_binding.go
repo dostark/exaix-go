@@ -16,12 +16,13 @@ const (
 	unavailablePolicyRevision = "config-generation-unavailable"
 )
 
-// storedPlan is the run definition and the stored plan bytes of one run.
+// storedPlan is the run definition and the active plan revision of one run.
 type storedPlan struct {
 	directory *l1.RunDirectory
 	run       schemas.Run
 	planBytes []byte
 	digest    leaf.Digest
+	revision  int
 }
 
 // portalBinding is the portal submission of a run and the configuration that permits it.
@@ -48,11 +49,14 @@ func (c *PlanController) loadPlan(ctx context.Context, runID leaf.RunID) (stored
 	if err != nil {
 		return storedPlan{}, err
 	}
-	planBytes, err := readPlanBytes(ctx, directory)
+	active, err := resolveActivePlan(ctx, c.cfg.Store, directory, runID)
 	if err != nil {
-		return storedPlan{}, err
+		return storedPlan{}, planLoadError(err)
 	}
-	return storedPlan{directory: directory, run: run, planBytes: planBytes, digest: PlanReplyDigest(planBytes)}, nil
+	return storedPlan{
+		directory: directory, run: run, planBytes: active.raw,
+		digest: active.digest, revision: active.revision,
+	}, nil
 }
 
 func readRunDefinition(ctx context.Context, directory *l1.RunDirectory, runID leaf.RunID) (schemas.Run, error) {
@@ -65,10 +69,6 @@ func readRunDefinition(ctx context.Context, directory *l1.RunDirectory, runID le
 		return schemas.Run{}, refusePlan(PlanReasonApprovalBindingMissing)
 	}
 	return run, nil
-}
-
-func readPlanBytes(ctx context.Context, directory *l1.RunDirectory) ([]byte, error) {
-	return readPlanningSlot(ctx, directory, l1.RunSlotPlan, PlanSlotItem)
 }
 
 func readPlanningSlot(ctx context.Context, directory *l1.RunDirectory, kind, item string) ([]byte, error) {

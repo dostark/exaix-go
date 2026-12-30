@@ -419,7 +419,18 @@ func TestBuiltBinaryRefusesStaleDigest(t *testing.T) {
 	defer d.stop()
 
 	stale := leaf.Digest(strings.Repeat("a", 64))
-	f.requireRefusal(t, 4, daemon.PlanReasonStaleDigest, f.approveArgs("approve-1", stale)...)
+	rows, views := actionTypes(f.rows(t)), treeDigest(t, f.path("Workspace"))
+	got := f.exactl(t, f.approveArgs("approve-1", stale)...)
+	if got != (result{code: 4, stderr: daemon.PlanReasonStaleDigest + "\n"}) {
+		t.Errorf("approve stale = %+v, want exit 4 with %s", got, daemon.PlanReasonStaleDigest)
+	}
+	after := f.rows(t)
+	if types := actionTypes(after); !slices.Equal(types, append(rows, daemon.EventPlanDigestStale)) {
+		t.Errorf("journal rows = %q, want one %s audit row", types, daemon.EventPlanDigestStale)
+	}
+	if !sameTree(views, treeDigest(t, f.path("Workspace"))) {
+		t.Errorf("stale refusal changed a view")
+	}
 	if got := f.grantSlots(t); len(got) != 0 {
 		t.Errorf("grant slots = %q", got)
 	}

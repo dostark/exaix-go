@@ -228,6 +228,14 @@ func (tx *admissionTx) PortalSubmissionByTrace(string) (l1.PortalSubmissionState
 	return l1.PortalSubmissionState{}, false, nil
 }
 
+func (tx *admissionTx) PlanDecisionByRequestID(string) (l1.PlanDecision, bool, error) {
+	return l1.PlanDecision{}, false, nil
+}
+
+func (tx *admissionTx) PlanRevisions(leaf.RunID) ([]l1.PlanRevisionState, error) {
+	return nil, nil
+}
+
 func (tx *admissionTx) AppendInputs(inputs []l1.JournalInput) error {
 	tx.inputs = append(tx.inputs, inputs...)
 	for _, input := range inputs {

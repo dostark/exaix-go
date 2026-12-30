@@ -187,7 +187,7 @@ func (c *PlanContinuation) runEnrichment(ctx context.Context, runID leaf.RunID) 
 }
 
 func (c *PlanContinuation) append(
-	ctx context.Context, action string, admitted AdmittedIngress, payload map[string]any,
+	ctx context.Context, action string, admitted AdmittedIngress, payload any,
 ) {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -203,7 +203,7 @@ func (c *PlanContinuation) append(
 }
 
 func (c *PlanContinuation) appendRequired(
-	ctx context.Context, action string, admitted AdmittedIngress, payload map[string]any,
+	ctx context.Context, action string, admitted AdmittedIngress, payload any,
 ) error {
 	encoded, err := json.Marshal(payload)
 	if err != nil {

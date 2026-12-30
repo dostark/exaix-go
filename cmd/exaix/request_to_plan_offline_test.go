@@ -106,6 +106,14 @@ func (*offlineTx) PortalSubmissionByTrace(string) (l1.PortalSubmissionState, boo
 	return l1.PortalSubmissionState{}, false, nil
 }
 
+func (*offlineTx) PlanDecisionByRequestID(string) (l1.PlanDecision, bool, error) {
+	return l1.PlanDecision{}, false, nil
+}
+
+func (*offlineTx) PlanRevisions(leaf.RunID) ([]l1.PlanRevisionState, error) {
+	return nil, nil
+}
+
 func (tx *offlineTx) AppendInputs(inputs []l1.JournalInput) error {
 	tx.inputs = append(tx.inputs, inputs...)
 	for _, input := range inputs {

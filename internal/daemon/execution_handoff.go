@@ -222,21 +222,17 @@ func (h *ExecutionHandoff) loadRunDefinition(
 func (h *ExecutionHandoff) loadPlan(
 	ctx context.Context, directory *l1.RunDirectory, approval l1.PlanApprovalState,
 ) (schemas.Plan, error) {
-	slot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
+	active, err := resolveActivePlan(ctx, h.cfg.Approvals, directory, approval.RunID)
 	if err != nil {
-		return schemas.Plan{}, &HandoffRefusal{Reason: PlanReasonApprovalBindingMissing}
-	}
-	raw, err := directory.ReadRunContent(ctx, slot)
-	if err != nil {
-		if refusal := handoffSlotRefusal(err); refusal != nil {
-			return schemas.Plan{}, refusal
+		if planBindingError(err) {
+			return schemas.Plan{}, &HandoffRefusal{Reason: PlanReasonApprovalBindingMissing}
 		}
 		return schemas.Plan{}, err
 	}
-	if PlanReplyDigest(raw) != approval.PlanDigest {
+	if active.digest != approval.PlanDigest {
 		return schemas.Plan{}, &HandoffRefusal{Reason: PlanReasonStaleDigest}
 	}
-	plan, err := schemas.DecodePlan(raw, schemas.DefaultLimits())
+	plan, err := schemas.DecodePlan(active.raw, schemas.DefaultLimits())
 	if err != nil {
 		return schemas.Plan{}, &HandoffRefusal{Reason: PlanReasonApprovalBindingMissing}
 	}

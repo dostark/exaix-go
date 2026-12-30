@@ -258,18 +258,25 @@ func requestedSkills(raw json.RawMessage) []string {
 }
 
 func (c *PlanContinuation) publishPlan(
-	ctx context.Context, admitted AdmittedIngress, plan schemas.Plan,
+	ctx context.Context, admitted AdmittedIngress, plan schemas.Plan, revision int,
 ) (string, error) {
 	runDir, err := c.cfg.Runs(admitted.RunID)
 	if err != nil {
 		return "", err
 	}
-	slot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
+	item, err := l1.PlanSlotItemForRevision(revision)
+	if err != nil {
+		return "", err
+	}
+	slot, err := l1.NewRunSlot(l1.RunSlotPlan, item)
 	if err != nil {
 		return "", err
 	}
 	encoded, err := schemas.EncodePlan(plan)
 	if err != nil {
+		return "", err
+	}
+	if _, err = schemas.DecodePlan(encoded, schemas.DefaultLimits()); err != nil {
 		return "", err
 	}
 	published, err := runDir.PublishRunContent(ctx, slot, encoded)

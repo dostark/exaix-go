@@ -180,7 +180,7 @@ func TestApproveRechecksPlanStateAndGrantInsideTransaction(t *testing.T) {
 		reason, message string
 	}{
 		"changed plan": {func(f *planFixture) {
-			f.replaceSlot(l1.RunSlotPlan, daemon.PlanSlotItem, f.encodePlan(planWithTools("write_file")))
+			f.publishPlanRevision(2, planWithTools("write_file"))
 		}, daemon.PlanReasonStaleDigest, ""},
 		"moved state": {func(f *planFixture) {
 			f.journal.events = append(f.journal.events, f.stateEvent(leaf.RunStateCancelled, f.planDigest))
@@ -199,7 +199,7 @@ func TestApproveRechecksPlanStateAndGrantInsideTransaction(t *testing.T) {
 			f.store.failRead = func(string) error { return kindedError{kind: "unreadable"} }
 		}, daemon.PlanReasonStoreError, ""},
 		"replay read": {func(f *planFixture) {
-			f.failJournalRead("tx_approval_by_request")
+			f.failJournalRead("tx_plan_decision_by_request")
 		}, daemon.PlanReasonStoreError, ""},
 		"approval read": {func(f *planFixture) {
 			f.failJournalRead("tx_approval_by_run")
@@ -312,7 +312,7 @@ func TestApproveRefusesMalformedPlanSlot(t *testing.T) {
 func TestApproveRefusesInvalidRunID(t *testing.T) {
 	cases := showStoreFaults()
 	cases["invalid run"] = func(f *planFixture) { f.runsErr = &l1.RunDirectoryError{Category: l1.RunErrorInvalidRun} }
-	cases["replay lookup"] = func(f *planFixture) { f.failJournalRead("approval_by_request") }
+	cases["replay lookup"] = func(f *planFixture) { f.failJournalRead("plan_decision_by_request") }
 	cases["grant listing"] = func(f *planFixture) { f.store.failList = kindedError{kind: "unreadable"} }
 	for name, fault := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -388,7 +388,7 @@ func TestApproveReplayAndConflict(t *testing.T) {
 	if replay := f.replayed(); !reflect.DeepEqual(*replay.Plan, want) {
 		t.Errorf("replay = %+v, want %+v", *replay.Plan, want)
 	}
-	if got := f.journal.readNames(); !slices.Equal(got, []string{"approval_by_request", "events"}) {
+	if got := f.journal.readNames(); !slices.Equal(got, []string{"plan_decision_by_request", "events"}) {
 		t.Errorf("replay reads = %v", got)
 	}
 	conflicts := map[string]func(*daemon.ControlRequest){

@@ -204,7 +204,7 @@ func (s *StepScheduler) finalizePlanRun(
 	if err != nil {
 		return true, s.cfg.Parks.ParkStepRun(ctx, runID, PlanReasonApprovalBindingMissing, grant, nil)
 	}
-	plan, err := readPlanForFinalization(ctx, directory, grant.PlanDigest)
+	plan, err := readPlanForFinalization(ctx, s.cfg.Revisions, directory, runID, grant.PlanDigest)
 	if err != nil {
 		return true, s.cfg.Parks.ParkStepRun(ctx, runID, PlanReasonApprovalBindingMissing, grant, nil)
 	}
@@ -450,20 +450,17 @@ func finalizationBaseOID(
 }
 
 func readPlanForFinalization(
-	ctx context.Context, directory *l1.RunDirectory, digest leaf.Digest,
+	ctx context.Context, revisions l1.PlanRevisionReader, directory *l1.RunDirectory,
+	runID leaf.RunID, digest leaf.Digest,
 ) (schemas.Plan, error) {
-	slot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
+	active, err := resolveActivePlan(ctx, revisions, directory, runID)
 	if err != nil {
 		return schemas.Plan{}, err
 	}
-	raw, err := directory.ReadRunContent(ctx, slot)
-	if err != nil {
-		return schemas.Plan{}, err
-	}
-	if PlanReplyDigest(raw) != digest {
+	if active.digest != digest {
 		return schemas.Plan{}, errors.New("plan digest mismatch")
 	}
-	plan, err := schemas.DecodePlan(raw, schemas.DefaultLimits())
+	plan, err := schemas.DecodePlan(active.raw, schemas.DefaultLimits())
 	if err != nil {
 		return schemas.Plan{}, errors.New("plan invalid")
 	}

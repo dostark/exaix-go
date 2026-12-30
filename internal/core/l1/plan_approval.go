@@ -254,10 +254,12 @@ type RunStateReader interface {
 	RunEvents(ctx context.Context, runID leaf.RunID) ([]schemas.FactoryEvent, error)
 }
 
-// ApprovalReader reads the latest committed plan.approved row by run or replay request.
+// ApprovalReader reads committed plan decisions, plan revisions, and plan approvals.
 type ApprovalReader interface {
 	PlanApprovalByRun(ctx context.Context, runID leaf.RunID) (PlanApprovalState, bool, error)
 	PlanApprovalByRequestID(ctx context.Context, requestID string) (PlanApprovalState, bool, error)
+	PlanDecisionReader
+	PlanRevisionReader
 }
 
 // PortalSubmissionReader reads the latest committed request.portal.bound row by trace.

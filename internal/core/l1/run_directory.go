@@ -125,8 +125,14 @@ func NewRunSlot(kind, item string) (RunSlot, error) {
 		}
 		return RunSlot{Kind: kind, Item: item}, nil
 	}
+	if kind == RunSlotPlan {
+		if !validPlanSlotItem(item) {
+			return RunSlot{}, &RunDirectoryError{Category: RunErrorInvalidSlot}
+		}
+		return RunSlot{Kind: kind, Item: item}, nil
+	}
 	switch kind {
-	case RunSlotPlan, RunSlotSummary, RunSlotEvidence, RunSlotEscalation, RunSlotSpecification,
+	case RunSlotSummary, RunSlotEvidence, RunSlotEscalation, RunSlotSpecification,
 		RunSlotRequest, RunSlotRun, RunSlotEffect, RunSlotSkills:
 	default:
 		return RunSlot{}, &RunDirectoryError{Category: RunErrorInvalidSlot}
@@ -165,6 +171,10 @@ func validUUIDHex(uuid string) bool {
 }
 
 func isListableSlotKind(kind string) bool {
+	return kind == RunSlotPlan || kind == RunSlotGrant || kind == RunSlotHeldChange || kind == RunSlotEffect
+}
+
+func isRemovableSlotKind(kind string) bool {
 	return kind == RunSlotGrant || kind == RunSlotHeldChange || kind == RunSlotEffect
 }
 
@@ -294,7 +304,7 @@ func (d *RunDirectory) ReadRunContent(ctx context.Context, slot RunSlot) ([]byte
 	return slices.Clone(data), nil
 }
 
-// ListRunContent lists valid grant, held-change or effect descriptors of one run in ascending item order.
+// ListRunContent lists valid plan, grant, held-change or effect descriptors of one run in ascending item order.
 func (d *RunDirectory) ListRunContent(ctx context.Context, kind string) ([]RunSlot, error) {
 	if !isListableSlotKind(kind) {
 		return nil, &RunDirectoryError{Category: RunErrorInvalidSlot}
@@ -325,7 +335,7 @@ func (d *RunDirectory) ListRunContent(ctx context.Context, kind string) ([]RunSl
 
 // RemoveRunContent removes one grant, held-change or effect descriptor without removing its object bytes.
 func (d *RunDirectory) RemoveRunContent(ctx context.Context, slot RunSlot) error {
-	if !isListableSlotKind(slot.Kind) {
+	if !isRemovableSlotKind(slot.Kind) {
 		return &RunDirectoryError{Category: RunErrorInvalidSlot}
 	}
 	if _, err := NewRunSlot(slot.Kind, slot.Item); err != nil {

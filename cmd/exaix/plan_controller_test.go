@@ -112,7 +112,19 @@ func seedPlanStates(t *testing.T, journal *checkpointedJournal, runID leaf.RunID
 				ID: "state-" + string(runID) + "-" + string(state), Actor: "system", Timestamp: time.Now(),
 			}})
 		}
-		return tx.AppendFactoryEvents(runID, entries)
+		if appendErr := tx.AppendFactoryEvents(runID, entries); appendErr != nil {
+			return appendErr
+		}
+		revisionPayload, marshalErr := json.Marshal(l1.PlanRevisionState{
+			RunID: runID, PlanDigest: digest, PlanRevision: 1,
+		})
+		if marshalErr != nil {
+			return marshalErr
+		}
+		return tx.AppendInputs([]l1.JournalInput{{
+			ID: "plan-revision-" + string(runID), TraceID: string(runID), Actor: "system",
+			ActionType: daemon.EventPlanParsed, Payload: revisionPayload, Timestamp: time.Now(),
+		}})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -246,7 +258,7 @@ func TestApprovalHookReturnsHandoffError(t *testing.T) {
 	controller, err := newDaemonPlanController(
 		s.journal, runs, files, fixedPlanningConfig(daemon.PlanningConfigSnapshot{
 			Config: schemas.Config{Portals: []schemas.PortalPermissions{{Alias: "app"}}},
-		}), 0, logger, daemonExecution{handoff: handoff},
+		}), 0, logger, planControllerOptions{execution: daemonExecution{handoff: handoff}},
 	)
 	if err != nil {
 		t.Fatal(err)

@@ -135,6 +135,25 @@ func (c *Client) PlanApprove(
 	}, daemon.PlanControlDeadline)
 }
 
+// PlanReject asks the daemon to reject the plan with this digest. The request ID makes a retry safe.
+func (c *Client) PlanReject(
+	ctx context.Context, runID leaf.RunID, planDigest leaf.Digest, requestID string,
+) (daemon.ControlResponse, error) {
+	return c.exchangeRequest(ctx, daemon.ControlRequest{
+		Op: daemon.ControlOpPlanReject, RunID: runID, PlanDigest: planDigest, RequestID: requestID,
+	}, daemon.PlanControlDeadline)
+}
+
+// PlanRevise asks the daemon to revise the plan with this digest and feedback.
+func (c *Client) PlanRevise(
+	ctx context.Context, runID leaf.RunID, planDigest leaf.Digest, feedback, requestID string,
+) (daemon.ControlResponse, error) {
+	return c.exchangeRequest(ctx, daemon.ControlRequest{
+		Op: daemon.ControlOpPlanRevise, RunID: runID, PlanDigest: planDigest,
+		Feedback: feedback, RequestID: requestID,
+	}, daemon.PlanControlDeadline)
+}
+
 // RunAttempt sends one attempt.run request and waits for the attempt deadline.
 func (c *Client) RunAttempt(ctx context.Context, req daemon.AttemptRunRequest) (daemon.ControlResponse, error) {
 	return c.exchangeRequest(ctx, daemon.ControlRequest{
@@ -208,11 +227,16 @@ func decodePlanReply(req daemon.ControlRequest, line []byte) (daemon.ControlResp
 		resp.Version != daemon.ControlProtocolVersion || !hasPlanShape(resp) {
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
-	if resp.OK && (resp.Plan.RunID != req.RunID ||
-		(req.Op == daemon.ControlOpPlanApprove && resp.Plan.PlanDigest != req.PlanDigest)) {
+	if resp.OK && (resp.Plan.RunID != req.RunID || (isPlanDecisionReply(req.Op) &&
+		resp.Plan.PlanDigest != req.PlanDigest)) {
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
 	return resp, nil
+}
+
+func isPlanDecisionReply(op string) bool {
+	return op == daemon.ControlOpPlanApprove || op == daemon.ControlOpPlanReject ||
+		op == daemon.ControlOpPlanRevise
 }
 
 // hasPlanShape requires a plan on success and a reason on refusal, with no member of another operation.

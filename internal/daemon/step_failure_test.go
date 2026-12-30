@@ -201,7 +201,8 @@ func (f *failureFixture) restart(t *testing.T) {
 	cfg := daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f.f, nil),
 		Parks:            f.parks, State: f.run, Progress: f.run,
-		Handoff: newTestHandoff(t, f.f, nil, nil), Executor: executor, Runtime: f.h.runtime,
+		Revisions: f.f.journal,
+		Handoff:   newTestHandoff(t, f.f, nil, nil), Executor: executor, Runtime: f.h.runtime,
 		Portals: f.portals, ActivePortals: f.portals, Git: &executorGitResolver{},
 	}
 	if f.world != nil {

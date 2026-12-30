@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -278,6 +279,28 @@ func (j *planJournal) PlanApprovalByRequestID(
 	return findApproval(j.rows, func(s l1.PlanApprovalState) bool { return s.ReplayRequestID == requestID })
 }
 
+func (j *planJournal) PlanDecisionByRequestID(
+	_ context.Context, requestID string,
+) (l1.PlanDecision, bool, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.read("plan_decision_by_request"); err != nil {
+		return l1.PlanDecision{}, false, err
+	}
+	return findDecision(j.rows, requestID)
+}
+
+func (j *planJournal) PlanRevisions(
+	_ context.Context, runID leaf.RunID,
+) ([]l1.PlanRevisionState, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.read("plan_revisions"); err != nil {
+		return nil, err
+	}
+	return findRevisions(j.rows, runID)
+}
+
 func (j *planJournal) PortalSubmissionByTrace(
 	_ context.Context, trace string,
 ) (l1.PortalSubmissionState, bool, error) {
@@ -287,6 +310,73 @@ func (j *planJournal) PortalSubmissionByTrace(
 		return l1.PortalSubmissionState{}, false, err
 	}
 	return findSubmission(j.rows, trace)
+}
+
+func findDecision(rows []l1.JournalInput, requestID string) (l1.PlanDecision, bool, error) {
+	for _, row := range slices.Backward(rows) {
+		decision, err := decodeDecisionRow(row)
+		if err != nil {
+			return l1.PlanDecision{}, false, err
+		}
+		if decision.Action == "" {
+			continue
+		}
+		if decisionReplayRequestID(decision) == requestID {
+			return decision, true, nil
+		}
+	}
+	return l1.PlanDecision{}, false, nil
+}
+
+func decodeDecisionRow(row l1.JournalInput) (l1.PlanDecision, error) {
+	decision := l1.PlanDecision{Action: row.ActionType}
+	var err error
+	switch row.ActionType {
+	case daemon.EventPlanApproved:
+		decision.Approval, err = l1.DecodePlanApprovalState(row.Payload, schemas.DefaultLimits())
+	case daemon.EventPlanRejected:
+		decision.Rejected, err = l1.DecodePlanRejectedState(row.Payload, schemas.DefaultLimits())
+	case daemon.EventPlanRevised:
+		decision.Revised, err = l1.DecodePlanRevisedState(row.Payload, schemas.DefaultLimits())
+	default:
+		decision.Action = ""
+		return decision, nil
+	}
+	return decision, err
+}
+
+func decisionReplayRequestID(decision l1.PlanDecision) string {
+	switch decision.Action {
+	case daemon.EventPlanApproved:
+		return decision.Approval.ReplayRequestID
+	case daemon.EventPlanRejected:
+		return decision.Rejected.ReplayRequestID
+	case daemon.EventPlanRevised:
+		return decision.Revised.ReplayRequestID
+	default:
+		return ""
+	}
+}
+
+func findRevisions(rows []l1.JournalInput, runID leaf.RunID) ([]l1.PlanRevisionState, error) {
+	found := []l1.PlanRevisionState{}
+	for _, row := range rows {
+		if row.ActionType != daemon.EventPlanParsed && row.ActionType != daemon.EventPlanCreated {
+			continue
+		}
+		if row.TraceID != string(runID) {
+			continue
+		}
+		state, err := l1.DecodePlanRevisionState(row.Payload, schemas.DefaultLimits())
+		if err != nil {
+			return nil, err
+		}
+		if state.RunID != runID {
+			return nil, l1.ErrJournalRowMismatch
+		}
+		found = append(found, state)
+	}
+	return found, nil
 }
 
 func findApproval(
@@ -399,6 +489,24 @@ func (tx *planTx) PlanApprovalByRun(runID leaf.RunID) (l1.PlanApprovalState, boo
 		return l1.PlanApprovalState{}, false, err
 	}
 	return findApproval(tx.pendingRows(), func(s l1.PlanApprovalState) bool { return s.RunID == runID })
+}
+
+func (tx *planTx) PlanDecisionByRequestID(requestID string) (l1.PlanDecision, bool, error) {
+	tx.journal.mu.Lock()
+	defer tx.journal.mu.Unlock()
+	if err := tx.journal.read("tx_plan_decision_by_request"); err != nil {
+		return l1.PlanDecision{}, false, err
+	}
+	return findDecision(tx.pendingRows(), requestID)
+}
+
+func (tx *planTx) PlanRevisions(runID leaf.RunID) ([]l1.PlanRevisionState, error) {
+	tx.journal.mu.Lock()
+	defer tx.journal.mu.Unlock()
+	if err := tx.journal.read("tx_plan_revisions"); err != nil {
+		return nil, err
+	}
+	return findRevisions(tx.pendingRows(), runID)
 }
 
 func (tx *planTx) PortalSubmissionByTrace(trace string) (l1.PortalSubmissionState, bool, error) {
@@ -588,6 +696,7 @@ func newPlanFixture(t *testing.T, edits ...func(*planFixtureSpec)) *planFixture 
 	f.planBytes = f.encodePlan(spec.plan)
 	f.planDigest = daemon.PlanReplyDigest(f.planBytes)
 	f.publish(l1.RunSlotPlan, daemon.PlanSlotItem, f.planBytes)
+	f.appendPlanRevisionRow(daemon.EventPlanParsed, 1, f.planDigest)
 	for _, state := range spec.states {
 		f.journal.events = append(f.journal.events, f.stateEvent(state, f.planDigest))
 	}
@@ -673,6 +782,75 @@ func (f *planFixture) publish(kind, item string, data []byte) {
 	if _, err = f.directory().PublishRunContent(f.t.Context(), slot, data); err != nil {
 		f.t.Fatal(err)
 	}
+}
+
+// appendPlanRevisionRow records one committed plan revision row for the fixture run.
+func (f *planFixture) appendPlanRevisionRow(action string, revision int, digest leaf.Digest) {
+	f.t.Helper()
+	f.appendPlanRevisionForRun(planRunIDValue, action, revision, digest)
+}
+
+func (f *planFixture) appendPlanRevisionForRun(
+	runID leaf.RunID, action string, revision int, digest leaf.Digest,
+) {
+	f.t.Helper()
+	state := l1.PlanRevisionState{RunID: runID, PlanDigest: digest, PlanRevision: revision}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.journal.mu.Lock()
+	defer f.journal.mu.Unlock()
+	f.journal.rows = append(f.journal.rows, l1.JournalInput{
+		ID: "plan-revision-" + string(runID) + "-" + strconv.Itoa(revision), TraceID: string(runID),
+		Actor: "system", ActionType: action, Payload: raw, Timestamp: planClockValue(),
+	})
+}
+
+// publishPlanRevision publishes one immutable plan revision slot and its committed journal row.
+func (f *planFixture) publishPlanRevision(revision int, plan schemas.Plan) leaf.Digest {
+	f.t.Helper()
+	item, err := l1.PlanSlotItemForRevision(revision)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	raw := f.encodePlan(plan)
+	digest := daemon.PlanReplyDigest(raw)
+	f.publish(l1.RunSlotPlan, item, raw)
+	f.appendPlanRevisionRow(daemon.EventPlanParsed, revision, digest)
+	f.planBytes, f.planDigest = raw, digest
+	return digest
+}
+
+// nextPlanRevision returns the next free plan revision of the fixture run.
+func (f *planFixture) nextPlanRevision() int {
+	f.t.Helper()
+	f.journal.mu.Lock()
+	defer f.journal.mu.Unlock()
+	highest := 0
+	for _, row := range f.journal.rows {
+		if row.ActionType != daemon.EventPlanParsed && row.ActionType != daemon.EventPlanCreated {
+			continue
+		}
+		state, err := l1.DecodePlanRevisionState(row.Payload, schemas.DefaultLimits())
+		if err == nil && state.RunID == planRunIDValue && state.PlanRevision > highest {
+			highest = state.PlanRevision
+		}
+	}
+	return highest + 1
+}
+
+// setAwaitingDigest makes the latest run state event name the given plan digest.
+func (f *planFixture) setAwaitingDigest(digest leaf.Digest) {
+	f.t.Helper()
+	for index := len(f.journal.events) - 1; index >= 0; index-- {
+		if f.journal.events[index].Type == schemas.FactoryEventRunStateChanged &&
+			f.journal.events[index].RecordID == planRunIDValue {
+			f.journal.events[index].ContentDigest = digest
+			return
+		}
+	}
+	f.t.Fatal("no run state event")
 }
 
 func slotName(kind, item string) string {

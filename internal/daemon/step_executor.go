@@ -486,7 +486,7 @@ func (s *stepExecutor) loadBinding(
 	if err != nil {
 		return executionBinding{}, err
 	}
-	stepPlan, plan, err := loadPlanStep(ctx, directory, step, grant)
+	stepPlan, plan, err := loadPlanStep(ctx, s.cfg.Approvals, directory, runID, step, grant)
 	if err != nil {
 		return executionBinding{}, err
 	}
@@ -557,20 +557,17 @@ func loadRunAndAlias(
 }
 
 func loadPlanStep(
-	ctx context.Context, directory *l1.RunDirectory, step int, grant schemas.ApprovalGrant,
+	ctx context.Context, revisions l1.PlanRevisionReader, directory *l1.RunDirectory,
+	runID leaf.RunID, step int, grant schemas.ApprovalGrant,
 ) (schemas.PlanStep, schemas.Plan, error) {
-	planSlot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
-	if err != nil {
-		return schemas.PlanStep{}, schemas.Plan{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
-	}
-	planBytes, err := directory.ReadRunContent(ctx, planSlot)
+	active, err := resolveActivePlan(ctx, revisions, directory, runID)
 	if err != nil {
 		return schemas.PlanStep{}, schemas.Plan{}, bindingReadError(err)
 	}
-	if PlanReplyDigest(planBytes) != grant.PlanDigest {
+	if active.digest != grant.PlanDigest || PlanReplyDigest(active.raw) != grant.PlanDigest {
 		return schemas.PlanStep{}, schemas.Plan{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
-	plan, err := schemas.DecodePlan(planBytes, schemas.DefaultLimits())
+	plan, err := schemas.DecodePlan(active.raw, schemas.DefaultLimits())
 	if err == nil {
 		err = l0.ValidateCoreExecutionPlan(plan)
 	}
@@ -593,7 +590,7 @@ func storedPlanRefusal(err error) error {
 }
 
 func bindingReadError(err error) error {
-	if bindingSlotError(err) {
+	if planBindingError(err) {
 		return &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
 	return err
@@ -604,15 +601,6 @@ func bindingReason(reason string) string {
 		return PlanReasonApprovalBindingMissing
 	}
 	return reason
-}
-
-func bindingSlotError(err error) bool {
-	runErr, ok := errors.AsType[*l1.RunDirectoryError](err)
-	if !ok {
-		return false
-	}
-	return runErr.Category == l1.RunErrorMissing || runErr.Category == l1.RunErrorCorrupt ||
-		runErr.Category == l1.RunErrorInvalidSlot
 }
 
 func (s *stepExecutor) loadGrant(
@@ -1376,7 +1364,7 @@ func (s *stepExecutor) CommitAcceptedStep(
 		}
 		return CommitStepOutcome{}, err
 	}
-	planStep, plan, err := loadPlanStep(ctx, directory, step, grant)
+	planStep, plan, err := loadPlanStep(ctx, s.cfg.Approvals, directory, runID, step, grant)
 	if err != nil {
 		if refused, ok := errors.AsType[*executionBindingError](err); ok {
 			return s.parkCommit(ctx, runID, grant, outcome, refused.reason)
@@ -1677,9 +1665,9 @@ func commitFailureReason(err error) string {
 	case errors.Is(err, broker.ErrReceiptVerifierMissing):
 		return "receipt_verifier_missing"
 	case errors.Is(err, context.Canceled):
-		return "canceled"
+		return PlanViewReasonCanceled
 	case errors.Is(err, context.DeadlineExceeded):
-		return "deadline_exceeded"
+		return PlanViewReasonDeadline
 	case errors.Is(err, broker.ErrCommitOutcomeUnknown):
 		return "commit_outcome_unknown"
 	default:

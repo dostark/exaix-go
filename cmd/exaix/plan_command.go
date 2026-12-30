@@ -21,13 +21,20 @@ const (
 	planWord          = "plan"
 	planShowWord      = "show"
 	planApproveWord   = "approve"
+	planRejectWord    = "reject"
+	planReviseWord    = "revise"
 	planDigestFlag    = "--plan-digest"
 	planRequestIDFlag = "--request-id"
+	planFeedbackFlag  = "--feedback"
 	planErrorPrefix   = "plan error: "
 	planInternalError = "internal_error"
 	planShowSyntax    = "exactl plan show <run-id> [--config <path>] [-o <format>]"
 	planApproveSyntax = "exactl plan approve <run-id> --plan-digest <digest> [--request-id <id>] " +
 		"[--config <path>] [-o <format>]"
+	planRejectSyntax = "exactl plan reject <run-id> --plan-digest <digest> [--request-id <id>] " +
+		"[--config <path>] [-o <format>]"
+	planReviseSyntax = "exactl plan revise <run-id> --plan-digest <digest> --feedback <text> " +
+		"[--request-id <id>] [--config <path>] [-o <format>]"
 	exitPlanNotFound = 3
 	exitPlanRefused  = 4
 )
@@ -37,6 +44,7 @@ type planOptions struct {
 	digest     leaf.Digest
 	rawDigest  string
 	requestID  string
+	feedback   string
 	configPath string
 	output     string
 }
@@ -73,6 +81,42 @@ func runPlanApprove(args []string, stdout, stderr io.Writer) int {
 		})
 }
 
+func runPlanReject(args []string, stdout, stderr io.Writer) int {
+	opts, valid := parsePlanOptions(args, planRejectWord)
+	if !valid {
+		return writeLine(stderr, "usage: "+planRejectSyntax, exitUsage)
+	}
+	if opts.requestID == "" {
+		generated, err := newUUIDv4()
+		if err != nil {
+			return writeLine(stderr, planErrorPrefix+planInternalError, exitFailure)
+		}
+		opts.requestID = generated
+	}
+	return sendPlan(opts, stdout, stderr,
+		func(ctx context.Context, client *daemonhost.Client) (daemon.ControlResponse, error) {
+			return client.PlanReject(ctx, opts.runID, opts.digest, opts.requestID)
+		})
+}
+
+func runPlanRevise(args []string, stdout, stderr io.Writer) int {
+	opts, valid := parsePlanOptions(args, planReviseWord)
+	if !valid {
+		return writeLine(stderr, "usage: "+planReviseSyntax, exitUsage)
+	}
+	if opts.requestID == "" {
+		generated, err := newUUIDv4()
+		if err != nil {
+			return writeLine(stderr, planErrorPrefix+planInternalError, exitFailure)
+		}
+		opts.requestID = generated
+	}
+	return sendPlan(opts, stdout, stderr,
+		func(ctx context.Context, client *daemonhost.Client) (daemon.ControlResponse, error) {
+			return client.PlanRevise(ctx, opts.runID, opts.digest, opts.feedback, opts.requestID)
+		})
+}
+
 // parsePlanOptions reads the run ID and then each option once.
 func parsePlanOptions(args []string, verb string) (planOptions, bool) {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
@@ -95,15 +139,27 @@ func parsePlanOptions(args []string, verb string) (planOptions, bool) {
 }
 
 func (o *planOptions) set(verb, option, value string) bool {
-	approve := verb == planApproveWord
-	switch {
-	case option == configPathFlag:
+	switch option {
+	case configPathFlag:
 		return setLogValue(&o.configPath, value)
-	case option == configOutputShort || option == configOutputLong:
+	case configOutputShort, configOutputLong:
 		return (value == configText || value == configJSON) && setLogValue(&o.output, value)
-	case approve && option == planDigestFlag:
+	default:
+		return o.setVerbOption(verb, option, value)
+	}
+}
+
+func (o *planOptions) setVerbOption(verb, option, value string) bool {
+	if verb == planReviseWord && option == planFeedbackFlag {
+		return setLogValue(&o.feedback, value)
+	}
+	if verb != planApproveWord && verb != planRejectWord && verb != planReviseWord {
+		return false
+	}
+	switch option {
+	case planDigestFlag:
 		return setLogValue(&o.rawDigest, value)
-	case approve && option == planRequestIDFlag:
+	case planRequestIDFlag:
 		_, err := leaf.ParseRequestID(value)
 		return err == nil && utf8.ValidString(value) && setLogValue(&o.requestID, value)
 	default:
@@ -114,13 +170,24 @@ func (o *planOptions) set(verb, option, value string) bool {
 // valid checks the values that the daemon receives. A frame over the plan limit is not a valid request.
 func (o *planOptions) valid(verb string) bool {
 	req := daemon.ControlRequest{Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanShow, RunID: o.runID}
-	if verb == planApproveWord {
+	if verb == planApproveWord || verb == planRejectWord || verb == planReviseWord {
 		digest, err := leaf.ParseDigest(o.rawDigest)
 		if err != nil {
 			return false
 		}
 		o.digest = digest
-		req.Op, req.PlanDigest, req.RequestID = daemon.ControlOpPlanApprove, digest, o.requestID
+		req.PlanDigest, req.RequestID = digest, o.requestID
+		switch verb {
+		case planApproveWord:
+			req.Op = daemon.ControlOpPlanApprove
+		case planRejectWord:
+			req.Op = daemon.ControlOpPlanReject
+		case planReviseWord:
+			if !daemon.ValidPlanFeedback(o.feedback) {
+				return false
+			}
+			req.Op, req.Feedback = daemon.ControlOpPlanRevise, o.feedback
+		}
 	}
 	line, err := json.Marshal(req)
 	// The line limit counts the newline.

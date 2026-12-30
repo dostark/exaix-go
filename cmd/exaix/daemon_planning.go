@@ -15,6 +15,7 @@ import (
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform"
+	"github.com/dostark/exaix-go/internal/platform/journalstore"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -185,7 +186,7 @@ func openDaemonPlanningWith(
 	image := startup.Config.Planning.Image
 	if image == "" || attempts == nil {
 		planControl, controllerErr := newDaemonPlanController(
-			journal, runs, requests, configSource, ownerUID, logger, daemonExecution{},
+			journal, runs, requests, configSource, ownerUID, logger, planControllerOptions{},
 		)
 		if controllerErr != nil {
 			return failed(controllerErr)
@@ -278,13 +279,6 @@ func openDaemonPlanningWith(
 		return failed(err)
 	}
 	e.execution = execution
-	planControl, err := newDaemonPlanController(
-		journal, runs, requests, configSource, ownerUID, logger, execution,
-	)
-	if err != nil {
-		return failed(err)
-	}
-	e.planControl = planControl
 	continuationCfg.Journal, continuationCfg.Provider = journal, provider
 	continuationCfg.Runs = runs
 	continuationCfg.Blueprints = agents
@@ -295,10 +289,19 @@ func openDaemonPlanningWith(
 	continuationCfg.BindingChecker = bindingChecker
 	continuationCfg.PortalContext = daemonPortalListingFunc(portal.broker, ownerUID)
 	continuationCfg.Logger = logger
+	continuationCfg.Revisions = journal
 	continuation, err := daemon.NewPlanContinuation(continuationCfg)
 	if err != nil {
 		return failed(err)
 	}
+	planControl, err := newDaemonPlanController(
+		journal, runs, requests, configSource, ownerUID, logger,
+		planControllerOptions{execution: execution, onRevised: continuation.ContinueRevision},
+	)
+	if err != nil {
+		return failed(err)
+	}
+	e.planControl = planControl
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
 		Files: requests, Journal: journal, Runs: runs, Continue: continuation.ContinueAdmitted,
 		Gate:     daemon.NewIntakeGate(startup.Config.QualityGate, provider),
@@ -343,15 +346,21 @@ func openPlanningStores(
 	}, nil
 }
 
+type planControllerOptions struct {
+	execution daemonExecution
+	onRevised func(context.Context, leaf.RunID, int, string) error
+}
+
 func newDaemonPlanController(
 	journal *checkpointedJournal, runs daemon.RunDirectoryFactory, requests daemonRequestFiles,
 	configSource func() daemon.PlanningConfigSnapshot, ownerUID uint32, logger *slog.Logger,
-	execution daemonExecution,
+	options planControllerOptions,
 ) (*daemon.PlanController, error) {
 	return daemon.NewPlanController(daemon.PlanControllerConfig{
 		Journal: journal, Store: journal, Runs: runs, PublishApproved: requests.PublishApproved,
 		Config: configSource, OwnerUID: ownerUID, Clock: time.Now, NewID: newUUIDv4,
-		Logger: logger, OnApproved: approvalHook(execution.handoff),
+		Logger: logger, OnApproved: approvalHook(options.execution.handoff), OnRevised: options.onRevised,
+		IsBusy: func(err error) bool { return journalstore.KindOf(err) == journalstore.StoreBusy },
 	})
 }
 

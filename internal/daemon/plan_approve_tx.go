@@ -19,12 +19,16 @@ import (
 func (c *PlanController) commitApproval(
 	ctx context.Context, attempt *approvalAttempt,
 ) (row l1.PlanApprovalState, replayed bool, err error) {
-	_, err = c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
-		stored, found, lookupErr := tx.PlanApprovalByRequestID(attempt.command.requestID)
+	_, err = RunTx(ctx, c.cfg.Journal, func(tx l1.JournalTx) error {
+		decision, found, lookupErr := tx.PlanDecisionByRequestID(attempt.command.requestID)
 		if lookupErr != nil {
 			return lookupErr
 		}
 		if found {
+			if decision.Action != EventPlanApproved {
+				return refusePlan(PlanReasonStateConflict)
+			}
+			stored := decision.Approval
 			row, replayed = stored, true
 			if stored.RunID != attempt.command.runID || stored.PlanDigest != attempt.command.digest {
 				return refusePlan(PlanReasonStateConflict)
@@ -59,7 +63,7 @@ func (c *PlanController) recheckApproval(ctx context.Context, tx l1.JournalTx, a
 	if err != nil {
 		return err
 	}
-	plan, err := c.recheckStoredPlan(ctx, attempt)
+	plan, err := c.recheckStoredPlan(ctx, tx, attempt)
 	if err != nil {
 		return err
 	}
@@ -73,7 +77,9 @@ func (c *PlanController) recheckApproval(ctx context.Context, tx l1.JournalTx, a
 }
 
 // recheckStoredPlan reads the run definition and the plan again. A changed bound value is a conflict.
-func (c *PlanController) recheckStoredPlan(ctx context.Context, attempt *approvalAttempt) (schemas.Plan, error) {
+func (c *PlanController) recheckStoredPlan(
+	ctx context.Context, tx l1.JournalTx, attempt *approvalAttempt,
+) (schemas.Plan, error) {
 	before := attempt.stored
 	run, err := readRunDefinition(ctx, before.directory, attempt.command.runID)
 	if err != nil {
@@ -83,16 +89,16 @@ func (c *PlanController) recheckStoredPlan(ctx context.Context, attempt *approva
 		approvalTenant(run) != approvalTenant(before.run) {
 		return schemas.Plan{}, refusePlan(PlanReasonStateConflict)
 	}
-	raw, err := readPlanBytes(ctx, before.directory)
+	active, err := resolveActivePlan(ctx, journalTxRevisions{tx: tx}, before.directory, attempt.command.runID)
+	if err != nil {
+		return schemas.Plan{}, planLoadError(err)
+	}
+	if active.digest != attempt.command.digest {
+		return schemas.Plan{}, &stalePlanDigestError{digest: active.digest, revision: active.revision}
+	}
+	plan, err := decodeStoredPlan(active.raw)
 	if err != nil {
 		return schemas.Plan{}, err
-	}
-	plan, err := decodeStoredPlan(raw)
-	if err != nil {
-		return schemas.Plan{}, err
-	}
-	if PlanReplyDigest(raw) != attempt.command.digest {
-		return schemas.Plan{}, refusePlan(PlanReasonStaleDigest)
 	}
 	return plan, nil
 }

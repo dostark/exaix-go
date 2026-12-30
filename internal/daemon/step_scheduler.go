@@ -69,6 +69,7 @@ type StepSchedulerConfig struct {
 	ValidatorTrees ValidationTreeFactory
 	CommandRunner  CommandRunner
 	Receipts       EffectReceiptReader
+	Revisions      l1.PlanRevisionReader
 }
 
 // StepScheduler runs one execute-step attempt at a time and recovers durable runs.
@@ -96,7 +97,7 @@ type StepScheduler struct {
 func NewStepScheduler(cfg StepSchedulerConfig) (*StepScheduler, error) {
 	if cfg.Parks == nil || !cfg.valid(false) || cfg.State == nil || cfg.Progress == nil ||
 		cfg.Handoff == nil || cfg.Executor == nil ||
-		cfg.Portals == nil || cfg.ActivePortals == nil || cfg.Git == nil {
+		cfg.Portals == nil || cfg.ActivePortals == nil || cfg.Git == nil || cfg.Revisions == nil {
 		return nil, ErrInvalidStartup
 	}
 	cfg.ExecutionRuntime = cfg.withDefaultLogger()
@@ -931,15 +932,14 @@ func (s *StepScheduler) planComplete(
 	if err != nil {
 		return false, err
 	}
-	slot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
+	active, err := resolveActivePlan(ctx, s.cfg.Revisions, directory, runID)
 	if err != nil {
+		if planBindingError(err) {
+			return false, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+		}
 		return false, err
 	}
-	raw, err := directory.ReadRunContent(ctx, slot)
-	if err != nil {
-		return false, err
-	}
-	plan, err := schemas.DecodePlan(raw, schemas.DefaultLimits())
+	plan, err := schemas.DecodePlan(active.raw, schemas.DefaultLimits())
 	if err != nil {
 		return false, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}

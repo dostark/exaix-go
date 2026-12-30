@@ -454,25 +454,31 @@ An invalid snapshot reports `invalid_snapshot` with field paths and stable codes
 
 ## Plan commands
 
-`exactl plan show` and `exactl plan approve` send one request to the running daemon. They open no
-journal.
+`exactl plan show`, `approve`, `reject` and `revise` send one request to the running daemon. They
+open no journal.
 
 ```text
 exactl plan show <run-id> [--config <path>] [-o <format>]
 exactl plan approve <run-id> --plan-digest <digest> [--request-id <id>] [--config <path>] [-o <format>]
+exactl plan reject <run-id> --plan-digest <digest> [--request-id <id>] [--config <path>] [-o <format>]
+exactl plan revise <run-id> --plan-digest <digest> --feedback <text> [--request-id <id>] [--config <path>] [-o <format>]
 ```
 
 ```bash
 exactl plan show 11111111-1111-4111-8111-111111111111 --output=json
 exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> -o json
+exactl plan reject 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest>
+exactl plan revise 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> --feedback "split step two"
 ```
 
 The run ID comes first. Each option takes a separate value or an equals sign and may appear once.
-`-o` and `--output` select `text`, the default, or `json`. An invalid run ID, digest, request ID or
-option prints the usage line. Without `--request-id`, `exactl` generates a UUIDv4 and prints
-nothing about it; a lost reply uses `plan show`. The approval leaves the run in
+`-o` and `--output` select `text`, the default, or `json`. An invalid run ID, digest, request ID,
+feedback or option prints the usage line. Without `--request-id`, `exactl` generates a UUIDv4 and
+prints nothing about it; a lost reply uses `plan show`. The approval leaves the run in
 `awaiting_plan_approval` until the daemon's approved-run handoff moves the run to
-`executing`.
+`executing`. `reject` moves an awaiting run to `cancelled`. `revise` moves an awaiting run to
+`planning` and starts the next stored plan revision, up to three revisions per run. A revision at
+the limit refuses with `revision_limit_reached`.
 [Request planning](request-planning.md#show-and-approve-a-plan) lists the output fields and
 refusals.
 

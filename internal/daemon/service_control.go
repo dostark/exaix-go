@@ -81,7 +81,7 @@ func (s *service) HandleControl(ctx context.Context, req ControlRequest) Control
 		}
 		return s.handlePortal(ctx, req)
 	case ControlOpRequestSubmit, ControlOpRequestClarify, ControlOpPlanShow, ControlOpPlanApprove,
-		ControlOpDependencyApprove:
+		ControlOpPlanReject, ControlOpPlanRevise, ControlOpDependencyApprove:
 		return s.handleReadyOp(ctx, req)
 	case ControlOpAttemptRun:
 		return s.handleAttemptRun(ctx, req)

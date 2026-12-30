@@ -16,7 +16,7 @@ import (
 const (
 	// DefaultPlanningContextWindowTokens is the conservative context window of one planning prompt.
 	DefaultPlanningContextWindowTokens int64 = 128000
-	// PlanSlotItem names the single stored plan of one run.
+	// PlanSlotItem names the initial plan revision slot of one run.
 	PlanSlotItem = "plan-v1"
 	// SkillsSlotItem names the single stored list of the skills that one run was planned with.
 	SkillsSlotItem = "resolved"
@@ -160,6 +160,7 @@ type PlanContinuationConfig struct {
 	Clock             func() time.Time
 	NewID             func() (string, error)
 	Logger            *slog.Logger
+	Revisions         l1.PlanRevisionReader
 }
 
 // PlanContinuation runs the planning half of an admitted run.
@@ -196,9 +197,23 @@ type planPreparation struct {
 
 // ContinueAdmitted journals the config skips, plans the request and publishes the plan view.
 func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted AdmittedIngress) error {
+	return c.continuePlanning(ctx, admitted, 1, "")
+}
+
+// continuePlanning plans one revision of a run and publishes its immutable plan slot and view.
+func (c *PlanContinuation) continuePlanning(
+	ctx context.Context, admitted AdmittedIngress, revision int, feedback string,
+) error {
 	prep, err := c.preparePlan(ctx, admitted)
 	if err != nil || prep.stopped {
 		return err
+	}
+	if feedback != "" {
+		prompt, fitErr := appendRevisionFeedback(prep.prompt.text, feedback, prep.prompt.feedback)
+		if fitErr != nil {
+			return c.failRun(ctx, admitted, reasonPromptBudgetExceeded)
+		}
+		prep.prompt.text = prompt
 	}
 	outcome, err := c.planWithRetries(ctx, admitted, prep.run, prep.snapshot, prep.prompt, prep.planning, prep.tools)
 	if err != nil {
@@ -209,14 +224,17 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 	}
 	envelope, plan := outcome.envelope, outcome.plan
 	c.append(ctx, EventPlanValidationSuccess, admitted, map[string]any{})
-	digest, err := c.publishPlan(ctx, admitted, plan)
+	digest, err := c.publishPlan(ctx, admitted, plan, revision)
 	if err != nil {
 		return err
 	}
 	if err := c.publishSkills(ctx, admitted, prep.prompt.skillsSlot); err != nil {
 		return err
 	}
-	c.append(ctx, EventPlanParsed, admitted, map[string]any{fieldPlanDigest: digest})
+	revisionState := l1.PlanRevisionState{
+		RunID: admitted.RunID, PlanDigest: leaf.Digest(digest), PlanRevision: revision,
+	}
+	c.append(ctx, EventPlanParsed, admitted, revisionState)
 	if err := c.commitPlanState(ctx, admitted, digest); err != nil {
 		return err
 	}
@@ -228,7 +246,7 @@ func (c *PlanContinuation) ContinueAdmitted(ctx context.Context, admitted Admitt
 			fieldReasonCode, "write_failed")
 		return err
 	}
-	c.append(ctx, EventPlanCreated, admitted, map[string]any{fieldPlanDigest: digest})
+	c.append(ctx, EventPlanCreated, admitted, revisionState)
 	c.append(ctx, EventRequestPlanned, admitted, map[string]any{fieldPlanDigest: digest})
 	return nil
 }

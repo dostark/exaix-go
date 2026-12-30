@@ -189,6 +189,175 @@ func TestPlanApprovalByRequestID(t *testing.T) {
 	})
 }
 
+//nolint:gocognit,gocyclo // The test checks stored and transaction readers over three decision actions.
+func TestPlanDecisionByRequestIDAcrossActions(t *testing.T) {
+	store := createdJournal(t)
+	approval := planApprovalStateForTest("run-1", "replay-approve", "request-1", "grant-1")
+	rejected := l1.PlanRejectedState{
+		RunID: "run-2", RequestID: "request-2", ReplayRequestID: "replay-reject",
+		PlanDigest: testApprovalDigestA, PlanRevision: 1, RejectedBy: "uid:1000",
+		RejectedAt: "2026-12-20T10:00:00.000Z",
+	}
+	revised := l1.PlanRevisedState{
+		RunID: "run-3", RequestID: "request-3", ReplayRequestID: "replay-revise",
+		PlanDigest: testApprovalDigestA, PlanRevision: 1, RevisedBy: "uid:1000",
+		RevisedAt: "2026-12-20T10:00:00.000Z", Feedback: "split step two",
+	}
+	appendPlanApprovalRow(t, store, "decision-approve", approval)
+	appendDecisionRow(t, store, "decision-reject", daemon.EventPlanRejected, rejected)
+	appendDecisionRow(t, store, "decision-revise", daemon.EventPlanRevised, revised)
+	readers := map[string]func(t *testing.T, requestID string) (l1.PlanDecision, bool, error){
+		"store": func(t *testing.T, requestID string) (l1.PlanDecision, bool, error) {
+			t.Helper()
+			return store.PlanDecisionByRequestID(t.Context(), requestID)
+		},
+		"transaction": func(t *testing.T, requestID string) (l1.PlanDecision, bool, error) {
+			t.Helper()
+			var decision l1.PlanDecision
+			var found bool
+			err := inTx(t, store, func(tx l1.JournalTx) error {
+				var readErr error
+				decision, found, readErr = tx.PlanDecisionByRequestID(requestID)
+				return readErr
+			})
+			return decision, found, err
+		},
+	}
+	for name, read := range readers {
+		t.Run(name, func(t *testing.T) {
+			approved, found, err := read(t, "replay-approve")
+			if err != nil || !found || approved.Action != daemon.EventPlanApproved ||
+				approved.Approval != approval {
+				t.Fatalf("approve decision = %+v, found=%t, err=%v", approved, found, err)
+			}
+			rejectedGot, found, err := read(t, "replay-reject")
+			if err != nil || !found || rejectedGot.Action != daemon.EventPlanRejected ||
+				rejectedGot.Rejected != rejected {
+				t.Fatalf("reject decision = %+v, found=%t, err=%v", rejectedGot, found, err)
+			}
+			revisedGot, found, err := read(t, "replay-revise")
+			if err != nil || !found || revisedGot.Action != daemon.EventPlanRevised ||
+				revisedGot.Revised != revised {
+				t.Fatalf("revise decision = %+v, found=%t, err=%v", revisedGot, found, err)
+			}
+			if _, found, err = read(t, "replay-absent"); err != nil || found {
+				t.Fatalf("absent decision found=%t, err=%v", found, err)
+			}
+		})
+	}
+	t.Run("malformed row fails closed", func(t *testing.T) {
+		bad := createdJournal(t)
+		insertRawJournalRow(t, bad, "bad-decision", "run-1", daemon.EventPlanRevised, "not json")
+		if _, _, err := bad.PlanDecisionByRequestID(t.Context(), "replay-revise"); KindOf(err) != StoreNotJournal {
+			t.Fatalf("malformed decision error = %v, kind %q", err, KindOf(err))
+		}
+	})
+	t.Run("unknown key fails closed", func(t *testing.T) {
+		bad := createdJournal(t)
+		payload, err := json.Marshal(revised)
+		if err != nil {
+			t.Fatal(err)
+		}
+		insertRawJournalRow(t, bad, "unknown-decision", "run-3", daemon.EventPlanRevised,
+			strings.TrimSuffix(string(payload), "}")+`,"unknown":true}`)
+		if _, _, err := bad.PlanDecisionByRequestID(t.Context(), "replay-revise"); KindOf(err) != StoreNotJournal {
+			t.Fatalf("unknown-key decision error = %v, kind %q", err, KindOf(err))
+		}
+	})
+}
+
+func appendDecisionRow(t *testing.T, store *Store, rowID, action string, state any) {
+	t.Helper()
+	payload, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := appendInput(rowID, "run-1")
+	switch state := state.(type) {
+	case l1.PlanRejectedState:
+		input.TraceID = string(state.RunID)
+	case l1.PlanRevisedState:
+		input.TraceID = string(state.RunID)
+	case l1.PlanRevisionState:
+		input.TraceID = string(state.RunID)
+	}
+	input.ActionType = action
+	input.Payload = payload
+	input.Timestamp = time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	if _, err = store.AppendInputs(t.Context(), []l1.JournalInput{input}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+//nolint:gocognit // The test checks stored and transaction readers over plan revision rows.
+func TestPlanRevisionsQuery(t *testing.T) {
+	store := createdJournal(t)
+	states := []l1.PlanRevisionState{
+		{RunID: "run-1", PlanDigest: testApprovalDigestA, PlanRevision: 1},
+		{RunID: "run-1", PlanDigest: testApprovalDigestA, PlanRevision: 1},
+		{RunID: "run-1", PlanDigest: testApprovalDigestB, PlanRevision: 2},
+	}
+	for index, state := range states {
+		appendDecisionRow(t, store, fmt.Sprintf("revision-%d", index+1), daemon.EventPlanCreated, state)
+	}
+	appendDecisionRow(t, store, "revision-other", daemon.EventPlanCreated,
+		l1.PlanRevisionState{RunID: "run-2", PlanDigest: testApprovalDigestA, PlanRevision: 1})
+	readers := map[string]func(t *testing.T, runID leaf.RunID) ([]l1.PlanRevisionState, error){
+		"store": func(t *testing.T, runID leaf.RunID) ([]l1.PlanRevisionState, error) {
+			t.Helper()
+			return store.PlanRevisions(t.Context(), runID)
+		},
+		"transaction": func(t *testing.T, runID leaf.RunID) ([]l1.PlanRevisionState, error) {
+			t.Helper()
+			var got []l1.PlanRevisionState
+			err := inTx(t, store, func(tx l1.JournalTx) error {
+				var readErr error
+				got, readErr = tx.PlanRevisions(runID)
+				return readErr
+			})
+			return got, err
+		},
+	}
+	for name, read := range readers {
+		t.Run(name, func(t *testing.T) {
+			got, err := read(t, "run-1")
+			if err != nil || len(got) != len(states) {
+				t.Fatalf("revisions = %+v, %v; want %d rows", got, err, len(states))
+			}
+			for index := range states {
+				if got[index] != states[index] {
+					t.Errorf("revision %d = %+v, want %+v", index, got[index], states[index])
+				}
+			}
+			empty, err := read(t, "run-absent")
+			if err != nil || len(empty) != 0 {
+				t.Fatalf("absent revisions = %+v, %v", empty, err)
+			}
+		})
+	}
+	t.Run("malformed row fails closed", func(t *testing.T) {
+		bad := createdJournal(t)
+		insertRawJournalRow(t, bad, "bad-revision", "run-1", daemon.EventPlanParsed, "not json")
+		if _, err := bad.PlanRevisions(t.Context(), "run-1"); KindOf(err) != StoreNotJournal {
+			t.Fatalf("malformed revision error = %v, kind %q", err, KindOf(err))
+		}
+	})
+	t.Run("unknown key fails closed", func(t *testing.T) {
+		bad := createdJournal(t)
+		payload, err := json.Marshal(l1.PlanRevisionState{
+			RunID: "run-1", PlanDigest: testApprovalDigestA, PlanRevision: 1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		insertRawJournalRow(t, bad, "unknown-revision", "run-1", daemon.EventPlanCreated,
+			strings.TrimSuffix(string(payload), "}")+`,"unknown":true}`)
+		if _, err := bad.PlanRevisions(t.Context(), "run-1"); KindOf(err) != StoreNotJournal {
+			t.Fatalf("unknown-key revision error = %v, kind %q", err, KindOf(err))
+		}
+	})
+}
+
 func TestPlanApprovalByRequestIDMalformedRowLogsRowTrace(t *testing.T) {
 	store, buffer := loggedStore(t, true)
 	const rowTrace = "approval-row-trace"
