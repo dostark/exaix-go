@@ -984,3 +984,83 @@ func TestFixCommitStepDeactivatedUpdateRefStaysUnknown(t *testing.T) {
 		})
 	}
 }
+
+func newLocalMergeRequest(f *commitFixture, candidate l0.GitOID) LocalMergeRequest {
+	return LocalMergeRequest{
+		RunID: f.req.RunID, Portal: f.req.Portal, BaseRef: "main",
+		ExpectedBase: f.opts.baseCommit, Candidate: candidate,
+		IntentReceipt: f.req.IntentReceipt,
+	}
+}
+
+func TestMergeLocalAdvancesBaseRefOnMatchingBaseSHA(t *testing.T) {
+	t.Parallel()
+	f := newCommitFixture(t, nil)
+	candidate := l0.GitOID(strings.Repeat("3", 40))
+	f.git.refs[f.req.TargetRef] = candidate
+	f.git.refs["refs/heads/main"] = f.opts.baseCommit
+	result, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, candidate))
+	if err != nil {
+		t.Fatalf("MergeLocal: %v", err)
+	}
+	if result.TargetRef != "refs/heads/main" || result.Commit != candidate {
+		t.Fatalf("result = %+v, want refs/heads/main at %s", result, candidate)
+	}
+	if len(f.verifier.calls) != 1 || f.verifier.calls[0] != f.req.IntentReceipt {
+		t.Fatalf("verifier calls = %+v, want one intent receipt", f.verifier.calls)
+	}
+	if len(f.git.updateRefCalls) != 1 {
+		t.Fatalf("update ref calls = %+v, want one", f.git.updateRefCalls)
+	}
+	call := f.git.updateRefCalls[0]
+	if call.name != "refs/heads/main" || call.newOID != candidate || call.oldOID != f.opts.baseCommit {
+		t.Fatalf("update ref call = %+v, want main %s -> %s", call, f.opts.baseCommit, candidate)
+	}
+	if f.git.refs["refs/heads/main"] != candidate {
+		t.Fatalf("base ref = %s, want %s", f.git.refs["refs/heads/main"], candidate)
+	}
+}
+
+func TestMergeLocalRefusesMovedBaseWithoutOverwriting(t *testing.T) {
+	t.Parallel()
+	f := newCommitFixture(t, nil)
+	candidate := l0.GitOID(strings.Repeat("3", 40))
+	other := l0.GitOID(strings.Repeat("4", 40))
+	f.git.refs[f.req.TargetRef] = candidate
+	f.git.refs["refs/heads/main"] = other
+	_, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, candidate))
+	if !errors.Is(err, ErrBaseMoved) || !errors.Is(err, ErrEffectPreconditionsMismatch) {
+		t.Fatalf("MergeLocal error = %v, want ErrBaseMoved and ErrEffectPreconditionsMismatch", err)
+	}
+	moved, ok := errors.AsType[*BaseMovedError](err)
+	if !ok || moved.TargetRef != "refs/heads/main" ||
+		moved.ExpectedOld != f.opts.baseCommit || moved.Observed != other {
+		t.Fatalf("BaseMovedError = %+v, ok=%v", moved, ok)
+	}
+	if f.git.refs["refs/heads/main"] != other {
+		t.Fatalf("base ref = %s, want unchanged %s", f.git.refs["refs/heads/main"], other)
+	}
+	if len(f.git.updateRefCalls) != 1 || f.git.updateRefCalls[0].oldOID != f.opts.baseCommit {
+		t.Fatalf("update ref calls = %+v", f.git.updateRefCalls)
+	}
+}
+
+func TestMergeLocalRequiresVerifiedIntentReceipt(t *testing.T) {
+	t.Parallel()
+	f := newCommitFixture(t, nil)
+	f.verifier.err = errors.New("receipt mismatch")
+	candidate := l0.GitOID(strings.Repeat("3", 40))
+	f.git.refs[f.req.TargetRef] = candidate
+	f.git.refs["refs/heads/main"] = f.opts.baseCommit
+	_, err := f.broker.MergeLocal(t.Context(), newLocalMergeRequest(f, candidate))
+	if !errors.Is(err, ErrEffectPreconditionsMismatch) {
+		t.Fatalf("MergeLocal error = %v, want ErrEffectPreconditionsMismatch", err)
+	}
+	if len(f.verifier.calls) != 1 || len(f.git.updateRefCalls) != 0 || f.git.objectFormatCalls != 0 {
+		t.Fatalf("verifier calls=%d update refs=%d format calls=%d, want one verifier and no Git",
+			len(f.verifier.calls), len(f.git.updateRefCalls), f.git.objectFormatCalls)
+	}
+	if f.git.refs["refs/heads/main"] != f.opts.baseCommit {
+		t.Fatalf("base ref moved to %s", f.git.refs["refs/heads/main"])
+	}
+}

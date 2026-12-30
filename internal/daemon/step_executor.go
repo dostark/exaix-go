@@ -144,6 +144,7 @@ type CommitStepOutcome struct {
 	ScopeDecision  l0.ScopeDecision
 	Changes        []l0.TreeChange
 	Progress       l1.StepProgress
+	IntentReceipt  l1.EffectIntentReceipt
 }
 
 // ReconcileOutcome carries the effect status and progress after one reconciliation pass.
@@ -1435,11 +1436,15 @@ func (s *stepExecutor) executeAcceptedCommit(
 	if err != nil {
 		return CommitStepOutcome{}, err
 	}
+	receipt := l1.EffectIntentReceipt{}
+	if state.Receipt != nil {
+		receipt = *state.Receipt
+	}
 	return CommitStepOutcome{
 		Action: l0.EffectActionExecute, Commit: result.Commit, Tree: result.TreeOID,
 		Round: outcome.Round, Result: result, EffectStatus: leaf.EffectStatusSucceeded,
 		ObservedResult: string(result.Commit), ScopeDecision: decision, Changes: kept,
-		Progress: progress,
+		Progress: progress, IntentReceipt: receipt,
 	}, nil
 }
 

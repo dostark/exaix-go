@@ -271,6 +271,8 @@ func parkEscalationKind(reason string) leaf.EscalationKind {
 		return leaf.EscalationKindApprovalRequired
 	case parkReasonEffectReconciliation:
 		return leaf.EscalationKindOutcomeUnknown
+	case parkReasonTamperRule:
+		return leaf.EscalationKindTamperDetected
 	default:
 		return leaf.EscalationKindBlocked
 	}

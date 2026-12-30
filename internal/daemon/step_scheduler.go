@@ -63,6 +63,12 @@ type StepSchedulerConfig struct {
 	// ActivePortals and Git serve only the binding check before a run uses Git.
 	ActivePortals ActivePortalReader
 	Git           PortalGitResolver
+	// Finalization runs Pass-1 base-test validation and the local CAS merge after the last step.
+	Config         func() PlanningConfigSnapshot
+	Broker         FinalizationBroker
+	ValidatorTrees ValidationTreeFactory
+	CommandRunner  CommandRunner
+	Receipts       EffectReceiptReader
 }
 
 // StepScheduler runs one execute-step attempt at a time and recovers durable runs.
@@ -792,7 +798,8 @@ func (s *StepScheduler) finishSelectedStep(
 		return
 	}
 	if done {
-		s.parkRun(ctx, runID, grant, parkReasonVerificationUnported)
+		s.finishPlan(ctx, runID, grant, commitOutcome.Progress,
+			commitOutcome.Commit, commitOutcome.IntentReceipt)
 		return
 	}
 	s.Notify(runID)
@@ -866,9 +873,31 @@ func (s *StepScheduler) parkIfPlanDone(
 	if err != nil || !done {
 		return false, err
 	}
-	return true, s.cfg.Parks.ParkStepRun(
-		ctx, runID, parkReasonVerificationUnported, grant, nil,
-	)
+	s.finishPlan(ctx, runID, grant, progress, l0.GitOID(progress.Head), l1.EffectIntentReceipt{})
+	if ctx.Err() != nil {
+		return true, ctx.Err()
+	}
+	return true, nil
+}
+
+// finishPlan runs Pass-1 validation and the local CAS merge when finalization is configured.
+// Without an enabled toolchain image it keeps the legacy verification_unported park.
+func (s *StepScheduler) finishPlan(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	progress l1.StepProgress, candidate l0.GitOID, receipt l1.EffectIntentReceipt,
+) {
+	if s.finalizationReady() {
+		handled, err := s.finalizePlanRun(ctx, runID, grant, progress, candidate, receipt)
+		if err != nil {
+			s.failRun(ctx, runID, grant, err)
+			return
+		}
+		if handled {
+			s.removePending(runID)
+			return
+		}
+	}
+	s.parkRun(ctx, runID, grant, parkReasonVerificationUnported)
 }
 
 func (s *StepScheduler) planDone(

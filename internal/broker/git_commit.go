@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -25,6 +26,7 @@ const (
 	commitPlanLine      = "Exaix-Plan: "
 	commitAssistedLine  = "Assisted-by: Exaix <exaix@localhost>"
 	commitFactoryPrefix = "refs/heads/factory/"
+	commitHeadsPrefix   = "refs/heads/"
 	commitDefaultTitle  = "Exaix plan"
 	commitDateSeconds   = "2006-01-02T15:04:05Z"
 	commitPreconditionN = 7
@@ -40,7 +42,38 @@ var (
 	ErrCommitFailed = errors.New("commit_failed")
 	// ErrCommitOutcomeUnknown reports a failed ref update whose ref state could not be verified.
 	ErrCommitOutcomeUnknown = errors.New("commit_outcome_unknown")
+	// ErrBaseMoved reports a local CAS merge whose target ref no longer matches the expected base.
+	ErrBaseMoved = errors.New("base_moved")
 )
+
+// BaseMovedError carries the expected and observed target ref values of one refused merge.
+type BaseMovedError struct {
+	TargetRef   string
+	ExpectedOld l0.GitOID
+	Observed    l0.GitOID
+}
+
+// Error returns the stable refusal reason.
+func (*BaseMovedError) Error() string { return ErrBaseMoved.Error() }
+
+// Is makes errors.Is(err, ErrBaseMoved) true.
+func (*BaseMovedError) Is(target error) bool { return target == ErrBaseMoved }
+
+// LocalMergeRequest carries the verified effect intent and CAS merge inputs of one local merge.
+type LocalMergeRequest struct {
+	RunID         leaf.RunID
+	Portal        PortalRef
+	BaseRef       string
+	ExpectedBase  l0.GitOID
+	Candidate     l0.GitOID
+	IntentReceipt l1.EffectIntentReceipt
+}
+
+// LocalMergeResult names the advanced target ref and its candidate commit.
+type LocalMergeResult struct {
+	TargetRef string
+	Commit    l0.GitOID
+}
 
 // IntentVerifier verifies one committed effect-intent receipt before Git work.
 type IntentVerifier interface {
@@ -204,6 +237,144 @@ func (b *Broker) CommitStep(ctx context.Context, req CommitRequest) (CommitResul
 		}
 	}
 	return CommitResult{Commit: commit, TreeOID: treeOID}, nil
+}
+
+// MergeLocal advances the run base ref from the factory branch with compare-and-swap under the
+// verified effect-intent receipt. A moved target base refuses with ErrBaseMoved and changes no ref.
+func (b *Broker) MergeLocal(ctx context.Context, req LocalMergeRequest) (LocalMergeResult, error) {
+	if b == nil || b.cfg.IntentVerifier == nil {
+		return LocalMergeResult{}, ErrReceiptVerifierMissing
+	}
+	if err := b.cfg.IntentVerifier.VerifyEffectIntent(ctx, req.IntentReceipt); err != nil {
+		return LocalMergeResult{}, ErrEffectPreconditionsMismatch
+	}
+	targetRef, err := localMergeTargetRef(req.BaseRef)
+	if err != nil {
+		return LocalMergeResult{}, err
+	}
+	if fieldErr := validateLocalMergeFields(req, targetRef); fieldErr != nil {
+		return LocalMergeResult{}, fieldErr
+	}
+	git, err := b.portalGit(req.Portal)
+	if err != nil {
+		return LocalMergeResult{}, err
+	}
+	format, err := git.ObjectFormat(ctx, req.Portal)
+	if err != nil {
+		return LocalMergeResult{}, err
+	}
+	if oidErr := validateLocalMergeOIDs(format, req); oidErr != nil {
+		return LocalMergeResult{}, oidErr
+	}
+	candidate, err := l0.ParseGitOID(format, string(req.Candidate))
+	if err != nil {
+		return LocalMergeResult{}, ErrEffectPreconditionsMismatch
+	}
+	if err := requireFactoryCommit(ctx, git, req.Portal, req.RunID, candidate); err != nil {
+		return LocalMergeResult{}, err
+	}
+	if refErr := git.UpdateRef(ctx, req.Portal, targetRef, candidate, req.ExpectedBase); refErr != nil {
+		if classErr := classifyLocalMergeRefError(ctx, git, req, targetRef, candidate, refErr); classErr != nil {
+			return LocalMergeResult{}, classErr
+		}
+	}
+	return LocalMergeResult{TargetRef: targetRef, Commit: candidate}, nil
+}
+
+func localMergeTargetRef(raw string) (string, error) {
+	if raw == "" || !utf8.ValidString(raw) || strings.HasPrefix(raw, "-") ||
+		strings.Contains(raw, "..") || strings.Contains(raw, "\\") {
+		return "", ErrEffectPreconditionsMismatch
+	}
+	for _, r := range raw {
+		if r <= ' ' || unicode.IsControl(r) || unicode.In(r, unicode.Cf) ||
+			r == '\u2028' || r == '\u2029' || strings.ContainsRune("^~{}:?*[]", r) {
+			return "", ErrEffectPreconditionsMismatch
+		}
+	}
+	if strings.HasPrefix(raw, "refs/") {
+		return raw, nil
+	}
+	return commitHeadsPrefix + raw, nil
+}
+
+func validateLocalMergeFields(req LocalMergeRequest, targetRef string) error {
+	if _, err := leaf.ParseRunID(string(req.RunID)); err != nil {
+		return ErrEffectPreconditionsMismatch
+	}
+	if req.Portal.Alias == "" || req.Portal.Generation == 0 || req.Portal.RepositoryID == "" {
+		return ErrEffectPreconditionsMismatch
+	}
+	if alias, ok := l0.RepositoryAlias(req.Portal.RepositoryID); !ok || alias != req.Portal.Alias {
+		return ErrEffectPreconditionsMismatch
+	}
+	if _, err := leaf.ParseDigest(string(req.IntentReceipt.IntentDigest)); err != nil ||
+		req.IntentReceipt.RunID != req.RunID {
+		return ErrEffectPreconditionsMismatch
+	}
+	if !strings.HasPrefix(targetRef, "refs/") {
+		return ErrEffectPreconditionsMismatch
+	}
+	return nil
+}
+
+func validateLocalMergeOIDs(format l0.GitObjectFormat, req LocalMergeRequest) error {
+	if l0.ZeroGitOID(format) == "" {
+		return ErrEffectPreconditionsMismatch
+	}
+	expected, err := l0.ParseGitOID(format, string(req.ExpectedBase))
+	if err != nil || expected == l0.ZeroGitOID(format) {
+		return ErrEffectPreconditionsMismatch
+	}
+	candidate, err := l0.ParseGitOID(format, string(req.Candidate))
+	if err != nil || candidate == l0.ZeroGitOID(format) {
+		return ErrEffectPreconditionsMismatch
+	}
+	return nil
+}
+
+func requireFactoryCommit(
+	ctx context.Context, git PortalGit, ref PortalRef, runID leaf.RunID, candidate l0.GitOID,
+) error {
+	head, found, err := git.ReadRef(ctx, ref, commitFactoryPrefix+string(runID))
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", ErrCommitOutcomeUnknown, err)
+		}
+		return err
+	}
+	if !found || head != candidate {
+		return ErrEffectPreconditionsMismatch
+	}
+	return nil
+}
+
+func classifyLocalMergeRefError(
+	ctx context.Context, git PortalGit, req LocalMergeRequest, targetRef string,
+	candidate l0.GitOID, updateErr error,
+) error {
+	if errors.Is(updateErr, context.Canceled) || errors.Is(updateErr, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %w", ErrCommitOutcomeUnknown, updateErr)
+	}
+	if errors.Is(updateErr, l0.ErrPortalGitConfigUnsafe) || errors.Is(updateErr, ErrPortalGitNotActive) {
+		return updateErr
+	}
+	current, found, readErr := git.ReadRef(ctx, req.Portal, targetRef)
+	if readErr != nil {
+		if !errors.Is(readErr, context.Canceled) && !errors.Is(readErr, context.DeadlineExceeded) {
+			readErr = updateErr
+		}
+		return fmt.Errorf("%w: %w", ErrCommitOutcomeUnknown, readErr)
+	}
+	if found && current == candidate {
+		return nil
+	}
+	if found && current != req.ExpectedBase {
+		return fmt.Errorf("%w: %w", ErrEffectPreconditionsMismatch, &BaseMovedError{
+			TargetRef: targetRef, ExpectedOld: req.ExpectedBase, Observed: current,
+		})
+	}
+	return fmt.Errorf("%w: %w", ErrCommitFailed, updateErr)
 }
 
 func commitFailure(err, fallback error) error {

@@ -107,11 +107,19 @@ func openExecution(res executionResources) (daemonExecution, error) {
 	if err != nil {
 		return daemonExecution{}, err
 	}
-	scheduler, err = daemon.NewStepScheduler(daemon.StepSchedulerConfig{
+	schedulerCfg := daemon.StepSchedulerConfig{
 		ExecutionRuntime: rt, Parks: parks, State: res.Journal, Progress: res.Journal,
 		Handoff: handoff, Executor: executor, Runtime: res.Runtime,
 		Portals: res.Journal, ActivePortals: res.ActivePortals, Git: res.Git,
-	})
+		Config: res.Config, ValidatorTrees: daemonValidationTrees{}, CommandRunner: res.CommandRunner,
+	}
+	if finalizer, ok := res.Broker.(daemon.FinalizationBroker); ok {
+		schedulerCfg.Broker = finalizer
+	}
+	if receipts, ok := res.Journal.(daemon.EffectReceiptReader); ok {
+		schedulerCfg.Receipts = receipts
+	}
+	scheduler, err = daemon.NewStepScheduler(schedulerCfg)
 	if err != nil {
 		return daemonExecution{}, err
 	}

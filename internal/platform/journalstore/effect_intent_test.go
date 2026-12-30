@@ -45,6 +45,40 @@ func intentEvent(effectID leaf.EffectID, digest leaf.Digest) schemas.FactoryEven
 	}
 }
 
+func TestEffectIntentReceiptReadsCommittedIntent(t *testing.T) {
+	const runID = leaf.RunID("run-read-intent")
+	effectID, err := l1.EffectID(runID, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operationID, err := l1.OperationID(runID, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := effectTestDigest()
+	event := intentEvent(effectID, digest)
+	store := createdJournal(t)
+	ack := appendFactoryEvent(t, store, "envelope-read-1", runID, event)
+	want, err := l1.NewEffectIntentReceipt(runID, effectID, string(operationID), event, digest, ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := store.EffectIntentReceipt(t.Context(), runID, effectID)
+	if err != nil || !found || got != want {
+		t.Fatalf("EffectIntentReceipt = %+v, %v, %v; want %+v", got, found, err, want)
+	}
+	if verifyErr := store.VerifyEffectIntent(t.Context(), got); verifyErr != nil {
+		t.Fatalf("VerifyEffectIntent(read receipt) = %v", verifyErr)
+	}
+	missingID, err := l1.EffectID(runID, 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err = store.EffectIntentReceipt(t.Context(), runID, missingID); err != nil || found {
+		t.Fatalf("missing receipt found=%v err=%v, want absent", found, err)
+	}
+}
+
 //nolint:gocognit // The verifier test checks valid, tampered and missing rows together.
 func TestVerifyEffectIntent(t *testing.T) {
 	const runID = leaf.RunID("run-verify-intent")
