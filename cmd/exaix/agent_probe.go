@@ -22,7 +22,7 @@ import (
 const (
 	agentWord                      = "agent"
 	agentProbeWord                 = "probe"
-	agentSyntax                    = "exaix agent <probe|execute-step>"
+	agentSyntax                    = "exaix agent <probe|execute-step|proxy>"
 	agentProbeErrPrefix            = "agent probe error: "
 	agentProbeTokenMissing         = "token_missing"
 	agentProbeMangledAccepted      = "wrong_token_accepted"
@@ -107,8 +107,11 @@ func isAgentCommand(args []string) bool {
 	return len(args) >= 1 && args[0] == agentWord
 }
 
-// runAgent dispatches the probe or execute-step entry point.
+// runAgent dispatches the probe, execute-step, or proxy entry point.
 func runAgent(args []string, stderr io.Writer) int {
+	if len(args) >= 1 && args[0] == agentProxyWord {
+		return runAgentProxy(context.Background(), args[1:], stderr)
+	}
 	if len(args) != 1 || (args[0] != agentProbeWord && args[0] != agentExecuteWord) {
 		return writeLine(stderr, "usage: "+agentSyntax, exitUsage)
 	}
