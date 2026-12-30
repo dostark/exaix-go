@@ -3,7 +3,6 @@ package schemas
 import (
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
@@ -150,18 +149,21 @@ func (b ChildDecisionBinding) AllowsPath(requested string) bool {
 }
 
 func canonicalAllowedPath(raw string) bool {
-	if raw == "" || len(raw) > maxAllowedPathBytes || strings.ContainsAny(raw, "\\:") {
+	if raw == "" || len(raw) > maxAllowedPathBytes || strings.ContainsAny(raw, "\\:") || !validControlText(raw) {
 		return false
 	}
-	for _, r := range raw {
-		if unicode.IsControl(r) {
-			return false
-		}
+	if strings.HasPrefix(raw, "/") || strings.HasSuffix(raw, "/") {
+		return false
 	}
 	for part := range strings.SplitSeq(raw, "/") {
-		if part == "" || part == "." || part == ".." {
+		if part == "" || part == "." || part == ".." || isGitComponent(part) {
 			return false
 		}
 	}
-	return !strings.HasPrefix(raw, "/") && !strings.HasSuffix(raw, "/")
+	return true
+}
+
+func isGitComponent(part string) bool {
+	trimmed := strings.TrimRight(strings.ToLower(part), ". ")
+	return trimmed == ".git" || trimmed == "git~1"
 }

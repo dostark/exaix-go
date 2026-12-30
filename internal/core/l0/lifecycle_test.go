@@ -134,24 +134,60 @@ func TestEvaluateDriftNoticeValid(t *testing.T) {
 	}
 }
 
+func TestEvaluateDriftNoticeAcceptsLineCountCap(t *testing.T) {
+	t.Parallel()
+	atCap, err := EvaluateDriftNotice([]DriftNoticeEntry{
+		{Path: "src/bounded.go", Additions: maxDriftLineCount, Deletions: maxDriftLineCount},
+	})
+	if err != nil || atCap.Additions != maxDriftLineCount || atCap.Deletions != maxDriftLineCount {
+		t.Fatalf("at-cap notice = %+v, %v, want cap %d", atCap, err, maxDriftLineCount)
+	}
+}
+
 func TestEvaluateDriftNoticeRefusesInvalidEntries(t *testing.T) {
 	t.Parallel()
 	hostile := map[string][]DriftNoticeEntry{
-		"empty path":      {{Path: ""}},
-		"absolute path":   {{Path: "/etc/passwd"}},
-		"parent segment":  {{Path: "src/../secret.go"}},
-		"backslash path":  {{Path: "src\\main.go"}},
-		"control path":    {{Path: "src/main.go\n"}},
-		"invalid utf8":    {{Path: "src/\xff.go"}},
-		"negative add":    {{Path: "src/main.go", Additions: -1}},
-		"negative delete": {{Path: "src/main.go", Deletions: -1}},
-		"duplicate path":  {{Path: "src/a.go"}, {Path: "src/a.go"}},
+		"empty path":          {{Path: ""}},
+		"absolute path":       {{Path: "/etc/passwd"}},
+		"parent segment":      {{Path: "src/../secret.go"}},
+		"backslash path":      {{Path: "src\\main.go"}},
+		"control path":        {{Path: "src/main.go\n"}},
+		"invalid utf8":        {{Path: "src/\xff.go"}},
+		"drive path":          {{Path: "C:/Users/alice/secret.go"}},
+		"drive relative path": {{Path: "C:secret.go"}},
+		"colon path":          {{Path: "src/a:b.go"}},
+		"negative add":        {{Path: "src/main.go", Additions: -1}},
+		"negative delete":     {{Path: "src/main.go", Deletions: -1}},
+		"additions above cap": {{Path: "src/main.go", Additions: maxDriftLineCount + 1}},
+		"deletions above cap": {{Path: "src/main.go", Deletions: maxDriftLineCount + 1}},
+		"duplicate path":      {{Path: "src/a.go"}, {Path: "src/a.go"}},
 	}
 	for name, entries := range hostile {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			if _, err := EvaluateDriftNotice(entries); !errors.Is(err, ErrInvalidDriftNotice) {
 				t.Fatalf("%s error = %v, want ErrInvalidDriftNotice", name, err)
+			}
+		})
+	}
+}
+
+func TestEvaluateDriftNoticeErrorsRedactHostPath(t *testing.T) {
+	t.Parallel()
+	const secretPath = "secret/private/token.go"
+	cases := map[string][]DriftNoticeEntry{
+		"duplicate":  {{Path: secretPath}, {Path: secretPath}},
+		"line count": {{Path: secretPath, Additions: -1}},
+	}
+	for name, entries := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := EvaluateDriftNotice(entries)
+			if !errors.Is(err, ErrInvalidDriftNotice) {
+				t.Fatalf("%s error = %v, want ErrInvalidDriftNotice", name, err)
+			}
+			if strings.Contains(err.Error(), secretPath) || strings.Contains(err.Error(), "secret") {
+				t.Fatalf("%s error leaks raw path: %v", name, err)
 			}
 		})
 	}

@@ -133,6 +133,14 @@ func decodePlanSubtaskValue(val Value, base Path) (PlanSubtask, error) {
 		kept, keyOwnedGlobs, MaxPlanEnvelopeGlobs, base, issues,
 	)
 	out.Goal, issues = requireControlText(kept, keyGoal, MaxControlEnvelopeItemChars, base, issues)
+	for index, glob := range out.OwnedGlobs {
+		if !validOwnedGlob(glob) {
+			issues = append(issues, Issue{
+				Path: base.Append(KeySeg(keyOwnedGlobs)).Append(IndexSeg(index)),
+				Code: IssueInvalidString, Message: msgInvalidPortableRelativePath,
+			})
+		}
+	}
 	if len(issues) > 0 {
 		return PlanSubtask{}, &ValidationError{Issues: issues}
 	}
@@ -189,20 +197,45 @@ func (e PlanEnvelope) ToPlan(body Plan) (Plan, error) {
 	if err := validatePlanEnvelope(e); err != nil {
 		return Plan{}, err
 	}
+	if _, err := EncodePlan(body); err != nil {
+		return Plan{}, invalidSchemaValue("plan envelope plan body")
+	}
 	hasSteps := body.Steps.IsSet() && len(body.Steps.Value) > 0
 	switch e.Outcome {
 	case PlanEnvelopeOutcomeCodeDelivery:
 		if !hasSteps {
 			return Plan{}, invalidSchemaValue("code_delivery plan body without steps")
 		}
+		if !codeDeliveryMatchesPlan(e, body.Steps.Value) {
+			return Plan{}, invalidSchemaValue("code_delivery plan envelope disagrees with plan body")
+		}
 	case PlanEnvelopeOutcomeNonCodeDeliverable:
 		if hasSteps {
 			return Plan{}, invalidSchemaValue("non_code_deliverable plan body with steps")
+		}
+		if len(e.Subtasks) != 0 {
+			return Plan{}, invalidSchemaValue("non_code_deliverable plan envelope with subtasks")
 		}
 	default:
 		return Plan{}, invalidSchemaValue("plan envelope outcome")
 	}
 	return body, nil
+}
+
+func codeDeliveryMatchesPlan(envelope PlanEnvelope, steps []PlanStep) bool {
+	if len(envelope.Subtasks) != len(steps) {
+		return false
+	}
+	criteria := make([]string, 0)
+	for index, step := range steps {
+		if envelope.Subtasks[index].ID != "s"+strconv.Itoa(step.Step) {
+			return false
+		}
+		if step.SuccessCriteria.IsSet() {
+			criteria = append(criteria, step.SuccessCriteria.Value...)
+		}
+	}
+	return slices.Equal(envelope.Criteria, criteria)
 }
 
 // PlanToEnvelope derives the bounded flat envelope of one executable plan body.
@@ -271,11 +304,28 @@ func validatePlanSubtask(subtask PlanSubtask) error {
 		return invalidSchemaValue("plan envelope subtask tier")
 	}
 	for _, glob := range subtask.OwnedGlobs {
-		if !validControlTextLen(glob, MaxControlEnvelopeItemChars) {
+		if !validOwnedGlob(glob) {
 			return invalidSchemaValue("plan envelope owned glob")
 		}
 	}
 	return nil
+}
+
+func validOwnedGlob(glob string) bool {
+	if !validControlTextLen(glob, MaxControlEnvelopeItemChars) ||
+		strings.ContainsAny(glob, "\\:") || strings.HasPrefix(glob, "/") || strings.HasSuffix(glob, "/") {
+		return false
+	}
+	for part := range strings.SplitSeq(glob, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func validControlPath(raw string) bool {
+	return validControlTextLen(raw, MaxControlEnvelopeItemChars) && canonicalAllowedPath(raw)
 }
 
 // EscalationReason classifies why a planning envelope asks for a human decision.
@@ -590,7 +640,7 @@ func DecodeStepOutcomeEnvelope(raw []byte) (StepOutcomeEnvelope, error) {
 		return StepOutcomeEnvelope{}, &ValidationError{Issues: issues}
 	}
 	for index, item := range out.ArtifactPaths {
-		if !canonicalAllowedPath(item) {
+		if !validControlPath(item) {
 			return StepOutcomeEnvelope{}, &ValidationError{Issues: []Issue{{
 				Path: Path{KeySeg(keyArtifactPaths), IndexSeg(index)},
 				Code: IssueInvalidString, Message: msgInvalidPortableRelativePath,
@@ -610,8 +660,11 @@ func StepOutcomeFromAttempt(
 	if !utf8.ValidString(result.Answer) {
 		return StepOutcomeEnvelope{}, invalidSchemaValue("step result answer")
 	}
+	if len(result.Files) > MaxStepOutcomeItems {
+		return StepOutcomeEnvelope{}, invalidSchemaValue("step result artifact paths")
+	}
 	for _, path := range result.Files {
-		if !canonicalAllowedPath(path) {
+		if !validControlPath(path) {
 			return StepOutcomeEnvelope{}, invalidSchemaValue("step result artifact path")
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 const (
@@ -71,14 +72,17 @@ func compareDriftEntry(a, b DriftNoticeEntry) int {
 }
 
 func validateDriftEntry(entry DriftNoticeEntry, duplicate bool) error {
+	if strings.ContainsRune(entry.Path, ':') {
+		return driftNoticeError("invalid path")
+	}
 	if _, ok := CanonicalWorkPath(entry.Path); !ok {
 		return driftNoticeError("invalid path")
 	}
 	if duplicate {
-		return driftNoticeError("duplicate path %q", entry.Path)
+		return driftNoticeError("duplicate path")
 	}
 	if !validDriftCount(entry.Additions) || !validDriftCount(entry.Deletions) {
-		return driftNoticeError("invalid line counts for %q", entry.Path)
+		return driftNoticeError("invalid line counts")
 	}
 	return nil
 }

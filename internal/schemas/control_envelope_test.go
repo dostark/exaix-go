@@ -4,21 +4,41 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
+const testControlPlanSubtask = `{"id":"s1","tier":"workhorse",` +
+	`"owned_globs":["internal/foo/**"],"goal":"Implement it"}`
+
 const testControlPlanEnvelope = `{"schema_version":1,"outcome":"code_delivery","summary":"Add the feature.",` +
-	`"criteria":["C1: feature works"],"subtasks":[{"id":"s1","tier":"workhorse",` +
-	`"owned_globs":["internal/foo/**"],"goal":"Implement it"}]}`
+	`"criteria":["C1: feature works"],"subtasks":[` + testControlPlanSubtask + `]}`
+
+const testControlEscalationQuestion = `{"id":"q1","prompt":"Which mode?","kind":"single_select","options":["a","b"]}`
 
 const testControlEscalationEnvelope = `{"schema_version":1,"reason":"ambiguity","questions":[` +
-	`{"id":"q1","prompt":"Which mode?","kind":"single_select","options":["a","b"]}]}`
+	testControlEscalationQuestion + `]}`
 
 const testControlStepOutcomeEnvelope = `{"schema_version":1,"status":"ok","summary":"Done.",` +
 	`"artifact_paths":["src/a.go"],"discoveries":["found it"],"requested_dependencies":[]}`
+
+func planEnvelopeDecodeError(raw []byte) error {
+	_, err := DecodePlanEnvelope(raw)
+	return err
+}
+
+func escalationEnvelopeDecodeError(raw []byte) error {
+	_, err := DecodeEscalationEnvelope(raw)
+	return err
+}
+
+func stepOutcomeEnvelopeDecodeError(raw []byte) error {
+	_, err := DecodeStepOutcomeEnvelope(raw)
+	return err
+}
 
 type controlEnvelopeCase struct {
 	name   string
@@ -131,6 +151,152 @@ func TestControlEnvelopesRejectInvalidDocuments(t *testing.T) {
 	}
 }
 
+func TestControlEnvelopesRejectMissingRequiredFields(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		decode func([]byte) error
+		doc    string
+		code   IssueCode
+	}{
+		"plan criteria": {
+			planEnvelopeDecodeError,
+			`{"schema_version":1,"outcome":"code_delivery","summary":"s","subtasks":[]}`,
+			IssueInvalidType,
+		},
+		"plan subtasks": {
+			planEnvelopeDecodeError,
+			`{"schema_version":1,"outcome":"code_delivery","summary":"s","criteria":[]}`,
+			IssueInvalidType,
+		},
+		"subtask owned_globs": {
+			planEnvelopeDecodeError,
+			`{"schema_version":1,"outcome":"code_delivery","summary":"s","criteria":[],` +
+				`"subtasks":[{"id":"s1","tier":"fast","goal":"g"}]}`,
+			IssueInvalidType,
+		},
+		"escalation questions": {
+			escalationEnvelopeDecodeError,
+			`{"schema_version":1,"reason":"ambiguity"}`,
+			IssueInvalidType,
+		},
+		"question options": {
+			escalationEnvelopeDecodeError,
+			`{"schema_version":1,"reason":"ambiguity","questions":[` +
+				`{"id":"q1","prompt":"p","kind":"free_text"}]}`,
+			IssueInvalidType,
+		},
+		"step artifact_paths": {
+			stepOutcomeEnvelopeDecodeError,
+			`{"schema_version":1,"status":"ok","summary":"Done.",` +
+				`"discoveries":[],"requested_dependencies":[]}`,
+			IssueInvalidType,
+		},
+		"step discoveries": {
+			stepOutcomeEnvelopeDecodeError,
+			`{"schema_version":1,"status":"ok","summary":"Done.",` +
+				`"artifact_paths":[],"requested_dependencies":[]}`,
+			IssueInvalidType,
+		},
+		"step requested_dependencies": {
+			stepOutcomeEnvelopeDecodeError,
+			`{"schema_version":1,"status":"ok","summary":"Done.",` +
+				`"artifact_paths":[],"discoveries":[]}`,
+			IssueInvalidType,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assertDecodeIssueCode(t, tc.decode([]byte(tc.doc)), tc.code)
+		})
+	}
+}
+
+func TestControlEnvelopesRejectArrayCaps(t *testing.T) {
+	t.Parallel()
+	planReplace := func(old, replacement string) string {
+		return strings.Replace(testControlPlanEnvelope, old, replacement, 1)
+	}
+	escalationReplace := func(old, replacement string) string {
+		return strings.Replace(testControlEscalationEnvelope, old, replacement, 1)
+	}
+	stepReplace := func(old, replacement string) string {
+		return strings.Replace(testControlStepOutcomeEnvelope, old, replacement, 1)
+	}
+	cases := map[string]struct {
+		decode func([]byte) error
+		doc    string
+	}{
+		"plan criteria": {
+			planEnvelopeDecodeError,
+			planReplace(`"criteria":["C1: feature works"]`,
+				`"criteria":`+repeatJSONItems("c", MaxPlanEnvelopeCriteria+1)),
+		},
+		"plan subtasks": {
+			planEnvelopeDecodeError,
+			planReplace(`"subtasks":[`+testControlPlanSubtask+`]`,
+				`"subtasks":`+repeatPlanSubtasks(MaxPlanEnvelopeSubtasks+1)),
+		},
+		"plan owned_globs": {
+			planEnvelopeDecodeError,
+			planReplace(`"owned_globs":["internal/foo/**"]`,
+				`"owned_globs":`+repeatJSONItems("a/**", MaxPlanEnvelopeGlobs+1)),
+		},
+		"escalation questions": {
+			escalationEnvelopeDecodeError,
+			escalationReplace(`"questions":[`+testControlEscalationQuestion+`]`,
+				`"questions":`+repeatQuestions(MaxEscalationEnvelopeQuestions+1)),
+		},
+		"question options": {
+			escalationEnvelopeDecodeError,
+			escalationReplace(`"options":["a","b"]`,
+				`"options":`+repeatJSONItems("o", MaxEscalationQuestionOptions+1)),
+		},
+		"step artifact_paths": {
+			stepOutcomeEnvelopeDecodeError,
+			stepReplace(`"artifact_paths":["src/a.go"]`,
+				`"artifact_paths":`+repeatJSONItems("a.go", MaxStepOutcomeItems+1)),
+		},
+		"step discoveries": {
+			stepOutcomeEnvelopeDecodeError,
+			stepReplace(`"discoveries":["found it"]`,
+				`"discoveries":`+repeatJSONItems("d", MaxStepOutcomeItems+1)),
+		},
+		"step requested_dependencies": {
+			stepOutcomeEnvelopeDecodeError,
+			stepReplace(`"requested_dependencies":[]`,
+				`"requested_dependencies":`+repeatJSONItems("dep", MaxStepOutcomeItems+1)),
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assertDecodeIssueCode(t, tc.decode([]byte(tc.doc)), IssueTooBig)
+		})
+	}
+}
+
+func TestPlanEnvelopeRejectsInvalidOwnedGlobs(t *testing.T) {
+	t.Parallel()
+	body := decodeTestControlPlan(t, testControlPlanBody)
+	for _, glob := range []string{"/etc/**", "../**", "src/../**", "C:/**", `src\**`, "src//**", "src/"} {
+		t.Run(glob, func(t *testing.T) {
+			t.Parallel()
+			doc := strings.Replace(testControlPlanEnvelope, `"internal/foo/**"`, strconv.Quote(glob), 1)
+			assertDecodeIssueCode(t, planEnvelopeDecodeError([]byte(doc)), IssueInvalidString)
+			envelope := PlanEnvelope{
+				SchemaVersion: 1, Outcome: PlanEnvelopeOutcomeCodeDelivery, Summary: "Add.",
+				Subtasks: []PlanSubtask{{
+					ID: "s1", Tier: PlanSubtaskTierWorkhorse, OwnedGlobs: []string{glob}, Goal: "Implement",
+				}},
+			}
+			if _, err := envelope.ToPlan(body); err == nil {
+				t.Fatalf("ToPlan accepted owned_globs %q", glob)
+			}
+		})
+	}
+}
+
 func TestPlanEnvelopeRejectsInvalidValues(t *testing.T) {
 	t.Parallel()
 	replace := func(old, replacement string) string {
@@ -146,9 +312,7 @@ func TestPlanEnvelopeRejectsInvalidValues(t *testing.T) {
 		replace(`"Add the feature."`, `"bad\u0000text"`),
 		replace(`"s1"`, `""`),
 		replace(`"internal/foo/**"`, `"`+strings.Repeat("x", MaxControlEnvelopeItemChars+1)+`"`),
-		replace(`"criteria":["C1: feature works"]`, `"criteria":`+repeatJSONItems("c", MaxPlanEnvelopeCriteria+1)),
 		replace(`"subtasks":[{`, `"subtasks":[{"id":"s1","tier":"fast","owned_globs":[],"goal":"dup"},{`),
-		replace(`"subtasks":[{`, `"subtasks":`+repeatPlanSubtasks(MaxPlanEnvelopeSubtasks+1)),
 		replace(`"goal":"Implement it"`, `"goal":"Implement it","unknown":1`),
 	}
 	for index, doc := range cases {
@@ -171,8 +335,6 @@ func TestEscalationEnvelopeRejectsInvalidValues(t *testing.T) {
 		replace(`"a"`, `"`+strings.Repeat("x", MaxControlEnvelopeItemChars+1)+`"`),
 		replace(`"a"`, `"bad\u0000text"`),
 		replace(`"id":"q1"`, `"id":"q1","unknown":1`),
-		replace(`"options":["a","b"]`, `"options":`+repeatJSONItems("o", MaxEscalationQuestionOptions+1)),
-		replace(`"questions":[{`, `"questions":`+repeatQuestions(MaxEscalationEnvelopeQuestions+1)),
 	}
 	for index, doc := range cases {
 		if _, err := DecodeEscalationEnvelope([]byte(doc)); err == nil {
@@ -194,9 +356,8 @@ func TestStepOutcomeEnvelopeRejectsInvalidValues(t *testing.T) {
 		replace(`"src/a.go"`, `"/etc/passwd"`),
 		replace(`"src/a.go"`, `"src/../secret.go"`),
 		replace(`"src/a.go"`, `"src\\main.go"`),
+		replace(`"src/a.go"`, `".git/config"`),
 		replace(`"found it"`, `"`+strings.Repeat("x", MaxControlEnvelopeItemChars+1)+`"`),
-		replace(`"artifact_paths":["src/a.go"]`, `"artifact_paths":`+repeatJSONItems("a.go", MaxStepOutcomeItems+1)),
-		replace(`"discoveries":["found it"]`, `"discoveries":`+repeatJSONItems("d", MaxStepOutcomeItems+1)),
 		replace(`"summary":"Done.",`, `"summary":"Done.","unknown":1,`),
 	}
 	for index, doc := range cases {
@@ -231,7 +392,7 @@ func repeatJSONItems(item string, count int) string {
 func repeatPlanSubtasks(count int) string {
 	items := make([]string, count)
 	for index := range items {
-		items[index] = `{"id":"s` + string(rune('a'+index%26)) +
+		items[index] = `{"id":"s` + strconv.Itoa(index+1) +
 			`","tier":"fast","owned_globs":[],"goal":"g"}`
 	}
 	return `[` + strings.Join(items, ",") + `]`
@@ -240,7 +401,7 @@ func repeatPlanSubtasks(count int) string {
 func repeatQuestions(count int) string {
 	items := make([]string, count)
 	for index := range items {
-		items[index] = `{"id":"q` + string(rune('a'+index%26)) +
+		items[index] = `{"id":"q` + strconv.Itoa(index+1) +
 			`","prompt":"p","kind":"free_text","options":[]}`
 	}
 	return `[` + strings.Join(items, ",") + `]`
@@ -332,6 +493,68 @@ func TestPlanEnvelopeConversionsRefuseDisagreement(t *testing.T) {
 	}
 	if _, convErr := PlanToEnvelope(report); convErr != nil {
 		t.Fatalf("PlanToEnvelope report: %v", convErr)
+	}
+}
+
+func TestPlanEnvelopeConversionsValidatePlanBody(t *testing.T) {
+	t.Parallel()
+	const nonCodeDoc = `{"schema_version":1,"outcome":"non_code_deliverable","summary":"Report.",` +
+		`"criteria":["C1: findings"],"subtasks":[]}`
+	nonCode, err := DecodePlanEnvelope([]byte(nonCodeDoc))
+	if err != nil {
+		t.Fatalf("DecodePlanEnvelope non-code: %v", err)
+	}
+	for name, body := range map[string]Plan{
+		"empty plan":             {},
+		"report-less plan":       {Description: "Findings."},
+		"steps-less report text": {Description: "Findings.", EstimatedDuration: Set("1h")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, convErr := nonCode.ToPlan(body); convErr == nil {
+				t.Fatalf("non_code_deliverable accepted invalid plan body %+v", body)
+			}
+			if _, convErr := PlanToEnvelope(body); convErr == nil {
+				t.Fatalf("PlanToEnvelope accepted invalid plan body %+v", body)
+			}
+		})
+	}
+}
+
+func TestPlanEnvelopeConversionsRefuseClassificationMismatch(t *testing.T) {
+	t.Parallel()
+	body := decodeTestControlPlan(t, testControlPlanBody)
+	report := decodeTestControlPlan(t, `{"description":"Findings.","analysis":{"metrics":[]}}`)
+	codeMismatches := map[string]string{
+		"unrelated criteria": strings.Replace(testControlPlanEnvelope,
+			`"C1: feature works"`, `"C9: unrelated"`, 1),
+		"missing criteria": strings.Replace(testControlPlanEnvelope,
+			`"criteria":["C1: feature works"]`, `"criteria":[]`, 1),
+		"unrelated subtask id": strings.Replace(testControlPlanEnvelope,
+			`"id":"s1"`, `"id":"s2"`, 1),
+		"missing subtask": strings.Replace(testControlPlanEnvelope,
+			`"subtasks":[`+testControlPlanSubtask+`]`, `"subtasks":[]`, 1),
+	}
+	for name, doc := range codeMismatches {
+		t.Run("code "+name, func(t *testing.T) {
+			t.Parallel()
+			envelope, err := DecodePlanEnvelope([]byte(doc))
+			if err != nil {
+				t.Fatalf("DecodePlanEnvelope: %v", err)
+			}
+			if _, convErr := envelope.ToPlan(body); convErr == nil {
+				t.Fatalf("code_delivery accepted plan with %s", name)
+			}
+		})
+	}
+	const nonCodeWithSubtasks = `{"schema_version":1,"outcome":"non_code_deliverable","summary":"Report.",` +
+		`"criteria":[],"subtasks":[` + testControlPlanSubtask + `]}`
+	envelope, err := DecodePlanEnvelope([]byte(nonCodeWithSubtasks))
+	if err != nil {
+		t.Fatalf("DecodePlanEnvelope non-code with subtasks: %v", err)
+	}
+	if _, convErr := envelope.ToPlan(report); convErr == nil {
+		t.Fatal("non_code_deliverable accepted subtasks on a report plan")
 	}
 }
 
@@ -493,6 +716,10 @@ func TestStepOutcomeEnvelopeConversionBoundsSummary(t *testing.T) {
 
 func TestStepOutcomeEnvelopeConversionRefusesInvalid(t *testing.T) {
 	t.Parallel()
+	tooManyFiles := make([]string, MaxStepOutcomeItems+1)
+	for index := range tooManyFiles {
+		tooManyFiles[index] = "src/file" + strconv.Itoa(index) + ".go"
+	}
 	cases := map[string]struct {
 		result   StepAttemptResult
 		terminal StepTerminalResponse
@@ -505,6 +732,33 @@ func TestStepOutcomeEnvelopeConversionRefusesInvalid(t *testing.T) {
 		},
 		"invalid artifact path": {
 			StepAttemptResult{Outcome: "completed", Answer: "x", Files: []string{"../escape"}},
+			StepTerminalResponse{Category: "completed"},
+		},
+		"too many artifact paths": {
+			StepAttemptResult{Outcome: "completed", Answer: "x", Files: tooManyFiles},
+			StepTerminalResponse{Category: "completed"},
+		},
+		"artifact path over item cap": {
+			StepAttemptResult{
+				Outcome: "completed", Answer: "x",
+				Files: []string{strings.Repeat("a", MaxControlEnvelopeItemChars+1)},
+			},
+			StepTerminalResponse{Category: "completed"},
+		},
+		"artifact path invalid utf8": {
+			StepAttemptResult{Outcome: "completed", Answer: "x", Files: []string{"src/\xff.go"}},
+			StepTerminalResponse{Category: "completed"},
+		},
+		"artifact path format rune": {
+			StepAttemptResult{Outcome: "completed", Answer: "x", Files: []string{"src/a\u200b.go"}},
+			StepTerminalResponse{Category: "completed"},
+		},
+		"artifact path line separator": {
+			StepAttemptResult{Outcome: "completed", Answer: "x", Files: []string{"src/a\u2028.go"}},
+			StepTerminalResponse{Category: "completed"},
+		},
+		"artifact path git component": {
+			StepAttemptResult{Outcome: "completed", Answer: "x", Files: []string{".git/config"}},
 			StepTerminalResponse{Category: "completed"},
 		},
 		"invalid utf8 answer": {
