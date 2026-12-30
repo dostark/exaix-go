@@ -282,4 +282,32 @@ var executionAciDocs = map[string]*AciDoc{
 				"nothing to substitute.",
 		},
 	},
+	string(leaf.ToolRunCommand): {
+		Summary: "Runs one allowlisted command with an explicit argument vector and no shell in an offline " +
+			"command container.",
+		WhenToUse: "Use to run one allowlisted build, test or inspection command, such as `go test ./...`, " +
+			"with a string `args` array and an optional relative `cwd` when you need real command output.",
+		WhenNotToUse: "Do not use for a shell pipeline, command substitution or shell builtin — run_command " +
+			"starts one allowlisted program directly with `args`; use file tools for reading and editing files.",
+		Example: AciExample{
+			Input: map[string]any{
+				toolParamCommand: "go",
+				toolParamArgs:    []string{"test", "./..."},
+				toolParamCwd:     "packages/core",
+			},
+			Output: "{\"exit_code\":0,\"stdout\":\"ok  github.com/example/core\\n\"," +
+				"\"stderr\":\"\",\"truncated\":false}",
+			Rationale: "Runs the Go test suite offline from the relative working directory and returns the " +
+				"bounded exit code and output for the next step.",
+		},
+		AntiExample: AciAntiExample{
+			Input: map[string]any{
+				toolParamCommand: "sh",
+				toolParamArgs:    []string{"-c", "go test ./... && go vet ./..."},
+			},
+			WhyWrong: "run_command takes one allowlisted program with a string `args` array and no shell; a " +
+				"shell like `sh -c`, shell operators like `&&` or a shell trap are refused with " +
+				"`program_not_allowed`. Call `go` with `args: [\"test\", \"./...\"]` instead.",
+		},
+	},
 }

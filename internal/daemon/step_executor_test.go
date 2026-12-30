@@ -1327,6 +1327,24 @@ func assertPromptToolGuidance(t *testing.T) {
 	if records := f.f.records("execution.prompt.truncated"); len(records) != 0 {
 		t.Fatalf("records = %v, want none", records)
 	}
+	enabledOptions := l0.CoreExecutionOptions{RunCommandEnabled: true}
+	enabledAll, _ := l0.RenderAciDocFragments(
+		l0.CoreExecutionTools(enabledOptions), l0.CoreExecutionToolNames(enabledOptions), 12000,
+	)
+	enabled := newExecutorFixture(t, guidance(12000), func(o *executorOptions) {
+		o.blueprint = rcBluePrint
+		o.commandRunner = &rcCommandRunner{}
+		o.config = func(c *schemas.Config) { c.Tools.RunCommand = rcRunCommandConfig() }
+	})
+	enabledTask, enabledPrompt := enabled.executedTask(t)
+	if enabledTask.Prompt.ToolGuidance != enabledAll ||
+		!strings.Contains(enabledPrompt, "\n\nACI TOOL GUIDANCE:\n"+enabledAll+"\n\n") ||
+		!strings.Contains(enabledTask.Prompt.ToolGuidance, "### run_command\n") {
+		t.Fatalf("enabled guidance = %q", enabledTask.Prompt.ToolGuidance)
+	}
+	if records := enabled.f.records("execution.prompt.truncated"); len(records) != 0 {
+		t.Fatalf("enabled records = %v, want none", records)
+	}
 	// The first limit is the configured one. The second is the history budget of the cost target.
 	for _, limited := range []struct {
 		edits []func(*executorOptions)

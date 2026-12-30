@@ -11,6 +11,36 @@ import (
 
 func TestAciDocsMeetLimits(t *testing.T) {
 	t.Parallel()
+	defaultTools := CoreExecutionTools()
+	if len(defaultTools) != 10 {
+		t.Fatalf("default tools = %d, want 10", len(defaultTools))
+	}
+	enabledTools := CoreExecutionTools(CoreExecutionOptions{RunCommandEnabled: true})
+	if len(enabledTools) != 11 {
+		t.Fatalf("enabled tools = %d, want 11", len(enabledTools))
+	}
+	for _, set := range []struct {
+		name  string
+		tools []Tool
+	}{
+		{"default", defaultTools},
+		{"run_command enabled", enabledTools},
+	} {
+		for _, tool := range set.tools {
+			t.Run(set.name+"/"+tool.Name, func(t *testing.T) {
+				t.Parallel()
+				assertAciDocMeetsLimits(t, tool)
+			})
+		}
+	}
+}
+
+func assertAciDocMeetsLimits(t *testing.T, tool Tool) {
+	t.Helper()
+	doc := tool.AciDoc
+	if doc == nil {
+		t.Fatal("no document")
+	}
 	within := func(t *testing.T, name, text string, low, high int) {
 		t.Helper()
 		if count := utf8.RuneCountInString(text); count < low || count > high {
@@ -24,30 +54,17 @@ func TestAciDocsMeetLimits(t *testing.T) {
 			t.Errorf("%s = %s, %v", name, raw, err)
 		}
 	}
-	tools := CoreExecutionTools()
-	if len(tools) != 10 {
-		t.Fatalf("tools = %d, want 10", len(tools))
-	}
-	for _, tool := range tools {
-		t.Run(tool.Name, func(t *testing.T) {
-			t.Parallel()
-			doc := tool.AciDoc
-			if doc == nil {
-				t.Fatal("no document")
-			}
-			within(t, "summary", doc.Summary, 10, 200)
-			within(t, "when to use", doc.WhenToUse, 10, 600)
-			within(t, "when not to use", doc.WhenNotToUse, 10, 600)
-			within(t, "output", doc.Example.Output, 1, 1000)
-			within(t, "rationale", doc.Example.Rationale, 10, 400)
-			within(t, "why wrong", doc.AntiExample.WhyWrong, 10, 400)
-			input(t, "example input", doc.Example.Input)
-			input(t, "anti-example input", doc.AntiExample.Input)
-			raw, err := json.Marshal(tool)
-			if err != nil || strings.Contains(string(raw), doc.Summary) {
-				t.Errorf("the provider form of the tool carries the document: %s, %v", raw, err)
-			}
-		})
+	within(t, "summary", doc.Summary, 10, 200)
+	within(t, "when to use", doc.WhenToUse, 10, 600)
+	within(t, "when not to use", doc.WhenNotToUse, 10, 600)
+	within(t, "output", doc.Example.Output, 1, 1000)
+	within(t, "rationale", doc.Example.Rationale, 10, 400)
+	within(t, "why wrong", doc.AntiExample.WhyWrong, 10, 400)
+	input(t, "example input", doc.Example.Input)
+	input(t, "anti-example input", doc.AntiExample.Input)
+	raw, err := json.Marshal(tool)
+	if err != nil || strings.Contains(string(raw), doc.Summary) {
+		t.Errorf("the provider form of the tool carries the document: %s, %v", raw, err)
 	}
 }
 
@@ -83,6 +100,18 @@ func TestRenderAciDocFragments(t *testing.T) {
 		t.Errorf("guidance of all tools = %s, truncated %t, want %s\n%s", digest, cut, aciGuidanceSHA256, all)
 	}
 	assertAciFragmentBounds(t, tools[0])
+}
+
+func TestRenderAciDocFragmentsIncludesRunCommand(t *testing.T) {
+	t.Parallel()
+	options := CoreExecutionOptions{RunCommandEnabled: true}
+	text, cut := RenderAciDocFragments(CoreExecutionTools(options), CoreExecutionToolNames(options), 1<<20)
+	if cut {
+		t.Fatal("enabled guidance reported truncation")
+	}
+	if !strings.Contains(text, "### run_command\n") {
+		t.Fatalf("enabled guidance has no run_command fragment: %s", text)
+	}
 }
 
 func assertAciFragmentBounds(t *testing.T, base Tool) {
