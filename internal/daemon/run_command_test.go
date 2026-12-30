@@ -937,6 +937,9 @@ func (f *rcExecutorFixture) assertDependencyApproved(t *testing.T) {
 		prefetch.Registry.DestinationID() != "registry-go" {
 		t.Fatalf("prefetch registry = %+v", prefetch.Registry)
 	}
+	if got := prefetch.Registry.Classification(); got != leaf.DataClassificationInternal {
+		t.Fatalf("prefetch classification = %q, want %q", got, leaf.DataClassificationInternal)
+	}
 	<-f.scriptDone
 	res, scriptErr := f.scriptResult()
 	if scriptErr != nil || res.ExitCode != 0 || res.Stdout != "ok" {
@@ -996,6 +999,16 @@ func TestFixExecuteStepDependencyTaintComesFromTrustedPortal(t *testing.T) {
 		},
 		"invalid portal mode fails closed": {
 			edit: invalidPortal, wantOK: false, wantReason: daemon.DependencyReasonLocalOnly,
+		},
+		"duplicate portal alias fails closed": {
+			edit: sandboxedPortal,
+			after: func(f *planFixture) {
+				f.config.set(func(snap *daemon.PlanningConfigSnapshot) {
+					duplicate := snap.Config.Portals[0]
+					snap.Config.Portals = []schemas.PortalPermissions{duplicate, duplicate}
+				})
+			},
+			wantOK: false, wantReason: daemon.DependencyReasonLocalOnly,
 		},
 		"sandboxed portal allows prefetch": {edit: sandboxedPortal, wantOK: true},
 	}
