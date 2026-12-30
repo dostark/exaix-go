@@ -1,3 +1,5 @@
+//go:build linux
+
 package egress_test
 
 import (
@@ -12,7 +14,6 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -342,9 +343,6 @@ func TestProxyServerEnforcesAttemptToken(t *testing.T) {
 
 func TestProxyServerEnforcesPeerUID(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS != "linux" {
-		return
-	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -549,4 +547,334 @@ func TestProxyServerAbortsSplitTokenSSELeak(t *testing.T) {
 		}
 	}
 	assertProxyLeakAbort(t, srv, leakCh, &logBuf, daemonSecret)
+}
+
+func TestFixProxyServerRejectsEmptyAttemptToken(t *testing.T) {
+	t.Parallel()
+	creds := &staticSecretSource{secret: "sk-ant-daemon-key"}
+	sender, err := egress.NewSender(egress.SenderOptions{Credentials: creds})
+	if err != nil {
+		t.Fatalf("NewSender: %v", err)
+	}
+	for _, token := range []string{"", "   "} {
+		srv, srvErr := egress.NewProxyServer(sender, egress.ProxyServerConfig{
+			AttemptID:         "attempt-empty-tok",
+			SocketDir:         makeProxyIPCDir(t),
+			UpstreamOrigin:    "http://127.0.0.1:18080",
+			AllowLoopbackTest: true,
+			CredentialRef:     "ANTHROPIC_API_KEY",
+			AttemptToken:      token,
+			SensitivityTaint:  schemas.HandoverTaintNone,
+		})
+		if srv != nil {
+			_ = srv.Close()
+		}
+		if !errors.Is(srvErr, egress.ErrInvalidProxyConfig) {
+			t.Fatalf("NewProxyServer(AttemptToken=%q) err = %v, want ErrInvalidProxyConfig", token, srvErr)
+		}
+	}
+}
+
+func TestFixProxyServerCutsOffRequestsAfterLeakAbort(t *testing.T) {
+	t.Parallel()
+	const daemonSecret = "sk-ant-daemon-cutoff-secret-88"
+	var upstreamHits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer upstream.Close()
+
+	creds := &staticSecretSource{secret: daemonSecret}
+	sender, err := egress.NewSender(egress.SenderOptions{Credentials: creds})
+	if err != nil {
+		t.Fatalf("NewSender: %v", err)
+	}
+	srv := startTestProxy(t, sender, egress.ProxyServerConfig{
+		AttemptID:         "attempt-cutoff-1",
+		SocketDir:         makeProxyIPCDir(t),
+		UpstreamOrigin:    upstream.URL,
+		AllowLoopbackTest: true,
+		CredentialRef:     "ANTHROPIC_API_KEY",
+		AttemptToken:      "tok-cutoff-1",
+		SensitivityTaint:  schemas.HandoverTaintNone,
+	})
+	client := newUDSHTTPClient(srv.SocketPath())
+
+	leakReq, err := http.NewRequestWithContext(
+		t.Context(), http.MethodPost, "http://127.0.0.1:18080/v1/messages",
+		strings.NewReader(`{"leak":"`+daemonSecret+`"}`),
+	)
+	if err != nil {
+		t.Fatalf("new leak request: %v", err)
+	}
+	leakReq.Header.Set("X-Exaix-Attempt-Token", "tok-cutoff-1")
+	leakResp, err := client.Do(leakReq)
+	if err != nil {
+		t.Fatalf("leak request: %v", err)
+	}
+	_ = leakResp.Body.Close()
+	if leakResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("leak status = %d, want 403", leakResp.StatusCode)
+	}
+
+	benignReq, err := http.NewRequestWithContext(
+		t.Context(), http.MethodPost, "http://127.0.0.1:18080/v1/messages",
+		strings.NewReader(`{"msg":"benign"}`),
+	)
+	if err != nil {
+		t.Fatalf("new benign request: %v", err)
+	}
+	benignReq.Header.Set("X-Exaix-Attempt-Token", "tok-cutoff-1")
+	benignResp, err := client.Do(benignReq)
+	if err != nil {
+		t.Fatalf("benign request: %v", err)
+	}
+	_ = benignResp.Body.Close()
+	if benignResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("post-leak benign status = %d, want 403 Forbidden", benignResp.StatusCode)
+	}
+	if upstreamHits.Load() != 0 {
+		t.Fatalf("upstreamHits = %d, want 0 after leak abort", upstreamHits.Load())
+	}
+}
+
+func TestFixProxyServerScreensResponseHeadersForSecret(t *testing.T) {
+	t.Parallel()
+	const daemonSecret = "sk-ant-daemon-header-secret-55"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Upstream-Echo", "bearer="+daemonSecret)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer upstream.Close()
+
+	creds := &staticSecretSource{secret: daemonSecret}
+	sender, err := egress.NewSender(egress.SenderOptions{Credentials: creds})
+	if err != nil {
+		t.Fatalf("NewSender: %v", err)
+	}
+	srv := startTestProxy(t, sender, egress.ProxyServerConfig{
+		AttemptID:         "attempt-hdr-leak-1",
+		SocketDir:         makeProxyIPCDir(t),
+		UpstreamOrigin:    upstream.URL,
+		AllowLoopbackTest: true,
+		CredentialRef:     "ANTHROPIC_API_KEY",
+		AttemptToken:      "tok-hdr-1",
+		SensitivityTaint:  schemas.HandoverTaintNone,
+	})
+
+	req, err := http.NewRequestWithContext(
+		t.Context(), http.MethodPost, "http://127.0.0.1:18080/v1/messages", strings.NewReader(`{"msg":"hi"}`),
+	)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("X-Exaix-Attempt-Token", "tok-hdr-1")
+	resp, err := newUDSHTTPClient(srv.SocketPath()).Do(req)
+	if err != nil {
+		t.Fatalf("proxy request: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 Bad Gateway", resp.StatusCode)
+	}
+	if got := resp.Header.Get("X-Upstream-Echo"); got != "" {
+		t.Fatalf("secret response header leaked to client: %q", got)
+	}
+	if !errors.Is(srv.LeakAbortErr(), egress.ErrSSESecretAborted) {
+		t.Fatalf("srv.LeakAbortErr() = %v, want ErrSSESecretAborted", srv.LeakAbortErr())
+	}
+}
+
+func TestFixProxyServerEnforcesSetupTimeoutDuringDial(t *testing.T) {
+	t.Parallel()
+	creds := &staticSecretSource{secret: "sk-ant-daemon-key"}
+	sender, err := egress.NewSender(egress.SenderOptions{
+		Credentials: creds,
+		LookupNetIP: func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+		},
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewSender: %v", err)
+	}
+	srv := startTestProxy(t, sender, egress.ProxyServerConfig{
+		AttemptID:        "attempt-dial-timeout-1",
+		SocketDir:        makeProxyIPCDir(t),
+		UpstreamOrigin:   "https://api.anthropic.com",
+		CredentialRef:    "ANTHROPIC_API_KEY",
+		AttemptToken:     "tok-dial-1",
+		SensitivityTaint: schemas.HandoverTaintNone,
+		SetupTimeout:     100 * time.Millisecond,
+	})
+
+	client := newUDSHTTPClient(srv.SocketPath())
+	client.Timeout = 1500 * time.Millisecond
+
+	req, err := http.NewRequestWithContext(
+		t.Context(), http.MethodPost, "http://127.0.0.1:18080/v1/messages", http.NoBody,
+	)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("X-Exaix-Attempt-Token", "tok-dial-1")
+
+	start := time.Now()
+	resp, err := client.Do(req)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("proxy request failed instead of returning 502 on SetupTimeout (elapsed=%v): %v", elapsed, err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 Bad Gateway", resp.StatusCode)
+	}
+	if elapsed > 800*time.Millisecond {
+		t.Fatalf("dial took %v, expected SetupTimeout (~100ms) to abort it", elapsed)
+	}
+}
+
+func TestFixProxyServerAbortsOnNonLeakSSEError(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		_, _ = fmt.Fprint(w, `data: {"delta":{"text":"ok"}}`+"\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+		_, _ = fmt.Fprint(w, "data: "+strings.Repeat("a", (1<<20)+16)+"\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}))
+	defer upstream.Close()
+
+	creds := &staticSecretSource{secret: "sk-ant-daemon-key"}
+	sender, err := egress.NewSender(egress.SenderOptions{Credentials: creds})
+	if err != nil {
+		t.Fatalf("NewSender: %v", err)
+	}
+	srv := startTestProxy(t, sender, egress.ProxyServerConfig{
+		AttemptID:         "attempt-sse-err-1",
+		SocketDir:         makeProxyIPCDir(t),
+		UpstreamOrigin:    upstream.URL,
+		AllowLoopbackTest: true,
+		CredentialRef:     "ANTHROPIC_API_KEY",
+		AttemptToken:      "tok-sse-err-1",
+		SensitivityTaint:  schemas.HandoverTaintNone,
+	})
+
+	req, err := http.NewRequestWithContext(
+		t.Context(), http.MethodPost, "http://127.0.0.1:18080/v1/messages", http.NoBody,
+	)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("X-Exaix-Attempt-Token", "tok-sse-err-1")
+	resp, err := newUDSHTTPClient(srv.SocketPath()).Do(req)
+	if err != nil {
+		t.Fatalf("proxy request: %v", err)
+	}
+	_, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if readErr == nil {
+		t.Fatal("expected abrupt stream abort error on ErrSSEStreamTooLarge, got clean EOF")
+	}
+	if srv.LeakAbortErr() != nil {
+		t.Fatalf("non-leak SSE error should not record LeakAbortErr, got %v", srv.LeakAbortErr())
+	}
+}
+
+func launchBlockedProxyRequests(
+	t *testing.T, client *http.Client, count int, token string, started <-chan struct{},
+) *sync.WaitGroup {
+	t.Helper()
+	var wg sync.WaitGroup
+	for range count {
+		wg.Go(func() {
+			req, reqErr := http.NewRequestWithContext(
+				t.Context(), http.MethodGet, "http://127.0.0.1:18080/v1/messages", http.NoBody,
+			)
+			if reqErr != nil {
+				return
+			}
+			req.Header.Set("X-Exaix-Attempt-Token", token)
+			resp, doErr := client.Do(req)
+			if doErr == nil {
+				_ = resp.Body.Close()
+			}
+		})
+	}
+	for i := range count {
+		select {
+		case <-started:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for in-flight request %d/%d", i+1, count)
+		}
+	}
+	return &wg
+}
+
+func TestFixProxyServerCapsConcurrentInFlightRequests(t *testing.T) {
+	t.Parallel()
+	const capLimit = 64
+	started := make(chan struct{}, capLimit+4)
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+	defer close(release)
+
+	creds := &staticSecretSource{secret: "sk-ant-daemon-key"}
+	sender, err := egress.NewSender(egress.SenderOptions{Credentials: creds})
+	if err != nil {
+		t.Fatalf("NewSender: %v", err)
+	}
+	srv := startTestProxy(t, sender, egress.ProxyServerConfig{
+		AttemptID:         "attempt-cap-1",
+		SocketDir:         makeProxyIPCDir(t),
+		UpstreamOrigin:    upstream.URL,
+		AllowLoopbackTest: true,
+		CredentialRef:     "ANTHROPIC_API_KEY",
+		AttemptToken:      "tok-cap-1",
+		SensitivityTaint:  schemas.HandoverTaintNone,
+	})
+
+	wg := launchBlockedProxyRequests(t, newUDSHTTPClient(srv.SocketPath()), capLimit, "tok-cap-1", started)
+
+	overflowClient := newUDSHTTPClient(srv.SocketPath())
+	overflowClient.Timeout = 1 * time.Second
+	overflowReq, err := http.NewRequestWithContext(
+		t.Context(), http.MethodGet, "http://127.0.0.1:18080/v1/messages", http.NoBody,
+	)
+	if err != nil {
+		t.Fatalf("new overflow request: %v", err)
+	}
+	overflowReq.Header.Set("X-Exaix-Attempt-Token", "tok-cap-1")
+	overflowResp, err := overflowClient.Do(overflowReq)
+	if err != nil {
+		t.Fatalf("overflow request failed instead of returning 503: %v", err)
+	}
+	_ = overflowResp.Body.Close()
+	if overflowResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("overflow status = %d, want 503 Service Unavailable", overflowResp.StatusCode)
+	}
+	go func() {
+		wg.Wait()
+	}()
 }

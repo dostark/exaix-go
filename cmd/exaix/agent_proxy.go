@@ -140,6 +140,7 @@ func (f *tcpToUDSForwarder) relayConn(ctx context.Context, client *net.TCPConn) 
 	})
 	_, _ = io.Copy(client, upstream)
 	_ = client.CloseWrite()
+	_ = client.SetReadDeadline(time.Now())
 	copyWG.Wait()
 }
 

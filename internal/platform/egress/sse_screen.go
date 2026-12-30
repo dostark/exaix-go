@@ -261,15 +261,19 @@ func extractJSONDeltaText(payload []byte) []byte {
 		return nil
 	}
 	var out bytes.Buffer
-	collectDeltaStrings(parsed, &out)
+	collectDeltaStrings(parsed, false, &out)
 	return out.Bytes()
 }
 
-func collectDeltaStrings(value any, out *bytes.Buffer) {
+func collectDeltaStrings(value any, inDeltaKey bool, out *bytes.Buffer) {
 	switch typed := value.(type) {
+	case string:
+		if inDeltaKey {
+			out.WriteString(typed)
+		}
 	case []any:
 		for _, item := range typed {
-			collectDeltaStrings(item, out)
+			collectDeltaStrings(item, inDeltaKey, out)
 		}
 	case map[string]any:
 		keys := make([]string, 0, len(typed))
@@ -278,14 +282,7 @@ func collectDeltaStrings(value any, out *bytes.Buffer) {
 		}
 		slices.Sort(keys)
 		for _, k := range keys {
-			v := typed[k]
-			if str, ok := v.(string); ok {
-				if isDeltaTextKey(k) {
-					out.WriteString(str)
-				}
-				continue
-			}
-			collectDeltaStrings(v, out)
+			collectDeltaStrings(typed[k], isDeltaTextKey(k), out)
 		}
 	}
 }
@@ -293,7 +290,7 @@ func collectDeltaStrings(value any, out *bytes.Buffer) {
 func isDeltaTextKey(key string) bool {
 	switch strings.ToLower(key) {
 	case "text", "partial_json", "thinking", "content", "arguments",
-		"reasoning", "reasoning_content", "output_text", "value", "chunk", "data":
+		"reasoning", "reasoning_content", "output_text", "value", "chunk", "data", "delta":
 		return true
 	default:
 		return false
@@ -314,15 +311,17 @@ func (w *rollingWindow) appendAndContains(chunk []byte, secrets [][]byte) bool {
 		return false
 	}
 	w.buf = append(w.buf, chunk...)
+	matched := false
+	for _, secret := range secrets {
+		if bytes.Contains(w.buf, secret) {
+			matched = true
+			break
+		}
+	}
 	if len(w.buf) > w.limit {
 		keep := w.limit
 		copy(w.buf[:keep], w.buf[len(w.buf)-keep:])
 		w.buf = w.buf[:keep]
 	}
-	for _, secret := range secrets {
-		if bytes.Contains(w.buf, secret) {
-			return true
-		}
-	}
-	return false
+	return matched
 }

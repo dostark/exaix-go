@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTCPToUDSForwarderRelaysBytes(t *testing.T) {
@@ -124,4 +125,65 @@ func TestAgentProxyHasZeroNetHTTPImport(t *testing.T) {
 			t.Fatalf("agent_proxy.go must not import %q", path)
 		}
 	}
+}
+
+func TestFixTCPToUDSForwarderReleasesSlotWhenUpstreamCloses(t *testing.T) {
+	t.Parallel()
+	sockPath := filepath.Join(t.TempDir(), "proxy.sock")
+
+	var lc net.ListenConfig
+	udsListener, err := lc.Listen(t.Context(), "unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	t.Cleanup(func() { _ = udsListener.Close() })
+
+	go func() {
+		conn, acceptErr := udsListener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		buf := make([]byte, 16)
+		_, _ = conn.Read(buf)
+		_, _ = conn.Write([]byte("ok"))
+	}()
+
+	fwd, err := startTCPToUDSForwarder(t.Context(), sockPath)
+	if err != nil {
+		t.Fatalf("startTCPToUDSForwarder: %v", err)
+	}
+
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(fwd.Port()))
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatalf("dial tcp forwarder: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	if _, writeErr := conn.Write([]byte("x")); writeErr != nil {
+		t.Fatalf("write tcp: %v", writeErr)
+	}
+	// Deliberately do NOT call CloseWrite() or Close() on conn.
+	got, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatalf("read tcp: %v", err)
+	}
+	if string(got) != "ok" {
+		t.Fatalf("got = %q, want ok", string(got))
+	}
+
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	timer := time.NewTimer(1 * time.Second)
+	defer timer.Stop()
+	for len(fwd.sem) > 0 {
+		select {
+		case <-ticker.C:
+		case <-timer.C:
+			_ = fwd.Close()
+			t.Fatalf("relay slot still held (%d) after upstream closed while client kept socket open", len(fwd.sem))
+		}
+	}
+	_ = fwd.Close()
 }

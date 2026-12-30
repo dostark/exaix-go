@@ -30,6 +30,7 @@ const (
 
 	defaultProxyMaxRequestBytes  int64 = 8 << 20
 	defaultProxyMaxResponseBytes int64 = 16 << 20
+	defaultProxyMaxInFlight            = 64
 	defaultProxySetupTimeout           = 15 * time.Second
 	proxyReadHeaderTimeout             = 10 * time.Second
 	proxyShutdownTimeout               = 5 * time.Second
@@ -41,15 +42,19 @@ const (
 	headerContentType        = "Content-Type"
 	sseMediaType             = "text/event-stream"
 
-	proxyReasonUnauthorized   = "proxy_unauthorized"
-	proxyReasonLocalOnlyTaint = "local_only_taint"
-	proxyReasonSSRFDenied     = "ssrf_host_denied"
-	proxyReasonDNSRefused     = "dns_address_refused"
-	proxyReasonCredFailed     = "credential_unavailable" //nolint:gosec // Structured refusal reason code.
-	proxyReasonRedirectDenied = "redirect_refused"
-	proxyReasonEncodingDenied = "content_encoding_refused"
-	proxyReasonBodyLeak       = "outbound_body_secret"
-	proxyReasonRespLeak       = "response_body_secret"
+	proxyReasonUnauthorized    = "proxy_unauthorized"
+	proxyReasonLocalOnlyTaint  = "local_only_taint"
+	proxyReasonSSRFDenied      = "ssrf_host_denied"
+	proxyReasonDNSRefused      = "dns_address_refused"
+	proxyReasonCredFailed      = "credential_unavailable" //nolint:gosec // Structured refusal reason code.
+	proxyReasonRedirectDenied  = "redirect_refused"
+	proxyReasonEncodingDenied  = "content_encoding_refused"
+	proxyReasonBodyLeak        = "outbound_body_secret"
+	proxyReasonRespLeak        = "response_body_secret"
+	proxyReasonRespHeaderLeak  = "response_header_secret"
+	proxyReasonLeakParked      = "attempt_leak_parked"
+	proxyReasonSSEStreamFailed = "sse_stream_failed"
+	proxyReasonBusy            = "proxy_concurrency_limit"
 )
 
 // ErrInvalidProxyConfig reports invalid or missing ProxyServerConfig fields.
@@ -93,6 +98,7 @@ type ProxyServer struct {
 	listener  net.Listener
 	rawUnix   *net.UnixListener
 	server    *http.Server
+	inFlight  chan struct{}
 	closeOnce sync.Once
 	closeErr  error
 	leakMu    sync.Mutex
@@ -124,6 +130,7 @@ func NewProxyServer(sender *Sender, cfg ProxyServerConfig) (*ProxyServer, error)
 		path:     sockPath,
 		rawUnix:  unixLn,
 		listener: wrapPeerCredListener(unixLn, normalized.AllowedPeerUIDs),
+		inFlight: make(chan struct{}, defaultProxyMaxInFlight),
 	}
 	ps.server = &http.Server{
 		Handler:           http.HandlerFunc(ps.serveHTTP),
@@ -178,7 +185,8 @@ func (p *ProxyServer) Close() error {
 }
 
 func validateProxyConfig(sender *Sender, cfg ProxyServerConfig) (leaf.EgressOrigin, ProxyServerConfig, error) {
-	if sender == nil || cfg.AttemptID == "" || cfg.SocketDir == "" || cfg.CredentialRef == "" {
+	if sender == nil || cfg.AttemptID == "" || cfg.SocketDir == "" || cfg.CredentialRef == "" ||
+		strings.TrimSpace(cfg.AttemptToken) == "" {
 		return leaf.EgressOrigin{}, ProxyServerConfig{}, ErrInvalidProxyConfig
 	}
 	origin, err := leaf.ParseCanonicalEgressOrigin(cfg.UpstreamOrigin)
@@ -218,6 +226,17 @@ func proxyOriginAllowed(origin leaf.EgressOrigin, allowLoopback bool) bool {
 }
 
 func (p *ProxyServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	if p.LeakAbortErr() != nil {
+		p.refuseHTTP(w, http.StatusForbidden, proxyReasonLeakParked)
+		return
+	}
+	select {
+	case p.inFlight <- struct{}{}:
+		defer func() { <-p.inFlight }()
+	default:
+		p.refuseHTTP(w, http.StatusServiceUnavailable, proxyReasonBusy)
+		return
+	}
 	if r.Method == http.MethodConnect {
 		p.refuseHTTP(w, http.StatusMethodNotAllowed, proxyReasonSSRFDenied)
 		return
@@ -243,7 +262,7 @@ func (p *ProxyServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (p *ProxyServer) authorizedToken(r *http.Request) bool {
 	if p.cfg.AttemptToken == "" {
-		return true
+		return false
 	}
 	expected := []byte(p.cfg.AttemptToken)
 	candidates := []string{
@@ -326,8 +345,8 @@ func (p *ProxyServer) executePinnedUpstream(
 		return
 	}
 	setupCtx, cancelSetup := context.WithTimeout(ctx, p.cfg.SetupTimeout)
+	defer cancelSetup()
 	dialAddr, err := p.sender.checkedDialAddress(setupCtx, p.origin)
-	cancelSetup()
 	if err != nil {
 		p.refuseHTTP(w, http.StatusForbidden, proxyReasonDNSRefused)
 		return
@@ -338,7 +357,14 @@ func (p *ProxyServer) executePinnedUpstream(
 		return
 	}
 	transport := p.sender.newPinnedHTTP1Transport(p.origin, dialAddr)
-	resp, err := transport.RoundTrip(outReq)
+	cc, err := transport.NewClientConn(setupCtx, p.origin.Scheme, p.origin.HostPort())
+	cancelSetup()
+	if err != nil {
+		p.refuseHTTP(w, http.StatusBadGateway, proxyReasonDNSRefused)
+		return
+	}
+	defer func() { _ = cc.Close() }()
+	resp, err := cc.RoundTrip(outReq)
 	if err != nil {
 		p.refuseHTTP(w, http.StatusBadGateway, proxyReasonDNSRefused)
 		return
@@ -385,6 +411,11 @@ func (p *ProxyServer) writeScreenedResponse(
 		p.refuseHTTP(w, http.StatusBadGateway, proxyReasonEncodingDenied)
 		return
 	}
+	if responseHeadersContainSecret(resp.Header, secretBytes) {
+		p.recordLeakAbort(proxyReasonRespHeaderLeak)
+		p.refuseHTTP(w, http.StatusBadGateway, proxyReasonRespHeaderLeak)
+		return
+	}
 	if isSSEContentType(resp.Header.Get(headerContentType)) {
 		copySafeResponseHeaders(w.Header(), resp.Header)
 		w.WriteHeader(resp.StatusCode)
@@ -398,6 +429,15 @@ func (p *ProxyServer) writeScreenedResponse(
 		})
 		if abortErr, ok := errors.AsType[*SSESecretAbortError](err); ok {
 			p.storeLeakAbort(abortErr)
+			panic(http.ErrAbortHandler)
+		}
+		if err != nil && ctx.Err() == nil {
+			p.logger.Warn(
+				recordEgressRefused,
+				fieldAttemptID, p.cfg.AttemptID,
+				fieldOrigin, p.origin.Origin,
+				fieldReason, proxyReasonSSEStreamFailed,
+			)
 			panic(http.ErrAbortHandler)
 		}
 		return
@@ -452,6 +492,20 @@ func containsSecretInPayload(secretBytes, payload []byte) bool {
 		return false
 	}
 	return bytes.Contains(payload, secretBytes) || containsReflectedSecretJSON(secretBytes, payload)
+}
+
+func responseHeadersContainSecret(headers http.Header, secretBytes []byte) bool {
+	if len(secretBytes) == 0 {
+		return false
+	}
+	for _, vals := range headers {
+		for _, v := range vals {
+			if containsSecretInPayload(secretBytes, []byte(v)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isSSEContentType(contentType string) bool {

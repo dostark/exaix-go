@@ -185,3 +185,83 @@ func TestScreenSSEStreamBoundsAndCancel(t *testing.T) {
 		}
 	})
 }
+
+func TestFixSSERollingWindowChecksBeforeTruncation(t *testing.T) {
+	t.Parallel()
+	secret := []byte("sk-ant-secret-987654")
+	padding := strings.Repeat("x", egress.DefaultSSEScreenWindowBytes+1024)
+
+	tests := []struct {
+		name      string
+		stream    string
+		forbidden string
+	}{
+		{
+			name: "split secret followed by trailing padding larger than window",
+			stream: `data: {"delta":{"text":"prefix sk-"}}` + "\n\n" +
+				`data: {"delta":{"text":"ant-secret-987654` + padding + `"}}` + "\n\n",
+			forbidden: "ant-secret-987654",
+		},
+		{
+			name:      "single raw data frame larger than window with secret at start",
+			stream:    "data: sk-ant-secret-987654 " + padding + "\n\n",
+			forbidden: "sk-ant-secret-987654",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var dst recordingFlusher
+			var logBuf bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+			err := egress.ScreenSSEStream(t.Context(), &dst, strings.NewReader(tt.stream), egress.SSEScreenOptions{
+				AttemptID: "attempt-sse-1",
+				Secrets:   [][]byte{secret},
+				Logger:    logger,
+			})
+			assertSSESecretAborted(t, err, dst.String(), logBuf.String(), string(secret), tt.forbidden)
+		})
+	}
+}
+
+func TestFixSSEOpenAIResponsesDeltaAndArrayElements(t *testing.T) {
+	t.Parallel()
+	secret := []byte("sk-ant-secret-987654")
+
+	tests := []struct {
+		name      string
+		stream    string
+		forbidden string
+	}{
+		{
+			name: "openai responses output_text delta string leaf",
+			stream: `data: {"type":"response.output_text.delta","delta":"prefix sk-"}` + "\n\n" +
+				`data: {"type":"response.output_text.delta","delta":"ant-secret-987654"}` + "\n\n",
+			forbidden: "ant-secret-987654",
+		},
+		{
+			name: "string elements inside array under delta key",
+			stream: `data: {"content":["prefix sk-"]}` + "\n\n" +
+				`data: {"content":["ant-secret-987654"]}` + "\n\n",
+			forbidden: "ant-secret-987654",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var dst recordingFlusher
+			var logBuf bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+			err := egress.ScreenSSEStream(t.Context(), &dst, strings.NewReader(tt.stream), egress.SSEScreenOptions{
+				AttemptID: "attempt-sse-1",
+				Secrets:   [][]byte{secret},
+				Logger:    logger,
+			})
+			assertSSESecretAborted(t, err, dst.String(), logBuf.String(), string(secret), tt.forbidden)
+		})
+	}
+}
