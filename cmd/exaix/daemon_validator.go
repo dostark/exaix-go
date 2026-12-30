@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"strings"
 
@@ -105,7 +106,7 @@ func ensureRunDepsRoot(root string, paths schemas.PathsConfig) (string, error) {
 	if root == "" || configured == "" {
 		return "", nil
 	}
-	if !validRunDepsConfigPath(configured) {
+	if !validRunDepsConfigPath(paths) {
 		return "", errValidationDepsRoot
 	}
 	resolved, _, err := platform.EnsureLocalDir(root, configured)
@@ -118,8 +119,9 @@ func ensureRunDepsRoot(root string, paths schemas.PathsConfig) (string, error) {
 	return resolved, nil
 }
 
-// validRunDepsConfigPath reports whether configured is a clean local relative path outside the denied mount names.
-func validRunDepsConfigPath(configured string) bool {
+// validRunDepsConfigPath reports whether paths.Deps is a clean local path outside denied names and paths.Runtime.
+func validRunDepsConfigPath(paths schemas.PathsConfig) bool {
+	configured := paths.Deps
 	if configured == "" || filepath.IsAbs(configured) || filepath.Clean(configured) != configured ||
 		strings.ContainsAny(configured, "\\:\x00") {
 		return false
@@ -130,7 +132,18 @@ func validRunDepsConfigPath(configured string) bool {
 			return false
 		}
 	}
-	return true
+	return !runDepsOverlapsRuntime(configured, paths.Runtime)
+}
+
+// runDepsOverlapsRuntime reports whether deps equals, lies inside or contains runtime.
+func runDepsOverlapsRuntime(deps, runtime string) bool {
+	cleanDeps, cleanRuntime := pathpkg.Clean(deps), pathpkg.Clean(runtime)
+	if cleanDeps == "." {
+		return true
+	}
+	return cleanDeps == cleanRuntime ||
+		strings.HasPrefix(cleanDeps, cleanRuntime+"/") ||
+		strings.HasPrefix(cleanRuntime, cleanDeps+"/")
 }
 
 // ensureRunDepsDir returns one run-scoped owner-only dependency cache directory.

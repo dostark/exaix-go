@@ -432,6 +432,7 @@ func TestFixRunDepsRootUsesConfiguredDepsPath(t *testing.T) {
 
 	customRoot := resolvedTempDir(t)
 	customCfg := defaultCfg
+	customCfg.Paths.Runtime = "state"
 	customCfg.Paths.Deps = "cache/deps"
 	customDeps, err := ensureRunDepsRoot(customRoot, customCfg.Paths)
 	if err != nil {
@@ -463,6 +464,26 @@ func TestFixRunDepsRootUsesConfiguredDepsPath(t *testing.T) {
 			paths.Deps = configured
 			if _, depsErr := ensureRunDepsRoot(testRoot, paths); depsErr == nil {
 				t.Fatalf("ensureRunDepsRoot(%q) succeeded, want refusal", configured)
+			}
+		})
+	}
+
+	runtimeOverlaps := []struct {
+		name, runtime, deps string
+	}{
+		{"equal", "state", "state"},
+		{"inside", "state", "state/deps"},
+		{"ancestor", "state/cache", "state"},
+	}
+	for _, tc := range runtimeOverlaps {
+		t.Run("runtime overlap "+tc.name, func(t *testing.T) {
+			testRoot := resolvedTempDir(t)
+			paths := defaultCfg.Paths
+			paths.Runtime = tc.runtime
+			paths.Deps = tc.deps
+			if _, depsErr := ensureRunDepsRoot(testRoot, paths); !errors.Is(depsErr, errValidationDepsRoot) {
+				t.Fatalf("ensureRunDepsRoot(runtime=%q, deps=%q) error = %v, want %v",
+					tc.runtime, tc.deps, depsErr, errValidationDepsRoot)
 			}
 		})
 	}

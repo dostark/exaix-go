@@ -366,6 +366,41 @@ func TestConfigSubSchemasAndRefinements(t *testing.T) {
 				"[system]\nroot=\"/w\"\n[paths]\ndeps=\"cache/daemon.sock\"\n", "paths.deps", IssueInvalidValue,
 			},
 			{
+				"deps empty", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\ndeps=\"\"\n", "paths.deps", IssueInvalidValue,
+			},
+			{
+				"deps dot", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\ndeps=\".\"\n", "paths.deps", IssueInvalidValue,
+			},
+			{
+				"deps control character", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\ndeps=\"cache\\u0001deps\"\n", "paths.deps", IssueInvalidValue,
+			},
+			{
+				"deps backslash", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\ndeps='cache\\deps'\n", "paths.deps", IssueInvalidValue,
+			},
+			{
+				"deps colon", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\ndeps=\"cache:deps\"\n", "paths.deps", IssueInvalidValue,
+			},
+			{
+				"deps inside custom runtime", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\nruntime=\"state\"\ndeps=\"state/deps\"\n",
+				"paths.deps", IssueInvalidValue,
+			},
+			{
+				"deps equal custom runtime", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\nruntime=\"state\"\ndeps=\"state\"\n",
+				"paths.deps", IssueInvalidValue,
+			},
+			{
+				"deps ancestor of custom runtime", "config.ConfigSchema",
+				"[system]\nroot=\"/w\"\n[paths]\nruntime=\"state/nested\"\ndeps=\"state\"\n",
+				"paths.deps", IssueInvalidValue,
+			},
+			{
 				"response calls below turn cap", "config.ConfigSchema",
 				"[system]\nroot=\"/w\"\n[tools]\nmax_calls_per_turn=8\nmax_response_calls=4\n",
 				"tools.max_response_calls", IssueCustom,
@@ -393,6 +428,13 @@ func TestConfigSubSchemasAndRefinements(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("validDepsConfigPath rejects invalid UTF-8", func(t *testing.T) {
+		t.Parallel()
+		if validDepsConfigPath("cache/\xffdeps") {
+			t.Fatal("validDepsConfigPath accepted invalid UTF-8")
+		}
+	})
 }
 
 func TestPathsDepsConfigDefaultsAndAcceptsLocalPaths(t *testing.T) {
@@ -409,6 +451,12 @@ func TestPathsDepsConfigDefaultsAndAcceptsLocalPaths(t *testing.T) {
 		if cfg.Paths.Deps != configured {
 			t.Fatalf("paths.deps = %q, want %q", cfg.Paths.Deps, configured)
 		}
+	}
+	customRuntime := mustDecodeConfig(t, []byte(
+		"[system]\nroot = \"/w\"\n[paths]\nruntime = \"state\"\ndeps = \"cache/deps\"\n"))
+	if customRuntime.Paths.Deps != "cache/deps" || customRuntime.Paths.Runtime != "state" {
+		t.Fatalf("custom paths runtime=%q deps=%q, want state/cache/deps",
+			customRuntime.Paths.Runtime, customRuntime.Paths.Deps)
 	}
 }
 

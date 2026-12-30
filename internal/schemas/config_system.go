@@ -170,8 +170,24 @@ func decodePathsConfig(val Value, fallback PathsConfig, base Path, issues []Issu
 			Path: base.Append(KeySeg(keyDeps)), Code: IssueInvalidValue,
 			Message: "paths.deps must be a clean relative path outside .exa and daemon.sock",
 		})
+	} else if depsOverlapsRuntime(out.Deps, out.Runtime) {
+		issues = append(issues, Issue{
+			Path: base.Append(KeySeg(keyDeps)), Code: IssueInvalidValue,
+			Message: "paths.deps must not overlap paths.runtime",
+		})
 	}
 	return out, issues
+}
+
+// depsOverlapsRuntime reports whether deps equals, lies inside or contains runtime.
+func depsOverlapsRuntime(deps, runtime string) bool {
+	cleanDeps, cleanRuntime := path.Clean(deps), path.Clean(runtime)
+	if cleanDeps == "." {
+		return true
+	}
+	return cleanDeps == cleanRuntime ||
+		strings.HasPrefix(cleanDeps, cleanRuntime+"/") ||
+		strings.HasPrefix(cleanRuntime, cleanDeps+"/")
 }
 
 // validDepsConfigPath reports whether raw is a clean, local, portable path whose segments are not denied mount names.
