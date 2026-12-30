@@ -385,9 +385,16 @@ func newPass1FixtureWithFiles(
 	t *testing.T, baseFiles, candidateFiles map[string]string,
 ) *pass1Fixture {
 	t.Helper()
+	return newPass1FixtureWithBase(t, baseFiles, candidateFiles, pass1BaseSHA)
+}
+
+func newPass1FixtureWithBase(
+	t *testing.T, baseFiles, candidateFiles map[string]string, baseSHA string,
+) *pass1Fixture {
+	t.Helper()
 	f := newPlanFixture(t, func(s *planFixtureSpec) {
 		s.repository = schemas.RunRepository{
-			ID: "portal/" + planAlias, BaseRef: "main", BaseSHA: pass1BaseSHA,
+			ID: "portal/" + planAlias, BaseRef: "main", BaseSHA: baseSHA,
 		}
 		s.plan = planWithTools("write_file")
 	})
@@ -412,8 +419,12 @@ func newPass1FixtureWithFiles(
 		t.Fatal(err)
 	}
 	baseManifest := pass1Manifest(t, baseFiles)
+	baseCommit := baseSHA
+	if baseSHA == strings.Repeat("0", 40) {
+		baseCommit = pass1BaseSHA
+	}
 	brokerFake := newPass1FakeBroker()
-	baseExport := brokerFake.addExport(t, l0.GitOID(pass1BaseSHA), baseFiles)
+	baseExport := brokerFake.addExport(t, l0.GitOID(baseCommit), baseFiles)
 	brokerFake.addExport(t, commitOID, candidateFiles)
 	if baseExport.Manifest.ObjectFormat == "" {
 		t.Fatal("base export missing format")
@@ -468,7 +479,7 @@ func newPass1FixtureWithFiles(
 		commit: commitOID, treeOID: treeOID,
 		receipts: receipts, baseManif: baseManifest, candManif: candManifest,
 	}
-	fixture.setFinalEffect(t, 1, 1, l0.GitOID(pass1BaseSHA),
+	fixture.setFinalEffect(t, 1, 1, l0.GitOID(baseCommit),
 		l0.ZeroGitOID(l0.GitObjectFormatSHA1), candManifest)
 	return fixture
 }
@@ -763,6 +774,93 @@ func TestFixPass1UsesTrustedRunBaseAcrossStepsAndRounds(t *testing.T) {
 	}
 }
 
+func TestFixPass1PlaceholderMultiStepMergesAgainstOriginalRunBase(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		baseFiles := map[string]string{
+			"src/main.go": pass1BaseSource, "pkg/a_test.go": pass1BaseTest,
+		}
+		stepOneFiles := map[string]string{
+			"src/main.go":   "package main\nfunc main() { println(\"step one\") }\n",
+			"pkg/a_test.go": pass1BaseTest,
+		}
+		candidateFiles := map[string]string{
+			"src/main.go":   "package main\nfunc main() { println(\"fixed\") }\n",
+			"pkg/a_test.go": pass1BaseTest,
+		}
+		placeholder := strings.Repeat("0", 40)
+		p := newPass1FixtureWithBase(t, baseFiles, candidateFiles, placeholder)
+		p.broker.addExport(t, l0.GitOID(pass1StepCommit), stepOneFiles)
+		setProgress(p.progress, l1.StepProgress{
+			Committed: 2, CommittedRound: 1, Round: 1,
+			Head: string(p.commit), Tree: string(p.treeOID),
+			RunBase: pass1BaseSHA, ExportedBase: pass1StepCommit,
+			PendingStep: 3, PendingRound: 1,
+		})
+		p.setFinalEffect(t, 2, 1, l0.GitOID(pass1StepCommit),
+			l0.GitOID(pass1StepCommit), p.candManif)
+		p.run(t)
+		if state := lastParkRunState(p.f); state != leaf.RunStateIntegrated {
+			t.Fatalf("run state = %q, want integrated", state)
+		}
+		if len(p.broker.mergeCalls) != 1 {
+			t.Fatalf("merge calls = %d, want 1", len(p.broker.mergeCalls))
+		}
+		if got := p.broker.mergeCalls[0].ExpectedBase; got != l0.GitOID(pass1BaseSHA) {
+			t.Fatalf("merge expected base = %s, want original run base %s", got, pass1BaseSHA)
+		}
+		if p.runner.calls != 1 || p.trees.calls != 1 {
+			t.Fatalf("validator calls = %d tree calls = %d, want 1 each", p.runner.calls, p.trees.calls)
+		}
+	})
+}
+
+func TestFixPass1PlaceholderMultiStepCatchesEarlierStepTamper(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		baseFiles := map[string]string{
+			"src/main.go": pass1BaseSource, "pkg/a_test.go": pass1BaseTest,
+		}
+		stepOneFiles := map[string]string{
+			"src/main.go": pass1BaseSource, "pkg/a_test.go": "package pkg\n// weakened\n",
+		}
+		candidateFiles := map[string]string{
+			"src/main.go":   "package main\nfunc main() { println(\"fixed\") }\n",
+			"pkg/a_test.go": "package pkg\n// weakened\n",
+		}
+		placeholder := strings.Repeat("0", 40)
+		p := newPass1FixtureWithBase(t, baseFiles, candidateFiles, placeholder)
+		p.broker.addExport(t, l0.GitOID(pass1StepCommit), stepOneFiles)
+		setProgress(p.progress, l1.StepProgress{
+			Committed: 2, CommittedRound: 1, Round: 1,
+			Head: string(p.commit), Tree: string(p.treeOID),
+			RunBase: pass1BaseSHA, ExportedBase: pass1StepCommit,
+			PendingStep: 3, PendingRound: 1,
+		})
+		p.setFinalEffect(t, 2, 1, l0.GitOID(pass1StepCommit),
+			l0.GitOID(pass1StepCommit), p.candManif)
+		p.run(t)
+		if state := lastParkRunState(p.f); state != leaf.RunStateParked {
+			t.Fatalf("run state = %q, want parked for tamper", state)
+		}
+		if _, err := schemas.DecodeEscalation(
+			mustEscalation(t, p.f, "tamper_rule"), schemas.DefaultLimits()); err != nil {
+			t.Fatalf("tamper escalation: %v", err)
+		}
+		rows := p.f.journal.rowsOf(daemon.EventTamperParked)
+		if len(rows) != 1 {
+			t.Fatalf("tamper rows = %d, want 1", len(rows))
+		}
+		payload := decodeRowPayload(t, rows[0])
+		if paths, ok := payload["paths"].([]any); !ok || len(paths) != 1 ||
+			paths[0] != "pkg/a_test.go" {
+			t.Fatalf("tamper paths = %v, want pkg/a_test.go", payload["paths"])
+		}
+		if len(p.broker.mergeCalls) != 0 || p.runner.calls != 0 {
+			t.Fatalf("merge=%d validator=%d, want none after tamper",
+				len(p.broker.mergeCalls), p.runner.calls)
+		}
+	})
+}
+
 func TestFixPass1RejectsTamperedPlanSlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPass1Fixture(t, "package pkg\n// weakened\n", callCommitOptions{})
@@ -1039,6 +1137,24 @@ func TestFixPass1UsesApprovedPrefetchCacheWithoutNewPrefetch(t *testing.T) {
 		}
 		if raw := p.trees.tree.depsFiles[depMarker]; !strings.Contains(raw, "dep.example/v1") {
 			t.Fatalf("approved cache changed during validation: %q", raw)
+		}
+	})
+}
+
+func TestFixPass1HandOverFailureReclaimsBeforeRelease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPass1Fixture(t, "", callCommitOptions{source: "package main\nfunc main() { println(\"fixed\") }\n"})
+		p.trees.tree = &pass1FakeTree{handOverErr: errors.New("handover failed")}
+		p.run(t)
+		events := p.trees.tree.snapshot()
+		if !slices.Equal(events, []string{"handover", "reclaim", "release"}) {
+			t.Fatalf("validation tree lifecycle = %v, want handover, reclaim, release", events)
+		}
+		if !p.trees.tree.released || p.trees.tree.releaseCalls != 1 {
+			t.Fatalf("validation tree released=%v calls=%d", p.trees.tree.released, p.trees.tree.releaseCalls)
+		}
+		if len(p.broker.mergeCalls) != 0 {
+			t.Fatalf("merge calls = %d, want none after handover failure", len(p.broker.mergeCalls))
 		}
 	})
 }

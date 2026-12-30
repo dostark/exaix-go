@@ -212,6 +212,7 @@ type StepProgress struct {
 	HeldAttemptRound      int
 	PendingStep           int
 	PendingRound          int
+	RunBase               string // commit of the earliest base export in the run
 	ExportedBase          string // commit of the latest base export
 	EffectIntent          *schemas.EffectIntent
 	EffectStatus          leaf.EffectStatus

@@ -174,22 +174,59 @@ func (c *AttemptCoordinator) commandConfig() PlanningConfigSnapshot {
 
 func (h *attemptHandler) runCommandContainer(
 	ctx context.Context, setup runCommandSetup, req RunCommandRequest,
-) (RunCommandResult, error) {
+) (result RunCommandResult, retErr error) {
 	commandID, err := h.coordinator.cfg.NewID()
 	if err != nil {
 		return RunCommandResult{}, err
 	}
+	depsDir := setup.workspace.DepsDir()
+	if handOverErr := h.handOverCommandDeps(ctx, depsDir); handOverErr != nil {
+		return RunCommandResult{}, handOverErr
+	}
+	defer func() {
+		if reclaimErr := h.reclaimCommandDeps(ctx, depsDir); reclaimErr != nil {
+			retErr = errors.Join(retErr, reclaimErr)
+		}
+	}()
 	command := append([]string{req.Command}, req.Args...)
 	raw, err := setup.runner.RunCommand(ctx, CommandRunSpec{
 		CommandID: commandID, Command: command,
 		WorkRoot: setup.workspace.WorkDir(), WorkDir: setup.workspace.WorkDir(),
-		DepsRoot: setup.workspace.DepsDir(), DepsDir: setup.workspace.DepsDir(),
+		DepsRoot: depsDir, DepsDir: depsDir,
 		Cwd: req.Cwd, Config: setup.cfg,
 	})
 	if err != nil {
 		return RunCommandResult{}, err
 	}
 	return RunCommandResult(raw), nil
+}
+
+func (h *attemptHandler) handOverCommandDeps(ctx context.Context, depsDir string) error {
+	if depsDir == "" {
+		return nil
+	}
+	runtime := h.coordinator.seams.Runtime
+	if runtime == nil {
+		return errRunCommandDenied
+	}
+	if err := runtime.HandOverWork(ctx, depsDir); err != nil {
+		return fmt.Errorf("%w: deps handover", errRunCommandDenied)
+	}
+	return nil
+}
+
+func (h *attemptHandler) reclaimCommandDeps(ctx context.Context, depsDir string) error {
+	if depsDir == "" {
+		return nil
+	}
+	runtime := h.coordinator.seams.Runtime
+	if runtime == nil {
+		return errRunCommandDenied
+	}
+	if err := runtime.ReclaimWork(context.WithoutCancel(ctx), depsDir); err != nil {
+		return fmt.Errorf("%w: deps reclaim", errRunCommandDenied)
+	}
+	return nil
 }
 
 func (h *attemptHandler) resolveDependencyUnavailable(

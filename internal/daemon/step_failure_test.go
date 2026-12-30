@@ -80,6 +80,9 @@ func (d *durableRun) RunStepProgress(ctx context.Context, runID leaf.RunID) (l1.
 		if err := json.Unmarshal(row.Payload, &base); err != nil {
 			return l1.StepProgress{}, err
 		}
+		if progress.RunBase == "" {
+			progress.RunBase = base.Commit
+		}
 		progress.ExportedBase = base.Commit
 	}
 	d.extendRounds(&progress)

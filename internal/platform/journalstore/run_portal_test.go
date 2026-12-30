@@ -486,25 +486,26 @@ func TestRunStepProgressReadsExportedBase(t *testing.T) {
 	older, newer := strings.Repeat("1", 40), strings.Repeat("2", 40)
 	rows := newPortalRows(t)
 	rows.store.SetRunSlotReader(emptyRunSlots{})
-	read := func() (string, error) {
+	read := func() (runBase, exported string, err error) {
 		progress, err := rows.store.RunStepProgress(t.Context(), portalRunID)
-		return progress.ExportedBase, err
+		return progress.RunBase, progress.ExportedBase, err
 	}
-	if got, err := read(); got != "" || err != nil {
-		t.Fatalf("base without a row = %q, %v", got, err)
+	if runBase, exported, err := read(); runBase != "" || exported != "" || err != nil {
+		t.Fatalf("base without a row = %q/%q, %v", runBase, exported, err)
 	}
 	rows.row(portalRunID, executionExportedAction, "", payload(older, nil), nil)
 	rows.row(portalRunID, executionExportedAction, "", payload(newer, nil), nil)
-	if got, err := read(); got != newer || err != nil {
-		t.Fatalf("base = %q, %v, want the latest commit %s", got, err, newer)
+	if runBase, exported, err := read(); runBase != older || exported != newer || err != nil {
+		t.Fatalf("base = %q/%q, %v, want earliest %s and latest %s", runBase, exported, err, older, newer)
 	}
 	for name, edits := range map[string]fields{
 		"other run": {"run_id": "other"}, "no step": {"step": 0}, "no round": {"round": 0},
 		"format": {"object_format": "sha256"}, "unknown field": {"extra": 1},
 	} {
 		rows.row(portalRunID, executionExportedAction, "", payload(newer, edits), nil)
-		if got, err := read(); got != "" || KindOf(err) != StoreNotJournal {
-			t.Errorf("%s base = %q, %v, want a refusal", name, got, err)
+		if runBase, exported, err := read(); runBase != "" || exported != "" ||
+			KindOf(err) != StoreNotJournal {
+			t.Errorf("%s base = %q/%q, %v, want a refusal", name, runBase, exported, err)
 		}
 	}
 }

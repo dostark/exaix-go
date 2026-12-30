@@ -176,6 +176,9 @@ func assertCommandExpectedValues(t *testing.T, spec oci.CommandRunSpec, args []s
 	}
 	wantEnv := []string{
 		"HOME=/tmp", "TMPDIR=/tmp", "GOPROXY=off", "GOSUMDB=off",
+		"GOPATH=/deps/go", "GOMODCACHE=/deps/go/modcache", "GOCACHE=/tmp/go-build-cache",
+		"GOTMPDIR=/tmp", "GOENV=off", "GOTOOLCHAIN=local", "GOWORK=off",
+		"GOFLAGS=-mod=readonly", "GOVCS=*:off",
 		"npm_config_offline=true", "npm_config_ignore_scripts=true", "PIP_NO_INDEX=1",
 	}
 	if got := flagArgValues(args, "--env"); !slices.Equal(got, wantEnv) {
@@ -194,13 +197,18 @@ func assertCommandForbiddenValues(t *testing.T, args []string) {
 	t.Helper()
 	forbidden := []string{
 		attempt.EnvAttemptToken, "/staging", "worker.sock", "seccomp=", "seccomp_worker",
-		"--env-file", "--userns", "PATH=", "daemon.sock",
+		"--env-file", "--userns", "daemon.sock",
 	}
 	for _, arg := range args {
 		for _, word := range forbidden {
 			if strings.Contains(arg, word) {
 				t.Errorf("argv carries forbidden %q in %q", word, arg)
 			}
+		}
+	}
+	for _, value := range flagArgValues(args, "--env") {
+		if strings.HasPrefix(value, "PATH=") {
+			t.Errorf("argv carries forbidden host PATH env %q", value)
 		}
 	}
 }

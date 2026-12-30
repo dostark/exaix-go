@@ -382,10 +382,10 @@ func trustedRunBaseOID(
 ) (l0.GitOID, error) {
 	placeholder := strings.Repeat("0", zeroRevisionLength)
 	if baseRevision == placeholder || baseRevision == string(l0.ZeroGitOID(format)) {
-		if progress.ExportedBase != "" {
-			baseOID, err := l0.ParseGitOID(format, progress.ExportedBase)
+		if progress.RunBase != "" {
+			baseOID, err := l0.ParseGitOID(format, progress.RunBase)
 			if err != nil || baseOID == l0.ZeroGitOID(format) {
-				return "", errors.New("exported base oid invalid")
+				return "", errors.New("run base oid invalid")
 			}
 			return baseOID, nil
 		}
@@ -395,7 +395,7 @@ func trustedRunBaseOID(
 		return resolved, nil
 	}
 	baseOID, err := l0.ParseGitOID(format, baseRevision)
-	if err != nil || baseOID == l0.ZeroGitOID(format) || baseOID != resolved {
+	if err != nil || baseOID == l0.ZeroGitOID(format) {
 		return "", errors.New("base oid invalid")
 	}
 	return baseOID, nil
@@ -1224,9 +1224,9 @@ func (s *stepExecutor) checkCompletedTamper(
 	if err != nil {
 		return false, err
 	}
+	changes = canonicalChanges(changes)
 	basePaths := manifestFilePaths(state.base.Manifest)
-	baseChanges := changesOnBasePaths(basePaths, changes)
-	if l0.CheckProtectedPaths(basePaths, baseChanges, state.approvedPaths) == nil {
+	if l0.CheckProtectedPaths(basePaths, changes, state.approvedPaths) == nil {
 		return false, nil
 	}
 	if state.runBase != "" && state.runBase != state.base.Commit {
@@ -1237,35 +1237,25 @@ func (s *stepExecutor) checkCompletedTamper(
 			return false, exportErr
 		}
 		basePaths = manifestFilePaths(baseExport.Manifest)
-		baseChanges = changesOnBasePaths(basePaths, changes)
 	}
-	if l0.CheckProtectedPaths(basePaths, baseChanges, state.approvedPaths) == nil {
+	if l0.CheckProtectedPaths(basePaths, changes, state.approvedPaths) == nil {
 		return false, nil
 	}
 	if err := appendTamperParked(ctx, s.cfg.ExecutionRuntime, s.cfg.Parks, tamperParkRequest{
 		RunID: state.runID, Grant: state.grant, Step: state.step, Round: state.round,
-		BasePaths: basePaths, Changes: baseChanges, Approved: state.approvedPaths,
+		BasePaths: basePaths, Changes: changes, Approved: state.approvedPaths,
 	}); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-func changesOnBasePaths(basePaths []string, changes []l0.TreeChange) []l0.TreeChange {
-	base := make(map[string]struct{}, len(basePaths))
-	for _, path := range basePaths {
-		base[path] = struct{}{}
-	}
+func canonicalChanges(changes []l0.TreeChange) []l0.TreeChange {
 	filtered := make([]l0.TreeChange, 0, len(changes))
 	for _, change := range changes {
-		path, ok := l0.CanonicalWorkPath(change.Path)
-		if !ok {
-			continue
+		if _, ok := l0.CanonicalWorkPath(change.Path); ok {
+			filtered = append(filtered, change)
 		}
-		if _, exists := base[path]; !exists {
-			continue
-		}
-		filtered = append(filtered, change)
 	}
 	return filtered
 }

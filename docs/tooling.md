@@ -865,10 +865,12 @@ The host needs the [user runtime directory and the cgroup delegation](attempt-is
 of a worker run. The test does not skip without cgroup delegation. The container does not start, and
 the test fails.
 
-`TestScenarioRunCommandOfflineAndTamperStop` runs three built-binary `run_command` scenarios over
+`TestScenarioRunCommandOfflineAndTamperStop` runs four built-binary `run_command` scenarios over
 rootless Podman: an offline `go test ./...` that passes the Pass-1 validator and merges through the
-local CAS, an immutable base-test edit that parks at the F12 tamper stop, and a missing import that
-journals `dependency_unavailable` and parks at `needs_dependency`:
+local CAS, a dependency-bearing offline `go test ./...` that resolves a required module from the
+retained run `/deps` cache in both the implementer and validator containers, an immutable base-test
+edit that parks at the F12 tamper stop, and a missing import that journals
+`dependency_unavailable` and parks at `needs_dependency`:
 
 ```bash
 EXA_LIVE_GO_IMAGE=<ref@sha256:64 hex> go test -count=1 -v -run TestScenarioRunCommandOfflineAndTamperStop ./cmd/exaix/
@@ -876,8 +878,8 @@ EXA_LIVE_GO_IMAGE=<ref@sha256:64 hex> go test -count=1 -v -run TestScenarioRunCo
 
 It skips with one of `live_go_unavailable: EXA_LIVE_GO_IMAGE unset`,
 `live_go_unavailable: rootless_podman_unavailable` or `live_go_unavailable: image_unavailable`.
-A passed run prints one `live run_command receipt:`, one `live tamper receipt:` and one
-`live dependency receipt:` line.
+A passed run prints one `live run_command receipt:`, one `live run_command dependency receipt:`,
+one `live tamper receipt:` and one `live dependency receipt:` line.
 
 The two Secret Service tests need `gnome-keyring-daemon`, `secret-tool` and `gdbus`. Each one starts a disposable keyring under a private session bus:
 

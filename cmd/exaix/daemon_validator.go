@@ -209,6 +209,8 @@ type daemonValidationTree struct {
 	root         *os.Root
 	externalDeps bool
 	runtime      daemon.ValidationTreeRuntime
+	workOwned    bool
+	depsOwned    bool
 }
 
 func (t *daemonValidationTree) WorkRoot() string { return t.work }
@@ -232,10 +234,15 @@ func (t *daemonValidationTree) HandOver(ctx context.Context) error {
 	if err := t.runtime.HandOverWork(ctx, t.work); err != nil {
 		return err
 	}
+	t.workOwned = true
 	if t.externalDeps {
 		if err := t.runtime.HandOverWork(ctx, t.deps); err != nil {
+			if rollbackErr := t.Reclaim(ctx); rollbackErr != nil {
+				return errors.Join(err, rollbackErr)
+			}
 			return err
 		}
+		t.depsOwned = true
 	}
 	return nil
 }
@@ -245,12 +252,22 @@ func (t *daemonValidationTree) Reclaim(ctx context.Context) error {
 	if t == nil || t.runtime == nil {
 		return errValidationDepsRoot
 	}
-	if t.externalDeps {
+	var errs []error
+	if t.depsOwned {
 		if err := t.runtime.ReclaimWork(ctx, t.deps); err != nil {
-			return err
+			errs = append(errs, err)
+		} else {
+			t.depsOwned = false
 		}
 	}
-	return t.runtime.ReclaimWork(ctx, t.work)
+	if t.workOwned {
+		if err := t.runtime.ReclaimWork(ctx, t.work); err != nil {
+			errs = append(errs, err)
+		} else {
+			t.workOwned = false
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Release closes the tree handle and removes the temporary tree without removing an external cache.

@@ -175,6 +175,8 @@ type execFullScenarioOptions struct {
 	config string
 	// image is a digest-pinned image for the Podman of the host. When it is empty, the fake Podman runs.
 	image string
+	// agentsTimeoutSec sets agents.timeout_sec. Zero uses the fixture default.
+	agentsTimeoutSec int
 }
 
 // newExecFullScenarioFixture creates a workspace and Git fixture for request-to-plan-to-execution scenarios.
@@ -205,7 +207,9 @@ func newExecFullScenarioFixture(t *testing.T, opts execFullScenarioOptions) *exe
 		binary = buildBinary(t)
 	}
 	root := initExecFullScenarioWorkspace(t)
-	body := execScenarioConfig(httpSrv.URL, repo, cmp.Or(opts.image, execScenarioImage))
+	body := execScenarioConfigWithTimeout(
+		httpSrv.URL, repo, cmp.Or(opts.image, execScenarioImage), opts.agentsTimeoutSec,
+	)
 	if opts.otherRepo != "" {
 		body += fmt.Sprintf("[[portals]]\nalias = %q\ntarget_path = %q\n", restartOtherAlias, opts.otherRepo)
 	}
@@ -344,6 +348,13 @@ func initExecScenarioGitRepoFormat(t *testing.T, format l0.GitObjectFormat) stri
 }
 
 func execScenarioConfig(origin, target, image string) string {
+	return execScenarioConfigWithTimeout(origin, target, image, 0)
+}
+
+func execScenarioConfigWithTimeout(origin, target, image string, timeoutSec int) string {
+	if timeoutSec <= 0 {
+		timeoutSec = 30
+	}
 	return fmt.Sprintf(`[system]
 root = "."
 allow_net = [%q]
@@ -365,13 +376,13 @@ purposes = ["generation"]
 max_classification = "restricted"
 [agents]
 max_iterations = 5
-timeout_sec = 30
+timeout_sec = %d
 [planning]
 image = %q
 [request_analysis]
 enabled = false
 `, strings.TrimPrefix(origin, "http://"), execScenarioAlias, target,
-		origin+"/v1/chat/completions", origin, image)
+		origin+"/v1/chat/completions", origin, timeoutSec, image)
 }
 
 func (f *execScenarioFixture) seedRun(t *testing.T, plan schemas.Plan) {

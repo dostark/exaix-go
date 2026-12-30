@@ -578,6 +578,47 @@ func lastParkRunState(f *planFixture) leaf.RunState {
 	return events[len(events)-1].RunState.Value
 }
 
+func TestFixStepExecutorAcceptsConcreteRunBaseOnLaterStepAndRepairRound(t *testing.T) {
+	previous := l0.GitOID(strings.Repeat("e", 40))
+	cases := map[string]struct {
+		plan     schemas.Plan
+		step     int
+		progress l1.StepProgress
+	}{
+		"step 2": {
+			plan: twoStepExecutorPlan(), step: 2,
+			progress: l1.StepProgress{
+				Committed: 1, Round: 1, PendingStep: 2, PendingRound: 1, Head: string(previous),
+			},
+		},
+		"repair round": {
+			plan: executorPlan(), step: 1,
+			progress: l1.StepProgress{
+				Committed: 1, Round: 1, PendingStep: 1, PendingRound: 2, Head: string(previous),
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newExecutorFixture(t, func(o *executorOptions) {
+				o.plan = tc.plan
+				o.step = tc.step
+				o.progress = tc.progress
+				o.baseSHA = executorBaseSHA1
+			})
+			if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, tc.step, f.grant); err != nil {
+				t.Fatalf("ExecuteStep: %v", err)
+			}
+			if len(f.broker.bases) != 1 || f.broker.bases[0] != previous {
+				t.Fatalf("export bases = %v, want [%s]", f.broker.bases, previous)
+			}
+			if len(f.f.journal.rowsOf(l1.JournalActionSecurityEvaluated)) != 0 {
+				t.Fatal("concrete run base parked a security refusal")
+			}
+		})
+	}
+}
+
 //nolint:gocognit,gocyclo // The test checks both formats and every binding refusal.
 func TestStepExecutorResolvesBaseRevision(t *testing.T) {
 	for _, tc := range []struct {
@@ -2077,6 +2118,52 @@ func TestCompletedStepBaseTestTamperParksF12(t *testing.T) {
 	}
 }
 
+//nolint:gocognit // The test checks the tamper park, journal rows and zero commits together.
+func TestFixCompletedStepNewProtectedConfigTamperParksWithZeroCommits(t *testing.T) {
+	for _, protected := range []string{
+		"pkg/go.mod", "pkg/go.work", "pkg/.golangci.yml",
+		"pkg/pyproject.toml", "pkg/package-lock.json",
+	} {
+		t.Run(protected, func(t *testing.T) {
+			f := newExecutorFixture(t, func(o *executorOptions) {
+				o.plan = planWithActions(writePlanAction("pkg/a.go"))
+			})
+			base := scopeManifest(t,
+				scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.go", 0o100644, "package a\n"),
+			)
+			candidate := scopeManifest(t,
+				scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.go", 0o100644, "package a\n"),
+				scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "pkg/a.go", 0o100644, "package a\n"),
+				scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, protected, 0o100644, "module nested\n"),
+			)
+			configureScopeAttempt(t, f, base, candidate, []string{"pkg/a.go"}, nil)
+			outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+			if err != nil {
+				t.Fatalf("ExecuteStep: %v", err)
+			}
+			if outcome.RefusalReason != "tamper_rule" || outcome.Workspace != nil {
+				t.Fatalf("outcome = %+v, want tamper park with no retained workspace", outcome)
+			}
+			if state := lastParkRunState(f.f); state != leaf.RunStateParked {
+				t.Fatalf("run state = %q, want parked", state)
+			}
+			rows := f.f.journal.rowsOf(daemon.EventTamperParked)
+			if len(rows) != 1 {
+				t.Fatalf("tamper rows = %d, want 1", len(rows))
+			}
+			payload := decodeRowPayload(t, rows[0])
+			if paths, ok := payload["paths"].([]any); !ok || len(paths) != 1 ||
+				paths[0] != protected {
+				t.Fatalf("tamper paths = %v, want %s", payload["paths"], protected)
+			}
+			if len(f.f.journal.rowsOf(daemon.EventGitCommitCreated)) != 0 ||
+				len(f.f.journal.rowsOf(string(schemas.FactoryEventEffectIntended))) != 0 {
+				t.Fatal("tamper park wrote a commit or effect intent")
+			}
+		})
+	}
+}
+
 func TestReadOnlyStepChangeQuarantines(t *testing.T) {
 	f := newExecutorFixture(t, func(o *executorOptions) {
 		text := func(value string) schemas.Value { return schemas.Value{Kind: schemas.KindString, Text: value} }
@@ -2406,13 +2493,13 @@ func assertExactSensitiveActionFlagsStep(t *testing.T) {
 func assertWidenedSensitivePathQuarantines(t *testing.T) {
 	t.Helper()
 	f := newExecutorFixture(t, func(o *executorOptions) {
-		o.plan = planWithActions(writePlanAction(".github/workflows/ci.yml"))
+		o.plan = planWithActions(writePlanAction(".vscode/settings.json"))
 	})
 	candidate := scopeManifest(t,
-		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".github/workflows/ci.yml", 0o100644, "ok"),
-		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".github/workflows/other.yml", 0o100644, "evil"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".vscode/settings.json", 0o100644, "ok"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, ".vscode/other.json", 0o100644, "evil"),
 	)
-	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{".github/workflows/ci.yml"}, nil)
+	configureScopeAttempt(t, f, scopeManifest(t), candidate, []string{".vscode/settings.json"}, nil)
 	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
 	if err != nil {
 		t.Fatalf("ExecuteStep: %v", err)

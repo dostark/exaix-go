@@ -126,6 +126,8 @@ type fakeRuntime struct {
 	workHandOvers        int
 	workInspections      int
 	workReclaims         int
+	workHandOverDirs     []string
+	workReclaimDirs      []string
 	attemptsReclaimed    int
 	lastReclaimedAttempt string
 	workOwnership        attempt.StagingOwnershipReport
@@ -211,10 +213,11 @@ func (r *fakeRuntime) ReclaimStaging(ctx context.Context, _ string) error {
 	return r.reclaimErr
 }
 
-func (r *fakeRuntime) HandOverWork(context.Context, string) error {
+func (r *fakeRuntime) HandOverWork(_ context.Context, dir string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.workHandOvers++
+	r.workHandOverDirs = append(r.workHandOverDirs, dir)
 	if r.order != nil {
 		*r.order = append(*r.order, "handover_work")
 	}
@@ -230,10 +233,11 @@ func (r *fakeRuntime) InspectWorkOwnership(
 	return r.workOwnership, r.workOwnershipErr
 }
 
-func (r *fakeRuntime) ReclaimWork(ctx context.Context, _ string) error {
+func (r *fakeRuntime) ReclaimWork(ctx context.Context, dir string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.workReclaims++
+	r.workReclaimDirs = append(r.workReclaimDirs, dir)
 	r.reclaimWorkCtxErr = ctx.Err()
 	return r.workReclaimErr
 }

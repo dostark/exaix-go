@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -537,6 +538,7 @@ func TestRunCommandWorkerDispatch(t *testing.T) {
 		first.DepsRoot != "/attempt/deps" || first.CommandID == "" {
 		t.Fatalf("command spec = %+v", first)
 	}
+	assertCommandDepsHandovers(t, f.harness.runtime)
 	if first.Config.Image != rcRunCommandImage || !first.Config.Enabled {
 		t.Fatalf("command config = %+v", first.Config)
 	}
@@ -589,6 +591,30 @@ func TestRunCommandWorkerDispatch(t *testing.T) {
 	if f.prefetcher.count() != 1 {
 		t.Fatalf("prefetch calls after second approval = %d, want 1", f.prefetcher.count())
 	}
+}
+
+func assertCommandDepsHandovers(t *testing.T, rt *fakeRuntime) {
+	t.Helper()
+	rt.mu.Lock()
+	handOvers := slices.Clone(rt.workHandOverDirs)
+	reclaims := slices.Clone(rt.workReclaimDirs)
+	rt.mu.Unlock()
+	if got := countDir(handOvers, "/attempt/deps"); got != 2 {
+		t.Fatalf("deps handovers = %d (%v), want one per command", got, handOvers)
+	}
+	if got := countDir(reclaims, "/attempt/deps"); got != 2 {
+		t.Fatalf("deps reclaims = %d (%v), want one per command", got, reclaims)
+	}
+}
+
+func countDir(paths []string, want string) int {
+	count := 0
+	for _, path := range paths {
+		if path == want {
+			count++
+		}
+	}
+	return count
 }
 
 //nolint:gocognit // The table checks each dependency approval refusal with its journal effect.

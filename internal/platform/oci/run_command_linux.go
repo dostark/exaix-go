@@ -51,12 +51,24 @@ const (
 	commandOutcomeFailed    = "failed"
 )
 
+// commandContainerEnv returns the fixed offline environment of a command container. The Go
+// module cache points at the read-only /deps layout populated by host prefetch, while the
+// build cache stays on the writable /tmp tmpfs.
 func commandContainerEnv() []string {
 	return []string{
 		"HOME=/tmp",
 		"TMPDIR=/tmp",
 		"GOPROXY=off",
 		"GOSUMDB=off",
+		"GOPATH=/deps/go",
+		"GOMODCACHE=/deps/go/modcache",
+		"GOCACHE=/tmp/go-build-cache",
+		"GOTMPDIR=/tmp",
+		"GOENV=off",
+		"GOTOOLCHAIN=local",
+		"GOWORK=off",
+		"GOFLAGS=-mod=readonly",
+		"GOVCS=*:off",
 		"npm_config_offline=true",
 		"npm_config_ignore_scripts=true",
 		"PIP_NO_INDEX=1",

@@ -321,9 +321,18 @@ func (s *StepScheduler) executeValidationTree(
 		return true, s.cfg.Parks.ParkStepRun(ctx, run.runID, parkReasonExportFailed, run.grant, nil)
 	}
 	released := false
+	handoverAttempted := false
 	defer func() {
 		if released {
 			return
+		}
+		if handoverAttempted {
+			if reclaimErr := tree.Reclaim(context.WithoutCancel(ctx)); reclaimErr != nil {
+				s.logValidationReclaimFailed(run.runID, reclaimErr)
+				if retErr == nil && !handled {
+					handled, retErr = false, reclaimErr
+				}
+			}
 		}
 		if cleanupErr := tree.Release(); cleanupErr != nil {
 			s.logValidationCleanupFailed(run.runID, cleanupErr)
@@ -340,12 +349,15 @@ func (s *StepScheduler) executeValidationTree(
 	); restoreErr != nil {
 		return true, s.cfg.Parks.ParkStepRun(ctx, run.runID, parkReasonExportFailed, run.grant, nil)
 	}
+	handoverAttempted = true
 	if handOverErr := tree.HandOver(ctx); handOverErr != nil {
 		return true, s.cfg.Parks.ParkStepRun(ctx, run.runID, parkReasonExportFailed, run.grant, nil)
 	}
 	failed, passErr := s.runPass1Validator(ctx, run.runID, run.grant, run.progress, tree, run.cfg, run.format)
 	reclaimErr := tree.Reclaim(context.WithoutCancel(ctx))
-	if reclaimErr != nil {
+	if reclaimErr == nil {
+		handoverAttempted = false
+	} else {
 		s.logValidationReclaimFailed(run.runID, reclaimErr)
 	}
 	if failed || passErr != nil {
@@ -413,15 +425,16 @@ func (s *StepScheduler) finalizationOIDs(
 }
 
 // finalizationBaseOID returns the trusted base commit of one run. A real request admission writes the
-// null placeholder as BaseSHA; the first exported base commit in durable progress binds that placeholder.
+// null placeholder as BaseSHA; the earliest exported base commit in durable progress binds that
+// placeholder for every later step and fine.
 func finalizationBaseOID(
 	format l0.GitObjectFormat, baseRevision, grantRevision string, progress l1.StepProgress,
 ) (l0.GitOID, error) {
 	placeholder := strings.Repeat("0", zeroRevisionLength)
 	if baseRevision == placeholder || baseRevision == string(l0.ZeroGitOID(format)) {
-		baseOID, err := l0.ParseGitOID(format, progress.ExportedBase)
+		baseOID, err := l0.ParseGitOID(format, progress.RunBase)
 		if err != nil || baseOID == l0.ZeroGitOID(format) {
-			return "", errors.New("exported base oid invalid")
+			return "", errors.New("run base oid invalid")
 		}
 		return baseOID, nil
 	}

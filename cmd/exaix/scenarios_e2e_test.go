@@ -3,6 +3,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -388,6 +389,7 @@ const (
 	e2eGoImageEnv = "EXA_LIVE_GO_IMAGE"
 	// E2eRunCommandTimeout bounds one run_command scenario on a slow rootless Podman host.
 	e2eRunCommandTimeout   = 180 * time.Second
+	e2eRunCommandAgentSec  = 120
 	e2eRunCommandGoMod     = "module example.com/fixture\n\ngo 1.27\n"
 	e2eRunCommandBlueprint = "---\nagent_role: \"coder\"\nname: \"Coder\"\n" +
 		"capabilities: [read_file, write_file]\n" +
@@ -406,6 +408,12 @@ const (
 		"[actions.params]\ncommand = \"go\"\nargs = [\"test\", \"./...\"]\n```"
 	e2eRunCommandTamperTurn = "THOUGHT: weaken the base test\n```toml\n[[actions]]\ntool = \"run_command\"\n" +
 		"[actions.params]\ncommand = \"go\"\nargs = [\"run\", \"./tools/tamper\"]\n```"
+	e2eRunCommandDepModule     = "exaix.invalid/dep"
+	e2eRunCommandDepVersion    = "v1.0.0"
+	e2eRunCommandDepBaseSource = "package calc\n\nimport \"exaix.invalid/dep\"\n\n" +
+		"func Add(a, b int) int {\n\treturn dep.Add(a, b) - 1\n}\n"
+	e2eRunCommandDepFixedSource = "package calc\n\nimport \"exaix.invalid/dep\"\n\n" +
+		"func Add(a, b int) int {\n\treturn dep.Add(a, b)\n}\n"
 )
 
 // TestScenarioRunCommandOfflineAndTamperStop drives the built exaix binary over rootless Podman.
@@ -423,6 +431,10 @@ func TestScenarioRunCommandOfflineAndTamperStop(t *testing.T) {
 	t.Run("missing-dependency-parks-needs-dependency", func(t *testing.T) {
 		t.Parallel()
 		runScenarioMissingDependency(t, image)
+	})
+	t.Run("dependency-bearing-offline-go-test-uses-run-cache", func(t *testing.T) {
+		t.Parallel()
+		runScenarioDependencyBearingOfflineGoTest(t, image)
 	})
 }
 
@@ -452,7 +464,8 @@ func newRunCommandScenarioFixture(
 		turns:    turns,
 		config: "[tools.run_command]\nenabled = true\nimage = \"" + image + "\"\n" +
 			"timeout_ms = 120000\nstall_timeout_ms = 30000\n",
-		image: image,
+		image:            image,
+		agentsTimeoutSec: e2eRunCommandAgentSec,
 	})
 	if err := os.WriteFile(
 		filepath.Join(f.root, "Blueprints", "Agents", "coder.md"),
@@ -690,6 +703,147 @@ func runScenarioBaseTestTamper(t *testing.T, image string) {
 	scenarioLogVerifyOK(t, f)
 	t.Logf("live tamper receipt: backend=podman image=%s run=%s reason=tamper_rule paths=calc/calc_test.go",
 		image, execScenarioRunID)
+}
+
+//nolint:gocognit,gocyclo // The test fixture builds the local proxy, cache layout and stage module together.
+func stageScenarioDependencyCache(
+	t *testing.T, root string, runID leaf.RunID,
+) (goMod, goSum string) {
+	t.Helper()
+	proxy := t.TempDir()
+	versionDir := filepath.Join(proxy, filepath.FromSlash(e2eRunCommandDepModule), "@v")
+	if err := os.MkdirAll(versionDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	depMod := "module " + e2eRunCommandDepModule + "\n\ngo 1.27\n"
+	depSource := "package dep\n\nfunc Add(a, b int) int { return a + b }\n"
+	writeProxy := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(versionDir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeProxy(e2eRunCommandDepVersion+".mod", depMod)
+	writeProxy(e2eRunCommandDepVersion+".info",
+		`{"Version":"`+e2eRunCommandDepVersion+`","Time":"2026-01-01T00:00:00Z"}`)
+	writeProxy("list", e2eRunCommandDepVersion+"\n")
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	prefix := e2eRunCommandDepModule + "@" + e2eRunCommandDepVersion + "/"
+	for name, body := range map[string]string{"go.mod": depMod, "dep.go": depSource} {
+		entry, err := zw.Create(prefix + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(versionDir, e2eRunCommandDepVersion+".zip"), archive.Bytes(), 0o644,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	runDeps := filepath.Join(root, ".exa-deps", string(runID))
+	goDir := filepath.Join(runDeps, "go")
+	if err := os.MkdirAll(filepath.Join(goDir, "modcache"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{filepath.Join(root, ".exa-deps"), runDeps, goDir} {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stage := t.TempDir()
+	mod := "module example.com/fixture\n\ngo 1.27\n\nrequire " +
+		e2eRunCommandDepModule + " " + e2eRunCommandDepVersion + "\n"
+	if err := os.WriteFile(filepath.Join(stage, "go.mod"), []byte(mod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testSource := "package fixture\n\nimport (\n\t\"testing\"\n\n\t\"" +
+		e2eRunCommandDepModule + "\"\n)\n\nfunc TestDep(t *testing.T) {\n\tif " +
+		"dep.Add(1, 1) != 2 {\n\t\tt.Fatal(\"bad sum\")\n\t}\n}\n"
+	if err := os.WriteFile(filepath.Join(stage, "dep_test.go"), []byte(testSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "go", "mod", "tidy")
+	cmd.Dir = stage
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + t.TempDir(),
+		"TMPDIR=" + t.TempDir(),
+		"GOPATH=" + goDir,
+		"GOMODCACHE=" + filepath.Join(goDir, "modcache"),
+		"GOCACHE=" + t.TempDir(),
+		"GOPROXY=file://" + filepath.ToSlash(proxy),
+		"GOSUMDB=off",
+		"GOTOOLCHAIN=local",
+		"GOWORK=off",
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go mod tidy: %v\n%s", err, out)
+	}
+	modRaw, err := os.ReadFile(filepath.Join(stage, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sumRaw, err := os.ReadFile(filepath.Join(stage, "go.sum"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(modRaw), string(sumRaw)
+}
+
+func runScenarioDependencyBearingOfflineGoTest(t *testing.T, image string) {
+	t.Helper()
+	f := newRunCommandScenarioFixture(t, image,
+		runCommandPlanJSON(t, e2eRunCommandDepFixedSource),
+		[]string{
+			runCommandWriteTurn("calc/calc.go", e2eRunCommandDepFixedSource),
+			e2eRunCommandGoTestTurn,
+			scenarioCompleteTurn(),
+		})
+	goMod, goSum := stageScenarioDependencyCache(t, f.root, execScenarioRunID)
+	f.commitBaseFiles(t, map[string]string{
+		"go.mod":            goMod,
+		"go.sum":            goSum,
+		"calc/calc.go":      e2eRunCommandDepBaseSource,
+		"calc/calc_test.go": e2eRunCommandBaseTest,
+	})
+	d := startScenarioRunCommandDaemon(t, f)
+	approveScenarioRunCommand(t, f, "Fix calc.Add with the prefetched dependency offline.",
+		"approve-run-command-dep-cache")
+	waitScenarioRunState(t, f, leaf.RunStateIntegrated)
+	d.stop()
+	scenarioLogVerifyOK(t, f)
+	rows := f.rowsOf(t, execScenarioRunID)
+	if len(scenarioRowsOfAction(rows, daemon.EventNeedsDependencyParked)) != 0 ||
+		len(scenarioRowsOfAction(rows, daemon.EventRunCommandDepUnavailable)) != 0 {
+		t.Fatalf("dependency-bearing run parked for dependency: %+v", rows)
+	}
+	if got := testGitOutput(t, f.repo, "show", "refs/heads/main:calc/calc.go"); got !=
+		strings.TrimSuffix(e2eRunCommandDepFixedSource, "\n") {
+		t.Fatalf("main calc/calc.go = %q, want fixed source", got)
+	}
+	finished := scenarioLogRecords(d.logs.String(), oci.EventRunCommandFinished)
+	if len(finished) < 2 {
+		t.Fatalf("run_command finished records = %d, want implementer and validator", len(finished))
+	}
+	for _, record := range finished {
+		if record["reason"] != "ok" || record["exit_code"] != float64(0) {
+			t.Fatalf("run_command finished record = %+v, want exit 0 ok", record)
+		}
+	}
+	cacheModule := filepath.Join(f.root, ".exa-deps", string(execScenarioRunID),
+		"go", "modcache", e2eRunCommandDepModule+"@"+e2eRunCommandDepVersion)
+	if info, err := os.Stat(cacheModule); err != nil || !info.IsDir() {
+		t.Fatalf("approved run dependency cache = %+v, %v; want retained module cache", info, err)
+	}
+	t.Logf("live run_command dependency receipt: backend=podman image=%s run=%s "+
+		"cache=.exa-deps/%s/go/modcache", image, execScenarioRunID, execScenarioRunID)
 }
 
 func runScenarioMissingDependency(t *testing.T, image string) {
