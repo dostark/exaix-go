@@ -130,6 +130,11 @@ type SkillCatalogReader interface {
 	LoadSkills(ctx context.Context, req SkillLoadRequest) (SkillLoadResult, error)
 }
 
+// PlanViewWriter writes one rendered plan view atomically.
+type PlanViewWriter interface {
+	WritePlanView(ctx context.Context, filename string, data []byte) error
+}
+
 // PlanContinuationConfig carries the trusted planning dependencies.
 type PlanContinuationConfig struct {
 	Journal          RunJournal
@@ -140,11 +145,13 @@ type PlanContinuationConfig struct {
 	Attempts         func(ctx context.Context, spec PlanAttemptSpec) (PlanAttemptResult, error)
 	Tokens           func(ctx context.Context, traceID string) (*l0.PlanTokenSummary, error)
 	Views            func(ctx context.Context, filename string, data []byte) error
-	Bindings         func(ctx context.Context, digest leaf.Digest, alias string) (PortalBinding, bool, error)
-	BindingChecker   func(ctx context.Context, binding PortalBinding) string
-	Image            string
-	Model            string
-	ContextWindow    int64
+	// ViewWriter is the atomic derived plan view store. Nil falls back to Views.
+	ViewWriter     PlanViewWriter
+	Bindings       func(ctx context.Context, digest leaf.Digest, alias string) (PortalBinding, bool, error)
+	BindingChecker func(ctx context.Context, binding PortalBinding) string
+	Image          string
+	Model          string
+	ContextWindow  int64
 	// BudgetPolicy is the resolved prompt-budget policy. Its zero value disables enforcement.
 	BudgetPolicy l0.PromptBudgetPolicy
 	// Tokenizer counts prompt tokens. Nil uses l0.EstimateTokens.
@@ -161,6 +168,9 @@ type PlanContinuationConfig struct {
 	NewID             func() (string, error)
 	Logger            *slog.Logger
 	Revisions         l1.PlanRevisionReader
+	// Recovery reads committed plan decisions and revision timing for startup recovery.
+	// Nil refuses recovery.
+	Recovery l1.PlanRecoveryReader
 }
 
 // PlanContinuation runs the planning half of an admitted run.
@@ -224,24 +234,21 @@ func (c *PlanContinuation) continuePlanning(
 	}
 	envelope, plan := outcome.envelope, outcome.plan
 	c.append(ctx, EventPlanValidationSuccess, admitted, map[string]any{})
-	digest, err := c.publishPlan(ctx, admitted, plan, revision)
-	if err != nil {
-		return err
+	digest, storedPlan, publishErr := c.publishPlan(ctx, admitted, plan, revision)
+	if publishErr != nil {
+		return publishErr
 	}
-	if err := c.publishSkills(ctx, admitted, prep.prompt.skillsSlot); err != nil {
-		return err
+	if skillsErr := c.publishSkills(ctx, admitted, prep.prompt.skillsSlot); skillsErr != nil {
+		return skillsErr
 	}
-	if err := c.commitRevision(ctx, admitted, revision, digest); err != nil {
-		return err
+	committedAt, commitErr := c.commitRevision(ctx, admitted, revision, digest)
+	if commitErr != nil {
+		return commitErr
 	}
-	if err := c.writeView(ctx, admitted, planViewState{
-		run: prep.run, request: prep.request, parsed: admitted.Parsed, plan: plan,
+	c.writeView(ctx, admitted, planViewState{
+		run: prep.run, request: prep.request, parsed: admitted.Parsed, plan: storedPlan,
 		thought: envelope.Thought, digest: digest,
-	}); err != nil {
-		c.cfg.Logger.Error(RecordPlanViewWriteFailed, fieldRunID, string(admitted.RunID),
-			fieldReasonCode, "write_failed")
-		return err
-	}
+	}, committedAt)
 	return c.appendRequired(
 		ctx, EventRequestPlanned, admitted, map[string]any{fieldPlanDigest: digest},
 	)

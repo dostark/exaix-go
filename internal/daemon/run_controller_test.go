@@ -359,6 +359,102 @@ func TestRunControllerQueueIsBounded(t *testing.T) {
 	}
 }
 
+//nolint:gocognit,gocyclo // The test checks raw bytes, refusal reason and slot absence together.
+func TestRunControllerPublishesRawRequestSourceWithinBound(t *testing.T) {
+	cases := []struct {
+		name     string
+		raw      []byte
+		oversize bool
+	}{
+		{name: "raw request persisted", raw: []byte(controllerRequest)},
+		{name: "oversized request refused", raw: make([]byte, schemas.MaxDocumentBytes+1), oversize: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &memoryRunStore{files: map[string][]byte{}}
+			journal := newRecordingJournal()
+			spy := &continuationSpy{admitted: make(chan daemon.AdmittedIngress, 1)}
+			nextID := 0
+			controller, err := daemon.NewRunController(daemon.RunControllerConfig{
+				Files: requestFiles{raw: string(tc.raw)}, Journal: journal,
+				Runs: func(runID leaf.RunID) (*l1.RunDirectory, error) {
+					return l1.NewRunDirectory(string(runID), store)
+				},
+				Continue: spy.ContinueAdmitted, TenantID: "solo-local", PrincipalID: "user-1",
+				AdapterID: "workspace-request-watcher", Model: "mock/model", Blueprint: "coder",
+				WorkflowVer: "1.0.0", QueueSize: 2,
+				NewID:  func() (string, error) { nextID++; return "row-" + string(rune('0'+nextID)), nil },
+				Clock:  func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
+				Logger: slog.New(slog.DiscardHandler),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			controller.Start(ctx)
+			if err = controller.HandleDetected(ctx, "request-12345678.md"); err != nil {
+				t.Fatal(err)
+			}
+			if tc.oversize {
+				select {
+				case row := <-journal.rows:
+					if row.ActionType != daemon.EventRequestInvalid ||
+						!json.Valid(row.Payload) || !containsReason(row.Payload, "request_too_large") {
+						t.Fatalf("refusal row = %+v, want request_too_large", row)
+					}
+				case <-ctx.Done():
+					t.Fatal("oversized request was not refused")
+				}
+				select {
+				case <-spy.admitted:
+					t.Fatal("oversized request reached continuation")
+				default:
+				}
+				directory, dirErr := l1.NewRunDirectory(planningTraceID, store)
+				if dirErr != nil {
+					t.Fatal(dirErr)
+				}
+				slot, slotErr := l1.NewRunSlot(l1.RunSlotRequest, "source")
+				if slotErr != nil {
+					t.Fatal(slotErr)
+				}
+				if _, readErr := directory.ReadRunContent(t.Context(), slot); readErr == nil {
+					t.Fatal("oversized request published a source slot")
+				}
+				return
+			}
+			select {
+			case <-spy.admitted:
+			case <-ctx.Done():
+				t.Fatal("request was not admitted")
+			}
+			directory, err := l1.NewRunDirectory(planningTraceID, store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			slot, err := l1.NewRunSlot(l1.RunSlotRequest, "source")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := directory.ReadRunContent(t.Context(), slot)
+			if err != nil || !slices.Equal(raw, tc.raw) {
+				t.Fatalf("source slot = %q, %v; want raw request bytes", raw, err)
+			}
+		})
+	}
+}
+
+func containsReason(payload []byte, reason string) bool {
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(payload, &body) != nil {
+		return false
+	}
+	return body.Reason == reason
+}
+
 func TestRunControllerRollbackLaunchesNoContinuation(t *testing.T) {
 	journal := newRecordingJournal()
 	journal.fail = errors.New("journal unavailable")

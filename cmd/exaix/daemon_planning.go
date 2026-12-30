@@ -267,6 +267,23 @@ func openDaemonPlanningWith(
 	treeRuntime, _ := attempts.Runtime.(daemon.ValidationTreeRuntime)
 	continuationCfg := planningConfig(startup, selection, routePlan, configSource, os.LookupEnv)
 	continuationCfg.Skills = daemonPlanSkills{source: skills}
+	continuationCfg.Journal, continuationCfg.Provider = journal, provider
+	continuationCfg.Runs = runs
+	continuationCfg.Blueprints = agents
+	continuationCfg.Attempts = coordinator.RunPlanAttempt
+	continuationCfg.Tokens = journal.RunTokenSummary
+	continuationCfg.Views = requests.WritePlanView
+	continuationCfg.ViewWriter = requests
+	continuationCfg.Bindings = journal.PortalBinding
+	continuationCfg.BindingChecker = bindingChecker
+	continuationCfg.PortalContext = daemonPortalListingFunc(portal.broker, ownerUID)
+	continuationCfg.Logger = logger
+	continuationCfg.Revisions = journal
+	continuationCfg.Recovery = journal
+	continuation, err := daemon.NewPlanContinuation(continuationCfg)
+	if err != nil {
+		return failed(err)
+	}
 	execution, err := openExecution(executionResources{
 		Journal: journal, Runs: runs, Blueprints: agents, Config: configSource,
 		Git: portal, Broker: portal.broker, ActivePortals: portal.broker, IgnoreCheck: ignoreCheck, Lease: e.lease,
@@ -274,27 +291,12 @@ func openDaemonPlanningWith(
 		Parks: parks, CommandRunner: commandRuntime.runner,
 		ProviderSelection: selection, Image: image, Clock: time.Now, NewID: newUUIDv4, Logger: logger,
 		ContextWindow: continuationCfg.ContextWindow, BudgetPolicy: continuationCfg.BudgetPolicy,
-		Skills: continuationCfg.Skills,
+		Skills: continuationCfg.Skills, Recovery: continuation,
 	})
 	if err != nil {
 		return failed(err)
 	}
 	e.execution = execution
-	continuationCfg.Journal, continuationCfg.Provider = journal, provider
-	continuationCfg.Runs = runs
-	continuationCfg.Blueprints = agents
-	continuationCfg.Attempts = coordinator.RunPlanAttempt
-	continuationCfg.Tokens = journal.RunTokenSummary
-	continuationCfg.Views = requests.WritePlanView
-	continuationCfg.Bindings = journal.PortalBinding
-	continuationCfg.BindingChecker = bindingChecker
-	continuationCfg.PortalContext = daemonPortalListingFunc(portal.broker, ownerUID)
-	continuationCfg.Logger = logger
-	continuationCfg.Revisions = journal
-	continuation, err := daemon.NewPlanContinuation(continuationCfg)
-	if err != nil {
-		return failed(err)
-	}
 	planControl, err := newDaemonPlanController(
 		journal, runs, requests, configSource, ownerUID, logger,
 		planControllerOptions{execution: execution, onRevised: continuation.ContinueRevision},

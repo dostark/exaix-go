@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -23,6 +24,10 @@ const (
 		"WHERE action_type IN (?, ?, ?) ORDER BY rowid DESC"
 	planRevisionQuery = "SELECT payload FROM activity WHERE trace_id = ? AND action_type IN (?, ?) " +
 		"ORDER BY rowid"
+	planRevisedByRunQuery = "SELECT payload FROM activity WHERE action_type = ? AND trace_id = ? " +
+		"ORDER BY rowid DESC LIMIT 1"
+	planRevisionTimeQuery = "SELECT CAST(timestamp AS TEXT), payload FROM activity " +
+		"WHERE trace_id = ? AND action_type IN (?, ?) ORDER BY rowid DESC LIMIT 1"
 )
 
 // PlanApprovalByRequestID returns the latest committed plan approval for one replay request ID.
@@ -72,6 +77,59 @@ func (s *Store) PlanRevisions(
 		return nil, fmt.Errorf("%w: %w", l1.ErrInvalidJournalInput, err)
 	}
 	return queryPlanRevisions(ctx, s.db, runID, StoreNotJournal, nil)
+}
+
+// PlanRevisedByRun returns the latest committed plan.revised row of one run.
+func (s *Store) PlanRevisedByRun(
+	ctx context.Context, runID leaf.RunID,
+) (l1.PlanRevisedState, bool, error) {
+	if _, err := leaf.ParseRunID(string(runID)); err != nil {
+		return l1.PlanRevisedState{}, false, fmt.Errorf("%w: %w", l1.ErrInvalidJournalInput, err)
+	}
+	var raw string
+	err := s.db.QueryRowContext(ctx, planRevisedByRunQuery, daemon.EventPlanRevised, string(runID)).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return l1.PlanRevisedState{}, false, nil
+	}
+	if err != nil {
+		return l1.PlanRevisedState{}, false, failure(ctx, err, StoreNotJournal)
+	}
+	state, decodeErr := l1.DecodePlanRevisedState([]byte(raw), schemas.DefaultLimits())
+	if decodeErr != nil || state.RunID != runID {
+		if decodeErr == nil {
+			decodeErr = l1.ErrJournalRowMismatch
+		}
+		return l1.PlanRevisedState{}, false, failure(ctx, decodeErr, StoreNotJournal)
+	}
+	return state, true, nil
+}
+
+// PlanRevisionCommittedAt returns the stored timestamp of the latest plan revision row of one run.
+func (s *Store) PlanRevisionCommittedAt(ctx context.Context, runID leaf.RunID) (time.Time, error) {
+	if _, err := leaf.ParseRunID(string(runID)); err != nil {
+		return time.Time{}, fmt.Errorf("%w: %w", l1.ErrInvalidJournalInput, err)
+	}
+	var stamp, raw string
+	err := s.db.QueryRowContext(ctx, planRevisionTimeQuery, string(runID),
+		daemon.EventPlanParsed, daemon.EventPlanCreated).Scan(&stamp, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, storeError(StoreNotJournal)
+	}
+	if err != nil {
+		return time.Time{}, failure(ctx, err, StoreNotJournal)
+	}
+	state, decodeErr := l1.DecodePlanRevisionState([]byte(raw), schemas.DefaultLimits())
+	if decodeErr != nil || state.RunID != runID {
+		if decodeErr == nil {
+			decodeErr = l1.ErrJournalRowMismatch
+		}
+		return time.Time{}, failure(ctx, decodeErr, StoreNotJournal)
+	}
+	parsed, parseErr := time.Parse(time.RFC3339Nano, stamp)
+	if parseErr != nil {
+		return time.Time{}, failure(ctx, parseErr, StoreNotJournal)
+	}
+	return parsed.UTC(), nil
 }
 
 // PlanDecisionByRequestID returns the latest committed plan decision for one replay request ID.

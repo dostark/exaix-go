@@ -38,6 +38,25 @@ func (d *durableRun) ExecutingRuns(context.Context) ([]leaf.RunID, error) {
 	return []leaf.RunID{planRunIDValue}, nil
 }
 
+func (d *durableRun) NonTerminalRuns(context.Context) ([]leaf.RunID, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.hidden || terminalDurableState(lastParkRunState(d.f)) {
+		return nil, nil
+	}
+	return []leaf.RunID{planRunIDValue}, nil
+}
+
+func terminalDurableState(state leaf.RunState) bool {
+	switch state {
+	case leaf.RunStateIntegrated, leaf.RunStateCompleted, leaf.RunStateCancelled,
+		leaf.RunStateEscalated, leaf.RunStateFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 func (d *durableRun) RunEvents(ctx context.Context, runID leaf.RunID) ([]schemas.FactoryEvent, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

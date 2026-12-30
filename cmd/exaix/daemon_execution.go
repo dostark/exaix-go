@@ -46,6 +46,7 @@ type executionResources struct {
 	ContextWindow     int64
 	BudgetPolicy      l0.PromptBudgetPolicy
 	Skills            daemon.SkillCatalogReader
+	Recovery          daemon.PlanningRecovery
 	Clock             func() time.Time
 	NewID             func() (string, error)
 	Logger            *slog.Logger
@@ -119,8 +120,8 @@ func openExecution(res executionResources) (daemonExecution, error) {
 	}
 	schedulerCfg := daemon.StepSchedulerConfig{
 		ExecutionRuntime: rt, Parks: parks, State: res.Journal, Progress: res.Journal,
-		Revisions: res.Journal,
-		Handoff:   handoff, Executor: executor, Runtime: res.Runtime,
+		Revisions: res.Journal, Recovery: res.Recovery,
+		Handoff: handoff, Executor: executor, Runtime: res.Runtime,
 		Portals: res.Journal, ActivePortals: res.ActivePortals, Git: res.Git,
 		Config:         res.Config,
 		ValidatorTrees: daemonValidationTrees{depsRoot: res.RunDepsRoot, runtime: res.TreeRuntime},

@@ -8,7 +8,6 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
-	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 const planRevisionFeedbackHeading = "\n\n---\nOperator revision feedback (apply it to the next plan):\n"
@@ -74,41 +73,11 @@ func highestPlanRevision(runID leaf.RunID, states []l1.PlanRevisionState) (int, 
 func (c *PlanContinuation) revisionAdmission(
 	ctx context.Context, runID leaf.RunID,
 ) (AdmittedIngress, error) {
-	directory, err := c.cfg.Runs(runID)
+	loaded, err := loadRecoveredAdmission(ctx, c.cfg.Runs, runID)
 	if err != nil {
 		return AdmittedIngress{}, err
 	}
-	source, err := readRevisionSlot(ctx, directory, l1.RunSlotRequest, slotRequestSource)
-	if err != nil {
-		return AdmittedIngress{}, err
-	}
-	requestRaw, err := readRevisionSlot(ctx, directory, l1.RunSlotRequest, "ingress")
-	if err != nil {
-		return AdmittedIngress{}, err
-	}
-	runRaw, err := readRevisionSlot(ctx, directory, l1.RunSlotRun, runDefinitionSlotItem)
-	if err != nil {
-		return AdmittedIngress{}, err
-	}
-	request, err := schemas.DecodeFactoryRequest(requestRaw, schemas.DefaultLimits())
-	if err != nil {
-		return AdmittedIngress{}, err
-	}
-	run, err := schemas.DecodeRun(runRaw, schemas.DefaultLimits())
-	if err != nil {
-		return AdmittedIngress{}, err
-	}
-	if run.RunID != runID || request.RequestID != run.RequestID {
-		return AdmittedIngress{}, errors.New("stored request or run identity differs")
-	}
-	parsed, err := l0.ParseRequestFile(string(source))
-	if err != nil {
-		return AdmittedIngress{}, err
-	}
-	return AdmittedIngress{
-		RunID: runID, RequestID: request.RequestID, TraceID: string(runID),
-		RequestSHA256: PlanReplyDigest(source), RequestJSON: requestRaw, RunJSON: runRaw, Parsed: parsed,
-	}, nil
+	return loaded.admitted, nil
 }
 
 func readRevisionSlot(

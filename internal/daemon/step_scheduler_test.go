@@ -70,6 +70,10 @@ func (s *schedulerState) ExecutingRuns(ctx context.Context) ([]leaf.RunID, error
 	return append([]leaf.RunID(nil), s.runs...), s.err
 }
 
+func (s *schedulerState) NonTerminalRuns(ctx context.Context) ([]leaf.RunID, error) {
+	return s.ExecutingRuns(ctx)
+}
+
 func (s *schedulerState) RunEvents(_ context.Context, runID leaf.RunID) ([]schemas.FactoryEvent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

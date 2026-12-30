@@ -242,6 +242,8 @@ type StepProgressReader interface {
 type RunStateScanner interface {
 	RunStateReader
 	ExecutingRuns(ctx context.Context) ([]leaf.RunID, error)
+	// NonTerminalRuns lists runs whose latest folded state is not terminal, in run-ID order.
+	NonTerminalRuns(ctx context.Context) ([]leaf.RunID, error)
 }
 
 // ApprovalRunScanner lists approved runs whose latest state is awaiting_plan_approval.

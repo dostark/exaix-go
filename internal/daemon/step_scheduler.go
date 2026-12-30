@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -70,6 +71,8 @@ type StepSchedulerConfig struct {
 	CommandRunner  CommandRunner
 	Receipts       EffectReceiptReader
 	Revisions      l1.PlanRevisionReader
+	// Recovery resumes planning and renders derived plan views during startup recovery.
+	Recovery PlanningRecovery
 }
 
 // StepScheduler runs one execute-step attempt at a time and recovers durable runs.
@@ -206,15 +209,18 @@ func (s *StepScheduler) reconcileAll(ctx context.Context) error {
 	if err := s.cfg.Handoff.ReconcileApproved(ctx); err != nil {
 		return err
 	}
-	runs, err := s.cfg.State.ExecutingRuns(ctx)
+	runs, err := s.cfg.State.NonTerminalRuns(ctx)
 	if err != nil {
 		return err
 	}
-	for _, runID := range runs {
+	ordered := slices.Clone(runs)
+	slices.Sort(ordered)
+	ordered = slices.Compact(ordered)
+	for _, runID := range ordered {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := s.reconcileRun(ctx, runID); err != nil {
+		if err := s.reconcileRunState(ctx, runID); err != nil {
 			return err
 		}
 	}

@@ -421,6 +421,8 @@ func (f *execScenarioFixture) seedRun(t *testing.T, plan schemas.Plan) {
 		}
 		f.digest = daemon.PlanReplyDigest(planRaw)
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotRun, "definition", runRaw)
+		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotRequest, "source",
+			[]byte("---\ntrace_id: "+string(execScenarioRunID)+"\nagent_role: coder\n---\n\nUpdate src/a.txt\n"))
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotRequest, "ingress", reqRaw)
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotPlan, daemon.PlanSlotItem, planRaw)
 		publishRunSlot(t, runs, execScenarioRunID, l1.RunSlotSkills, daemon.SkillsSlotItem, emptySkillsSlot)

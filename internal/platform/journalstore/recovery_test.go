@@ -1,0 +1,130 @@
+package journalstore
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/daemon"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+func TestNonTerminalRunsSelectsSortedRunIDs(t *testing.T) {
+	store := createdJournal(t)
+	executing := []leaf.RunState{
+		leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting,
+	}
+	verifying := append(slices.Clone(executing), leaf.RunStateVerifying)
+	awaitingIntegration := append(slices.Clone(verifying), leaf.RunStateAwaitingIntegrationApproval)
+	integrating := append(slices.Clone(awaitingIntegration), leaf.RunStateIntegrating)
+	integrated := append(slices.Clone(integrating), leaf.RunStateIntegrated)
+	sequences := map[string][]leaf.RunState{
+		"a-planning":       {leaf.RunStatePlanning},
+		"b-awaiting":       {leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval},
+		"c-executing":      executing,
+		"d-handover":       append(slices.Clone(executing), leaf.RunStateHandover),
+		"e-verifying":      verifying,
+		"f-integration":    awaitingIntegration,
+		"g-integrating":    integrating,
+		"h-parked":         {leaf.RunStatePlanning, leaf.RunStateParked},
+		"z-integrated":     integrated,
+		"y-completed":      {leaf.RunStatePlanning, leaf.RunStateCompleted},
+		"x-cancelled":      {leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateCancelled},
+		"w-escalated":      {leaf.RunStatePlanning, leaf.RunStateParked, leaf.RunStateEscalated},
+		"v-failed":         {leaf.RunStatePlanning, leaf.RunStateFailed},
+		"u-awaiting-plan":  {leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval},
+		"t-awaiting-plan2": {leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval},
+	}
+	for runID, states := range sequences {
+		appendRunStateEvents(t, store, runID, states...)
+	}
+	got, err := store.NonTerminalRuns(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []leaf.RunID{
+		"a-planning", "b-awaiting", "c-executing", "d-handover", "e-verifying",
+		"f-integration", "g-integrating", "h-parked", "t-awaiting-plan2", "u-awaiting-plan",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("NonTerminalRuns = %v, want %v", got, want)
+	}
+	corrupt := createdJournal(t)
+	insertRawJournalRow(t, corrupt, "bad-state", "run-bad", string(schemas.FactoryEventRunStateChanged), "{")
+	if _, err = corrupt.NonTerminalRuns(t.Context()); KindOf(err) != StoreNotJournal {
+		t.Fatalf("corrupt state error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
+	}
+	illegal := createdJournal(t)
+	appendRunStateEvents(t, illegal, "run-illegal", leaf.RunStatePlanning, leaf.RunStatePlanning)
+	if _, err = illegal.NonTerminalRuns(t.Context()); err == nil {
+		t.Fatal("illegal move was accepted")
+	}
+}
+
+func TestPlanRevisedByRunReadsLatestStrictRow(t *testing.T) {
+	store := createdJournal(t)
+	first := l1.PlanRevisedState{
+		RunID: "run-1", RequestID: "request-1", ReplayRequestID: "replay-1",
+		PlanDigest: testApprovalDigestA, PlanRevision: 1, RevisedBy: "uid:1000",
+		RevisedAt: "2026-12-20T10:00:00.000Z", Feedback: "first feedback",
+	}
+	second := first
+	second.PlanRevision = 2
+	second.PlanDigest = testApprovalDigestB
+	second.Feedback = "second feedback"
+	other := first
+	other.RunID = "run-2"
+	appendDecisionRow(t, store, "revised-1", daemon.EventPlanRevised, first)
+	appendDecisionRow(t, store, "revised-2", daemon.EventPlanRevised, second)
+	appendDecisionRow(t, store, "revised-other", daemon.EventPlanRevised, other)
+	got, found, err := store.PlanRevisedByRun(t.Context(), "run-1")
+	if err != nil || !found || got != second {
+		t.Fatalf("PlanRevisedByRun = %+v, found=%t, err=%v; want %+v", got, found, err, second)
+	}
+	if _, found, err = store.PlanRevisedByRun(t.Context(), "run-absent"); err != nil || found {
+		t.Fatalf("absent PlanRevisedByRun found=%t err=%v; want false nil", found, err)
+	}
+	corrupt := createdJournal(t)
+	insertRawJournalRow(t, corrupt, "bad-revised", "run-1", daemon.EventPlanRevised, "{")
+	if _, _, err = corrupt.PlanRevisedByRun(t.Context(), "run-1"); KindOf(err) != StoreNotJournal {
+		t.Fatalf("corrupt revised error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
+	}
+	mismatch := createdJournal(t)
+	payload, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := appendInput("mismatch-revised", "run-2")
+	input.ActionType = daemon.EventPlanRevised
+	input.Payload = payload
+	input.Timestamp = time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	if _, err = mismatch.AppendInputs(t.Context(), []l1.JournalInput{input}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = mismatch.PlanRevisedByRun(t.Context(), "run-2"); KindOf(err) != StoreNotJournal {
+		t.Fatalf("mismatched run error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
+	}
+}
+
+func TestPlanRevisionCommittedAtReadsLatestTimestamp(t *testing.T) {
+	store := createdJournal(t)
+	stamp := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	appendDecisionRow(t, store, "plan-1", daemon.EventPlanCreated, l1.PlanRevisionState{
+		RunID: "run-1", PlanDigest: testApprovalDigestA, PlanRevision: 1,
+	})
+	got, err := store.PlanRevisionCommittedAt(t.Context(), "run-1")
+	if err != nil || !got.Equal(stamp) {
+		t.Fatalf("PlanRevisionCommittedAt = %v, %v; want %v", got, err, stamp)
+	}
+	if _, err = store.PlanRevisionCommittedAt(t.Context(), "run-absent"); KindOf(err) != StoreNotJournal {
+		t.Fatalf("absent timestamp error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
+	}
+	corrupt := createdJournal(t)
+	insertRawJournalRow(t, corrupt, "bad-plan-time", "run-1", daemon.EventPlanCreated, "{")
+	if _, err = corrupt.PlanRevisionCommittedAt(t.Context(), "run-1"); KindOf(err) != StoreNotJournal {
+		t.Fatalf("corrupt plan time error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
+	}
+}

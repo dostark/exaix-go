@@ -1,0 +1,385 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+// Recovery log records and bounded reasons.
+const (
+	// EventRunRecovered is the log record of one run recovered at startup.
+	EventRunRecovered = "run.recovered"
+	// RecoveryReasonPlanningResumed reports a resumed planning attempt.
+	RecoveryReasonPlanningResumed = "planning_resumed"
+	// RecoveryReasonPlanValidated reports a validated awaiting plan.
+	RecoveryReasonPlanValidated = "plan_validated"
+	// RecoveryReasonExecutingResumed reports a resumed executing run.
+	RecoveryReasonExecutingResumed = "executing_resumed"
+	// RecoveryReasonIntegrationValidated reports validated integration run content.
+	RecoveryReasonIntegrationValidated = "integration_validated"
+	// RecoveryReasonHandoverDeferred reports a validated handover run left to Phase 270.
+	RecoveryReasonHandoverDeferred = "handover_deferred"
+	// RecoveryReasonVerificationPassed reports a repeated Pass-1 validation.
+	RecoveryReasonVerificationPassed = "verification_passed"
+	// RecoveryReasonVerificationFailed reports a repeated Pass-1 validation that parked the run.
+	RecoveryReasonVerificationFailed = "verification_failed"
+)
+
+var errRecoveryStateMismatch = errors.New("recovery_state_mismatch")
+
+// PlanningRecovery resumes planning and renders recovered plan views.
+type PlanningRecovery interface {
+	RecoverPlanning(ctx context.Context, runID leaf.RunID) error
+	RenderPlanView(ctx context.Context, runID leaf.RunID) error
+}
+
+func (s *StepScheduler) reconcileRunState(ctx context.Context, runID leaf.RunID) error {
+	state, err := s.foldRunState(ctx, runID)
+	if err != nil {
+		return err
+	}
+	switch state {
+	case leaf.RunStatePlanning:
+		return s.recoverPlanning(ctx, runID)
+	case leaf.RunStateAwaitingPlanApproval:
+		return s.recoverAwaitingPlanApproval(ctx, runID)
+	case leaf.RunStateExecuting:
+		if err := s.reconcileRun(ctx, runID); err != nil {
+			return err
+		}
+		s.logRunRecovered(runID, leaf.RunStateExecuting, RecoveryReasonExecutingResumed)
+		return nil
+	case leaf.RunStateVerifying:
+		return s.recoverVerifying(ctx, runID)
+	case leaf.RunStateAwaitingIntegrationApproval, leaf.RunStateIntegrating:
+		return s.recoverIntegration(ctx, runID, state)
+	case leaf.RunStateHandover:
+		return s.recoverHandover(ctx, runID)
+	default:
+		s.removePending(runID)
+		return nil
+	}
+}
+
+func (s *StepScheduler) recoverPlanning(ctx context.Context, runID leaf.RunID) error {
+	if s.cfg.Recovery == nil {
+		return ErrInvalidStartup
+	}
+	err := s.cfg.Recovery.RecoverPlanning(ctx, runID)
+	if err == nil {
+		s.logRunRecovered(runID, leaf.RunStatePlanning, RecoveryReasonPlanningResumed)
+		return nil
+	}
+	if recoveryContentDamaged(err) {
+		return s.parkRecoveryContent(ctx, runID, leaf.RunStatePlanning)
+	}
+	return err
+}
+
+func (s *StepScheduler) recoverAwaitingPlanApproval(ctx context.Context, runID leaf.RunID) error {
+	if s.cfg.Recovery == nil {
+		return ErrInvalidStartup
+	}
+	err := s.cfg.Recovery.RenderPlanView(ctx, runID)
+	if err == nil {
+		s.logRunRecovered(runID, leaf.RunStateAwaitingPlanApproval, RecoveryReasonPlanValidated)
+		return nil
+	}
+	if recoveryContentDamaged(err) {
+		return s.parkRecoveryContent(ctx, runID, leaf.RunStateAwaitingPlanApproval)
+	}
+	return err
+}
+
+func (s *StepScheduler) recoverVerifying(ctx context.Context, runID leaf.RunID) error {
+	grant, valid, err := s.readGrant(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return s.parkRecoveryBinding(ctx, runID, leaf.RunStateVerifying, schemas.ApprovalGrant{})
+	}
+	if _, _, err = s.validateRecoveredContent(ctx, runID, false); err != nil {
+		if recoveryContentDamaged(err) {
+			return s.parkRecoveryContent(ctx, runID, leaf.RunStateVerifying)
+		}
+		return err
+	}
+	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if !s.finalizationReady() {
+		return s.parkRecoveryRun(ctx, runID, leaf.RunStateVerifying, grant, parkReasonVerificationUnported)
+	}
+	handled, err := s.runFinalization(
+		ctx, runID, grant, progress, l0.GitOID(progress.Head), l1.EffectIntentReceipt{}, false,
+	)
+	if err != nil {
+		s.failRun(ctx, runID, grant, err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		s.logRunRecovered(runID, leaf.RunStateVerifying, RecoveryReasonVerificationFailed)
+		return nil
+	}
+	if !handled {
+		return s.parkRecoveryRun(ctx, runID, leaf.RunStateVerifying, grant, parkReasonVerificationUnported)
+	}
+	s.logRunRecovered(runID, leaf.RunStateVerifying, RecoveryReasonVerificationPassed)
+	return nil
+}
+
+func (s *StepScheduler) recoverIntegration(ctx context.Context, runID leaf.RunID, state leaf.RunState) error {
+	grant, valid, err := s.readGrant(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return s.parkRecoveryBinding(ctx, runID, state, schemas.ApprovalGrant{})
+	}
+	active, run, err := s.validateRecoveredContent(ctx, runID, true)
+	if err != nil {
+		if recoveryContentDamaged(err) {
+			return s.parkRecoveryContent(ctx, runID, state)
+		}
+		return err
+	}
+	if active.digest != grant.PlanDigest {
+		return s.parkRecoveryBinding(ctx, runID, state, grant)
+	}
+	if _, bindingErr := s.cfg.Handoff.loadBoundPlan(ctx, runID); bindingErr != nil {
+		if _, refused := errors.AsType[*HandoffRefusal](bindingErr); !refused {
+			return bindingErr
+		}
+		return s.parkRecoveryBinding(ctx, runID, state, grant)
+	}
+	validBinding, err := s.recoveryPortalBinding(ctx, runID, run, grant)
+	if err != nil {
+		return err
+	}
+	if !validBinding {
+		return s.parkRecoveryBinding(ctx, runID, state, grant)
+	}
+	if s.cfg.Recovery == nil {
+		return ErrInvalidStartup
+	}
+	if err = s.cfg.Recovery.RenderPlanView(ctx, runID); err != nil {
+		if recoveryContentDamaged(err) {
+			return s.parkRecoveryContent(ctx, runID, state)
+		}
+		return err
+	}
+	s.logRunRecovered(runID, state, RecoveryReasonIntegrationValidated)
+	return nil
+}
+
+func (s *StepScheduler) recoveryPortalBinding(
+	ctx context.Context, runID leaf.RunID, run schemas.Run, grant schemas.ApprovalGrant,
+) (bool, error) {
+	alias, isPortal := portalRepositoryAlias(run.Repository)
+	if !isPortal {
+		return true, nil
+	}
+	binding, found, err := s.cfg.Portals.RunPortalBinding(ctx, runID)
+	if err != nil {
+		return false, err
+	}
+	return found && binding.Alias == alias && bindingMatchesGrant(binding, grant), nil
+}
+
+func (s *StepScheduler) recoverHandover(ctx context.Context, runID leaf.RunID) error {
+	if _, _, err := s.validateRecoveredContent(ctx, runID, true); err != nil {
+		if recoveryContentDamaged(err) {
+			return s.parkRecoveryContent(ctx, runID, leaf.RunStateHandover)
+		}
+		return err
+	}
+	s.logRunRecovered(runID, leaf.RunStateHandover, RecoveryReasonHandoverDeferred)
+	return nil
+}
+
+func (s *StepScheduler) validateRecoveredContent(
+	ctx context.Context, runID leaf.RunID, requireAdmission bool,
+) (resolvedPlan, schemas.Run, error) {
+	run, directory, err := s.recoveryRunAndDirectory(ctx, runID, requireAdmission)
+	if err != nil {
+		return resolvedPlan{}, schemas.Run{}, err
+	}
+	active, err := resolveActivePlan(ctx, s.cfg.Revisions, directory, runID)
+	if err != nil {
+		return resolvedPlan{}, schemas.Run{}, recoveryPlanContentError(err)
+	}
+	if _, err = schemas.DecodePlan(active.raw, schemas.DefaultLimits()); err != nil {
+		return resolvedPlan{}, schemas.Run{}, corruptRunContent()
+	}
+	return active, run, nil
+}
+
+func (s *StepScheduler) recoveryRunAndDirectory(
+	ctx context.Context, runID leaf.RunID, requireAdmission bool,
+) (schemas.Run, *l1.RunDirectory, error) {
+	if requireAdmission {
+		loaded, err := loadRecoveredAdmission(ctx, s.cfg.Runs, runID)
+		if err != nil {
+			return schemas.Run{}, nil, err
+		}
+		return loaded.run, loaded.directory, nil
+	}
+	directory, err := s.cfg.Runs(runID)
+	if err != nil {
+		return schemas.Run{}, nil, err
+	}
+	raw, err := readRevisionSlot(ctx, directory, l1.RunSlotRun, runDefinitionSlotItem)
+	if err != nil {
+		return schemas.Run{}, nil, err
+	}
+	run, err := schemas.DecodeRun(raw, schemas.DefaultLimits())
+	if err != nil || run.RunID != runID {
+		return schemas.Run{}, nil, corruptRunContent()
+	}
+	return run, directory, nil
+}
+
+func recoveryContentDamaged(err error) bool {
+	if _, ok := runContentRefusal(err); ok {
+		return true
+	}
+	runErr, ok := errors.AsType[*l1.RunDirectoryError](err)
+	if ok && (runErr.Category == l1.RunErrorTooLarge || runErr.Category == l1.RunErrorInvalidSlot) {
+		return true
+	}
+	return errors.Is(err, errPlanRevisionMissing) || errors.Is(err, errPlanRevisionCorrupt)
+}
+
+func (s *StepScheduler) parkRecoveryContent(
+	ctx context.Context, runID leaf.RunID, state leaf.RunState,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	grant, _, grantErr := s.readGrant(ctx, runID)
+	if grantErr != nil {
+		grant = schemas.ApprovalGrant{}
+	}
+	s.removePending(runID)
+	err := s.parkWithRecoveryBridge(ctx, runID, state, grant, PlanReasonRunContentUnrecoverable)
+	if err != nil {
+		s.logParkFailed(runID, err)
+	}
+	s.logRunRecovered(runID, state, PlanReasonRunContentUnrecoverable)
+	return nil
+}
+
+func (s *StepScheduler) parkRecoveryBinding(
+	ctx context.Context, runID leaf.RunID, state leaf.RunState, grant schemas.ApprovalGrant,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.removePending(runID)
+	if err := s.parkWithRecoveryBridge(
+		ctx, runID, state, grant, PlanReasonApprovalBindingMissing,
+	); err != nil {
+		s.logParkFailed(runID, err)
+		return nil
+	}
+	s.logRunRecovered(runID, state, PlanReasonApprovalBindingMissing)
+	return nil
+}
+
+// parkWithRecoveryBridge parks through the existing park path. States without a direct Parked edge first move
+// to the nearest legal parkable state, so damaged content still ends parked with the bounded reason.
+func (s *StepScheduler) parkWithRecoveryBridge(
+	ctx context.Context, runID leaf.RunID, state leaf.RunState,
+	grant schemas.ApprovalGrant, reason string,
+) error {
+	err := s.cfg.Parks.ParkStepRun(ctx, runID, reason, grant, nil)
+	if err == nil {
+		return nil
+	}
+	if !s.bridgeRecoveryPark(ctx, runID, state) {
+		return err
+	}
+	return s.cfg.Parks.ParkStepRun(ctx, runID, reason, grant, nil)
+}
+
+func (s *StepScheduler) bridgeRecoveryPark(
+	ctx context.Context, runID leaf.RunID, state leaf.RunState,
+) bool {
+	target, ok := recoveryParkBridgeTarget(state)
+	if !ok {
+		return false
+	}
+	directory, err := s.cfg.Runs(runID)
+	if err != nil {
+		return false
+	}
+	raw, err := readRevisionSlot(ctx, directory, l1.RunSlotRun, runDefinitionSlotItem)
+	if err != nil {
+		return false
+	}
+	digest := PlanReplyDigest(raw)
+	_, err = s.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		events, readErr := tx.RunEvents(runID)
+		if readErr != nil {
+			return readErr
+		}
+		current, foldErr := l0.FoldRunState(runID, events)
+		if foldErr != nil || current != state {
+			return errRecoveryStateMismatch
+		}
+		event, transitionErr := l0.TransitionRunState(runID, digest, events, target)
+		if transitionErr != nil {
+			return transitionErr
+		}
+		id, idErr := s.cfg.NewID()
+		if idErr != nil {
+			return idErr
+		}
+		return tx.AppendFactoryEvents(runID, []l1.FactoryJournalEntry{{
+			Envelope: l1.JournalEnvelope{
+				ID: id, TraceID: string(runID), Actor: handoffActor, Timestamp: s.cfg.Clock(),
+			},
+			Event: event,
+		}})
+	})
+	return err == nil
+}
+
+func recoveryParkBridgeTarget(state leaf.RunState) (leaf.RunState, bool) {
+	switch state {
+	case leaf.RunStateAwaitingPlanApproval:
+		return leaf.RunStatePlanning, true
+	case leaf.RunStateAwaitingIntegrationApproval, leaf.RunStateIntegrating:
+		return leaf.RunStateExecuting, true
+	default:
+		return "", false
+	}
+}
+
+func (s *StepScheduler) parkRecoveryRun(
+	ctx context.Context, runID leaf.RunID, state leaf.RunState,
+	grant schemas.ApprovalGrant, reason string,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.removePending(runID)
+	if err := s.cfg.Parks.ParkStepRun(ctx, runID, reason, grant, nil); err != nil {
+		s.logParkFailed(runID, err)
+		return nil
+	}
+	s.logRunRecovered(runID, state, reason)
+	return nil
+}
+
+func (s *StepScheduler) logRunRecovered(runID leaf.RunID, state leaf.RunState, reason string) {
+	s.cfg.Logger.Info(EventRunRecovered,
+		fieldRunID, string(runID), fieldState, string(state), fieldReasonCode, reason)
+}

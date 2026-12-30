@@ -92,6 +92,36 @@ func (s *Store) ExecutingRuns(ctx context.Context) ([]leaf.RunID, error) {
 	return s.runsWithState(ctx, string(schemas.FactoryEventRunStateChanged), leaf.RunStateExecuting)
 }
 
+// NonTerminalRuns returns the runs whose latest folded Factory state is not terminal, sorted by run ID.
+func (s *Store) NonTerminalRuns(ctx context.Context) ([]leaf.RunID, error) {
+	grouped, err := s.groupRunEvents(ctx, string(schemas.FactoryEventRunStateChanged))
+	if err != nil {
+		return nil, err
+	}
+	runs := make([]leaf.RunID, 0, len(grouped))
+	for runID, events := range grouped {
+		state, foldErr := l0.FoldRunState(runID, events)
+		if foldErr != nil {
+			return nil, failure(ctx, foldErr, StoreNotJournal)
+		}
+		if !terminalRunState(state) {
+			runs = append(runs, runID)
+		}
+	}
+	sort.Slice(runs, func(i, j int) bool { return string(runs[i]) < string(runs[j]) })
+	return runs, nil
+}
+
+func terminalRunState(state leaf.RunState) bool {
+	switch state {
+	case leaf.RunStateIntegrated, leaf.RunStateCompleted, leaf.RunStateCancelled,
+		leaf.RunStateEscalated, leaf.RunStateFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // ApprovedUnexecutedRuns returns runs with a committed plan approval whose latest run state is
 // awaiting_plan_approval, sorted by run ID.
 func (s *Store) ApprovedUnexecutedRuns(ctx context.Context) ([]leaf.RunID, error) {

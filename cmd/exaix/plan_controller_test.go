@@ -47,6 +47,8 @@ func seedPlanRun(t *testing.T, s *planningSetup, runs daemon.RunDirectoryFactory
 		t.Fatal(err)
 	}
 	publishPlanSlot(t, runs, l1.RunSlotRun, "definition", run)
+	publishPlanSlot(t, runs, l1.RunSlotRequest, "source",
+		[]byte("---\ntrace_id: "+string(planControllerRunID)+"\nagent_role: coder\n---\n\nDo it.\n"))
 	publishPlanSlot(t, runs, l1.RunSlotPlan, daemon.PlanSlotItem, plan)
 	digest := daemon.PlanReplyDigest(plan)
 	seedPlanJournal(t, s, digest)

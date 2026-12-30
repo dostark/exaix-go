@@ -180,10 +180,17 @@ func committedRound(progress l1.StepProgress) int {
 	return progress.Round
 }
 
-//nolint:gocognit,gocyclo // Finalization checks binding, F12, Pass-1 validation and CAS in order.
 func (s *StepScheduler) finalizePlanRun(
 	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
 	progress l1.StepProgress, candidate l0.GitOID, provided l1.EffectIntentReceipt,
+) (bool, error) {
+	return s.runFinalization(ctx, runID, grant, progress, candidate, provided, true)
+}
+
+//nolint:gocognit,gocyclo // Finalization checks binding, F12, Pass-1 validation and CAS in order.
+func (s *StepScheduler) runFinalization(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	progress l1.StepProgress, candidate l0.GitOID, provided l1.EffectIntentReceipt, merge bool,
 ) (bool, error) {
 	runCfg, pass1Enabled := s.pass1Config()
 	if !pass1Enabled {
@@ -232,6 +239,9 @@ func (s *StepScheduler) finalizePlanRun(
 	if err != nil {
 		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonExportFailed, grant, nil)
 	}
+	if !merge && progress.Tree != "" && string(candidateExport.TreeOID) != progress.Tree {
+		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonValidationFailed, grant, nil)
+	}
 	changes, err := l0.DiffTrees(baseExport.Manifest, candidateExport.Manifest)
 	if err != nil {
 		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonExportFailed, grant, nil)
@@ -249,31 +259,60 @@ func (s *StepScheduler) finalizePlanRun(
 	if handled || err != nil {
 		return handled, err
 	}
-	receipt, found, err := s.finalMergeReceipt(ctx, runID, progress, provided)
+	if !merge {
+		return true, s.transitionVerifyingToAwaitingIntegration(ctx, runID, directory)
+	}
+	return s.mergeFinalizedPlan(ctx, finalizationMerge{
+		runID: runID, grant: grant, progress: progress, run: run, directory: directory,
+		portalRef: portalRef, baseOID: baseOID, candidateOID: candidateOID,
+		step: step, round: round, provided: provided,
+	})
+}
+
+type finalizationMerge struct {
+	runID        leaf.RunID
+	grant        schemas.ApprovalGrant
+	progress     l1.StepProgress
+	run          schemas.Run
+	directory    *l1.RunDirectory
+	portalRef    broker.PortalRef
+	baseOID      l0.GitOID
+	candidateOID l0.GitOID
+	step         int
+	round        int
+	provided     l1.EffectIntentReceipt
+}
+
+func (s *StepScheduler) mergeFinalizedPlan(
+	ctx context.Context, m finalizationMerge,
+) (bool, error) {
+	receipt, found, err := s.finalMergeReceipt(ctx, m.runID, m.progress, m.provided)
 	if err != nil {
 		return false, err
 	}
 	if !found {
-		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonEffectReconciliation, grant, nil)
+		return true, s.cfg.Parks.ParkStepRun(ctx, m.runID, parkReasonEffectReconciliation, m.grant, nil)
 	}
-	intent, intentDigest, err := loadFinalEffectIntent(ctx, directory, runID, step, round, receipt)
+	intent, intentDigest, err := loadFinalEffectIntent(
+		ctx, m.directory, m.runID, m.step, m.round, receipt,
+	)
 	if err != nil {
-		return true, s.cfg.Parks.ParkStepRun(ctx, runID, parkReasonEffectReconciliation, grant, nil)
+		return true, s.cfg.Parks.ParkStepRun(ctx, m.runID, parkReasonEffectReconciliation, m.grant, nil)
 	}
 	result, mergeErr := s.cfg.Broker.MergeLocal(ctx, broker.LocalMergeRequest{
-		RunID: runID, Portal: portalRef, BaseRef: run.Repository.BaseRef,
-		ExpectedBase: baseOID, Candidate: candidateOID,
-		Step: step, Round: round, Intent: intent, IntentDigest: intentDigest,
+		RunID: m.runID, Portal: m.portalRef, BaseRef: m.run.Repository.BaseRef,
+		ExpectedBase: m.baseOID, Candidate: m.candidateOID,
+		Step: m.step, Round: m.round, Intent: intent, IntentDigest: intentDigest,
 		IntentReceipt: receipt,
 	})
 	if mergeErr != nil {
-		return s.handleMergeError(ctx, runID, grant, progress, run, baseOID, mergeErr)
+		return s.handleMergeError(ctx, m.runID, m.grant, m.progress, m.run, m.baseOID, mergeErr)
 	}
 	s.cfg.Logger.Info(RecordCASMerged,
-		fieldRunID, string(runID), fieldTraceIDValue, string(runID),
-		fieldStep, step, fieldRound, round,
+		fieldRunID, string(m.runID), fieldTraceIDValue, string(m.runID),
+		fieldStep, m.step, fieldRound, m.round,
 		fieldTargetRef, result.TargetRef, fieldCommit, string(result.Commit))
-	if err := s.markRunIntegrated(ctx, runID, directory); err != nil {
+	if err := s.markRunIntegrated(ctx, m.runID, m.directory); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -770,6 +809,53 @@ func (s *StepScheduler) logValidationReclaimFailed(runID leaf.RunID, err error) 
 	s.cfg.Logger.Warn(RecordValidationCleanupFailed,
 		fieldRunID, string(runID), fieldReasonCode, "reclaim_failed",
 		fieldFinalizationError, boundedLogText(err.Error(), pass1ErrorLogMaxBytes))
+}
+
+func (s *StepScheduler) transitionVerifyingToAwaitingIntegration(
+	ctx context.Context, runID leaf.RunID, directory *l1.RunDirectory,
+) error {
+	slot, err := l1.NewRunSlot(l1.RunSlotRun, runDefinitionSlotItem)
+	if err != nil {
+		return err
+	}
+	raw, err := directory.ReadRunContent(ctx, slot)
+	if err != nil {
+		return err
+	}
+	digest := PlanReplyDigest(raw)
+	_, err = s.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		events, readErr := tx.RunEvents(runID)
+		if readErr != nil {
+			return readErr
+		}
+		state, foldErr := l0.FoldRunState(runID, events)
+		if foldErr != nil {
+			return foldErr
+		}
+		if state == leaf.RunStateAwaitingIntegrationApproval {
+			return nil
+		}
+		if state != leaf.RunStateVerifying {
+			return errRecoveryStateMismatch
+		}
+		event, transitionErr := l0.TransitionRunState(
+			runID, digest, events, leaf.RunStateAwaitingIntegrationApproval,
+		)
+		if transitionErr != nil {
+			return transitionErr
+		}
+		id, idErr := s.cfg.NewID()
+		if idErr != nil {
+			return idErr
+		}
+		return tx.AppendFactoryEvents(runID, []l1.FactoryJournalEntry{{
+			Envelope: l1.JournalEnvelope{
+				ID: id, TraceID: string(runID), Actor: handoffActor, Timestamp: s.cfg.Clock(),
+			},
+			Event: event,
+		}})
+	})
+	return err
 }
 
 func (s *StepScheduler) markRunIntegrated(

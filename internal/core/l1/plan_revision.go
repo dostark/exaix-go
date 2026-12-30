@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -234,6 +235,12 @@ type PlanDecision struct {
 // PlanRevisionReader reads committed plan revision rows of one run.
 type PlanRevisionReader interface {
 	PlanRevisions(ctx context.Context, runID leaf.RunID) ([]PlanRevisionState, error)
+}
+
+// PlanRecoveryReader reads plan revision decisions and timing for startup recovery.
+type PlanRecoveryReader interface {
+	PlanRevisedByRun(ctx context.Context, runID leaf.RunID) (PlanRevisedState, bool, error)
+	PlanRevisionCommittedAt(ctx context.Context, runID leaf.RunID) (time.Time, error)
 }
 
 // PlanDecisionReader reads one committed plan gate decision by replay request id.
