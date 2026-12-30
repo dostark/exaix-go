@@ -2,6 +2,7 @@ package l0
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -601,6 +602,13 @@ func TestCheckProtectedPaths(t *testing.T) {
 	remove := func(path string) []TreeChange {
 		return []TreeChange{{Path: path, Op: TreeChangeDelete}}
 	}
+	longSegments := make([]string, 6)
+	for index := range longSegments {
+		longSegments[index] = strings.Repeat("a", 200)
+	}
+	longBase := "pkg/" + strings.Join(longSegments, "/")
+	longProtected := longBase + "/go.mod"
+	longNonProtected := longBase + "/main.go"
 	cases := []struct {
 		name     string
 		changes  []TreeChange
@@ -639,6 +647,8 @@ func TestCheckProtectedPaths(t *testing.T) {
 		{"nested package json modify", change("api/package.json"), nil, true},
 		{"config approved", change("go.mod"), []string{"go.mod"}, false},
 		{"non-protected modify", change("src/main.go"), nil, false},
+		{"long protected config create", create(longProtected), nil, true},
+		{"long non-protected create", create(longNonProtected), nil, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

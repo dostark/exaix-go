@@ -231,18 +231,21 @@ func (t *daemonValidationTree) HandOver(ctx context.Context) error {
 	if t == nil || t.runtime == nil {
 		return errValidationDepsRoot
 	}
+	t.workOwned = true
 	if err := t.runtime.HandOverWork(ctx, t.work); err != nil {
+		if rollbackErr := t.Reclaim(ctx); rollbackErr != nil {
+			return errors.Join(err, rollbackErr)
+		}
 		return err
 	}
-	t.workOwned = true
 	if t.externalDeps {
+		t.depsOwned = true
 		if err := t.runtime.HandOverWork(ctx, t.deps); err != nil {
 			if rollbackErr := t.Reclaim(ctx); rollbackErr != nil {
 				return errors.Join(err, rollbackErr)
 			}
 			return err
 		}
-		t.depsOwned = true
 	}
 	return nil
 }

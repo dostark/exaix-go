@@ -426,7 +426,7 @@ func (s *StepScheduler) finalizationOIDs(
 
 // finalizationBaseOID returns the trusted base commit of one run. A real request admission writes the
 // null placeholder as BaseSHA; the earliest exported base commit in durable progress binds that
-// placeholder for every later step and fine.
+// placeholder for every later step.
 func finalizationBaseOID(
 	format l0.GitObjectFormat, baseRevision, grantRevision string, progress l1.StepProgress,
 ) (l0.GitOID, error) {

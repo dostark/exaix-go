@@ -292,8 +292,47 @@ func TestFixDaemonValidationTreeHandOverFailureRollsBackWork(t *testing.T) {
 	}
 	ops := runtime.snapshot()
 	want := []string{
-		"handover:" + workDir, "handover:" + cacheDir, "reclaim:" + workDir,
+		"handover:" + workDir, "handover:" + cacheDir,
+		"reclaim:" + cacheDir, "reclaim:" + workDir,
 	}
+	if !slices.Equal(ops, want) {
+		t.Fatalf("runtime operations = %v, want %v", ops, want)
+	}
+	if _, statErr := os.Stat(filepath.Dir(workDir)); !os.IsNotExist(statErr) {
+		t.Fatalf("validation tree remains after release: %v", statErr)
+	}
+	if raw, readErr := os.ReadFile(marker); readErr != nil || string(raw) != "cached" {
+		t.Fatalf("approved cache = %q, %v; want retained cache", raw, readErr)
+	}
+}
+
+func TestFixDaemonValidationTreeWorkHandOverFailureReclaims(t *testing.T) {
+	depsRoot := t.TempDir()
+	cacheDir := filepath.Join(depsRoot, "run-work-fail")
+	if err := os.Mkdir(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(cacheDir, "marker")
+	if err := os.WriteFile(marker, []byte("cached"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &validationRuntimeFake{}
+	tree, err := (daemonValidationTrees{depsRoot: depsRoot, runtime: runtime}).
+		PrepareValidationTree(t.Context(), "validation-work-fail", "run-work-fail")
+	if err != nil {
+		t.Fatalf("PrepareValidationTree: %v", err)
+	}
+	workDir := tree.WorkDir()
+	workErr := errors.New("work chown failed")
+	runtime.handOverErr = map[string]error{workDir: workErr}
+	if handOverErr := tree.HandOver(t.Context()); !errors.Is(handOverErr, workErr) {
+		t.Fatalf("HandOver error = %v, want %v", handOverErr, workErr)
+	}
+	if err := tree.Release(); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	ops := runtime.snapshot()
+	want := []string{"handover:" + workDir, "reclaim:" + workDir}
 	if !slices.Equal(ops, want) {
 		t.Fatalf("runtime operations = %v, want %v", ops, want)
 	}

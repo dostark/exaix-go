@@ -593,6 +593,30 @@ func TestRunCommandWorkerDispatch(t *testing.T) {
 	}
 }
 
+func TestFixRunCommandDepsHandOverFailureReclaims(t *testing.T) {
+	f := newRCFixture(t, nil)
+	f.harness.runtime.handOverWorkErr = errors.New("deps chown failed")
+	cancel, done := f.startAttempt(t)
+	select {
+	case <-f.scriptDone:
+	case <-t.Context().Done():
+		t.Fatal("run_command handover failure did not finish")
+	}
+	_, scriptErr := f.scriptResult()
+	if scriptErr == nil || !strings.Contains(scriptErr.Error(), "deps handover") {
+		t.Fatalf("RunCommand error = %v, want deps handover failure", scriptErr)
+	}
+	cancel()
+	<-done
+	rt := f.harness.runtime
+	rt.mu.Lock()
+	reclaims := slices.Clone(rt.workReclaimDirs)
+	rt.mu.Unlock()
+	if got := countDir(reclaims, "/attempt/deps"); got != 1 {
+		t.Fatalf("deps reclaims = %d (%v), want 1 after handover failure", got, reclaims)
+	}
+}
+
 func assertCommandDepsHandovers(t *testing.T, rt *fakeRuntime) {
 	t.Helper()
 	rt.mu.Lock()

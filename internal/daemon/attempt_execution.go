@@ -181,6 +181,9 @@ func (h *attemptHandler) runCommandContainer(
 	}
 	depsDir := setup.workspace.DepsDir()
 	if handOverErr := h.handOverCommandDeps(ctx, depsDir); handOverErr != nil {
+		if reclaimErr := h.reclaimCommandDeps(ctx, depsDir); reclaimErr != nil {
+			return RunCommandResult{}, errors.Join(handOverErr, reclaimErr)
+		}
 		return RunCommandResult{}, handOverErr
 	}
 	defer func() {

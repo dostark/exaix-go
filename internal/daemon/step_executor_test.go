@@ -2164,6 +2164,55 @@ func TestFixCompletedStepNewProtectedConfigTamperParksWithZeroCommits(t *testing
 	}
 }
 
+//nolint:gocyclo // The test checks the tamper park, journal rows and zero commits together.
+func TestFixCompletedStepLongProtectedConfigTamperParksWithZeroCommits(t *testing.T) {
+	segments := make([]string, 6)
+	for index := range segments {
+		segments[index] = strings.Repeat("a", 200)
+	}
+	longPath := "pkg/" + strings.Join(segments, "/") + "/go.mod"
+	if len(longPath) <= leaf.MaxPortalPathBytes || len(longPath) > l0.TreePathBytesCap {
+		t.Fatalf("longPath len = %d, want (%d, %d]",
+			len(longPath), leaf.MaxPortalPathBytes, l0.TreePathBytesCap)
+	}
+	f := newExecutorFixture(t, func(o *executorOptions) {
+		o.plan = planWithActions(writePlanAction("pkg/a.go"))
+	})
+	base := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.go", 0o100644, "package a\n"),
+	)
+	candidate := scopeManifest(t,
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "src/a.go", 0o100644, "package a\n"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, "pkg/a.go", 0o100644, "package a\n"),
+		scopeTreeFileEntry(t, l0.GitObjectFormatSHA1, longPath, 0o100644, "module nested\n"),
+	)
+	configureScopeAttempt(t, f, base, candidate, []string{"pkg/a.go"}, nil)
+	outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if outcome.RefusalReason != "tamper_rule" || outcome.Workspace != nil {
+		t.Fatalf("outcome = %+v, want tamper park with no retained workspace", outcome)
+	}
+	if state := lastParkRunState(f.f); state != leaf.RunStateParked {
+		t.Fatalf("run state = %q, want parked", state)
+	}
+	rows := f.f.journal.rowsOf(daemon.EventTamperParked)
+	if len(rows) != 1 {
+		t.Fatalf("tamper rows = %d, want 1", len(rows))
+	}
+	payload := decodeRowPayload(t, rows[0])
+	paths, ok := payload["paths"].([]any)
+	if !ok || len(paths) != 1 || paths[0] != longPath ||
+		payload["reason"] != "tamper_rule" || payload["path_count"] != float64(1) {
+		t.Fatalf("tamper payload = %v", payload)
+	}
+	if len(f.f.journal.rowsOf(daemon.EventGitCommitCreated)) != 0 ||
+		len(f.f.journal.rowsOf(string(schemas.FactoryEventEffectIntended))) != 0 {
+		t.Fatal("tamper park wrote a commit or effect intent")
+	}
+}
+
 func TestReadOnlyStepChangeQuarantines(t *testing.T) {
 	f := newExecutorFixture(t, func(o *executorOptions) {
 		text := func(value string) schemas.Value { return schemas.Value{Kind: schemas.KindString, Text: value} }

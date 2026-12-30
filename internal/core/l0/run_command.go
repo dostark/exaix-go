@@ -906,8 +906,8 @@ func localReference(value string) bool {
 // Pre-existing test files and every protected configuration file are immutable. New test files are allowed.
 func CheckProtectedPaths(basePaths []string, changes []TreeChange, approvedPaths []string) error {
 	for _, change := range changes {
-		path, ok := CanonicalWorkPath(change.Path)
-		if !ok {
+		path := change.Path
+		if validateTreePath(path) != nil {
 			return runCommandRefusal(RunCommandReasonProtectedPathTampered)
 		}
 		if !isProtectedPath(path) {

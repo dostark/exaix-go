@@ -1224,7 +1224,6 @@ func (s *stepExecutor) checkCompletedTamper(
 	if err != nil {
 		return false, err
 	}
-	changes = canonicalChanges(changes)
 	basePaths := manifestFilePaths(state.base.Manifest)
 	if l0.CheckProtectedPaths(basePaths, changes, state.approvedPaths) == nil {
 		return false, nil
@@ -1248,16 +1247,6 @@ func (s *stepExecutor) checkCompletedTamper(
 		return false, err
 	}
 	return true, nil
-}
-
-func canonicalChanges(changes []l0.TreeChange) []l0.TreeChange {
-	filtered := make([]l0.TreeChange, 0, len(changes))
-	for _, change := range changes {
-		if _, ok := l0.CanonicalWorkPath(change.Path); ok {
-			filtered = append(filtered, change)
-		}
-	}
-	return filtered
 }
 
 func (s *stepExecutor) finishCompletedTamper(state stepAttemptState) (StepOutcome, error) {
