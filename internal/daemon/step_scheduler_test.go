@@ -1174,7 +1174,7 @@ func setPlanStepsForScheduler(t *testing.T, f *schedulerFixture, steps int) {
 		Title: schemas.Set("Scheduler plan"), Description: "Multi step plan",
 		Steps: schemas.Set(planSteps),
 	}
-	f.f.publishPlanRevision(f.f.nextPlanRevision(), plan)
+	swapApprovedPlan(t, f.f, plan)
 	f.f.dropSlot(l1.RunSlotPlan, daemon.PlanSlotItem)
 }
 

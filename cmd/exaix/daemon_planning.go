@@ -192,6 +192,7 @@ func openDaemonPlanningWith(
 			return failed(controllerErr)
 		}
 		e.planControl = planControl
+		resources.add(planControl.Close)
 		return e, nil
 	}
 	memoryCtx, cancelMemory := context.WithTimeout(context.Background(), configCheckTimeout)
@@ -302,6 +303,7 @@ func openDaemonPlanningWith(
 		return failed(err)
 	}
 	e.planControl = planControl
+	resources.add(planControl.Close)
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
 		Files: requests, Journal: journal, Runs: runs, Continue: continuation.ContinueAdmitted,
 		Gate:     daemon.NewIntakeGate(startup.Config.QualityGate, provider),

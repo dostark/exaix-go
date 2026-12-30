@@ -237,6 +237,11 @@ func (tx *admissionTx) PlanRevisions(leaf.RunID) ([]l1.PlanRevisionState, error)
 }
 
 func (tx *admissionTx) AppendInputs(inputs []l1.JournalInput) error {
+	for _, input := range inputs {
+		if tx.journal.failAppendAction == input.ActionType {
+			return errors.New("journal down")
+		}
+	}
 	tx.inputs = append(tx.inputs, inputs...)
 	for _, input := range inputs {
 		if input.ActionType != daemon.EventFactoryIngressAdmitted {
@@ -253,6 +258,11 @@ func (tx *admissionTx) AppendInputs(inputs []l1.JournalInput) error {
 }
 
 func (tx *admissionTx) AppendFactoryEvents(_ leaf.RunID, entries []l1.FactoryJournalEntry) error {
+	for _, entry := range entries {
+		if tx.journal.failAppendAction == string(entry.Event.Type) {
+			return errors.New("journal down")
+		}
+	}
 	tx.entries = append(tx.entries, entries...)
 	return nil
 }

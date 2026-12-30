@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -370,18 +371,25 @@ func TestControlAttemptRunCannotCarryPlanningTools(t *testing.T) {
 }
 
 const (
-	planFrameRunID   = "11111111-2222-4333-8444-555555555555"
-	planFrameDigest  = "abababababababababababababababababababababababababababababababab"
-	planFrameRequest = "approve-request-1"
-	planShowFrame    = `{"v":1,"op":"plan.show","run_id":"` + planFrameRunID + `"}`
-	planApproveFrame = `{"v":1,"op":"plan.approve","run_id":"` + planFrameRunID +
+	planFrameRunID    = "11111111-2222-4333-8444-555555555555"
+	planFrameDigest   = "abababababababababababababababababababababababababababababababab"
+	planFrameRequest  = "approve-request-1"
+	planFrameFeedback = "split step two"
+	planShowFrame     = `{"v":1,"op":"plan.show","run_id":"` + planFrameRunID + `"}`
+	planApproveFrame  = `{"v":1,"op":"plan.approve","run_id":"` + planFrameRunID +
 		`","plan_digest":"` + planFrameDigest + `","request_id":"` + planFrameRequest + `"}`
+	planRejectFrame = `{"v":1,"op":"plan.reject","run_id":"` + planFrameRunID +
+		`","plan_digest":"` + planFrameDigest + `","request_id":"` + planFrameRequest + `"}`
+	planReviseFrame = `{"v":1,"op":"plan.revise","run_id":"` + planFrameRunID +
+		`","plan_digest":"` + planFrameDigest + `","request_id":"` + planFrameRequest +
+		`","feedback":"` + planFrameFeedback + `"}`
 )
 
 func TestPlanControlStrictFrames(t *testing.T) {
 	t.Run("accepted frames", assertPlanFramesAccepted)
 	t.Run("refused frames", assertPlanFramesRefused)
 	t.Run("request limit counts the newline", assertPlanFrameLimit)
+	t.Run("revise feedback fits the frame limit", assertPlanReviseFeedbackFrame)
 	t.Run("other operations keep their limits", func(t *testing.T) {
 		long := `{"v":1,"op":"status"}` + strings.Repeat(" ", MaxPlanControlRequestBytes)
 		if _, ok := DecodeControlRequest([]byte(long)); !ok {
@@ -395,12 +403,22 @@ func assertPlanFramesAccepted(t *testing.T) {
 		Version: 1, Op: ControlOpPlanApprove, RunID: planFrameRunID,
 		PlanDigest: planFrameDigest, RequestID: planFrameRequest,
 	}
+	reject := ControlRequest{
+		Version: 1, Op: ControlOpPlanReject, RunID: planFrameRunID,
+		PlanDigest: planFrameDigest, RequestID: planFrameRequest,
+	}
+	revise := ControlRequest{
+		Version: 1, Op: ControlOpPlanRevise, RunID: planFrameRunID,
+		PlanDigest: planFrameDigest, RequestID: planFrameRequest, Feedback: planFrameFeedback,
+	}
 	show := ControlRequest{Version: 1, Op: ControlOpPlanShow, RunID: planFrameRunID}
 	reordered := `{"request_id":"r","plan_digest":"` + planFrameDigest + `","run_id":"x","op":"plan.approve","v":1}`
 	valid := map[string]ControlRequest{
 		planShowFrame: show,
 		`{"run_id":"` + planFrameRunID + `","op":"plan.show","v":1}`: show,
 		planApproveFrame: approve,
+		planRejectFrame:  reject,
+		planReviseFrame:  revise,
 		reordered: {
 			Version: 1, Op: ControlOpPlanApprove, RunID: "x", PlanDigest: planFrameDigest, RequestID: "r",
 		},
@@ -487,11 +505,43 @@ func refusedPlanFrames(t *testing.T) map[string]string {
 		"approve ttl":                  with(planApproveFrame, `"ttl_seconds":1`),
 		"approve request name":         with(planApproveFrame, `"request_name":"a.md"`),
 		"approve attempt":              with(planApproveFrame, `"attempt":{}`),
-		"approve oversized request id": replace(planApproveFrame, planFrameRequest, strings.Repeat("r", 1100)),
-		"show oversized run id":        replace(planShowFrame, planFrameRunID, strings.Repeat("a", 1100)),
-		"plan fields on status":        `{"v":1,"op":"status",` + runMember + `}`,
-		"digest on stop":               `{"v":1,"op":"stop","instance_id":"i",` + digestMember + `}`,
-		"run id on reload":             `{"v":1,"op":"config.reload",` + runMember + `}`,
+		"approve oversized request id": replace(planApproveFrame, planFrameRequest,
+			strings.Repeat("r", MaxPlanControlRequestBytes)),
+		"show oversized run id": replace(planShowFrame, planFrameRunID,
+			strings.Repeat("a", MaxPlanControlRequestBytes)),
+		"reject feedback":             with(planRejectFrame, `"feedback":"why"`),
+		"reject duplicate run id":     with(planRejectFrame, runMember),
+		"reject duplicate digest":     with(planRejectFrame, digestMember),
+		"reject duplicate request id": with(planRejectFrame, requestMember),
+		"reject duplicate op":         with(planRejectFrame, `"op":"plan.reject"`),
+		"reject duplicate version":    with(planRejectFrame, `"v":1`),
+		"reject unknown member":       with(planRejectFrame, `"extra":1`),
+		"reject peer member":          with(planRejectFrame, `"peer":{"UID":0}`),
+		"reject missing run id":       replace(planRejectFrame, runMember+",", ``),
+		"reject missing digest":       replace(planRejectFrame, digestMember+",", ``),
+		"reject missing request id":   replace(planRejectFrame, ","+requestMember, ``),
+		"revise missing feedback": replace(planReviseFrame,
+			`,"feedback":"`+planFrameFeedback+`"`, ``),
+		"revise empty feedback": replace(planReviseFrame,
+			`"feedback":"`+planFrameFeedback+`"`, `"feedback":""`),
+		"revise control feedback": replace(planReviseFrame, planFrameFeedback, `a\nb`),
+		"revise invalid UTF-8":    replace(planReviseFrame, planFrameFeedback, "a\xffb"),
+		"revise oversized feedback": replace(planReviseFrame, planFrameFeedback,
+			strings.Repeat("f", l1.MaxPlanFeedbackBytes+1)),
+		"revise duplicate feedback":   with(planReviseFrame, `"feedback":"again"`),
+		"revise duplicate run id":     with(planReviseFrame, runMember),
+		"revise duplicate digest":     with(planReviseFrame, digestMember),
+		"revise duplicate request id": with(planReviseFrame, requestMember),
+		"revise duplicate op":         with(planReviseFrame, `"op":"plan.revise"`),
+		"revise duplicate version":    with(planReviseFrame, `"v":1`),
+		"revise unknown member":       with(planReviseFrame, `"extra":1`),
+		"revise peer member":          with(planReviseFrame, `"peer":{"UID":0}`),
+		"revise missing run id":       replace(planReviseFrame, runMember+",", ``),
+		"revise missing digest":       replace(planReviseFrame, digestMember+",", ``),
+		"revise missing request id":   replace(planReviseFrame, requestMember+",", ``),
+		"plan fields on status":       `{"v":1,"op":"status",` + runMember + `}`,
+		"digest on stop":              `{"v":1,"op":"stop","instance_id":"i",` + digestMember + `}`,
+		"run id on reload":            `{"v":1,"op":"config.reload",` + runMember + `}`,
 		"run id on portal read": `{"v":1,"op":"portal.file.read","portal":"docs","grant_id":"g","path":"p",` +
 			runMember + `}`,
 		"digest on portal activate": `{"v":1,"op":"portal.activate","portal":"docs",` + digestMember + `}`,
@@ -505,7 +555,7 @@ func refusedPlanFrames(t *testing.T) map[string]string {
 }
 
 func assertPlanFrameLimit(t *testing.T) {
-	for _, frame := range []string{planShowFrame, planApproveFrame} {
+	for _, frame := range []string{planShowFrame, planApproveFrame, planRejectFrame, planReviseFrame} {
 		atLimit := frame + strings.Repeat(" ", MaxPlanControlRequestBytes-1-len(frame)) + "\n"
 		if len(atLimit) != MaxPlanControlRequestBytes {
 			t.Fatalf("test line has %d bytes", len(atLimit))
@@ -516,6 +566,61 @@ func assertPlanFrameLimit(t *testing.T) {
 		overLimit := frame + strings.Repeat(" ", MaxPlanControlRequestBytes-len(frame)) + "\n"
 		if req, ok := DecodeControlRequest([]byte(overLimit)); ok {
 			t.Errorf("accepted a frame over the limit as %+v", req)
+		}
+	}
+}
+
+// assertPlanReviseFeedbackFrame checks that maximal feedback survives JSON escaping within the frame bound.
+func assertPlanReviseFeedbackFrame(t *testing.T) {
+	t.Helper()
+	feedbacks := map[string]string{
+		"worst JSON escape": strings.Repeat("<", l1.MaxPlanFeedbackBytes),
+		"multibyte UTF-8":   strings.Repeat("\u00e9", l1.MaxPlanFeedbackBytes/2),
+	}
+	for name, feedback := range feedbacks {
+		t.Run(name, func(t *testing.T) { assertReviseFeedbackFitsFrame(t, feedback) })
+	}
+	assertPlanFeedbackBoundaries(t)
+}
+
+func assertReviseFeedbackFitsFrame(t *testing.T, feedback string) {
+	t.Helper()
+	if len(feedback) > l1.MaxPlanFeedbackBytes {
+		t.Fatalf("test feedback has %d bytes, bound %d", len(feedback), l1.MaxPlanFeedbackBytes)
+	}
+	line, err := json.Marshal(ControlRequest{
+		Version: ControlProtocolVersion, Op: ControlOpPlanRevise, RunID: planFrameRunID,
+		PlanDigest: planFrameDigest, RequestID: planFrameRequest, Feedback: feedback,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := append(append([]byte(nil), line...), '\n')
+	if len(frame) > MaxPlanControlRequestBytes {
+		t.Fatalf("maximal feedback frame = %d bytes, bound %d", len(frame), MaxPlanControlRequestBytes)
+	}
+	got, ok := DecodeControlRequest(frame)
+	if !ok || got.Feedback != feedback {
+		t.Fatalf("decode ok = %t, feedback = %q; want %q", ok, got.Feedback, feedback)
+	}
+	over := append(append([]byte(nil), frame...),
+		bytes.Repeat([]byte(" "), MaxPlanControlRequestBytes+1-len(frame))...)
+	if _, ok = DecodeControlRequest(over); ok {
+		t.Fatal("accepted a revise frame over the limit")
+	}
+}
+
+func assertPlanFeedbackBoundaries(t *testing.T) {
+	t.Helper()
+	if !ValidPlanFeedback(strings.Repeat("a", l1.MaxPlanFeedbackBytes)) {
+		t.Error("refused feedback at the byte bound")
+	}
+	if ValidPlanFeedback(strings.Repeat("a", l1.MaxPlanFeedbackBytes+1)) {
+		t.Error("accepted feedback over the byte bound")
+	}
+	for _, bad := range []string{"", "bad\nline", "bad\xff", "bad\u2028line"} {
+		if ValidPlanFeedback(bad) {
+			t.Errorf("accepted invalid feedback %q", bad)
 		}
 	}
 }

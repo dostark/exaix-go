@@ -126,8 +126,9 @@ func newRetryHarnessWith(
 		Image: "registry.example/planner@sha256:" +
 			"1111111111111111111111111111111111111111111111111111111111111111",
 		Model: "mock/model", PolicyRevision: "gen-1", NewID: newID,
-		Clock:  func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
-		Logger: slog.New(slog.DiscardHandler),
+		Clock:     func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
+		Logger:    slog.New(slog.DiscardHandler),
+		Revisions: admissionRevisionReader{journal: journal},
 	}
 	if configure != nil {
 		configure(&cfg)

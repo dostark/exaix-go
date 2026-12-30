@@ -265,6 +265,22 @@ func TestShowRefusesForeignPeerAndBadRequest(t *testing.T) {
 	}
 }
 
+// TestFixPlanControllerHandleRefusesUnknownOperation verifies an unknown operation never reaches approval.
+func TestFixPlanControllerHandleRefusesUnknownOperation(t *testing.T) {
+	f := newPlanFixture(t)
+	req := f.approveRequest()
+	req.Op = "plan.list"
+	resp := f.controller.Handle(t.Context(), req)
+	assertRefused(t, resp, daemon.PlanReasonBadRequest, "")
+	if got := decisionRowCount(f); got != 0 {
+		t.Fatalf("decision rows = %d, want none", got)
+	}
+	records := f.records(daemon.RecordPlanControlRefused)
+	if len(records) != 1 || records[0]["reason"] != daemon.PlanReasonBadRequest {
+		t.Fatalf("refusal log records = %v, want one bad_request record", records)
+	}
+}
+
 func TestNewPlanControllerRequiresEveryDependency(t *testing.T) {
 	f := newPlanFixture(t)
 	cases := map[string]func(*daemon.PlanControllerConfig){

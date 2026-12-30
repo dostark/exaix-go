@@ -193,6 +193,7 @@ func newPlanningController(
 			return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 		},
 		NewID: newID, Logger: slog.New(slog.DiscardHandler),
+		Revisions: admissionRevisionReader{journal: journal},
 	})
 	if err != nil {
 		t.Fatal(err)

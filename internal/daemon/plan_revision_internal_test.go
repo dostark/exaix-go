@@ -180,16 +180,50 @@ func TestPlanCompleteResolvesActiveRevisionWithoutInitialSlot(t *testing.T) {
 		Revisions: reader,
 	}}
 	done, err := scheduler.planComplete(
-		t.Context(), planRevisionRunID, l1.StepProgress{Committed: 2},
+		t.Context(), planRevisionRunID, digests[2], l1.StepProgress{Committed: 2},
 	)
 	if err != nil || !done {
 		t.Fatalf("planComplete(2) = %t, %v; want true", done, err)
 	}
 	done, err = scheduler.planComplete(
-		t.Context(), planRevisionRunID, l1.StepProgress{Committed: 1},
+		t.Context(), planRevisionRunID, digests[2], l1.StepProgress{Committed: 1},
 	)
 	if err != nil || done {
 		t.Fatalf("planComplete(1) = %t, %v; want false", done, err)
+	}
+}
+
+// TestFixPlanCompleteRefusesPlanOutsideApprovedGrantDigest verifies finalization follows the grant digest.
+func TestFixPlanCompleteRefusesPlanOutsideApprovedGrantDigest(t *testing.T) {
+	planOne := []byte(`{"description":"one","steps":[{"step":1,"title":"One","description":"First."}]}`)
+	planTwo := []byte(`{"description":"two","steps":[{"step":1,"title":"One","description":"First."},` +
+		`{"step":2,"title":"Two","description":"Second."}]}`)
+	directory, digests := planRevisionDirectory(t, map[int][]byte{1: planOne, 2: planTwo})
+	reader := planRevisionFixedReader{states: []l1.PlanRevisionState{
+		{RunID: planRevisionRunID, PlanDigest: digests[1], PlanRevision: 1},
+		{RunID: planRevisionRunID, PlanDigest: digests[2], PlanRevision: 2},
+	}}
+	scheduler := &StepScheduler{cfg: StepSchedulerConfig{
+		ExecutionRuntime: ExecutionRuntime{
+			Runs: func(leaf.RunID) (*l1.RunDirectory, error) { return directory, nil },
+		},
+		Revisions: reader,
+	}}
+	done, err := scheduler.planComplete(
+		t.Context(), planRevisionRunID, digests[1], l1.StepProgress{Committed: 2},
+	)
+	if err == nil || done {
+		t.Fatalf("planComplete with stale grant digest = %t, %v; want a refusal", done, err)
+	}
+	refusal, ok := errors.AsType[*executionBindingError](err)
+	if !ok || refusal.reason != PlanReasonStaleDigest {
+		t.Fatalf("planComplete error = %v, want a stale plan digest refusal", err)
+	}
+	done, err = scheduler.planComplete(
+		t.Context(), planRevisionRunID, digests[2], l1.StepProgress{Committed: 2},
+	)
+	if err != nil || !done {
+		t.Fatalf("planComplete with matching grant digest = %t, %v; want true", done, err)
 	}
 }
 

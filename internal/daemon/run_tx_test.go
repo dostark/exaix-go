@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
@@ -37,6 +38,115 @@ func (f *planFixture) withOnRevised(
 	cfg := f.controllerConfig()
 	cfg.OnRevised = fn
 	f.controller = f.newController(cfg)
+}
+
+// TestFixPlanReviseSchedulesContinuationDetachedFromControlRequest verifies the control reply returns while the
+// continuation is still blocked and that the continuation context does not inherit the request deadline.
+func TestFixPlanReviseSchedulesContinuationDetachedFromControlRequest(t *testing.T) {
+	f := newPlanFixture(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	var startedOnce sync.Once
+	var mu sync.Mutex
+	hookDeadline := false
+	var hookErr error
+	f.withOnRevised(func(hookCtx context.Context, _ leaf.RunID, _ int, _ string) error {
+		mu.Lock()
+		_, hookDeadline = hookCtx.Deadline()
+		mu.Unlock()
+		startedOnce.Do(func() { close(started) })
+		select {
+		case <-release:
+		case <-hookCtx.Done():
+			mu.Lock()
+			hookErr = hookCtx.Err()
+			mu.Unlock()
+		}
+		close(finished)
+		return hookCtx.Err()
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	resp := f.controller.Revise(ctx, f.reviseRequest("revise-request-1", "split step two"))
+	if !resp.OK || resp.Plan == nil || resp.Plan.State != leaf.RunStatePlanning {
+		t.Fatalf("revise = %+v, want an accepted planning result", resp)
+	}
+	select {
+	case <-finished:
+		t.Fatal("Revise waited for the revision continuation")
+	default:
+	}
+	cancel()
+	select {
+	case <-started:
+	case <-t.Context().Done():
+		t.Fatal("the revision continuation did not start")
+	}
+	select {
+	case <-finished:
+		t.Fatal("the control request context canceled the revision continuation")
+	default:
+	}
+	mu.Lock()
+	if hookDeadline || hookErr != nil {
+		t.Errorf("continuation context deadline = %t, err = %v; want a detached live context",
+			hookDeadline, hookErr)
+	}
+	mu.Unlock()
+	close(release)
+	select {
+	case <-finished:
+	case <-t.Context().Done():
+		t.Fatal("the revision continuation did not finish after release")
+	}
+	if got := f.logs.String(); !strings.Contains(got, daemon.RecordPlanRevised) {
+		t.Fatalf("no plan.revised log record: %s", got)
+	}
+}
+
+// TestFixPlanReviseReplayDoesNotRepeatContinuation verifies an idempotent revise replay schedules no work.
+func TestFixPlanReviseReplayDoesNotRepeatContinuation(t *testing.T) {
+	f := newPlanFixture(t)
+	calls := make(chan int, 8)
+	f.withOnRevised(func(_ context.Context, _ leaf.RunID, revision int, _ string) error {
+		calls <- revision
+		return nil
+	})
+	first := f.revise(f.reviseRequest("revise-request-1", "split step two"))
+	if !first.OK || first.Plan == nil {
+		t.Fatalf("revise = %+v", first)
+	}
+	select {
+	case got := <-calls:
+		if got != 2 {
+			t.Fatalf("first continuation revision = %d, want 2", got)
+		}
+	case <-t.Context().Done():
+		t.Fatal("the first revision continuation did not run")
+	}
+	replay := f.revise(f.reviseRequest("revise-request-1", "split step two"))
+	if !replay.OK || replay.Plan == nil || !reflect.DeepEqual(*replay.Plan, *first.Plan) {
+		t.Fatalf("replay = %+v, want %+v", replay, first)
+	}
+	digestTwo := f.publishPlanRevision(2, planWithTools("read_file"))
+	f.journal.mu.Lock()
+	f.journal.events = append(f.journal.events, f.stateEvent(leaf.RunStateAwaitingPlanApproval, digestTwo))
+	f.journal.mu.Unlock()
+	secondReq := f.reviseRequest("revise-request-2", "split step three")
+	secondReq.PlanDigest = digestTwo
+	second := f.revise(secondReq)
+	if !second.OK || second.Plan == nil {
+		t.Fatalf("second revise = %+v", second)
+	}
+	select {
+	case got := <-calls:
+		if got != 3 {
+			t.Fatalf("next continuation revision = %d, want 3; the replay scheduled a duplicate", got)
+		}
+	case <-t.Context().Done():
+		t.Fatal("the second revision continuation did not run")
+	}
 }
 
 func (f *planFixture) reject(req daemon.ControlRequest) daemon.ControlResponse {
@@ -160,17 +270,14 @@ func TestPlanRejectRecordsStrictRowAndCancelsRun(t *testing.T) {
 
 func TestPlanReviseRecordsStrictRowAndInvokesContinuation(t *testing.T) {
 	f := newPlanFixture(t)
-	var calls []struct {
+	type revisionCall struct {
 		runID    leaf.RunID
 		revision int
 		feedback string
 	}
+	calls := make(chan revisionCall, 1)
 	f.withOnRevised(func(_ context.Context, runID leaf.RunID, revision int, feedback string) error {
-		calls = append(calls, struct {
-			runID    leaf.RunID
-			revision int
-			feedback string
-		}{runID, revision, feedback})
+		calls <- revisionCall{runID, revision, feedback}
 		return nil
 	})
 	resp := f.revise(f.reviseRequest("revise-request-1", "split step two"))
@@ -198,13 +305,13 @@ func TestPlanReviseRecordsStrictRowAndInvokesContinuation(t *testing.T) {
 	if err != nil || decoded != wantState {
 		t.Fatalf("revised row = %+v, %v; want %+v", decoded, err, wantState)
 	}
-	wantCalls := []struct {
-		runID    leaf.RunID
-		revision int
-		feedback string
-	}{{planRunIDValue, 2, "split step two"}}
-	if !reflect.DeepEqual(calls, wantCalls) {
-		t.Errorf("continuation calls = %+v, want %+v", calls, wantCalls)
+	select {
+	case got := <-calls:
+		if want := (revisionCall{planRunIDValue, 2, "split step two"}); got != want {
+			t.Errorf("continuation call = %+v, want %+v", got, want)
+		}
+	case <-t.Context().Done():
+		t.Fatal("the revision continuation was not invoked")
 	}
 	if state := lastPlanRunState(f.journal.events); state != leaf.RunStatePlanning {
 		t.Errorf("state = %q, want planning", state)

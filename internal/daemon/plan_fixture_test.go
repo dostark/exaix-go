@@ -731,6 +731,7 @@ func (f *planFixture) newController(cfg daemon.PlanControllerConfig) *daemon.Pla
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	f.t.Cleanup(controller.Close)
 	return controller
 }
 

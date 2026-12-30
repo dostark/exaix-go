@@ -172,7 +172,7 @@ type PlanContinuation struct {
 func NewPlanContinuation(cfg PlanContinuationConfig) (*PlanContinuation, error) {
 	if cfg.Journal == nil || cfg.Runs == nil || cfg.Blueprints == nil || cfg.Skills == nil ||
 		cfg.Attempts == nil || cfg.Tokens == nil || cfg.Views == nil || cfg.Image == "" ||
-		cfg.Clock == nil || cfg.NewID == nil {
+		cfg.Clock == nil || cfg.NewID == nil || cfg.Revisions == nil {
 		return nil, ErrInvalidStartup
 	}
 	if cfg.ContextWindow <= 0 {
@@ -231,11 +231,7 @@ func (c *PlanContinuation) continuePlanning(
 	if err := c.publishSkills(ctx, admitted, prep.prompt.skillsSlot); err != nil {
 		return err
 	}
-	revisionState := l1.PlanRevisionState{
-		RunID: admitted.RunID, PlanDigest: leaf.Digest(digest), PlanRevision: revision,
-	}
-	c.append(ctx, EventPlanParsed, admitted, revisionState)
-	if err := c.commitPlanState(ctx, admitted, digest); err != nil {
+	if err := c.commitRevision(ctx, admitted, revision, digest); err != nil {
 		return err
 	}
 	if err := c.writeView(ctx, admitted, planViewState{
@@ -246,9 +242,9 @@ func (c *PlanContinuation) continuePlanning(
 			fieldReasonCode, "write_failed")
 		return err
 	}
-	c.append(ctx, EventPlanCreated, admitted, revisionState)
-	c.append(ctx, EventRequestPlanned, admitted, map[string]any{fieldPlanDigest: digest})
-	return nil
+	return c.appendRequired(
+		ctx, EventRequestPlanned, admitted, map[string]any{fieldPlanDigest: digest},
+	)
 }
 
 func (c *PlanContinuation) preparePlan(ctx context.Context, admitted AdmittedIngress) (planPreparation, error) {

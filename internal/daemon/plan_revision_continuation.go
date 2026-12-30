@@ -31,16 +31,6 @@ func (c *PlanContinuation) ContinueRevision(
 	if err != nil {
 		return err
 	}
-	if current >= revision {
-		return nil
-	}
-	if current+1 != revision {
-		return fmt.Errorf("plan revision %d does not follow revision %d", revision, current)
-	}
-	admitted, err := c.revisionAdmission(ctx, runID)
-	if err != nil {
-		return err
-	}
 	events, err := c.runEvents(ctx, runID)
 	if err != nil {
 		return err
@@ -49,8 +39,21 @@ func (c *PlanContinuation) ContinueRevision(
 	if err != nil {
 		return err
 	}
+	if current >= revision {
+		if state != leaf.RunStateAwaitingPlanApproval {
+			return fmt.Errorf("plan revision %d is recorded but run state is %q", revision, state)
+		}
+		return nil
+	}
+	if current+1 != revision {
+		return fmt.Errorf("plan revision %d does not follow revision %d", revision, current)
+	}
 	if state != leaf.RunStatePlanning {
 		return fmt.Errorf("plan revision requires planning state, got %q", state)
+	}
+	admitted, err := c.revisionAdmission(ctx, runID)
+	if err != nil {
+		return err
 	}
 	return c.continuePlanning(ctx, admitted, revision, feedback)
 }

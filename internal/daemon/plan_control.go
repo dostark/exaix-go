@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -25,12 +26,16 @@ const (
 	RecordPlanRejected = EventPlanRejected
 	// RecordPlanRevised is the log record of a committed revision.
 	RecordPlanRevised = EventPlanRevised
+	// RecordPlanControlRefused is the log record of a refused plan control request.
+	RecordPlanControlRefused = "plan.control.refused"
 	// RecordPlanGrantSlotCleanupFailed is the log record of a grant slot that could not be removed.
 	RecordPlanGrantSlotCleanupFailed     = "plan.grant_slot_cleanup_failed"
 	recordPlanRevisionContinuationFailed = "plan.revision.continuation_failed"
 	fieldPlanRevision                    = "plan_revision"
 	fieldRejectedBy                      = "rejected_by"
 	fieldRevisedBy                       = "revised_by"
+	fieldOp                              = "op"
+	planControlOpLogMaxBytes             = 64
 )
 
 // Plan control refusal reasons.
@@ -95,6 +100,28 @@ type PlanController struct {
 	// approving admits one approval at a time. Grant slot cleanup would otherwise remove the slot that
 	// another approval published and has not committed yet.
 	approving chan struct{}
+
+	revisionMu      sync.Mutex
+	revisionQueue   []revisionTask
+	revisionPending map[revisionTaskKey]struct{}
+	revisionWake    chan struct{}
+	revisionDone    chan struct{}
+	revisionCtx     context.Context
+	revisionCancel  context.CancelFunc
+	closeOnce       sync.Once
+}
+
+// revisionTask is one background continuation after a committed plan revision.
+type revisionTask struct {
+	runID    leaf.RunID
+	revision int
+	feedback string
+}
+
+// revisionTaskKey identifies the one background task of a plan revision.
+type revisionTaskKey struct {
+	runID    leaf.RunID
+	revision int
 }
 
 // NewPlanController requires every dependency and returns ErrInvalidStartup without one.
@@ -104,7 +131,26 @@ func NewPlanController(cfg PlanControllerConfig) (*PlanController, error) {
 		cfg.NewID == nil || cfg.Logger == nil {
 		return nil, ErrInvalidStartup
 	}
-	return &PlanController{cfg: cfg, approving: make(chan struct{}, 1)}, nil
+	controller := &PlanController{cfg: cfg, approving: make(chan struct{}, 1)}
+	if cfg.OnRevised != nil {
+		controller.revisionCtx, controller.revisionCancel = context.WithCancel(context.Background())
+		controller.revisionPending = make(map[revisionTaskKey]struct{})
+		controller.revisionWake = make(chan struct{}, 1)
+		controller.revisionDone = make(chan struct{})
+		go controller.runRevisionWorker()
+	}
+	return controller, nil
+}
+
+// Close stops the background revision worker and waits for it to exit.
+func (c *PlanController) Close() {
+	if c == nil || c.revisionCancel == nil {
+		return
+	}
+	c.closeOnce.Do(func() {
+		c.revisionCancel()
+		<-c.revisionDone
+	})
 }
 
 // OwnerUID returns the only peer UID that may show or approve a plan.
@@ -125,7 +171,9 @@ func (c *PlanController) Handle(ctx context.Context, req ControlRequest) Control
 	case ControlOpPlanRevise:
 		return c.Revise(ctx, req)
 	default:
-		return c.Approve(ctx, req)
+		c.cfg.Logger.Warn(RecordPlanControlRefused,
+			fieldOp, boundedLogText(req.Op, planControlOpLogMaxBytes), fieldReason, PlanReasonBadRequest)
+		return c.planResponse(PlanResult{}, refusePlan(PlanReasonBadRequest))
 	}
 }
 

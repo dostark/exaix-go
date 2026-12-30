@@ -684,6 +684,7 @@ func runBuiltOpenRouterPlanning(
 	continuationCfg.BindingChecker = builtPlanningPortal{}.BindingRefusal
 	continuationCfg.PortalContext = builtPlanningPortal{}.BuildListing
 	continuationCfg.Logger = slog.New(slog.DiscardHandler)
+	continuationCfg.Revisions = run.store
 	continuation, err := daemon.NewPlanContinuation(continuationCfg)
 	if err != nil {
 		t.Fatalf("NewPlanContinuation: %v", err)

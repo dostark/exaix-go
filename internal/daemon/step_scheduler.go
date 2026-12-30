@@ -793,7 +793,7 @@ func (s *StepScheduler) finishSelectedStep(
 		s.failRun(ctx, runID, grant, appendErr)
 		return
 	}
-	done, err := s.planComplete(ctx, runID, commitOutcome.Progress)
+	done, err := s.planComplete(ctx, runID, grant.PlanDigest, commitOutcome.Progress)
 	if err != nil {
 		s.failRun(ctx, runID, grant, err)
 		return
@@ -870,7 +870,7 @@ func parkFailureReason(err error) string {
 func (s *StepScheduler) parkIfPlanDone(
 	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, progress l1.StepProgress,
 ) (bool, error) {
-	done, err := s.planDone(ctx, runID, progress)
+	done, err := s.planDone(ctx, runID, grant, progress)
 	if err != nil || !done {
 		return false, err
 	}
@@ -902,12 +902,12 @@ func (s *StepScheduler) finishPlan(
 }
 
 func (s *StepScheduler) planDone(
-	ctx context.Context, runID leaf.RunID, progress l1.StepProgress,
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, progress l1.StepProgress,
 ) (bool, error) {
 	if s.pendingRepairWork(runID, progress) {
 		return false, nil
 	}
-	return s.planComplete(ctx, runID, progress)
+	return s.planComplete(ctx, runID, grant.PlanDigest, progress)
 }
 
 func (s *StepScheduler) pendingRepairWork(
@@ -926,7 +926,7 @@ func (s *StepScheduler) pendingRepairWork(
 }
 
 func (s *StepScheduler) planComplete(
-	ctx context.Context, runID leaf.RunID, progress l1.StepProgress,
+	ctx context.Context, runID leaf.RunID, planDigest leaf.Digest, progress l1.StepProgress,
 ) (bool, error) {
 	directory, err := s.cfg.Runs(runID)
 	if err != nil {
@@ -938,6 +938,12 @@ func (s *StepScheduler) planComplete(
 			return false, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 		}
 		return false, err
+	}
+	if planDigest == "" {
+		return false, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+	}
+	if active.digest != planDigest {
+		return false, &executionBindingError{reason: PlanReasonStaleDigest}
 	}
 	plan, err := schemas.DecodePlan(active.raw, schemas.DefaultLimits())
 	if err != nil {

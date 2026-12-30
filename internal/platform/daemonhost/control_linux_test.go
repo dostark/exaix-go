@@ -1125,6 +1125,160 @@ func assertPlanClientEndpoint(t *testing.T, success daemon.ControlResponse, show
 	}
 }
 
+func TestPlanClientRejectAndRevise(t *testing.T) {
+	result := testPlanResult()
+	success := daemon.ControlResponse{Version: daemon.ControlProtocolVersion, OK: true, Plan: &result}
+	reject := func(c *Client) (daemon.ControlResponse, error) {
+		return c.PlanReject(t.Context(), planPeerRunID, planTestDigest, "reject-1")
+	}
+	revise := func(c *Client) (daemon.ControlResponse, error) {
+		return c.PlanRevise(t.Context(), planPeerRunID, planTestDigest, "split step two", "revise-1")
+	}
+	t.Run("frames and deadline", func(t *testing.T) {
+		assertPlanClientRejectReviseFrames(t, success, reject, revise)
+	})
+	t.Run("strict replies", func(t *testing.T) {
+		assertPlanClientReplies(t, success, reject)
+		assertPlanClientReplies(t, success, revise)
+	})
+	t.Run("reply binding", func(t *testing.T) {
+		assertPlanClientRejectReviseBinding(t, reject, revise)
+	})
+	t.Run("oversized request is not sent", func(t *testing.T) {
+		assertPlanClientRejectReviseOversized(t)
+	})
+	t.Run("through the endpoint", func(t *testing.T) {
+		assertPlanClientRejectReviseEndpoint(t, success, reject, revise)
+	})
+}
+
+func assertPlanClientRejectReviseFrames(
+	t *testing.T, success daemon.ControlResponse, reject, revise planCall,
+) {
+	t.Helper()
+	cases := []struct {
+		call    planCall
+		members []string
+		want    daemon.ControlRequest
+	}{
+		{
+			reject,
+			[]string{"op", "plan_digest", "request_id", "run_id", "v"},
+			daemon.ControlRequest{
+				Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanReject,
+				RunID: planPeerRunID, PlanDigest: planTestDigest, RequestID: "reject-1",
+			},
+		},
+		{
+			revise,
+			[]string{"feedback", "op", "plan_digest", "request_id", "run_id", "v"},
+			daemon.ControlRequest{
+				Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanRevise,
+				RunID: planPeerRunID, PlanDigest: planTestDigest, RequestID: "revise-1",
+				Feedback: "split step two",
+			},
+		},
+	}
+	for _, tc := range cases {
+		start := time.Now()
+		got := planExchange(t, planReplyLine(t, success), tc.call)
+		end := time.Now()
+		if got.err != nil || !got.resp.OK || got.resp.Plan == nil || *got.resp.Plan != testPlanResult() {
+			t.Fatalf("%s = %+v, %v", tc.want.Op, got.resp, got.err)
+		}
+		var members map[string]any
+		if err := json.Unmarshal(got.line, &members); err != nil {
+			t.Fatal(err)
+		}
+		if sent := slices.Sorted(maps.Keys(members)); !slices.Equal(sent, tc.members) {
+			t.Errorf("%s sent members %q, want %q", tc.want.Op, sent, tc.members)
+		}
+		if decoded, ok := daemon.DecodeControlRequest(got.line); !ok || !reflect.DeepEqual(decoded, tc.want) {
+			t.Errorf("%s frame decodes to %+v, %t", tc.want.Op, decoded, ok)
+		}
+		assertPlanDeadlines(t, tc.want.Op, got.seen, start, end)
+	}
+}
+
+func assertPlanClientRejectReviseBinding(t *testing.T, reject, revise planCall) {
+	t.Helper()
+	otherRun := testPlanResult()
+	otherRun.RunID = leaf.RunID("99999999-2222-4333-8444-555555555555")
+	otherDigest := testPlanResult()
+	otherDigest.PlanDigest = leaf.Digest(strings.Repeat("b", 64))
+	reply := func(result daemon.PlanResult) []byte {
+		return planReplyLine(t, daemon.ControlResponse{
+			Version: daemon.ControlProtocolVersion, OK: true, Plan: &result,
+		})
+	}
+	mismatched := []struct {
+		name string
+		call planCall
+		line []byte
+	}{
+		{"reject: another run ID", reject, reply(otherRun)},
+		{"reject: another plan digest", reject, reply(otherDigest)},
+		{"revise: another run ID", revise, reply(otherRun)},
+		{"revise: another plan digest", revise, reply(otherDigest)},
+	}
+	for _, tc := range mismatched {
+		t.Run(tc.name, func(t *testing.T) {
+			got := planExchange(t, tc.line, tc.call)
+			if !errors.Is(got.err, ErrControlUnavailable) || got.resp.OK || got.resp.Plan != nil {
+				t.Fatalf("mismatched reply = %+v, %v, want unavailable", got.resp, got.err)
+			}
+		})
+	}
+}
+
+func assertPlanClientRejectReviseOversized(t *testing.T) {
+	t.Helper()
+	long := strings.Repeat("r", daemon.MaxPlanControlRequestBytes)
+	recorder := &frameRecorder{}
+	client := &Client{conn: recorder}
+	if _, err := client.PlanReject(t.Context(), planPeerRunID, planTestDigest, long); !errors.Is(
+		err, ErrControlUnavailable,
+	) {
+		t.Errorf("oversized reject = %v, want unavailable", err)
+	}
+	if _, err := client.PlanRevise(
+		t.Context(), planPeerRunID, planTestDigest, long, "revise-1",
+	); !errors.Is(err, ErrControlUnavailable) {
+		t.Errorf("oversized revise = %v, want unavailable", err)
+	}
+	if recorder.written.Len() != 0 {
+		t.Fatalf("wrote %d bytes for oversized requests", recorder.written.Len())
+	}
+}
+
+func assertPlanClientRejectReviseEndpoint(
+	t *testing.T, success daemon.ControlResponse, reject, revise planCall,
+) {
+	t.Helper()
+	uid, ok := EffectiveUID()
+	if !ok {
+		t.Fatal("cannot read peer UID")
+	}
+	stub := &planServerStub{uid: uid, reply: success}
+	rt := serveControlTest(t, stub, false)
+	for _, call := range []planCall{reject, revise} {
+		client, err := rt.Dial(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := call(client)
+		_ = client.Close()
+		if err != nil || resp.Plan == nil || *resp.Plan != testPlanResult() {
+			t.Fatalf("exchange = %+v, %v", resp, err)
+		}
+	}
+	if ops, _ := stub.observed(); !slices.Equal(
+		ops, []string{daemon.ControlOpPlanReject, daemon.ControlOpPlanRevise},
+	) {
+		t.Fatalf("the handler received %q", ops)
+	}
+}
+
 func TestDialDeadlineFollowsContext(t *testing.T) {
 	now := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 	bound := time.Duration(controlMessageDeadline) * time.Second

@@ -319,17 +319,30 @@ func resolvedSkillEntries(skills []l0.SkillMatch) []l1.ResolvedSkill {
 	return entries
 }
 
-func (c *PlanContinuation) commitPlanState(ctx context.Context, admitted AdmittedIngress, digest string) error {
-	_, err := c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
-		events, err := tx.RunEvents(admitted.RunID)
-		if err != nil {
-			return err
+// commitRevision commits the plan revision rows and awaiting state in one transaction.
+func (c *PlanContinuation) commitRevision(
+	ctx context.Context, admitted AdmittedIngress, revision int, digest string,
+) error {
+	state := l1.PlanRevisionState{
+		RunID: admitted.RunID, PlanDigest: leaf.Digest(digest), PlanRevision: revision,
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	if _, err = l1.DecodePlanRevisionState(raw, schemas.DefaultLimits()); err != nil {
+		return err
+	}
+	_, err = c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		events, readErr := tx.RunEvents(admitted.RunID)
+		if readErr != nil {
+			return readErr
 		}
-		event, err := l0.TransitionRunState(
+		event, transitionErr := l0.TransitionRunState(
 			admitted.RunID, leaf.Digest(digest), events, leaf.RunStateAwaitingPlanApproval,
 		)
-		if err != nil {
-			return err
+		if transitionErr != nil {
+			return transitionErr
 		}
 		entry := l1.FactoryJournalEntry{
 			Envelope: l1.JournalEnvelope{
@@ -337,9 +350,24 @@ func (c *PlanContinuation) commitPlanState(ctx context.Context, admitted Admitte
 			},
 			Event: event,
 		}
-		return tx.AppendFactoryEvents(admitted.RunID, []l1.FactoryJournalEntry{entry})
+		if appendErr := tx.AppendFactoryEvents(admitted.RunID, []l1.FactoryJournalEntry{entry}); appendErr != nil {
+			return appendErr
+		}
+		return tx.AppendInputs([]l1.JournalInput{
+			c.journalInput(admitted, EventPlanParsed, raw),
+			c.journalInput(admitted, EventPlanCreated, raw),
+		})
 	})
 	return err
+}
+
+func (c *PlanContinuation) journalInput(
+	admitted AdmittedIngress, action string, payload []byte,
+) l1.JournalInput {
+	return l1.JournalInput{
+		ID: c.newID(), TraceID: admitted.TraceID, Actor: daemonActor, ActionType: action,
+		Payload: payload, Timestamp: c.cfg.Clock(),
+	}
 }
 
 // planViewState carries the parsed plan and trusted facts of one view.

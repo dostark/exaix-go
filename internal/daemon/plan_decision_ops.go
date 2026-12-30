@@ -47,30 +47,49 @@ func (c *PlanController) revise(ctx context.Context, req ControlRequest) (PlanRe
 func (c *PlanController) decidePlan(ctx context.Context, command planDecisionCommand) (PlanResult, error) {
 	select {
 	case c.approving <- struct{}{}:
-		defer func() { <-c.approving }()
 	case <-ctx.Done():
 		return PlanResult{}, ctx.Err()
 	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			<-c.approving
+		}
+	}
+	defer release()
+	result, revision, err := c.decidePlanLocked(ctx, command)
+	release()
+	if revision != nil {
+		c.scheduleRevision(*revision)
+	}
+	return result, err
+}
+
+func (c *PlanController) decidePlanLocked(
+	ctx context.Context, command planDecisionCommand,
+) (PlanResult, *revisionTask, error) {
 	decision, found, err := c.cfg.Store.PlanDecisionByRequestID(ctx, command.requestID)
 	if err != nil {
-		return PlanResult{}, err
+		return PlanResult{}, nil, err
 	}
 	if found {
 		if !decisionMatchesCommand(decision, command) {
-			return PlanResult{}, refusePlan(PlanReasonStateConflict)
+			return PlanResult{}, nil, refusePlan(PlanReasonStateConflict)
 		}
-		return c.replayDecision(ctx, decision, command)
+		result, replayErr := c.replayDecision(ctx, decision, command)
+		return result, nil, replayErr
 	}
 	stored, err := c.loadPlan(ctx, command.runID)
 	if err != nil {
-		return PlanResult{}, err
+		return PlanResult{}, nil, err
 	}
 	if stored.digest != command.digest {
 		c.recordStaleDigest(ctx, command, stored.run, stored.digest, stored.revision)
-		return PlanResult{}, refusePlan(PlanReasonStaleDigest)
+		return PlanResult{}, nil, refusePlan(PlanReasonStaleDigest)
 	}
 	if _, err = decodeStoredPlan(stored.planBytes); err != nil {
-		return PlanResult{}, err
+		return PlanResult{}, nil, err
 	}
 	return c.commitDecision(ctx, command, stored)
 }
@@ -107,7 +126,6 @@ func (c *PlanController) replayDecision(
 	case l1.PlanOperationRevise:
 		state := decision.Revised
 		runID, requestID, digest = state.RunID, state.RequestID, state.PlanDigest
-		c.invokeRevised(ctx, state.RunID, state.PlanRevision+1, state.Feedback)
 	}
 	run, err := c.loadDecisionRun(ctx, runID)
 	if err != nil {
@@ -150,26 +168,79 @@ type committedDecision struct {
 
 func (c *PlanController) commitDecision(
 	ctx context.Context, command planDecisionCommand, stored storedPlan,
-) (PlanResult, error) {
+) (PlanResult, *revisionTask, error) {
 	committed := committedDecision{}
 	_, err := RunTx(ctx, c.cfg.Journal, func(tx l1.JournalTx) error {
 		return c.commitDecisionTx(ctx, tx, command, stored, &committed)
 	})
 	if err != nil {
-		return PlanResult{}, c.resolveDecisionError(ctx, command, stored.run, err)
+		return PlanResult{}, nil, c.resolveDecisionError(ctx, command, stored.run, err)
 	}
 	if committed.replayed {
-		return c.replayDecision(ctx, committed.decision, command)
+		result, replayErr := c.replayDecision(ctx, committed.decision, command)
+		return result, nil, replayErr
 	}
 	c.recordDecision(command, stored.run.RequestID, command.digest, committed.revision)
+	var revision *revisionTask
 	if command.operation == l1.PlanOperationRevise {
-		c.invokeRevised(ctx, command.runID, committed.revision+1, command.feedback)
+		revision = &revisionTask{
+			runID: command.runID, revision: committed.revision + 1, feedback: command.feedback,
+		}
 	}
-	state, err := c.currentRunState(ctx, command.runID)
-	if err != nil {
-		return PlanResult{}, err
+	state, stateErr := c.currentRunState(ctx, command.runID)
+	if stateErr != nil {
+		return PlanResult{}, revision, stateErr
 	}
-	return decisionResult(stored.run, stored.run.RequestID, command.digest, state, command.operation), nil
+	return decisionResult(
+		stored.run, stored.run.RequestID, command.digest, state, command.operation,
+	), revision, nil
+}
+
+// scheduleRevision queues one background revision continuation without blocking the control reply.
+func (c *PlanController) scheduleRevision(task revisionTask) {
+	if c.cfg.OnRevised == nil || c.revisionCtx == nil {
+		return
+	}
+	key := revisionTaskKey{runID: task.runID, revision: task.revision}
+	c.revisionMu.Lock()
+	if _, pending := c.revisionPending[key]; pending {
+		c.revisionMu.Unlock()
+		return
+	}
+	c.revisionPending[key] = struct{}{}
+	c.revisionQueue = append(c.revisionQueue, task)
+	c.revisionMu.Unlock()
+	select {
+	case c.revisionWake <- struct{}{}:
+	default:
+	}
+}
+
+// runRevisionWorker runs queued continuations in order on the daemon-owned context.
+func (c *PlanController) runRevisionWorker() {
+	defer close(c.revisionDone)
+	for {
+		if c.revisionCtx.Err() != nil {
+			return
+		}
+		c.revisionMu.Lock()
+		if len(c.revisionQueue) == 0 {
+			c.revisionMu.Unlock()
+			select {
+			case <-c.revisionCtx.Done():
+				return
+			case <-c.revisionWake:
+			}
+			continue
+		}
+		task := c.revisionQueue[0]
+		c.revisionQueue = c.revisionQueue[1:]
+		c.revisionMu.Unlock()
+		c.invokeRevised(c.revisionCtx, task.runID, task.revision, task.feedback)
+		c.revisionMu.Lock()
+		delete(c.revisionPending, revisionTaskKey{runID: task.runID, revision: task.revision})
+		c.revisionMu.Unlock()
+	}
 }
 
 func (c *PlanController) commitDecisionTx(

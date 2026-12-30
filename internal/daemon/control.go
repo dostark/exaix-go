@@ -46,8 +46,12 @@ const (
 	PortalControlDeadline = 10 * time.Second
 	// PlanControlDeadline bounds one plan.show or plan.approve exchange.
 	PlanControlDeadline = 10 * time.Second
+	// The worstPlanJSONEscape constant is the longest JSON encoding of one allowed feedback byte.
+	worstPlanJSONEscape = 6
+	// The planControlEnvelopeBytes constant bounds the plan request fields around feedback.
+	planControlEnvelopeBytes = 1024
 	// MaxPlanControlRequestBytes bounds one plan request line, including its newline.
-	MaxPlanControlRequestBytes = 1024
+	MaxPlanControlRequestBytes = planControlEnvelopeBytes + l1.MaxPlanFeedbackBytes*worstPlanJSONEscape
 	// MaxDependencyControlRequestBytes bounds one dependency approval request line.
 	MaxDependencyControlRequestBytes = 1024
 	// MaxPlanControlResponseBytes bounds one plan response line, including its newline.
