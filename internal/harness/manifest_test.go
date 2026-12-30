@@ -132,3 +132,111 @@ func TestValidateManifestDirect(t *testing.T) {
 		t.Fatal("ValidateManifest accepted tag-only Mode A worker_image")
 	}
 }
+
+func TestFixValidateManifestDirectEnumsAndBounds(t *testing.T) {
+	t.Parallel()
+
+	baseValid := func() schemas.HarnessManifest {
+		return schemas.HarnessManifest{
+			SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+			ID:             "codex",
+			Kind:           schemas.HarnessKindCLIDelegate,
+			Transport:      schemas.HarnessTransportCLIExec,
+			IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+			Binary:         "codex",
+			PromptDelivery: schemas.HarnessPromptDeliveryStdin,
+			BillingMode:    schemas.HarnessBillingModeAPIMetered,
+		}
+	}
+
+	if err := ValidateManifest(baseValid()); err != nil {
+		t.Fatalf("ValidateManifest(baseValid) unexpected error: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		mutate  func(*schemas.HarnessManifest)
+		wantSub string
+	}{
+		{
+			name:    "invalid kind",
+			mutate:  func(m *schemas.HarnessManifest) { m.Kind = "unknown_kind" },
+			wantSub: "kind",
+		},
+		{
+			name:    "empty kind",
+			mutate:  func(m *schemas.HarnessManifest) { m.Kind = "" },
+			wantSub: "kind",
+		},
+		{
+			name:    "invalid prompt_delivery",
+			mutate:  func(m *schemas.HarnessManifest) { m.PromptDelivery = "carrier_pigeon" },
+			wantSub: "prompt_delivery",
+		},
+		{
+			name:    "empty prompt_delivery",
+			mutate:  func(m *schemas.HarnessManifest) { m.PromptDelivery = "" },
+			wantSub: "prompt_delivery",
+		},
+		{
+			name:    "invalid billing_mode",
+			mutate:  func(m *schemas.HarnessManifest) { m.BillingMode = "free_forever" },
+			wantSub: "billing_mode",
+		},
+		{
+			name:    "empty billing_mode",
+			mutate:  func(m *schemas.HarnessManifest) { m.BillingMode = "" },
+			wantSub: "billing_mode",
+		},
+		{
+			name:    "invalid question_bridge.mode",
+			mutate:  func(m *schemas.HarnessManifest) { m.QuestionBridge.Mode = "telepathy" },
+			wantSub: "question_bridge.mode",
+		},
+		{
+			name:    "negative stdin_idle_timeout_sec",
+			mutate:  func(m *schemas.HarnessManifest) { m.QuestionBridge.StdinIdleTimeoutSec = -1 },
+			wantSub: "stdin_idle_timeout_sec",
+		},
+		{
+			name:    "stdin_idle_timeout_sec above 3600",
+			mutate:  func(m *schemas.HarnessManifest) { m.QuestionBridge.StdinIdleTimeoutSec = 3601 },
+			wantSub: "stdin_idle_timeout_sec",
+		},
+		{
+			name:    "negative max_question_rounds_per_run",
+			mutate:  func(m *schemas.HarnessManifest) { m.QuestionBridge.MaxQuestionRoundsPerRun = -1 },
+			wantSub: "max_question_rounds_per_run",
+		},
+		{
+			name:    "max_question_rounds_per_run above 10",
+			mutate:  func(m *schemas.HarnessManifest) { m.QuestionBridge.MaxQuestionRoundsPerRun = 11 },
+			wantSub: "max_question_rounds_per_run",
+		},
+		{
+			name:    "quota_signals.exit_codes below 1",
+			mutate:  func(m *schemas.HarnessManifest) { m.QuotaSignals.ExitCodes = []int{0} },
+			wantSub: "exit_codes",
+		},
+		{
+			name:    "quota_signals.exit_codes above 255",
+			mutate:  func(m *schemas.HarnessManifest) { m.QuotaSignals.ExitCodes = []int{256} },
+			wantSub: "exit_codes",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := baseValid()
+			tt.mutate(&m)
+			err := ValidateManifest(m)
+			if err == nil {
+				t.Fatalf("ValidateManifest accepted invalid struct (%s), want error containing %q", tt.name, tt.wantSub)
+			}
+			if !strings.Contains(err.Error(), tt.wantSub) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tt.wantSub)
+			}
+		})
+	}
+}

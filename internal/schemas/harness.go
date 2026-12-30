@@ -419,7 +419,58 @@ func validateHarnessManifestIssues(m HarnessManifest, base Path) []Issue {
 			Message: "binary must be a non-empty token without whitespace or control characters",
 		})
 	}
+	issues = append(issues, validateHarnessEnumsAndBounds(m, base)...)
 	issues = append(issues, validateHarnessPathsAndEnv(m, base)...)
+	return issues
+}
+
+func validateHarnessEnumsAndBounds(m HarnessManifest, base Path) []Issue {
+	var issues []Issue
+	if _, err := ParseHarnessKind(string(m.Kind)); err != nil {
+		issues = append(issues, Issue{
+			Path: base.Append(KeySeg(keyHarnessKind)), Code: IssueInvalidValue, Message: err.Error(),
+		})
+	}
+	if _, err := ParseHarnessPromptDelivery(string(m.PromptDelivery)); err != nil {
+		issues = append(issues, Issue{
+			Path: base.Append(KeySeg(keyHarnessPromptDelivery)), Code: IssueInvalidValue, Message: err.Error(),
+		})
+	}
+	if _, err := ParseHarnessBillingMode(string(m.BillingMode)); err != nil {
+		issues = append(issues, Issue{
+			Path: base.Append(KeySeg(keyHarnessBillingMode)), Code: IssueInvalidValue, Message: err.Error(),
+		})
+	}
+	qbBase := base.Append(KeySeg(keyHarnessQuestionBridge))
+	if m.QuestionBridge.Mode != "" {
+		if _, err := ParseHarnessQuestionBridgeMode(string(m.QuestionBridge.Mode)); err != nil {
+			issues = append(issues, Issue{
+				Path: qbBase.Append(KeySeg(keyQuestionBridgeMode)), Code: IssueInvalidValue, Message: err.Error(),
+			})
+		}
+	}
+	if m.QuestionBridge.StdinIdleTimeoutSec < 0 || m.QuestionBridge.StdinIdleTimeoutSec > maxStdinIdleTimeoutSec {
+		issues = append(issues, Issue{
+			Path: qbBase.Append(KeySeg(keyStdinIdleTimeoutSec)), Code: IssueInvalidValue,
+			Message: fmt.Sprintf("stdin_idle_timeout_sec must be in [0, %d]", maxStdinIdleTimeoutSec),
+		})
+	}
+	if m.QuestionBridge.MaxQuestionRoundsPerRun < 0 ||
+		m.QuestionBridge.MaxQuestionRoundsPerRun > maxQuestionRoundsPerRun {
+		issues = append(issues, Issue{
+			Path: qbBase.Append(KeySeg(keyMaxQuestionRoundsPerRun)), Code: IssueInvalidValue,
+			Message: fmt.Sprintf("max_question_rounds_per_run must be in [0, %d]", maxQuestionRoundsPerRun),
+		})
+	}
+	exitBase := base.Append(KeySeg(keyHarnessQuotaSignals)).Append(KeySeg(keyQuotaExitCodes))
+	for i, code := range m.QuotaSignals.ExitCodes {
+		if code < 1 || code > maxHarnessExitCode {
+			issues = append(issues, Issue{
+				Path: exitBase.Append(IndexSeg(i)), Code: IssueInvalidValue,
+				Message: fmt.Sprintf("exit_codes entry must be in [1, %d]", maxHarnessExitCode),
+			})
+		}
+	}
 	return issues
 }
 
@@ -441,11 +492,20 @@ func validateHarnessPathsAndEnv(m HarnessManifest, base Path) []Issue {
 			})
 		}
 	}
+	mbBase := base.Append(KeySeg(keyHarnessMemoryBridge))
 	if m.MemoryBridge.InjectOKFPath != "" && !IsSafeRelativeRepoPath(m.MemoryBridge.InjectOKFPath) {
 		issues = append(issues, Issue{
-			Path: base.Append(KeySeg(keyHarnessMemoryBridge)).Append(KeySeg(keyInjectOKFPath)),
+			Path: mbBase.Append(KeySeg(keyInjectOKFPath)),
 			Code: IssueInvalidValue, Message: "unsafe inject_okf_path",
 		})
+	}
+	for i, glob := range m.MemoryBridge.CaptureGlobs {
+		if !IsSafeRelativeRepoPath(glob) {
+			issues = append(issues, Issue{
+				Path: mbBase.Append(KeySeg(keyCaptureGlobs)).Append(IndexSeg(i)),
+				Code: IssueInvalidValue, Message: fmt.Sprintf("unsafe capture_globs entry %q", glob),
+			})
+		}
 	}
 	for _, k := range sortedKeys(m.UDSProxyEnv) {
 		if !isValidEnvVarName(k) || !isValidControlFreeUTF8(m.UDSProxyEnv[k]) {

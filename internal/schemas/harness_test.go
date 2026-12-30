@@ -194,6 +194,60 @@ binary: claude
 	}
 }
 
+func TestFixHarnessCaptureGlobsRejected(t *testing.T) {
+	t.Parallel()
+
+	badGlobs := []struct {
+		name string
+		glob string
+	}{
+		{name: "path traversal", glob: "../../../../etc/passwd"},
+		{name: "absolute path", glob: "/etc/shadow"},
+		{name: "control character", glob: "bad\x00glob"},
+	}
+
+	for _, tt := range badGlobs {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := HarnessManifest{
+				SchemaVersion:  HarnessManifestSchemaVersion,
+				ID:             "claude-code",
+				Kind:           HarnessKindCLIDelegate,
+				Transport:      HarnessTransportACP,
+				IsolationMode:  HarnessIsolationModeHostDelegateOptIn,
+				Binary:         "claude",
+				PromptDelivery: HarnessPromptDeliveryACPSession,
+				BillingMode:    HarnessBillingModeAPIMetered,
+				MemoryBridge: HarnessMemoryBridge{
+					EphemeralHome: true,
+					CaptureGlobs:  []string{tt.glob},
+				},
+			}
+			err := ValidateHarnessManifest(m)
+			if err == nil {
+				t.Fatalf("ValidateHarnessManifest accepted unsafe capture_globs %q", tt.glob)
+			}
+			if !strings.Contains(err.Error(), "capture_globs") {
+				t.Fatalf("error = %q, want substring %q", err.Error(), "capture_globs")
+			}
+		})
+	}
+
+	yamlTraversal := `
+schema_version: 1
+id: claude-code
+transport: acp
+isolation_mode: host_delegate_opt_in
+binary: claude
+memory_bridge:
+  capture_globs: ["../../../../etc/passwd"]
+`
+	if _, err := DecodeHarnessManifest([]byte(yamlTraversal), DefaultLimits()); err == nil ||
+		!strings.Contains(err.Error(), "capture_globs") {
+		t.Fatalf("DecodeHarnessManifest error = %v, want capture_globs rejection", err)
+	}
+}
+
 func TestHandoverPacketDecodeAndSizeBound(t *testing.T) {
 	t.Parallel()
 
