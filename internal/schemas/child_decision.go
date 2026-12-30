@@ -95,7 +95,7 @@ func decodeAllowedPath(item Value, path Path) (string, error) {
 	}
 	if !canonicalAllowedPath(text) {
 		return "", &ValidationError{Issues: []Issue{{
-			Path: path, Code: IssueInvalidString, Message: "invalid portable relative path",
+			Path: path, Code: IssueInvalidString, Message: msgInvalidPortableRelativePath,
 		}}}
 	}
 	return text, nil
@@ -112,7 +112,7 @@ func (b ChildDecisionBinding) Validate() error {
 		if !canonicalAllowedPath(allowed) {
 			return &ValidationError{Issues: []Issue{{
 				Path: Path{KeySeg(keyAllowedPaths)}.Append(IndexSeg(index)),
-				Code: IssueInvalidString, Message: "invalid portable relative path",
+				Code: IssueInvalidString, Message: msgInvalidPortableRelativePath,
 			}}}
 		}
 	}

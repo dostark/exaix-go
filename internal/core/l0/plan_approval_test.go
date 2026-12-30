@@ -16,6 +16,7 @@ func TestPlanStateConflictStatusMappingAllStates(t *testing.T) {
 		leaf.RunStatePlanning:                    "pending",
 		leaf.RunStateAwaitingPlanApproval:        "review",
 		leaf.RunStateExecuting:                   "approved",
+		leaf.RunStateHandover:                    "approved",
 		leaf.RunStateVerifying:                   "approved",
 		leaf.RunStateAwaitingIntegrationApproval: "approved",
 		leaf.RunStateIntegrating:                 "approved",

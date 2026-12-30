@@ -67,6 +67,7 @@ func TestFactoryVocabularyIsAClosedSetWithAStableStringForm(t *testing.T) {
 				string(RunStatePlanning),
 				string(RunStateAwaitingPlanApproval),
 				string(RunStateExecuting),
+				string(RunStateHandover),
 				string(RunStateVerifying),
 				string(RunStateAwaitingIntegrationApproval),
 				string(RunStateIntegrating),

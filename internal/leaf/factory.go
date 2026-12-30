@@ -9,6 +9,7 @@ const (
 	RunStatePlanning                    RunState = "planning"
 	RunStateAwaitingPlanApproval        RunState = "awaiting_plan_approval"
 	RunStateExecuting                   RunState = "executing"
+	RunStateHandover                    RunState = "handover"
 	RunStateVerifying                   RunState = "verifying"
 	RunStateAwaitingIntegrationApproval RunState = "awaiting_integration_approval"
 	RunStateIntegrating                 RunState = "integrating"
@@ -24,7 +25,7 @@ const (
 func RunStates() []RunState {
 	return []RunState{
 		RunStateQueued, RunStatePlanning, RunStateAwaitingPlanApproval, RunStateExecuting,
-		RunStateVerifying, RunStateAwaitingIntegrationApproval, RunStateIntegrating,
+		RunStateHandover, RunStateVerifying, RunStateAwaitingIntegrationApproval, RunStateIntegrating,
 		RunStateIntegrated, RunStateParked, RunStateEscalated, RunStateFailed, RunStateCancelled,
 		RunStateCompleted,
 	}

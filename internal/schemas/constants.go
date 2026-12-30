@@ -203,6 +203,8 @@ const (
 	msgExpectedString  = "expected string"
 	msgExpectedBool    = "expected bool"
 	msgRequired        = "required"
+	// Portable path message.
+	msgInvalidPortableRelativePath = "invalid portable relative path"
 
 	// AI provider.
 	defaultAITemperatureMax = 2.0

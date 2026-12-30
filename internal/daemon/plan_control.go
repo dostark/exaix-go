@@ -27,6 +27,9 @@ const (
 	PlanReasonNotFound                 = "not_found"
 	PlanReasonStateConflict            = "STATE_CONFLICT"
 	PlanReasonStaleDigest              = "plan_digest_stale"
+	PlanReasonRevisionLimitReached     = "revision_limit_reached"
+	PlanReasonJournalBusy              = "journal_busy"
+	PlanReasonRunContentUnrecoverable  = "run_content_unrecoverable"
 	PlanReasonUnsupportedRepository    = "unsupported_repository"
 	PlanReasonApprovalBindingMissing   = "approval_binding_missing"
 	PlanReasonUnsupportedExecutionPlan = l0.PlanApprovalReasonUnsupportedExecutionPlan
