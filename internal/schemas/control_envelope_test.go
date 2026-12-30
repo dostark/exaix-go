@@ -367,6 +367,41 @@ func TestStepOutcomeEnvelopeRejectsInvalidValues(t *testing.T) {
 	}
 }
 
+func TestEscalationEnvelopeRejectsDuplicateQuestionIDs(t *testing.T) {
+	t.Parallel()
+	const duplicate = `{"schema_version":1,"reason":"ambiguity","questions":[` +
+		testControlEscalationQuestion + `,` + testControlEscalationQuestion + `]}`
+	assertDecodeIssueAt(t, escalationEnvelopeDecodeError([]byte(duplicate)), IssueInvalidValue, "questions[1].id")
+	envelope, err := DecodeEscalationEnvelope([]byte(testControlEscalationEnvelope))
+	if err != nil {
+		t.Fatalf("DecodeEscalationEnvelope: %v", err)
+	}
+	envelope.Questions = append(envelope.Questions, envelope.Questions[0])
+	input := EscalationEnvelopeInput{
+		EscalationID: leaf.EscalationID("esc-1"), RunID: leaf.RunID("run-1"),
+		RequiredDecision: RequiredDecision{
+			Gate: leaf.DecisionGatePlan, DecisionID: Set(leaf.DecisionID("dec-1")),
+		},
+		Context: "the request is ambiguous",
+	}
+	_, err = envelope.ToEscalation(input)
+	assertDecodeIssueAt(t, err, IssueInvalidValue, "questions[1].id")
+}
+
+func assertDecodeIssueAt(t *testing.T, err error, code IssueCode, path string) {
+	t.Helper()
+	verr, ok := errors.AsType[*ValidationError](err)
+	if !ok || len(verr.Issues) == 0 {
+		t.Fatalf("got %v, want a ValidationError with code %q at %q", err, code, path)
+	}
+	for _, issue := range verr.Issues {
+		if issue.Code == code && issue.Path.String() == path {
+			return
+		}
+	}
+	t.Fatalf("got issues %+v, want code %q at %q", verr.Issues, code, path)
+}
+
 func assertDecodeIssueCode(t *testing.T, err error, code IssueCode) {
 	t.Helper()
 	verr, ok := errors.AsType[*ValidationError](err)
