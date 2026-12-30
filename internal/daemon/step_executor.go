@@ -15,6 +15,7 @@ import (
 	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/harness"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -62,6 +63,11 @@ const (
 
 	// The refusal record names at most this number of skills.
 	maxRefusedSkillNames = 16
+
+	// Park reason for a fail-closed SSE secret screening abort.
+	parkReasonSSESecretAborted = "sse_secret_aborted" //nolint:gosec // Structured park reason code.
+	// Park reason for a Mode B attempt refused because [delegates] enabled=false.
+	parkReasonDelegatesDisabled = "delegates_disabled"
 )
 
 // The causes of the refusal record. Each cause has its own operator action.
@@ -170,6 +176,11 @@ type StepExecutor interface {
 	ReconcilePendingEffect(ctx context.Context, run leaf.RunID) (ReconcileOutcome, error)
 }
 
+// HarnessDriver executes one isolated external harness attempt for a plan step.
+type HarnessDriver interface {
+	Execute(ctx context.Context, req harness.ExecuteRequest) (harness.ExecuteResult, error)
+}
+
 // StepExecutorConfig carries the executor dependencies.
 type StepExecutorConfig struct {
 	ExecutionRuntime
@@ -186,6 +197,8 @@ type StepExecutorConfig struct {
 	Blueprints        l1.BlueprintSource
 	Config            func() PlanningConfigSnapshot
 	CommandRunner     CommandRunner
+	HarnessDriver     HarnessDriver
+	HarnessManifest   *schemas.HarnessManifest
 	ProviderSelection l0.ProviderSelection
 	Image             string
 	ContextWindow     int64
@@ -312,7 +325,7 @@ func (s *stepExecutor) ExecuteStep(
 		return StepOutcome{}, err
 	}
 	defer func() { _ = prepared.Release() }()
-	return s.exportAndExecute(ctx, runID, step, grant, runCtx, prepared)
+	return s.exportAndExecute(ctx, runID, step, grant, runCtx, spec, prepared)
 }
 
 type executionContext struct {
@@ -427,7 +440,7 @@ func (s *stepExecutor) prepareAttempt(
 
 func (s *stepExecutor) exportAndExecute(
 	ctx context.Context, runID leaf.RunID, step int, grant schemas.ApprovalGrant,
-	runCtx executionContext, prepared *PreparedAttempt,
+	runCtx executionContext, spec *ExecuteStepSpec, prepared *PreparedAttempt,
 ) (StepOutcome, error) {
 	execWS, ok := prepared.Workspace().(ExecutionWorkspace)
 	if !ok {
@@ -461,6 +474,12 @@ func (s *stepExecutor) exportAndExecute(
 		_ = prepared.releaseWorkspace()
 		return StepOutcome{}, err
 	}
+	if s.cfg.HarnessDriver != nil && s.cfg.HarnessManifest != nil {
+		return s.executeHarnessStep(ctx, harnessStepInput{
+			runID: runID, step: step, grant: grant, runCtx: runCtx,
+			spec: spec, prepared: prepared, execWS: execWS, base: base,
+		})
+	}
 	response := s.cfg.Attempts.RunPrepared(ctx, prepared)
 	return s.finishExecution(ctx, stepAttemptState{
 		runID: runID, step: step, round: runCtx.round, grant: grant, stepPlan: runCtx.binding.step,
@@ -469,6 +488,119 @@ func (s *stepExecutor) exportAndExecute(
 		approvedPaths:  approvedPlanPaths(runCtx.binding.plan),
 		classification: runCtx.classification, taint: runCtx.taint,
 	})
+}
+
+type harnessStepInput struct {
+	runID    leaf.RunID
+	step     int
+	grant    schemas.ApprovalGrant
+	runCtx   executionContext
+	spec     *ExecuteStepSpec
+	prepared *PreparedAttempt
+	execWS   ExecutionWorkspace
+	base     l0.BaseExport
+}
+
+func (s *stepExecutor) executeHarnessStep(ctx context.Context, in harnessStepInput) (StepOutcome, error) {
+	req := harness.ExecuteRequest{
+		AttemptID:       in.prepared.AttemptID(),
+		Manifest:        *s.cfg.HarnessManifest,
+		WorkDir:         in.execWS.WorkDir(),
+		IPCDir:          in.prepared.Workspace().IPCDir(),
+		Prompt:          in.spec.Prompt,
+		Timeout:         time.Duration(in.runCtx.timeoutMS) * time.Millisecond,
+		Delegates:       in.runCtx.snapshot.Config.Delegates,
+		ObjectFormat:    in.runCtx.format,
+		BaseManifest:    in.base.Manifest,
+		HasBaseManifest: true,
+		StepPlan:        in.runCtx.binding.step,
+		IgnoreCheck:     s.cfg.IgnoreCheck,
+	}
+	res, err := s.cfg.HarnessDriver.Execute(ctx, req)
+	if res.LeakAborted {
+		return s.parkHarnessLeakAbort(ctx, in)
+	}
+	if err != nil {
+		return s.failHarnessError(ctx, in, err)
+	}
+	return s.finishHarnessOutcome(ctx, in, res)
+}
+
+func (s *stepExecutor) parkHarnessLeakAbort(ctx context.Context, in harnessStepInput) (StepOutcome, error) {
+	// Fail-closed leak park: never retry or hand over on SSE secret abort.
+	if parkErr := s.park(ctx, in.runID, parkReasonSSESecretAborted, in.grant); parkErr != nil {
+		_ = in.prepared.releaseWorkspace()
+		return StepOutcome{}, parkErr
+	}
+	return StepOutcome{
+		Base:          in.base,
+		AttemptID:     in.prepared.AttemptID(),
+		Round:         in.runCtx.round,
+		Quarantined:   true,
+		Held:          true,
+		RefusalReason: parkReasonSSESecretAborted,
+		Workspace:     in.prepared.Workspace(),
+		Proof:         in.prepared.Proof(),
+	}, nil
+}
+
+func (s *stepExecutor) failHarnessError(
+	ctx context.Context, in harnessStepInput, err error,
+) (StepOutcome, error) {
+	reason := AttemptReasonAttemptFailed
+	if err.Error() == parkReasonDelegatesDisabled {
+		reason = parkReasonDelegatesDisabled
+	} else if errors.Is(err, attempt.ErrUnsupportedProfile) {
+		reason = attempt.ErrUnsupportedProfile.Error()
+	}
+	if failErr := s.failPrepared(
+		ctx, in.runID, in.step, in.runCtx.round, in.grant, in.prepared, reason,
+	); failErr != nil {
+		return StepOutcome{}, failErr
+	}
+	return StepOutcome{
+		Base: in.base, AttemptID: in.prepared.AttemptID(), Round: in.runCtx.round, RefusalReason: reason,
+	}, nil
+}
+
+func (s *stepExecutor) finishHarnessOutcome(
+	ctx context.Context, in harnessStepInput, res harness.ExecuteResult,
+) (StepOutcome, error) {
+	state := stepAttemptState{
+		runID: in.runID, step: in.step, round: in.runCtx.round, grant: in.grant,
+		stepPlan: in.runCtx.binding.step, prepared: in.prepared, base: in.base, format: in.runCtx.format,
+		portalRef: in.runCtx.portalRef, runBase: in.runCtx.runBase,
+		approvedPaths: approvedPlanPaths(in.runCtx.binding.plan),
+	}
+	outcome := StepOutcome{
+		Base:          in.base,
+		Candidate:     res.Candidate,
+		ScopeDecision: res.ScopeDecision,
+		Changes:       res.Changes,
+		AttemptID:     in.prepared.AttemptID(),
+		Round:         in.runCtx.round,
+		Workspace:     in.prepared.Workspace(),
+		Proof:         in.prepared.Proof(),
+	}
+	if len(res.ScopeDecision.Outside) > 0 || res.Quarantined {
+		held, released, qErr := s.quarantineHeld(ctx, in.runID, in.step, in.runCtx.round, in.grant, outcome)
+		if qErr != nil && !released {
+			_ = in.prepared.releaseWorkspace()
+		}
+		return held, qErr
+	}
+	tampered, tamperErr := s.checkCompletedTamper(ctx, state, res.Candidate)
+	if tamperErr != nil {
+		return s.failAccepted(ctx, state, parkReasonExportFailed)
+	}
+	if tampered {
+		return s.finishCompletedTamper(state)
+	}
+	if err := s.recordScopeFlags(ctx, in.runID, in.step, res.ScopeDecision); err != nil {
+		_ = in.prepared.releaseWorkspace()
+		return StepOutcome{}, err
+	}
+	return outcome, nil
 }
 
 func (s *stepExecutor) loadBinding(

@@ -8,6 +8,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	platformharness "github.com/dostark/exaix-go/internal/platform/harness"
 )
 
 // eventExecutionUnavailable warns that approved steps do not run on the selected provider.
@@ -41,6 +42,7 @@ type executionResources struct {
 	RunDepsRoot       string
 	Parks             *daemon.ParkWriter
 	CommandRunner     daemon.CommandRunner
+	HarnessDriver     daemon.HarnessDriver
 	ProviderSelection l0.ProviderSelection
 	Image             string
 	ContextWindow     int64
@@ -107,12 +109,19 @@ func openExecution(res executionResources) (daemonExecution, error) {
 	if err != nil {
 		return daemonExecution{}, err
 	}
+	harnessDriver := res.HarnessDriver
+	if harnessDriver == nil {
+		harnessDriver = platformharness.NewBrokeredDelegateDriver(platformharness.DriverConfig{
+			Logger: logger,
+		})
+	}
 	executor, err := daemon.NewStepExecutor(daemon.StepExecutorConfig{
 		ExecutionRuntime: rt, Parks: parks, Progress: res.Journal, Approvals: res.Journal,
 		Submissions: res.Journal, Portals: res.Journal, Lease: res.Lease,
 		Git: res.Git, Broker: res.Broker, IgnoreCheck: res.IgnoreCheck,
 		Attempts: res.Attempts, Blueprints: res.Blueprints,
 		Config: res.Config, CommandRunner: res.CommandRunner,
+		HarnessDriver:     harnessDriver,
 		ProviderSelection: res.ProviderSelection, Image: res.Image,
 		ContextWindow: res.ContextWindow, BudgetPolicy: res.BudgetPolicy, Skills: res.Skills,
 	})

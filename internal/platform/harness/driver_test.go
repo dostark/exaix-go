@@ -1,0 +1,627 @@
+package harness
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	harnesspkg "github.com/dostark/exaix-go/internal/harness"
+	"github.com/dostark/exaix-go/internal/platform/credential"
+	"github.com/dostark/exaix-go/internal/platform/egress"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+const (
+	testModeADigestImage = "registry.example/harness@sha256:" +
+		"1111111111111111111111111111111111111111111111111111111111111111"
+	testHelperEnvMode    = "EXAIX_TEST_HARNESS_HELPER_MODE"
+	testHelperWritePath  = "EXAIX_TEST_HARNESS_WRITE_PATH"
+	testHelperDumpEnv    = "EXAIX_TEST_HARNESS_DUMP_ENV"
+	testHelperDumpArgs   = "EXAIX_TEST_HARNESS_DUMP_ARGS"
+	testHelperTriggerSSE = "EXAIX_TEST_HARNESS_TRIGGER_SSE"
+	testHelperToken      = "EXAIX_TEST_HARNESS_TOKEN"
+)
+
+// TestHelperHarnessProcess acts as a deterministic fake ACP, cli_exec, or podman child process.
+func TestHelperHarnessProcess(t *testing.T) {
+	mode := os.Getenv(testHelperEnvMode)
+	if mode == "" {
+		return
+	}
+	switch mode {
+	case "acp":
+		runHelperACP(t)
+	case "cli_exec":
+		runHelperCLIExec(t)
+	case "fake_podman":
+		runHelperFakePodman(t)
+	default:
+		t.Fatalf("unknown helper mode %q", mode)
+	}
+	os.Exit(0)
+}
+
+func runHelperACP(t *testing.T) {
+	t.Helper()
+	dec := json.NewDecoder(os.Stdin)
+	enc := json.NewEncoder(os.Stdout)
+	for {
+		var req struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      int             `json:"id"`
+			Method  string          `json:"method"`
+			Params  json.RawMessage `json:"params"`
+		}
+		if err := dec.Decode(&req); err != nil {
+			if errors.Is(err, io.EOF) {
+				return
+			}
+			os.Exit(2)
+		}
+		switch req.Method {
+		case "initialize":
+			_ = enc.Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result":  map[string]any{"protocolVersion": 1},
+			})
+		case "session/new":
+			_ = enc.Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result":  map[string]any{"sessionId": "sess-test-1"},
+			})
+		case "session/prompt":
+			helperPerformSideEffects()
+			_ = enc.Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result":  map[string]any{"stopReason": "end_turn"},
+			})
+			return
+		default:
+			_ = enc.Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"error":   map[string]any{"code": -32601, "message": "method not found"},
+			})
+		}
+	}
+}
+
+func runHelperCLIExec(t *testing.T) {
+	t.Helper()
+	_, _ = io.ReadAll(os.Stdin)
+	helperPerformSideEffects()
+	_, _ = os.Stdout.WriteString("cli_exec completed\n")
+}
+
+func runHelperFakePodman(t *testing.T) {
+	t.Helper()
+	if dumpPath := os.Getenv(testHelperDumpArgs); dumpPath != "" {
+		raw, _ := json.Marshal(os.Args[1:])
+		_ = os.WriteFile(dumpPath, raw, 0o600)
+	}
+	if sockPath := os.Getenv(testHelperTriggerSSE); sockPath != "" {
+		triggerFakeProxySSERequest(sockPath, os.Getenv(testHelperToken))
+		os.Exit(1)
+	}
+	helperPerformSideEffects()
+}
+
+func triggerFakeProxySSERequest(sockPath, token string) {
+	client := &http.Client{
+		Transport: &http.Transport{
+			DisableCompression: true,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
+			},
+		},
+		Timeout: 5 * time.Second,
+	}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://127.0.0.1/stream", http.NoBody)
+	if err != nil {
+		return
+	}
+	req.Header.Set(egress.ProxyAttemptTokenHeader, token)
+	resp, err := client.Do(req)
+	if err != nil {
+		return
+	}
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+}
+
+func helperPerformSideEffects() {
+	if dumpPath := os.Getenv(testHelperDumpEnv); dumpPath != "" {
+		raw, _ := json.Marshal(os.Environ())
+		_ = os.WriteFile(dumpPath, raw, 0o600)
+	}
+	if rel := os.Getenv(testHelperWritePath); rel != "" {
+		full := filepath.Join(".", rel)
+		_ = os.MkdirAll(filepath.Dir(full), 0o755)
+		_ = os.WriteFile(full, []byte("updated by fake harness\n"), 0o600)
+	}
+}
+
+func testStepPlanForFile(rel string) schemas.PlanStep {
+	return schemas.PlanStep{
+		Step:        1,
+		Title:       "Edit allowed file",
+		Description: "Write " + rel,
+		Actions: schemas.Set([]schemas.PlanAction{{
+			Tool: "write_file",
+			Params: map[string]schemas.Value{
+				"path":    {Kind: schemas.KindString, Text: rel},
+				"content": {Kind: schemas.KindString, Text: "updated"},
+			},
+		}}),
+	}
+}
+
+func testSelfBinaryArgs() (binary string, args []string) {
+	return os.Args[0], []string{"-test.run=^TestHelperHarnessProcess$"}
+}
+
+func parseLogRecords(t *testing.T, buf *bytes.Buffer) []map[string]any {
+	t.Helper()
+	var records []map[string]any
+	for line := range strings.SplitSeq(strings.TrimSpace(buf.String()), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("unmarshal slog line %q: %v", line, err)
+		}
+		records = append(records, rec)
+	}
+	return records
+}
+
+func TestBrokeredDelegateDriverACPInScope(t *testing.T) {
+	workDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workDir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, ".claude", "settings.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, ".mcp.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	bin, args := testSelfBinaryArgs()
+	driver := NewBrokeredDelegateDriver(DriverConfig{Logger: logger})
+
+	manifest := schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             "fake-acp",
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportACP,
+		IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+		Binary:         bin,
+		Args:           args,
+		PromptDelivery: schemas.HarnessPromptDeliveryACPSession,
+		MemoryBridge:   schemas.HarnessMemoryBridge{EphemeralHome: true},
+		BillingMode:    schemas.HarnessBillingModeSubscription,
+	}
+
+	res, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+		AttemptID:    "attempt-acp-1",
+		Manifest:     manifest,
+		WorkDir:      workDir,
+		Prompt:       "Implement src/a.txt",
+		Timeout:      15 * time.Second,
+		Delegates:    schemas.DelegatesConfig{Enabled: true},
+		ObjectFormat: l0.GitObjectFormatSHA1,
+		StepPlan:     testStepPlanForFile("src/a.txt"),
+		AuthEnv: map[string]string{
+			testHelperEnvMode:   "acp",
+			testHelperWritePath: "src/a.txt",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute ACP: %v", err)
+	}
+	assertACPInScopeOutcome(t, workDir, res, &logBuf)
+}
+
+func assertACPInScopeOutcome(t *testing.T, workDir string, res harnesspkg.ExecuteResult, logBuf *bytes.Buffer) {
+	t.Helper()
+	if res.ExitCode != 0 || res.Quarantined || len(res.ScopeDecision.Outside) != 0 {
+		t.Fatalf("unexpected ACP result: %+v", res)
+	}
+	for _, stripped := range []string{".claude", ".mcp.json"} {
+		if _, statErr := os.Lstat(filepath.Join(workDir, stripped)); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("%s was not stripped: %v", stripped, statErr)
+		}
+	}
+	data, readErr := os.ReadFile(filepath.Join(workDir, "src", "a.txt"))
+	if readErr != nil || !strings.Contains(string(data), "updated by fake harness") {
+		t.Fatalf("expected src/a.txt edit, got data=%q err=%v", string(data), readErr)
+	}
+	records := parseLogRecords(t, logBuf)
+	for _, rec := range records {
+		if rec["msg"] == EventHarnessLaunched && rec["harness_id"] == "fake-acp" && rec["transport"] == "acp" {
+			return
+		}
+	}
+	t.Fatalf("missing %s slog record in %v", EventHarnessLaunched, records)
+}
+
+func TestBrokeredDelegateDriverCLIExecInScope(t *testing.T) {
+	workDir := t.TempDir()
+	bin, args := testSelfBinaryArgs()
+	driver := NewBrokeredDelegateDriver(DriverConfig{})
+
+	manifest := schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             "fake-cli",
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportCLIExec,
+		IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+		Binary:         bin,
+		Args:           args,
+		PromptDelivery: schemas.HarnessPromptDeliveryStdin,
+		MemoryBridge:   schemas.HarnessMemoryBridge{EphemeralHome: true},
+		BillingMode:    schemas.HarnessBillingModeSubscription,
+	}
+
+	res, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+		AttemptID:    "attempt-cli-1",
+		Manifest:     manifest,
+		WorkDir:      workDir,
+		Prompt:       "Implement src/b.txt",
+		Timeout:      15 * time.Second,
+		Delegates:    schemas.DelegatesConfig{Enabled: true},
+		ObjectFormat: l0.GitObjectFormatSHA1,
+		StepPlan:     testStepPlanForFile("src/b.txt"),
+		AuthEnv: map[string]string{
+			testHelperEnvMode:   "cli_exec",
+			testHelperWritePath: "src/b.txt",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute cli_exec: %v", err)
+	}
+	if res.ExitCode != 0 || res.Quarantined || !strings.Contains(res.Stdout, "cli_exec completed") {
+		t.Fatalf("unexpected cli_exec result: %+v", res)
+	}
+}
+
+func TestBrokeredDelegateDriverModeBDisabledRefusal(t *testing.T) {
+	workDir := t.TempDir()
+	bin, args := testSelfBinaryArgs()
+	driver := NewBrokeredDelegateDriver(DriverConfig{})
+
+	manifest := schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             "fake-disabled",
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportCLIExec,
+		IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+		Binary:         bin,
+		Args:           args,
+		PromptDelivery: schemas.HarnessPromptDeliveryStdin,
+		MemoryBridge:   schemas.HarnessMemoryBridge{EphemeralHome: true},
+		BillingMode:    schemas.HarnessBillingModeSubscription,
+	}
+
+	_, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+		AttemptID:    "attempt-disabled-1",
+		Manifest:     manifest,
+		WorkDir:      workDir,
+		Prompt:       "Should be refused",
+		Timeout:      15 * time.Second,
+		Delegates:    schemas.DelegatesConfig{Enabled: false},
+		ObjectFormat: l0.GitObjectFormatSHA1,
+		StepPlan:     testStepPlanForFile("src/a.txt"),
+	})
+	if !errors.Is(err, ErrDelegatesDisabled) {
+		t.Fatalf("Execute with delegates disabled err = %v, want ErrDelegatesDisabled", err)
+	}
+}
+
+func TestBrokeredDelegateDriverModeBEphemeralHomeAndEnvScrub(t *testing.T) {
+	workDir := t.TempDir()
+	envDumpFile := filepath.Join(t.TempDir(), "child-env.json")
+
+	// Create an unreadable operator auth file so any attempt by Exaix to read/parse/hash it fails.
+	authDir := t.TempDir()
+	authFile := filepath.Join(authDir, "operator-auth.json")
+	if err := os.WriteFile(authFile, []byte(`{"token":"untouched"}`), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(authFile, 0o600) })
+
+	hostHome := filepath.Join(t.TempDir(), "real-host-home")
+	bin, args := testSelfBinaryArgs()
+	driver := NewBrokeredDelegateDriver(DriverConfig{
+		HostEnv: func() []string {
+			return []string{
+				"PATH=" + os.Getenv("PATH"),
+				"HOME=" + hostHome,
+				"EXAIX_CLIENT_TOKEN=secret-client-token",
+				"EXA_INTERNAL_KEY=secret-exa-key",
+				"EXA_TOKEN=secret-exa-token",
+				"OPENAI_API_KEY=sk-host-openai",
+				"ANTHROPIC_API_KEY=sk-ant-host",
+				"DEEPSEEK_API_KEY=sk-deepseek-host",
+				"OPENROUTER_API_KEY=sk-or-host",
+				"UNRELATED_HOST_SECRET=do-not-leak",
+			}
+		},
+	})
+
+	manifest := schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             "fake-scrub",
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportCLIExec,
+		IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+		Binary:         bin,
+		Args:           args,
+		PromptDelivery: schemas.HarnessPromptDeliveryStdin,
+		MemoryBridge:   schemas.HarnessMemoryBridge{EphemeralHome: true},
+		BillingMode:    schemas.HarnessBillingModeSubscription,
+	}
+
+	_, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+		AttemptID:    "attempt-scrub-1",
+		Manifest:     manifest,
+		WorkDir:      workDir,
+		Prompt:       "Inspect env",
+		Timeout:      15 * time.Second,
+		Delegates:    schemas.DelegatesConfig{Enabled: true},
+		ObjectFormat: l0.GitObjectFormatSHA1,
+		StepPlan:     testStepPlanForFile("src/a.txt"),
+		AuthEnv: map[string]string{
+			testHelperEnvMode:    "cli_exec",
+			testHelperDumpEnv:    envDumpFile,
+			"OPERATOR_AUTH_FILE": authFile,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute scrub test: %v", err)
+	}
+	assertScrubbedModeBEnv(t, envDumpFile, hostHome, authFile)
+}
+
+func assertScrubbedModeBEnv(t *testing.T, envDumpFile, hostHome, authFile string) {
+	t.Helper()
+	rawEnv, err := os.ReadFile(envDumpFile)
+	if err != nil {
+		t.Fatalf("read child env dump: %v", err)
+	}
+	var childEnv []string
+	if unmarshalErr := json.Unmarshal(rawEnv, &childEnv); unmarshalErr != nil {
+		t.Fatalf("unmarshal child env: %v", unmarshalErr)
+	}
+	envMap := make(map[string]string, len(childEnv))
+	for _, entry := range childEnv {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			envMap[k] = v
+		}
+	}
+	for _, forbidden := range []string{
+		"EXAIX_CLIENT_TOKEN", "EXA_INTERNAL_KEY", "EXA_TOKEN",
+		"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY",
+		"OPENROUTER_API_KEY", "UNRELATED_HOST_SECRET",
+	} {
+		if _, present := envMap[forbidden]; present {
+			t.Fatalf("forbidden host env %q leaked into child env", forbidden)
+		}
+	}
+	childHome := envMap["HOME"]
+	if childHome == "" || childHome == hostHome {
+		t.Fatalf("child HOME = %q, want isolated ephemeral home distinct from %q", childHome, hostHome)
+	}
+	if _, statErr := os.Stat(childHome); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("ephemeral home %q was not cleaned up after exit: %v", childHome, statErr)
+	}
+	if envMap["XDG_CONFIG_HOME"] == "" || !strings.HasPrefix(envMap["XDG_CONFIG_HOME"], childHome) {
+		t.Fatalf("XDG_CONFIG_HOME = %q, want under ephemeral home %q", envMap["XDG_CONFIG_HOME"], childHome)
+	}
+	if envMap["OPERATOR_AUTH_FILE"] != authFile {
+		t.Fatalf("OPERATOR_AUTH_FILE = %q, want %q", envMap["OPERATOR_AUTH_FILE"], authFile)
+	}
+}
+
+func TestBrokeredDelegateDriverQuarantinesOutOfScopeEdit(t *testing.T) {
+	workDir := t.TempDir()
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	bin, args := testSelfBinaryArgs()
+	driver := NewBrokeredDelegateDriver(DriverConfig{Logger: logger})
+
+	manifest := schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             "fake-oos",
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportCLIExec,
+		IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+		Binary:         bin,
+		Args:           args,
+		PromptDelivery: schemas.HarnessPromptDeliveryStdin,
+		MemoryBridge:   schemas.HarnessMemoryBridge{EphemeralHome: true},
+		BillingMode:    schemas.HarnessBillingModeSubscription,
+	}
+
+	res, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+		AttemptID:    "attempt-oos-1",
+		Manifest:     manifest,
+		WorkDir:      workDir,
+		Prompt:       "Edit out of scope",
+		Timeout:      15 * time.Second,
+		Delegates:    schemas.DelegatesConfig{Enabled: true},
+		ObjectFormat: l0.GitObjectFormatSHA1,
+		StepPlan:     testStepPlanForFile("src/allowed.txt"),
+		AuthEnv: map[string]string{
+			testHelperEnvMode:   "cli_exec",
+			testHelperWritePath: "secret/outside.txt",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute out-of-scope: %v", err)
+	}
+	if !res.Quarantined || res.RefusalReason != "out_of_scope_change" || res.Source != "delegate" {
+		t.Fatalf("expected quarantined out_of_scope_change source=delegate, got %+v", res)
+	}
+	if len(res.ScopeDecision.Outside) != 1 || res.ScopeDecision.Outside[0].Path != "secret/outside.txt" {
+		t.Fatalf("unexpected Outside changes: %+v", res.ScopeDecision.Outside)
+	}
+	records := parseLogRecords(t, &logBuf)
+	foundOOS := false
+	for _, rec := range records {
+		if rec["msg"] == EventDelegateOutOfScope && rec["source"] == "delegate" {
+			foundOOS = true
+		}
+	}
+	if !foundOOS {
+		t.Fatalf("missing %s slog record with source=delegate in %v", EventDelegateOutOfScope, records)
+	}
+}
+
+type staticTestCredentialResolver struct {
+	secret string
+}
+
+func (r staticTestCredentialResolver) Lookup(_ context.Context, _ string) (credential.LookupResult, error) {
+	sec, err := credential.NewSecret(r.secret)
+	return credential.LookupResult{Source: credential.SourceEnvironment, Secret: sec}, err
+}
+
+func TestBrokeredDelegateDriverModeAContainerLaunchAndLeakAbort(t *testing.T) {
+	workDir := t.TempDir()
+	ipcDir := filepath.Join(t.TempDir(), "ipc")
+	if err := os.MkdirAll(ipcDir, 0o711); err != nil {
+		t.Fatal(err)
+	}
+	argsDump := filepath.Join(t.TempDir(), "podman-args.json")
+
+	secretValue := "sk-live-supersecret-987654321"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"delta\":{\"text\":\"sk-live-super\"}}\n\n")
+		_, _ = io.WriteString(w, "data: {\"delta\":{\"text\":\"secret-987654321\"}}\n\n")
+	}))
+	defer upstream.Close()
+
+	sender, err := egress.NewSender(egress.SenderOptions{
+		Credentials: staticTestCredentialResolver{secret: secretValue},
+		Logger:      slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatalf("NewSender: %v", err)
+	}
+
+	fakePodmanScript := filepath.Join(t.TempDir(), "podman")
+	selfBin := os.Args[0]
+	// Write a tiny wrapper executable only if needed; better: pass PodmanBinary = selfBin with PodmanExtraArgs.
+	_ = fakePodmanScript
+
+	hostExaix := filepath.Join(t.TempDir(), "exaix")
+	if writeErr := os.WriteFile(hostExaix, []byte("fake-exaix-binary"), 0o755); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+
+	driver := NewBrokeredDelegateDriver(DriverConfig{
+		Sender:          sender,
+		HostExecutable:  hostExaix,
+		PodmanBinary:    selfBin,
+		PodmanPrefixArg: "-test.run=^TestHelperHarnessProcess$",
+		HostEnv: func() []string {
+			return []string{
+				"PATH=" + os.Getenv("PATH"),
+				testHelperEnvMode + "=fake_podman",
+				testHelperDumpArgs + "=" + argsDump,
+				testHelperTriggerSSE + "=" + filepath.Join(ipcDir, egress.ProxySocketName),
+				testHelperToken + "=attempt-token-1",
+			}
+		},
+	})
+
+	manifest := schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             "mode-a-acp",
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportCLIExec,
+		IsolationMode:  schemas.HarnessIsolationModeContainerUDSProxy,
+		WorkerImage:    testModeADigestImage,
+		Binary:         "claude",
+		Args:           []string{"--print"},
+		PromptDelivery: schemas.HarnessPromptDeliveryStdin,
+		UDSProxyEnv: map[string]string{
+			"ANTHROPIC_BASE_URL": "http://127.0.0.1:{{.ProxyPort}}",
+		},
+		BillingMode: schemas.HarnessBillingModeAPIMetered,
+	}
+
+	res, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+		AttemptID:         "attempt-mode-a-1",
+		Manifest:          manifest,
+		WorkDir:           workDir,
+		IPCDir:            ipcDir,
+		Prompt:            "hello",
+		Timeout:           15 * time.Second,
+		ObjectFormat:      l0.GitObjectFormatSHA1,
+		StepPlan:          testStepPlanForFile("src/a.txt"),
+		UpstreamOrigin:    upstream.URL,
+		AllowLoopbackTest: true,
+		CredentialRef:     "anthropic-default",
+		AttemptToken:      "attempt-token-1",
+	})
+	if runtime.GOOS != "linux" {
+		if !errors.Is(err, attempt.ErrUnsupportedProfile) {
+			t.Fatalf("non-Linux Mode A err = %v, want ErrUnsupportedProfile", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("Mode A Execute err = %v", err)
+	}
+	if !res.LeakAborted {
+		t.Fatalf("expected LeakAborted=true on split-token SSE secret leak, got %+v", res)
+	}
+	rawArgs, readErr := os.ReadFile(argsDump)
+	if readErr != nil {
+		t.Fatalf("read podman args dump: %v", readErr)
+	}
+	var gotArgs []string
+	if unmarshalErr := json.Unmarshal(rawArgs, &gotArgs); unmarshalErr != nil {
+		t.Fatalf("unmarshal podman args: %v", unmarshalErr)
+	}
+	joined := strings.Join(gotArgs, " ")
+	for _, want := range []string{
+		"--network=none",
+		testModeADigestImage,
+		hostExaix + ":" + attempt.ContainerExecutable + ":ro",
+		attempt.ContainerExecutable,
+		"agent",
+		"proxy",
+		"ANTHROPIC_BASE_URL=http://127.0.0.1:{{.ProxyPort}}",
+		"claude",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("podman args %q missing %q", joined, want)
+		}
+	}
+}
