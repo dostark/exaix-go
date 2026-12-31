@@ -567,6 +567,31 @@ func executionJudgeReport(t *testing.T, run *attemptRun, resultDigest string) at
 	}
 }
 
+func TestJudgeExecuteStepReturnsUnresolvedRequestedDependencies(t *testing.T) {
+	journal := &executionTestJournal{}
+	coordinator := newExecutionJudgeCoordinator(journal)
+	run := executionJudgeRun()
+	resultDigest := executionDigest([]byte("result"))
+	report := executionJudgeReport(t, run, resultDigest)
+	workspace := &executionTestWorkspace{report: attempt.StagingReport{
+		OK: true,
+		Entries: []attempt.StagingEntry{{
+			RelPath: attempt.StepResultFilename, Kind: attempt.EntryKindRegular,
+			Size: 6, Links: 1, SHA256: resultDigest,
+		}},
+	}}
+	outcome := attempt.AttemptOutcome{Category: attempt.OutcomeFailed, ExitCode: 1, CleanedUp: true}
+	response := coordinator.judge(t.Context(), run, workspace, outcome, nil, workerResult{
+		report: &report, requestedDependencies: []string{"go"},
+	})
+	if response.Category != AttemptCategoryFailed ||
+		response.Reason != l0.RunCommandReasonDependencyUnavailable ||
+		!slices.Equal(response.RequestedDependencies, []string{"go"}) {
+		t.Fatalf("dependency response = %+v, want failed dependency_unavailable with requested go",
+			response)
+	}
+}
+
 //nolint:gocyclo,gocognit // The test checks terminal rows, worker death and invalid report refusal in one place.
 func TestTerminalMalformedTurnJournalsParseErrorBeforeAttemptFinished(t *testing.T) {
 	t.Run("terminal parse errors precede attempt.finished", func(t *testing.T) {

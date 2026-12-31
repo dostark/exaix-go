@@ -101,19 +101,21 @@ type BrokerPort interface {
 
 // StepOutcome carries the retained workspace of one finished core step attempt.
 type StepOutcome struct {
-	Base          l0.BaseExport
-	Candidate     l0.TreeManifest
-	ScopeDecision l0.ScopeDecision
-	Changes       []l0.TreeChange
-	Quarantined   bool
-	RefusalReason string
-	AttemptID     string
-	Round         int
-	Held          bool
-	Result        attempt.StepResult
-	Outcome       schemas.StepOutcomeEnvelope
-	Workspace     AttemptWorkspace
-	Proof         attempt.RemovalProof
+	Base           l0.BaseExport
+	Candidate      l0.TreeManifest
+	ScopeDecision  l0.ScopeDecision
+	Changes        []l0.TreeChange
+	Quarantined    bool
+	RefusalReason  string
+	AttemptID      string
+	Round          int
+	Held           bool
+	Result         attempt.StepResult
+	Outcome        schemas.StepOutcomeEnvelope
+	Workspace      AttemptWorkspace
+	Proof          attempt.RemovalProof
+	Classification leaf.DataClassification
+	Taint          DependencyTaint
 }
 
 // EffectIntentState is the durable effect-intent decision of one accepted step.
@@ -464,7 +466,8 @@ func (s *stepExecutor) exportAndExecute(
 		runID: runID, step: step, round: runCtx.round, grant: grant, stepPlan: runCtx.binding.step,
 		prepared: prepared, base: base, format: runCtx.format, response: response,
 		portalRef: runCtx.portalRef, runBase: runCtx.runBase,
-		approvedPaths: approvedPlanPaths(runCtx.binding.plan),
+		approvedPaths:  approvedPlanPaths(runCtx.binding.plan),
+		classification: runCtx.classification, taint: runCtx.taint,
 	})
 }
 
@@ -1068,18 +1071,20 @@ func executionMaxIterations(value float64) (int, error) {
 }
 
 type stepAttemptState struct {
-	runID         leaf.RunID
-	step          int
-	round         int
-	grant         schemas.ApprovalGrant
-	stepPlan      schemas.PlanStep
-	prepared      *PreparedAttempt
-	base          l0.BaseExport
-	format        l0.GitObjectFormat
-	response      AttemptRunResponse
-	portalRef     broker.PortalRef
-	runBase       l0.GitOID
-	approvedPaths []string
+	runID          leaf.RunID
+	step           int
+	round          int
+	grant          schemas.ApprovalGrant
+	stepPlan       schemas.PlanStep
+	prepared       *PreparedAttempt
+	base           l0.BaseExport
+	format         l0.GitObjectFormat
+	response       AttemptRunResponse
+	portalRef      broker.PortalRef
+	runBase        l0.GitOID
+	approvedPaths  []string
+	classification leaf.DataClassification
+	taint          DependencyTaint
 }
 
 func (s *stepExecutor) finishExecution(ctx context.Context, state stepAttemptState) (StepOutcome, error) {
@@ -1131,6 +1136,14 @@ func (s *stepExecutor) finishFailedAttempt(ctx context.Context, state stepAttemp
 	if reason == "" {
 		reason = AttemptReasonAttemptFailed
 	}
+	envelope := blockedStepOutcome(reason, state.response)
+	if envelope.Status == schemas.StepOutcomeStatusNeedsDependency {
+		return StepOutcome{
+			Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round,
+			Outcome: envelope, Workspace: state.prepared.Workspace(), Proof: state.prepared.Proof(),
+			Classification: state.classification, Taint: state.taint,
+		}, nil
+	}
 	if err := s.failPrepared(
 		ctx, state.runID, state.step, state.round, state.grant, state.prepared, reason,
 	); err != nil {
@@ -1138,14 +1151,17 @@ func (s *stepExecutor) finishFailedAttempt(ctx context.Context, state stepAttemp
 	}
 	return StepOutcome{
 		Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round,
-		Outcome: blockedStepOutcome(reason, state.response),
+		Outcome: envelope,
 	}, nil
 }
 
 func blockedStepOutcome(reason string, response AttemptRunResponse) schemas.StepOutcomeEnvelope {
 	envelope, err := schemas.StepOutcomeFromAttempt(
 		schemas.StepAttemptResult{Outcome: "failed"},
-		schemas.StepTerminalResponse{Category: response.Category, Reason: response.Reason},
+		schemas.StepTerminalResponse{
+			Category: response.Category, Reason: response.Reason,
+			RequestedDependencies: response.RequestedDependencies,
+		},
 	)
 	if err != nil {
 		envelope = schemas.StepOutcomeEnvelope{

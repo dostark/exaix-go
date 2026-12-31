@@ -81,6 +81,8 @@ type StepSchedulerConfig struct {
 	Recovery PlanningRecovery
 	// Reverified supplies the newest manual re-verify tree for a Verifying run.
 	Reverified l1.RunTreeReverifiedRunReader
+	// Dependencies parks a needs_dependency step outcome through the approval gate.
+	Dependencies *DependencyGate
 }
 
 // StepScheduler runs one execute-step attempt at a time and recovers durable runs.
@@ -864,6 +866,13 @@ func (s *StepScheduler) handleNeedsDependencyOutcome(
 	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
 	selection stepSelection, outcome StepOutcome,
 ) {
+	if s.startDependencyApproval(ctx, runID, selection, outcome) {
+		s.removePending(runID)
+		return
+	}
+	if err := releaseAttemptWorkspace(outcome.Workspace); err != nil {
+		s.logParkFailed(runID, err)
+	}
 	toolchain := ""
 	if len(outcome.Outcome.RequestedDependencies) > 0 {
 		toolchain = boundedLogText(outcome.Outcome.RequestedDependencies[0], toolchainLogMaxBytes)
@@ -881,8 +890,57 @@ func (s *StepScheduler) handleNeedsDependencyOutcome(
 	s.parkRun(ctx, runID, grant, parkReasonNeedsDependency)
 }
 
-func (s *StepScheduler) handleNeedsHandoverOutcome(
+// startDependencyApproval registers a pending needs_dependency request with the dependency gate and notifies the
+// scheduler when the owner approves it. The retained workspace is released after the approval attempt ends.
+func (s *StepScheduler) startDependencyApproval(
 	ctx context.Context, runID leaf.RunID, selection stepSelection, outcome StepOutcome,
+) bool {
+	if s.cfg.Dependencies == nil || outcome.Workspace == nil || len(outcome.Outcome.RequestedDependencies) == 0 {
+		return false
+	}
+	execWS, ok := outcome.Workspace.(ExecutionWorkspace)
+	if !ok || execWS.WorkDir() == "" || execWS.DepsDir() == "" {
+		return false
+	}
+	toolchain, ok := parseDependencyToolchain(outcome.Outcome.RequestedDependencies[0])
+	if !ok {
+		return false
+	}
+	classification := outcome.Classification
+	if classification == "" {
+		classification = leaf.DataClassificationInternal
+	}
+	request := DependencyRequest{
+		RunID: runID, TraceID: string(runID), Step: selection.step, Toolchain: toolchain,
+		WorkDir: execWS.WorkDir(), DepsDir: execWS.DepsDir(),
+		Classification: classification, Taint: outcome.Taint,
+	}
+	decision, err := s.cfg.Dependencies.startApproval(ctx, request)
+	if err != nil {
+		return false
+	}
+	go func() {
+		approved := s.cfg.Dependencies.waitApproval(ctx, runID, decision)
+		if releaseErr := releaseAttemptWorkspace(outcome.Workspace); releaseErr != nil {
+			s.logParkFailed(runID, releaseErr)
+		}
+		if approved {
+			s.Notify(runID)
+		}
+	}()
+	return true
+}
+
+func releaseAttemptWorkspace(ws AttemptWorkspace) error {
+	if ws == nil {
+		return nil
+	}
+	_, err := ws.Release(false)
+	return err
+}
+
+func (s *StepScheduler) handleNeedsHandoverOutcome(
+	ctx context.Context, runID leaf.RunID, selection stepSelection, _ StepOutcome,
 ) {
 	payload := executionStepDeferredPayload{
 		RunID: runID, Step: selection.step, Round: selection.round,
@@ -896,8 +954,6 @@ func (s *StepScheduler) handleNeedsHandoverOutcome(
 		fieldRunID, string(runID), fieldStep, selection.step, fieldRound, selection.round,
 		fieldOutcomeStatus, payload.Status)
 	s.removePending(runID)
-	_ = ctx
-	_ = outcome
 }
 
 type executionStepDeferredPayload struct {

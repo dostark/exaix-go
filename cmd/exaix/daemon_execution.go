@@ -50,6 +50,7 @@ type executionResources struct {
 	Clock             func() time.Time
 	NewID             func() (string, error)
 	Logger            *slog.Logger
+	Dependencies      *daemon.DependencyGate
 }
 
 // daemonExecution is the assembled execution handoff and serial scheduler.
@@ -131,6 +132,7 @@ func openExecution(res executionResources) (daemonExecution, error) {
 		ValidatorTrees: daemonValidationTrees{depsRoot: res.RunDepsRoot, runtime: res.TreeRuntime},
 		CommandRunner:  res.CommandRunner,
 		Broker:         finalizer, Receipts: receipts,
+		Dependencies: res.Dependencies,
 	}
 	scheduler, err = daemon.NewStepScheduler(schedulerCfg)
 	if err != nil {

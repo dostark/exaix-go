@@ -130,6 +130,10 @@ func (*offlineTx) PortalSubmissionByTrace(string) (l1.PortalSubmissionState, boo
 	return l1.PortalSubmissionState{}, false, nil
 }
 
+func (*offlineTx) RunTreeReverifiedByRequestID(string) (l1.RunTreeReverifiedState, bool, error) {
+	return l1.RunTreeReverifiedState{}, false, nil
+}
+
 func (*offlineTx) PlanDecisionByRequestID(string) (l1.PlanDecision, bool, error) {
 	return l1.PlanDecision{}, false, nil
 }

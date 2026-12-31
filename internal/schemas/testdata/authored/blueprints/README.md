@@ -146,7 +146,7 @@ Two rules the catalog enforces (`tests/eval/agent_role_default_skills_test.ts`):
 
 Key skills:
 
-- `response-contract` — the mandatory `<thought>`/`<content>` output contract and
+- `response-contract` — the mandatory raw Surface A JSON output contract and
   executable-plan JSON schema. The runtime adds it for `output_contract: plan`.
 - `tdd-methodology` — Red-Green-Refactor cycle and test design.
 - `security-first` — secure coding and vulnerability assessment.
@@ -180,10 +180,10 @@ folders in `Blueprints/Skills/<name>/` (`deno task check:skill-index` validates 
 
 ## Plan output
 
-A plan's `<content>` block is a single JSON object matching the executable-plan
-schema (`title`, `description`, `steps[]`, …). See `packages/schemas/src/plan_schema.ts`
-for the complete schema, and the `response-contract` skill for the contract every
-agent role must emit. Generated plans land in `Workspace/Plans/`.
+A plan response is one raw JSON Surface A object with an `envelope` object and an
+optional `plan` object. The executable plan body matches the executable-plan schema
+(`title`, `description`, `steps[]`, …). See the `response-contract` skill for the
+contract every agent role must emit. Generated plans land in `Workspace/Plans/`.
 
 ## `auto` effort/thinking
 

@@ -2,6 +2,7 @@ package journalstore
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -110,6 +111,7 @@ func TestPlanRevisedByRunReadsLatestStrictRow(t *testing.T) {
 	}
 }
 
+//nolint:gocyclo // The test checks latest, history, request replay, tx replay and corrupt-row refusals.
 func TestRunTreeReverifiedByRunAndRequestReadLatestStrictRow(t *testing.T) {
 	store := createdJournal(t)
 	first := l1.RunTreeReverifiedState{
@@ -137,6 +139,26 @@ func TestRunTreeReverifiedByRunAndRequestReadLatestStrictRow(t *testing.T) {
 	if got, found, err = store.RunTreeReverifiedByRequestID(t.Context(), "reverify-1"); err != nil ||
 		!found || got != first {
 		t.Fatalf("RunTreeReverifiedByRequestID = %+v, found=%t, err=%v; want %+v", got, found, err, first)
+	}
+	history, err := store.RunTreeReverifiedHistoryByRun(t.Context(), "run-1")
+	if err != nil || !slices.Equal(history, []l1.RunTreeReverifiedState{first, second}) {
+		t.Fatalf("RunTreeReverifiedHistoryByRun = %+v, err=%v; want [first second]", history, err)
+	}
+	var inTx l1.RunTreeReverifiedState
+	var txFound bool
+	if _, err = store.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
+		reader, ok := tx.(interface {
+			RunTreeReverifiedByRequestID(string) (l1.RunTreeReverifiedState, bool, error)
+		})
+		if !ok {
+			return errors.New("write transaction lacks run tree reverified lookup")
+		}
+		var readErr error
+		inTx, txFound, readErr = reader.RunTreeReverifiedByRequestID("reverify-2")
+		return readErr
+	}); err != nil || !txFound || inTx != second {
+		t.Fatalf("tx RunTreeReverifiedByRequestID = %+v, found=%t, err=%v; want %+v",
+			inTx, txFound, err, second)
 	}
 	corrupt := createdJournal(t)
 	insertRawJournalRow(t, corrupt, "bad-reverified", "run-1",

@@ -240,6 +240,30 @@ func TestApproveRechecksPolicyRevisionInsideTransaction(t *testing.T) {
 	}
 }
 
+func TestApproveRechecksWorkspaceNonCodePolicyRevisionInsideTransaction(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, after string
+	}{
+		{"reloaded", planConfigGen, "config-generation-2"},
+		{"generation removed", planConfigGen, ""},
+		{"fallback appears", "", "config-generation-2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPlanFixture(t, func(s *planFixtureSpec) {
+				s.repository = workspaceRepository()
+				s.deliverable = leaf.DeliverableInvestigation
+				s.plan = lifecycleReportPlan()
+			})
+			f.config.set(func(s *daemon.PlanningConfigSnapshot) { s.Generation = tc.before })
+			f.journal.beforeTx = func() {
+				f.config.set(func(s *daemon.PlanningConfigSnapshot) { s.Generation = tc.after })
+			}
+			assertRefused(t, f.approve(), daemon.PlanReasonStateConflict, "")
+			f.assertNoApproval()
+		})
+	}
+}
+
 func TestApproveRejectsPlanStateDigestMismatch(t *testing.T) {
 	wrongLatest := func(f *planFixture) {
 		f.journal.events[len(f.journal.events)-1].ContentDigest = otherDigest()

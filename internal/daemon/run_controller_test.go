@@ -236,6 +236,10 @@ func (tx *admissionTx) PortalSubmissionByTrace(string) (l1.PortalSubmissionState
 	return l1.PortalSubmissionState{}, false, nil
 }
 
+func (tx *admissionTx) RunTreeReverifiedByRequestID(string) (l1.RunTreeReverifiedState, bool, error) {
+	return l1.RunTreeReverifiedState{}, false, nil
+}
+
 func (tx *admissionTx) PlanDecisionByRequestID(string) (l1.PlanDecision, bool, error) {
 	return l1.PlanDecision{}, false, nil
 }

@@ -2,6 +2,7 @@ package l1_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -12,6 +13,31 @@ const (
 	skillFixtureDir  = "../../schemas/testdata/authored/skills"
 	skillFixtureName = "technical-writing"
 )
+
+func TestResponseContractSkillRequiresSurfaceAPlanEnvelope(t *testing.T) {
+	source, err := platform.OpenSkillSource(skillFixtureDir, "tenant", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	for _, name := range []string{platform.SkillFileName, platform.SkillSidecarFileName} {
+		raw, readErr := source.ReadSkillFile(t.Context(), "response-contract", name)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		text := string(raw)
+		for _, want := range []string{`"envelope"`, `"plan"`} {
+			if !strings.Contains(text, want) {
+				t.Errorf("response-contract %s lacks %s", name, want)
+			}
+		}
+		for _, legacy := range []string{"<content>", "<thought>"} {
+			if strings.Contains(text, legacy) {
+				t.Errorf("response-contract %s still contains legacy %s", name, legacy)
+			}
+		}
+	}
+}
 
 func TestDecodeSkillFileAndSidecar(t *testing.T) {
 	source, err := platform.OpenSkillSource(skillFixtureDir, "tenant", 1)

@@ -702,7 +702,10 @@ func TestStepOutcomeEnvelopeConversions(t *testing.T) {
 		{
 			"dependency unavailable",
 			StepAttemptResult{Outcome: "failed", Answer: "need dependency"},
-			StepTerminalResponse{Category: "completed", Reason: "dependency_unavailable"},
+			StepTerminalResponse{
+				Category: "completed", Reason: "dependency_unavailable",
+				RequestedDependencies: []string{"go"},
+			},
 			StepOutcomeStatusNeedsDependency,
 		},
 		{
@@ -715,6 +718,28 @@ func TestStepOutcomeEnvelopeConversions(t *testing.T) {
 			"quota handover",
 			StepAttemptResult{Outcome: "failed", Answer: "quota"},
 			StepTerminalResponse{Category: "failed", Reason: "quota_exceeded"},
+			StepOutcomeStatusNeedsHandover,
+		},
+		{
+			"provider calls per minute handover",
+			StepAttemptResult{Outcome: "failed", Answer: "rate limited"},
+			StepTerminalResponse{
+				Category: "failed", Reason: string(leaf.ProviderCallsPerMinuteExceeded),
+			},
+			StepOutcomeStatusNeedsHandover,
+		},
+		{
+			"provider tokens per hour handover",
+			StepAttemptResult{Outcome: "failed", Answer: "rate limited"},
+			StepTerminalResponse{
+				Category: "failed", Reason: string(leaf.ProviderTokensPerHourExceeded),
+			},
+			StepOutcomeStatusNeedsHandover,
+		},
+		{
+			"provider billing handover",
+			StepAttemptResult{Outcome: "failed", Answer: "billing"},
+			StepTerminalResponse{Category: "failed", Reason: string(leaf.ProviderBillingFailed)},
 			StepOutcomeStatusNeedsHandover,
 		},
 		{
@@ -734,7 +759,24 @@ func TestStepOutcomeEnvelopeConversions(t *testing.T) {
 			if got.Status != tc.want || got.Summary == "" {
 				t.Fatalf("outcome = %+v, want status %s", got, tc.want)
 			}
+			assertStepOutcomeRequestedDependencies(t, got, tc.terminal, tc.want)
 		})
+	}
+}
+
+func assertStepOutcomeRequestedDependencies(
+	t *testing.T, got StepOutcomeEnvelope, terminal StepTerminalResponse, want StepOutcomeStatus,
+) {
+	t.Helper()
+	if want != StepOutcomeStatusNeedsDependency {
+		return
+	}
+	wantDeps := terminal.RequestedDependencies
+	if wantDeps == nil {
+		wantDeps = []string{}
+	}
+	if !reflect.DeepEqual(got.RequestedDependencies, wantDeps) {
+		t.Fatalf("requested dependencies = %v, want %v", got.RequestedDependencies, wantDeps)
 	}
 }
 
@@ -758,6 +800,33 @@ func TestStepOutcomeEnvelopeConversionRefusesInvalid(t *testing.T) {
 	tooManyFiles := make([]string, MaxStepOutcomeItems+1)
 	for index := range tooManyFiles {
 		tooManyFiles[index] = "src/file" + strconv.Itoa(index) + ".go"
+	}
+	tooManyDeps := make([]string, MaxStepOutcomeItems+1)
+	for index := range tooManyDeps {
+		tooManyDeps[index] = "dep" + strconv.Itoa(index)
+	}
+	for name, terminal := range map[string]StepTerminalResponse{
+		"control dependency": {
+			Category: "failed", Reason: "needs_dependency",
+			RequestedDependencies: []string{"go\u0001"},
+		},
+		"blank dependency": {
+			Category: "failed", Reason: "needs_dependency",
+			RequestedDependencies: []string{""},
+		},
+		"too many dependencies": {
+			Category: "failed", Reason: "needs_dependency",
+			RequestedDependencies: tooManyDeps,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := StepOutcomeFromAttempt(
+				StepAttemptResult{Outcome: "failed"}, terminal,
+			); err == nil {
+				t.Fatal("StepOutcomeFromAttempt accepted an invalid requested dependency")
+			}
+		})
 	}
 	cases := map[string]struct {
 		result   StepAttemptResult

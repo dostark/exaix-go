@@ -444,24 +444,69 @@ func findSubmission(rows []l1.JournalInput, trace string) (l1.PortalSubmissionSt
 func (j *planJournal) RunTreeReverifiedByRequestID(
 	_ context.Context, requestID string,
 ) (l1.RunTreeReverifiedState, bool, error) {
+	history, err := j.RunTreeReverifiedHistoryByRequestID(requestID)
+	if err != nil || len(history) == 0 {
+		return l1.RunTreeReverifiedState{}, false, err
+	}
+	return history[len(history)-1], true, nil
+}
+
+func (j *planJournal) RunTreeReverifiedHistoryByRequestID(
+	requestID string,
+) ([]l1.RunTreeReverifiedState, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if err := j.read("run_tree_reverified"); err != nil {
-		return l1.RunTreeReverifiedState{}, false, err
+		return nil, err
 	}
-	for _, row := range slices.Backward(j.rows) {
+	matched := make([]l1.RunTreeReverifiedState, 0)
+	for _, row := range j.rows {
 		if row.ActionType != daemon.EventRunTreeReverified {
 			continue
 		}
 		state, err := l1.DecodeRunTreeReverifiedState(row.Payload, schemas.DefaultLimits())
 		if err != nil {
-			return l1.RunTreeReverifiedState{}, false, err
+			return nil, err
 		}
 		if state.RequestID == requestID {
-			return state, true, nil
+			matched = append(matched, state)
 		}
 	}
-	return l1.RunTreeReverifiedState{}, false, nil
+	return matched, nil
+}
+
+func (j *planJournal) RunTreeReverifiedByRun(
+	ctx context.Context, runID leaf.RunID,
+) (l1.RunTreeReverifiedState, bool, error) {
+	history, err := j.RunTreeReverifiedHistoryByRun(ctx, runID)
+	if err != nil || len(history) == 0 {
+		return l1.RunTreeReverifiedState{}, false, err
+	}
+	return history[len(history)-1], true, nil
+}
+
+func (j *planJournal) RunTreeReverifiedHistoryByRun(
+	_ context.Context, runID leaf.RunID,
+) ([]l1.RunTreeReverifiedState, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.read("run_tree_reverified"); err != nil {
+		return nil, err
+	}
+	matched := make([]l1.RunTreeReverifiedState, 0)
+	for _, row := range j.rows {
+		if row.ActionType != daemon.EventRunTreeReverified {
+			continue
+		}
+		state, err := l1.DecodeRunTreeReverifiedState(row.Payload, schemas.DefaultLimits())
+		if err != nil {
+			return nil, err
+		}
+		if state.RunID == runID {
+			matched = append(matched, state)
+		}
+	}
+	return matched, nil
 }
 
 func (j *planJournal) rowsOf(action string) []l1.JournalInput {
@@ -572,6 +617,29 @@ func (tx *planTx) PortalSubmissionByTrace(trace string) (l1.PortalSubmissionStat
 		return l1.PortalSubmissionState{}, false, err
 	}
 	return findSubmission(tx.pendingRows(), trace)
+}
+
+func (tx *planTx) RunTreeReverifiedByRequestID(
+	requestID string,
+) (l1.RunTreeReverifiedState, bool, error) {
+	tx.journal.mu.Lock()
+	defer tx.journal.mu.Unlock()
+	if err := tx.journal.read("tx_run_tree_reverified"); err != nil {
+		return l1.RunTreeReverifiedState{}, false, err
+	}
+	for _, row := range slices.Backward(tx.pendingRows()) {
+		if row.ActionType != daemon.EventRunTreeReverified {
+			continue
+		}
+		state, err := l1.DecodeRunTreeReverifiedState(row.Payload, schemas.DefaultLimits())
+		if err != nil {
+			return l1.RunTreeReverifiedState{}, false, err
+		}
+		if state.RequestID == requestID {
+			return state, true, nil
+		}
+	}
+	return l1.RunTreeReverifiedState{}, false, nil
 }
 
 func (tx *planTx) IngressAdmitted(string) (bool, error) { return false, nil }

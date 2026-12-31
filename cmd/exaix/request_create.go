@@ -286,6 +286,7 @@ type mergedRequest struct {
 	agentRole    string
 	portal       string
 	targetBranch string
+	deliverable  *leaf.DeliverableKind
 	analyze      leaf.AnalysisMode
 	priority     string
 	subject      string
@@ -329,24 +330,15 @@ func initialMergedRequest(opts requestCreateOptions) mergedRequest {
 }
 
 func mergeFrontmatter(frontmatter *l0.RequestFrontmatter, merged mergedRequest) mergedRequest {
-	if merged.agentRole == "" && frontmatter.AgentRole != nil {
-		merged.agentRole = *frontmatter.AgentRole
+	merged.agentRole = firstNonEmpty(merged.agentRole, frontmatter.AgentRole)
+	merged.portal = firstNonEmpty(merged.portal, frontmatter.Portal)
+	merged.targetBranch = firstNonEmpty(merged.targetBranch, frontmatter.TargetBranch)
+	merged.deliverable = firstDeliverable(merged.deliverable, frontmatter.Deliverable)
+	if frontmatter.Analyze != nil {
+		merged.analyze = firstNonEmpty(merged.analyze, frontmatter.Analyze)
 	}
-	if merged.portal == "" && frontmatter.Portal != nil {
-		merged.portal = *frontmatter.Portal
-	}
-	if merged.targetBranch == "" && frontmatter.TargetBranch != nil {
-		merged.targetBranch = *frontmatter.TargetBranch
-	}
-	if merged.analyze == "" && frontmatter.Analyze != nil {
-		merged.analyze = *frontmatter.Analyze
-	}
-	if merged.priority == "" {
-		merged.priority = frontmatter.Priority
-	}
-	if merged.subject == "" && frontmatter.Subject != nil {
-		merged.subject = *frontmatter.Subject
-	}
+	merged.priority = firstNonEmptyValue(merged.priority, frontmatter.Priority)
+	merged.subject = firstNonEmpty(merged.subject, frontmatter.Subject)
 	if len(merged.skills) == 0 {
 		merged.skills = l0.NormalizeFrontmatterList(frontmatter.Skills)
 	}
@@ -354,6 +346,27 @@ func mergeFrontmatter(frontmatter *l0.RequestFrontmatter, merged mergedRequest) 
 		merged.tags = l0.NormalizeFrontmatterList(frontmatter.Tags)
 	}
 	return merged
+}
+
+func firstNonEmpty[T ~string](current T, next *T) T {
+	if current != "" || next == nil {
+		return current
+	}
+	return *next
+}
+
+func firstNonEmptyValue[T ~string](current, next T) T {
+	if current != "" {
+		return current
+	}
+	return next
+}
+
+func firstDeliverable(current, next *leaf.DeliverableKind) *leaf.DeliverableKind {
+	if current != nil {
+		return current
+	}
+	return next
 }
 
 func requestCreateInput(
@@ -365,7 +378,8 @@ func requestCreateInput(
 	}
 	return l0.RequestCreateInput{
 		Description: description, AgentRole: agentRole, Portal: merged.portal,
-		TargetBranch: merged.targetBranch, Analyze: merged.analyze, Priority: merged.priority, Subject: merged.subject,
+		TargetBranch: merged.targetBranch, Deliverable: merged.deliverable,
+		Analyze: merged.analyze, Priority: merged.priority, Subject: merged.subject,
 		Skills: merged.skills, Tags: merged.tags, Source: l0.RequestSourceFile,
 		CreatedBy: "operator", TraceID: traceID, CreatedAt: createdAt,
 	}

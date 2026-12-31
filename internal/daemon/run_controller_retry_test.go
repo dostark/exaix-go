@@ -220,6 +220,50 @@ func assertRetryExhausts(t *testing.T) {
 	}
 }
 
+//nolint:gocognit // The test checks both legacy rejection and the raw Surface A success path.
+func TestRunControllerRequiresSurfaceAPlanReply(t *testing.T) {
+	legacy := `<thought>Reasoning.</thought><content>` + validPlanBody + `</content>`
+	t.Run("legacy wrapper fails validation", func(t *testing.T) {
+		h := newRetryHarness(t, completedReply(legacy), completedReply(legacy), completedReply(legacy))
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+			t.Fatal(err)
+		}
+		if got := lastRunState(t, h.journal); got != leaf.RunStateFailed {
+			t.Fatalf("state = %q, want failed", got)
+		}
+		if countAction(h.journal.actions(), daemon.EventPlanValidationFailed) != 1 {
+			t.Fatalf("actions = %v, want plan_validation_failed", h.journal.actions())
+		}
+		if len(h.attempts.prompts) != 3 {
+			t.Fatalf("attempts = %d, want 3", len(h.attempts.prompts))
+		}
+		if !strings.Contains(h.attempts.prompts[0], `"envelope"`) ||
+			strings.Contains(h.attempts.prompts[0], "<content>") {
+			t.Errorf("first prompt does not ask for the Surface A envelope")
+		}
+		for index := 1; index < len(h.attempts.prompts); index++ {
+			if !strings.Contains(h.attempts.prompts[index], `"envelope"`) ||
+				!strings.Contains(h.attempts.prompts[index], `"plan"`) {
+				t.Errorf("retry prompt %d does not require the Surface A envelope and plan members", index)
+			}
+		}
+	})
+	t.Run("raw Surface A reply reaches awaiting plan approval", func(t *testing.T) {
+		h := newRetryHarness(t, completedReply(validPlanReply))
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+			t.Fatal(err)
+		}
+		if got := lastRunState(t, h.journal); got != leaf.RunStateAwaitingPlanApproval {
+			t.Fatalf("state = %q, want awaiting_plan_approval", got)
+		}
+		select {
+		case <-h.views.seen:
+		default:
+			t.Fatal("a Surface A plan reply did not write the plan view")
+		}
+	})
+}
+
 func TestRunControllerParksOnBudgetAndPolicyRefusal(t *testing.T) {
 	for name, reason := range map[string]string{
 		"budget":              leaf.CostBudgetReasonExceeded,

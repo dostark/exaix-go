@@ -292,7 +292,7 @@ func openDaemonPlanningWith(
 		Parks: parks, CommandRunner: commandRuntime.runner,
 		ProviderSelection: selection, Image: image, Clock: time.Now, NewID: newUUIDv4, Logger: logger,
 		ContextWindow: continuationCfg.ContextWindow, BudgetPolicy: continuationCfg.BudgetPolicy,
-		Skills: continuationCfg.Skills, Recovery: continuation,
+		Skills: continuationCfg.Skills, Recovery: continuation, Dependencies: dependencyGate,
 	})
 	if err != nil {
 		return failed(err)

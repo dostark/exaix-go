@@ -298,6 +298,13 @@ type schedulerFixture struct {
 
 func newSchedulerFixture(t *testing.T, handoffErr error) *schedulerFixture {
 	t.Helper()
+	return newSchedulerFixtureWith(t, handoffErr, nil)
+}
+
+func newSchedulerFixtureWith(
+	t *testing.T, handoffErr error, configure func(*daemon.StepSchedulerConfig, *planFixture),
+) *schedulerFixture {
+	t.Helper()
 	f := corePlanFixture(t)
 	f.approved()
 	f.journal.events = append(f.journal.events, f.stateEvent(leaf.RunStateExecuting, f.planDigest))
@@ -315,13 +322,17 @@ func newSchedulerFixture(t *testing.T, handoffErr error) *schedulerFixture {
 	scanner := &handoffScanner{err: handoffErr}
 	handoff := newTestHandoff(t, f, scanner, slog.New(slog.NewJSONHandler(f.logs, nil)))
 	parks := newTestParkWriter(t, f)
-	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
+	cfg := daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f, nil),
 		Parks:            parks, State: state, Progress: progress,
 		Revisions: f.journal,
 		Handoff:   handoff, Executor: executor, Runtime: runtime,
 		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
-	})
+	}
+	if configure != nil {
+		configure(&cfg, f)
+	}
+	scheduler, err := daemon.NewStepScheduler(cfg)
 	if err != nil {
 		t.Fatalf("NewStepScheduler: %v", err)
 	}

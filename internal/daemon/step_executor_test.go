@@ -1963,6 +1963,76 @@ func assertKeptDirectoryRecord(t *testing.T, f *executorFixture, attemptID, dir 
 	assertNoKeptDirInJournal(t, f.f, filepath.Dir(dir))
 }
 
+// TestStepExecutorRealResultOutcomeEnvelope checks the production StepOutcomeEnvelope conversion of completed,
+// failed, refused and quarantined attempts at the executor result boundary.
+//
+//nolint:gocognit,gocyclo // The test checks four independent production outcome classes in one table.
+func TestStepExecutorRealResultOutcomeEnvelope(t *testing.T) {
+	t.Run("completed result becomes ok", func(t *testing.T) {
+		f := newExecutorFixture(t, func(o *executorOptions) {
+			o.plan = planWithActions(writePlanAction("src/a.go"))
+		})
+		configureScopeAttempt(t, f, scopeManifest(t), scopeManifest(t), []string{}, func(ws *fakeWorkspace) {
+			ws.stepResult.Answer = "finished the step"
+			ws.stepResult.Files = []string{"src/a.go"}
+		})
+		res, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+		if err != nil {
+			t.Fatalf("ExecuteStep: %v", err)
+		}
+		if res.Outcome.Status != schemas.StepOutcomeStatusOK ||
+			res.Outcome.Summary != "finished the step" ||
+			!slices.Equal(res.Outcome.ArtifactPaths, []string{"src/a.go"}) {
+			t.Fatalf("completed outcome = %+v", res.Outcome)
+		}
+		if res.Workspace == nil {
+			t.Fatal("completed outcome has no workspace")
+		}
+	})
+
+	t.Run("failed attempt becomes blocked", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		f.h.runtime.run = func(context.Context, attempt.WorkerRunSpec) (attempt.AttemptOutcome, error) {
+			return attempt.AttemptOutcome{Category: attempt.OutcomeFailed, ExitCode: 1, CleanedUp: true}, nil
+		}
+		res, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+		if err != nil {
+			t.Fatalf("ExecuteStep: %v", err)
+		}
+		if res.Outcome.Status != schemas.StepOutcomeStatusBlocked ||
+			res.Outcome.Summary != daemon.AttemptReasonAttemptFailed {
+			t.Fatalf("failed outcome = %+v", res.Outcome)
+		}
+	})
+
+	t.Run("refused attempt becomes blocked", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		f.h.runtime.handOverErr = errors.New("handover failed")
+		res, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+		if err != nil {
+			t.Fatalf("ExecuteStep: %v", err)
+		}
+		if res.Outcome.Status != schemas.StepOutcomeStatusBlocked ||
+			res.Outcome.Summary != daemon.AttemptReasonIsolationUnavailable {
+			t.Fatalf("refused outcome = %+v", res.Outcome)
+		}
+	})
+
+	t.Run("quarantined attempt becomes blocked", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		configureCompletedWorker(t, f, "completed")
+		f.h.runtime.removed = false
+		res, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+		if err != nil {
+			t.Fatalf("ExecuteStep: %v", err)
+		}
+		if res.Outcome.Status != schemas.StepOutcomeStatusBlocked ||
+			res.Outcome.Summary != daemon.AttemptReasonCleanupFailed || !res.Held {
+			t.Fatalf("quarantined outcome = %+v, held=%t", res.Outcome, res.Held)
+		}
+	})
+}
+
 func TestQuarantinedStepNamesDirectory(t *testing.T) {
 	for reason, setup := range quarantineSetups() {
 		t.Run(reason, func(t *testing.T) {

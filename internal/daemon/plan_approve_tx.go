@@ -108,15 +108,23 @@ func (c *PlanController) recheckStoredPlan(
 
 // recheckBinding compares the portal submission and the configuration with the values of the grant.
 func (c *PlanController) recheckBinding(tx l1.JournalTx, attempt *approvalAttempt) error {
+	snapshot := c.cfg.Config()
 	if attempt.stored.run.Deliverable != leaf.DeliverableCodeChange &&
 		isWorkspaceRepository(attempt.stored.run.Repository) {
+		expected := workspaceApprovalBinding(attempt.stored, snapshot)
+		if !reflect.DeepEqual(expected.submission, attempt.binding.submission) ||
+			!reflect.DeepEqual(expected, attempt.binding) ||
+			expected.validation != attempt.binding.validation ||
+			snapshot.Generation != attempt.binding.generation ||
+			policyRevisionOf(snapshot.Generation) != attempt.grant.PolicyRevision {
+			return refusePlan(PlanReasonStateConflict)
+		}
 		return nil
 	}
 	submission, found, err := tx.PortalSubmissionByTrace(string(attempt.command.runID))
 	if err != nil {
 		return err
 	}
-	snapshot := c.cfg.Config()
 	alias, _ := portalRepositoryAlias(attempt.stored.run.Repository)
 	validation, digestErr := schemas.ValidationBindingDigest(snapshot.Config.Portals, alias, nil)
 	if !found || !reflect.DeepEqual(submission, attempt.binding.submission) || digestErr != nil ||

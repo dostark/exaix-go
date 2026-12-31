@@ -222,6 +222,9 @@ func decodeControlReply(req daemon.ControlRequest, line []byte) (daemon.ControlR
 	if daemon.IsPlanControlOp(req.Op) {
 		return decodePlanReply(req, line)
 	}
+	if req.Op == daemon.ControlOpRunReverify {
+		return decodeReverifyReply(req, line)
+	}
 	var resp daemon.ControlResponse
 	if err := json.Unmarshal(line, &resp); err != nil || resp.Version != daemon.ControlProtocolVersion {
 		return daemon.ControlResponse{}, ErrControlUnavailable
@@ -246,6 +249,32 @@ func decodePlanReply(req daemon.ControlRequest, line []byte) (daemon.ControlResp
 func isPlanDecisionReply(op string) bool {
 	return op == daemon.ControlOpPlanApprove || op == daemon.ControlOpPlanReject ||
 		op == daemon.ControlOpPlanRevise
+}
+
+// decodeReverifyReply accepts only known members of a run.reverify reply and binds success to the request.
+func decodeReverifyReply(req daemon.ControlRequest, line []byte) (daemon.ControlResponse, error) {
+	var resp daemon.ControlResponse
+	if err := jsonv2.Unmarshal(line, &resp, jsonv2.RejectUnknownMembers(true)); err != nil ||
+		resp.Version != daemon.ControlProtocolVersion || !hasReverifyShape(resp) {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	if resp.OK && (resp.Reverify.RunID != req.RunID || resp.Reverify.RequestID != req.RequestID) {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	return resp, nil
+}
+
+// hasReverifyShape requires the reverify result on success and a reason on refusal,
+// with no member of another operation.
+func hasReverifyShape(resp daemon.ControlResponse) bool {
+	if resp.Status != nil || resp.Result != nil || resp.Attempt != nil || resp.Round != 0 ||
+		resp.Questions != nil || resp.Plan != nil || resp.TraceID != "" {
+		return false
+	}
+	if resp.OK {
+		return resp.Reverify != nil && resp.Reason == "" && resp.Message == ""
+	}
+	return resp.Reverify == nil && resp.Reason != ""
 }
 
 // hasPlanShape requires a plan on success and a reason on refusal, with no member of another operation.

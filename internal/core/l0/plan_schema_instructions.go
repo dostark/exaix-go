@@ -9,8 +9,24 @@ func PlanSchemaInstructions() string {
 		"You are in the PLANNING phase. Your task is to create a structured plan, not to " +
 		"code.\nDo NOT make code changes \u2014 you only have read-only access to the codebase." +
 		"\nOutput a JSON plan describing what changes are needed. The execution phase will" +
-		" apply the changes later.\n\nYour response in the <content> section MUST be a vali" +
-		"d JSON object matching this schema:\n{\n  \"title\": optional(string),\n  \"subject\": " +
+		" apply the changes later.\n\nYour response MUST be one raw JSON object with exactly these " +
+		"top-level members:" +
+		"\n{\n  \"envelope\": {\n    \"schema_version\": 1,\n    \"outcome\": " +
+		"\"code_delivery\" | \"non_code_deliverable\",\n" +
+		"    \"summary\": string,\n    \"criteria\": [string],\n    \"subtasks\": [\n      {\n" +
+		"        \"id\": string,\n" +
+		"        \"tier\": \"fast\" | \"workhorse\" | \"deep\" | \"local_only\",\n" +
+		"        \"owned_globs\": [string],\n" +
+		"        \"goal\": string\n      }\n    ]\n  },\n  \"plan\": { ...executable plan body... }\n}\n\n" +
+		"For outcome \"code_delivery\", set \"plan\" to the executable plan body matching the schema below. " +
+		"Set \"criteria\" to the concatenated successCriteria arrays of the ordered steps, " +
+		"or [] when they have none. " +
+		"Set \"subtasks\" to one item per step in step order, with id \"s<step number>\", " +
+		"goal equal to the step title, " +
+		"owned_globs [], and tier chosen from the enum. " +
+		"For outcome \"non_code_deliverable\", include \"plan\" as the report body described below " +
+		"with no steps, and set \"criteria\" and \"subtasks\" to [].\n\n" +
+		"Executable plan body schema:\n{\n  \"title\": optional(string),\n  \"subject\": " +
 		"optional(string),\n  \"description\": string,\n  \"steps\": optional(Array<{\n  \"step\":" +
 		" number,\n  \"title\": string,\n  \"description\": string,\n  \"actions\": optional(Array" +
 		"<{\n  \"tool\": string,\n  \"params\": unknown,\n  \"description\": optional(string)\n}>)," +
@@ -61,10 +77,13 @@ func PlanSchemaInstructions() string {
 		"match exactly once.\"},\"replace\":{\"type\":\"string\",\"description\":\"Replacement stri" +
 		"ng. Use empty string to delete the matched section.\"}},\"required\":[\"path\",\"searc" +
 		"h\",\"replace\"]}\n- analysis, security, qa, performance: objects (if this is an ana" +
-		"lysis report)\n\nEnsure you use valid JSON syntax (no trailing commas, double quot" +
-		"es for keys).\nThe first character after <content> MUST be {. Do NOT write any pr" +
-		"ose, explanation, or markdown before or after the JSON object.\nDo NOT wrap the J" +
-		"SON in a markdown code fence (no ```json or ``` lines) \u2014 the text between\n<conte" +
-		"nt> and </content> is parsed as JSON exactly as written; a fence line is not val" +
-		"id JSON\nand will fail parsing even when the JSON itself is correct."
+		"lysis report)\n\nTo request a human decision instead of a plan, omit \"plan\" and set \"envelope\" to an " +
+		"escalation object: {\"schema_version\": 1, \"reason\": \"ambiguity\" | \"drift\" | \"policy\", " +
+		"\"questions\": [{\"id\": string, \"prompt\": string, \"kind\": \"single_select\" | \"multi_select\" | " +
+		"\"free_text\", \"options\": [string]}]}.\n\nEnsure you use valid JSON syntax (no trailing commas, " +
+		"double quotes for keys).\nThe first character of the response MUST be {. Do NOT write any prose, " +
+		"explanation, markdown or XML tag before or after the JSON object.\n" +
+		"Do NOT wrap the JSON in a markdown code fence (no ```json or ``` lines) \u2014 the entire response " +
+		"is parsed as JSON exactly as written; a fence line is not valid JSON\nand will fail parsing even " +
+		"when the JSON itself is correct."
 }

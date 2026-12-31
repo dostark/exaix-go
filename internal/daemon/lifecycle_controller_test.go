@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -398,7 +399,16 @@ func (r *lifecycleReverifiedRunReader) RunTreeReverifiedByRun(
 	return r.state, true, nil
 }
 
-//nolint:gocognit // The test checks both scheduler reverify outcomes end to end.
+func (r *lifecycleReverifiedRunReader) RunTreeReverifiedHistoryByRun(
+	_ context.Context, runID leaf.RunID,
+) ([]l1.RunTreeReverifiedState, error) {
+	if r.state.RunID != runID || r.state.RequestID == "" {
+		return nil, nil
+	}
+	return []l1.RunTreeReverifiedState{r.state}, nil
+}
+
+//nolint:gocognit,gocyclo // The test checks both scheduler reverify outcomes end to end.
 func TestLifecycleControllerManualReverifySchedulerRebindsNewTree(t *testing.T) {
 	t.Run("valid manual edit passes Pass-1 and returns to awaiting integration", func(t *testing.T) {
 		oldTree := strings.Repeat("a", 40)
@@ -436,6 +446,47 @@ func TestLifecycleControllerManualReverifySchedulerRebindsNewTree(t *testing.T) 
 		}
 		assertRunRecovered(t, p.f.records(daemon.EventRunRecovered), leaf.RunStateVerifying,
 			daemon.RecoveryReasonVerificationPassed)
+	})
+
+	t.Run("mismatched previous tree hash parks tamper rule", func(t *testing.T) {
+		oldTree := strings.Repeat("a", 40)
+		reader := &lifecycleReverifiedRunReader{}
+		var capturedGit broker.PortalGitResolver
+		p := newPass1VerifyingFixture(t, 0, func(cfg *daemon.StepSchedulerConfig) {
+			reader.state = l1.RunTreeReverifiedState{
+				RunID: planRunIDValue, RequestID: "reverify-1", BaseSHA: pass1BaseSHA,
+				PreviousTreeHash: strings.Repeat("d", 40), ReverifiedBy: leaf.SubjectID("uid:1000"),
+				ReverifiedAt: "2026-01-02T03:04:05.000Z",
+			}
+			cfg.Reverified = reader
+			capturedGit = cfg.Git
+		})
+		reader.state.NewTreeHash = string(p.treeOID)
+		resolver, ok := capturedGit.(*executorGitResolver)
+		if !ok {
+			t.Fatalf("git resolver = %T", capturedGit)
+		}
+		resolver.git = &lifecyclePortalGit{
+			format: l0.GitObjectFormatSHA1, head: p.commit, headFound: true, tree: p.treeOID,
+		}
+		setProgress(p.progress, l1.StepProgress{
+			Committed: 1, Round: 1, Head: strings.Repeat("b", 40), Tree: oldTree,
+			PendingStep: 2, PendingRound: 1,
+		})
+		if err := p.scheduler.Reconcile(t.Context()); err != nil {
+			t.Fatalf("Reconcile: %v", err)
+		}
+		if got := lastParkRunState(p.f); got != leaf.RunStateParked {
+			t.Fatalf("state = %q, want parked", got)
+		}
+		if p.runner.calls != 0 || len(p.broker.mergeCalls) != 0 {
+			t.Fatalf("validator calls = %d merge calls = %d", p.runner.calls, len(p.broker.mergeCalls))
+		}
+		if _, err := schemas.DecodeEscalation(
+			mustEscalation(t, p.f, "tamper_rule"), schemas.DefaultLimits(),
+		); err != nil {
+			t.Fatalf("escalation: %v", err)
+		}
 	})
 
 	t.Run("mismatched branch tree parks tamper rule", func(t *testing.T) {
@@ -517,6 +568,86 @@ func TestLifecycleControllerF7CapParksFourthFailure(t *testing.T) {
 		}
 		if lastParkRunState(p.f) != leaf.RunStateParked {
 			t.Fatalf("state = %q, want parked", lastParkRunState(p.f))
+		}
+	})
+}
+
+//nolint:gocognit // The test checks gate registration, approval resumption and workspace release end to end.
+func TestLifecycleControllerNeedsDependencyRoutesThroughGateAndResumes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var gate *daemon.DependencyGate
+		prefetcher := &rcPrefetcher{}
+		manifests := &rcManifestReader{manifests: []daemon.DependencyManifest{{
+			Name: "go.mod", Content: []byte("module fixture\n\ngo 1.27\n"),
+		}}}
+		f := newSchedulerFixtureWith(t, nil, func(cfg *daemon.StepSchedulerConfig, p *planFixture) {
+			p.config.set(func(s *daemon.PlanningConfigSnapshot) { rcAddRegistry(&s.Config) })
+			var err error
+			gate, err = daemon.NewDependencyGate(daemon.DependencyGateConfig{
+				ExecutionRuntime: testExecutionRuntime(p, nil),
+				Parks:            cfg.Parks,
+				Events:           p.journal,
+				Config:           p.config.Current,
+				OwnerUID:         planOwnerUID,
+				Prefetcher:       prefetcher,
+				Manifests:        manifests,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Dependencies = gate
+		})
+		ws := &fakeWorkspace{identity: daemon.AttemptIdentity{Task: daemon.AttemptTaskExecuteStep}}
+		calls := 0
+		f.executor.onCall = func(context.Context, schedulerCall) (daemon.StepOutcome, error) {
+			calls++
+			if calls == 1 {
+				return daemon.StepOutcome{
+					Outcome: schemas.StepOutcomeEnvelope{
+						SchemaVersion: 1, Status: schemas.StepOutcomeStatusNeedsDependency,
+						Summary: "dependency needed", ArtifactPaths: []string{}, Discoveries: []string{},
+						RequestedDependencies: []string{"go"},
+					},
+					Workspace:      ws,
+					Classification: leaf.DataClassificationInternal,
+				}, nil
+			}
+			return daemon.StepOutcome{}, errors.New("resume observed")
+		}
+		f.scheduler.Start(t.Context())
+		if err := f.scheduler.Reconcile(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got := lastParkRunState(f.f); got != leaf.RunStateParked {
+			t.Fatalf("state = %q, want parked", got)
+		}
+		if rows := f.f.journal.rowsOf(daemon.EventNeedsDependencyParked); len(rows) != 1 {
+			t.Fatalf("needs_dependency rows = %d, want 1", len(rows))
+		}
+		resp := gate.Handle(t.Context(), rcDependencyApprovalRequest(t))
+		if !resp.OK {
+			t.Fatalf("dependency approval = %+v, want OK", resp)
+		}
+		if prefetcher.count() != 1 {
+			t.Fatalf("prefetch calls = %d, want 1", prefetcher.count())
+		}
+		f.state.mu.Lock()
+		f.state.events[planRunIDValue] = append([]schemas.FactoryEvent(nil),
+			f.f.journal.eventsOf(schemas.FactoryEventRunStateChanged)...)
+		f.state.mu.Unlock()
+		synctest.Wait()
+		if calls != 2 {
+			t.Fatalf("executor calls = %d, want 2 after approval resume", calls)
+		}
+		ws.mu.Lock()
+		released := slices.Clone(ws.released)
+		ws.mu.Unlock()
+		if !slices.Equal(released, []bool{false}) {
+			t.Fatalf("workspace releases = %v, want [false]", released)
+		}
+		if err := f.scheduler.Wait(t.Context()); err != nil {
+			t.Fatalf("Wait: %v", err)
 		}
 	})
 }
@@ -770,6 +901,119 @@ func TestLifecycleControllerManualReverify(t *testing.T) {
 	if !replay.OK || replay.Reverify == nil || replay.Reverify.NewTreeHash != newTree ||
 		len(f.journal.events) != eventRows || len(f.journal.rows) != stateRows || len(notified) != 1 {
 		t.Fatalf("replay = %+v, rows=%d/%d", replay, len(f.journal.events), len(f.journal.rows))
+	}
+}
+
+func appendStoredReverifiedRow(t *testing.T, f *planFixture, state l1.RunTreeReverifiedState) {
+	t.Helper()
+	payload, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = l1.DecodeRunTreeReverifiedState(payload, schemas.DefaultLimits()); err != nil {
+		t.Fatal(err)
+	}
+	f.journal.mu.Lock()
+	defer f.journal.mu.Unlock()
+	f.journal.rows = append(f.journal.rows, l1.JournalInput{
+		ID: "stored-reverify-" + state.RequestID, TraceID: string(state.RunID),
+		Actor: daemonActorForTest, ActionType: daemon.EventRunTreeReverified,
+		Payload: payload, Timestamp: planClockValue(),
+	})
+}
+
+const daemonActorForTest = "daemon"
+
+func TestLifecycleControllerManualReverifySecondRunRefusesUnchangedTree(t *testing.T) {
+	f := newPlanFixture(t, func(s *planFixtureSpec) {
+		s.states = []leaf.RunState{
+			leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting,
+			leaf.RunStateVerifying, leaf.RunStateAwaitingIntegrationApproval,
+		}
+	})
+	oldTree := strings.Repeat("c", 40)
+	newTree := strings.Repeat("d", 40)
+	head := l0.GitOID(strings.Repeat("e", 40))
+	git := &lifecyclePortalGit{
+		format: l0.GitObjectFormatSHA1, head: head, headFound: true, tree: l0.GitOID(newTree),
+	}
+	progress := &lifecycleProgress{progress: l1.StepProgress{
+		Committed: 1, Round: 1, Head: string(head), Tree: oldTree,
+	}}
+	handler, err := daemon.NewRunReverifyHandler(daemon.RunReverifyConfig{
+		Journal: f.journal, Runs: fixtureRunDirectory(f), Portals: newExecutorPortals(),
+		Progress: progress, Git: lifecycleGitResolver{git: git},
+		Notify: func(leaf.RunID) {}, OwnerUID: planOwnerUID, Clock: planClockValue, NewID: f.newID,
+		Logger: slog.New(slog.NewJSONHandler(f.logs, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := daemon.ControlRequest{
+		Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpRunReverify,
+		RunID: planRunIDValue, RequestID: "reverify-1", Peer: daemon.PeerIdentity{UID: planOwnerUID},
+	}
+	if resp := handler.Handle(t.Context(), first); !resp.OK {
+		t.Fatalf("first reverify = %+v", resp)
+	}
+	f.journal.mu.Lock()
+	f.journal.events = append(f.journal.events, f.stateEvent(
+		leaf.RunStateAwaitingIntegrationApproval, f.planDigest))
+	f.journal.mu.Unlock()
+	rowsBefore := len(f.journal.rowsOf(daemon.EventRunTreeReverified))
+	second := first
+	second.RequestID = "reverify-2"
+	resp := handler.Handle(t.Context(), second)
+	if resp.OK || resp.Reason != daemon.ReverifyReasonTreeUnchanged || resp.Reverify != nil {
+		t.Fatalf("second reverify = %+v, want %s", resp, daemon.ReverifyReasonTreeUnchanged)
+	}
+	if got := len(f.journal.rowsOf(daemon.EventRunTreeReverified)); got != rowsBefore {
+		t.Fatalf("rows changed on refused second reverify: %d -> %d", rowsBefore, got)
+	}
+}
+
+func TestLifecycleControllerManualReverifyRefusesMismatchedPreviousTreeRow(t *testing.T) {
+	f := newPlanFixture(t, func(s *planFixtureSpec) {
+		s.states = []leaf.RunState{
+			leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting,
+			leaf.RunStateVerifying, leaf.RunStateAwaitingIntegrationApproval,
+		}
+	})
+	oldTree := strings.Repeat("c", 40)
+	wrongPrior := strings.Repeat("b", 40)
+	branchTree := strings.Repeat("d", 40)
+	head := l0.GitOID(strings.Repeat("e", 40))
+	appendStoredReverifiedRow(t, f, l1.RunTreeReverifiedState{
+		RunID: planRunIDValue, RequestID: "reverify-stored", BaseSHA: planBaseSHA,
+		PreviousTreeHash: wrongPrior, NewTreeHash: branchTree,
+		ReverifiedBy: planSubject, ReverifiedAt: "2026-03-04T05:06:07.000Z",
+	})
+	git := &lifecyclePortalGit{
+		format: l0.GitObjectFormatSHA1, head: head, headFound: true, tree: l0.GitOID(branchTree),
+	}
+	progress := &lifecycleProgress{progress: l1.StepProgress{
+		Committed: 1, Round: 1, Head: string(head), Tree: oldTree,
+	}}
+	handler, err := daemon.NewRunReverifyHandler(daemon.RunReverifyConfig{
+		Journal: f.journal, Runs: fixtureRunDirectory(f), Portals: newExecutorPortals(),
+		Progress: progress, Git: lifecycleGitResolver{git: git},
+		Notify: func(leaf.RunID) {}, OwnerUID: planOwnerUID, Clock: planClockValue, NewID: f.newID,
+		Logger: slog.New(slog.NewJSONHandler(f.logs, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rowsBefore := len(f.journal.rowsOf(daemon.EventRunTreeReverified))
+	resp := handler.Handle(t.Context(), daemon.ControlRequest{
+		Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpRunReverify,
+		RunID: planRunIDValue, RequestID: "reverify-2", Peer: daemon.PeerIdentity{UID: planOwnerUID},
+	})
+	if resp.OK || resp.Reason != daemon.ReverifyReasonTreeInvalid || resp.Reverify != nil {
+		t.Fatalf("reverify with mismatched stored previous tree = %+v, want %s",
+			resp, daemon.ReverifyReasonTreeInvalid)
+	}
+	if got := len(f.journal.rowsOf(daemon.EventRunTreeReverified)); got != rowsBefore {
+		t.Fatalf("refused reverify wrote rows: %d -> %d", rowsBefore, got)
 	}
 }
 

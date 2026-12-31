@@ -613,8 +613,9 @@ type StepAttemptResult struct {
 
 // StepTerminalResponse carries the terminal attempt response used for classification.
 type StepTerminalResponse struct {
-	Category string
-	Reason   string
+	Category              string
+	Reason                string
+	RequestedDependencies []string
 }
 
 // DecodeStepOutcomeEnvelope decodes one strict bounded Surface A step outcome envelope.
@@ -668,6 +669,18 @@ func StepOutcomeFromAttempt(
 			return StepOutcomeEnvelope{}, invalidSchemaValue("step result artifact path")
 		}
 	}
+	requested := slices.Clone(terminal.RequestedDependencies)
+	if requested == nil {
+		requested = []string{}
+	}
+	if len(requested) > MaxStepOutcomeItems {
+		return StepOutcomeEnvelope{}, invalidSchemaValue("step requested dependencies")
+	}
+	for _, dependency := range requested {
+		if !validControlTextLen(dependency, MaxControlEnvelopeItemChars) {
+			return StepOutcomeEnvelope{}, invalidSchemaValue("step requested dependency")
+		}
+	}
 	status := classifyStepAttempt(result.Outcome, terminal)
 	summary := truncateControlText(result.Answer, MaxControlEnvelopeTextChars)
 	if strings.TrimSpace(summary) == "" {
@@ -682,7 +695,7 @@ func StepOutcomeFromAttempt(
 	}
 	return StepOutcomeEnvelope{
 		SchemaVersion: supportedSchemaVersion, Status: status, Summary: summary,
-		ArtifactPaths: paths, Discoveries: []string{}, RequestedDependencies: []string{},
+		ArtifactPaths: paths, Discoveries: []string{}, RequestedDependencies: requested,
 	}, nil
 }
 
@@ -709,7 +722,9 @@ func classifyStepAttempt(resultOutcome string, terminal StepTerminalResponse) St
 	switch terminal.Reason {
 	case stepReasonNeedsDependency, stepReasonDependencyUnavailable:
 		return StepOutcomeStatusNeedsDependency
-	case stepReasonNeedsHandover, stepReasonQuotaExceeded:
+	case stepReasonNeedsHandover, stepReasonQuotaExceeded,
+		string(leaf.ProviderCallsPerMinuteExceeded), string(leaf.ProviderTokensPerHourExceeded),
+		string(leaf.ProviderBillingFailed):
 		return StepOutcomeStatusNeedsHandover
 	}
 	if terminal.Category == stepAttemptCategoryCompleted && resultOutcome == stepResultOutcomeCompleted {

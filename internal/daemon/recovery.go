@@ -189,13 +189,14 @@ func (s *StepScheduler) reverifiedVerificationCandidate(
 	if s.cfg.Reverified == nil {
 		return reverifiedCandidate{progress: progress, candidate: l0.GitOID(progress.Head)}, nil
 	}
-	state, found, err := s.cfg.Reverified.RunTreeReverifiedByRun(ctx, runID)
+	history, err := s.cfg.Reverified.RunTreeReverifiedHistoryByRun(ctx, runID)
 	if err != nil {
 		return reverifiedCandidate{}, err
 	}
-	if !found {
+	if len(history) == 0 {
 		return reverifiedCandidate{progress: progress, candidate: l0.GitOID(progress.Head)}, nil
 	}
+	state := history[len(history)-1]
 	portalRef, bound, err := s.finalizationPortalRef(ctx, runID, grant)
 	if err != nil {
 		return reverifiedCandidate{}, err
@@ -204,37 +205,54 @@ func (s *StepScheduler) reverifiedVerificationCandidate(
 		return reverifiedCandidate{parked: true},
 			s.parkRecoveryRun(ctx, runID, grant, PlanReasonApprovalBindingMissing)
 	}
-	head, tree, err := s.reverifiedBranchTree(ctx, runID, portalRef, state)
+	git, format, err := s.reverifiedGitFormat(ctx, portalRef)
+	if err != nil || git == nil {
+		return s.reverifiedFailure(ctx, runID, grant, err, parkReasonValidationFailed)
+	}
+	if _, valid := verifiedTreeBound(progress.Tree, history, format); !valid {
+		return s.reverifiedFailure(ctx, runID, grant, nil, parkReasonTamperRule)
+	}
+	head, tree, err := s.reverifiedBranchTree(ctx, runID, portalRef, git, format, state)
 	if err != nil {
-		if ctx.Err() != nil {
-			return reverifiedCandidate{}, err
-		}
-		return reverifiedCandidate{parked: true},
-			s.parkRecoveryRun(ctx, runID, grant, parkReasonValidationFailed)
+		return s.reverifiedFailure(ctx, runID, grant, err, parkReasonValidationFailed)
 	}
 	if string(tree) != state.NewTreeHash {
-		return reverifiedCandidate{parked: true},
-			s.parkRecoveryRun(ctx, runID, grant, parkReasonTamperRule)
+		return s.reverifiedFailure(ctx, runID, grant, nil, parkReasonTamperRule)
 	}
 	progress.Tree = state.NewTreeHash
 	return reverifiedCandidate{progress: progress, candidate: head}, nil
 }
 
-func (s *StepScheduler) reverifiedBranchTree(
-	ctx context.Context, runID leaf.RunID, portalRef broker.PortalRef,
-	state l1.RunTreeReverifiedState,
-) (headOID, treeOID l0.GitOID, err error) {
+func (s *StepScheduler) reverifiedGitFormat(
+	ctx context.Context, portalRef broker.PortalRef,
+) (broker.PortalGit, l0.GitObjectFormat, error) {
 	git, err := s.cfg.Git.Git(portalRef)
 	if err != nil {
-		return "", "", err
+		return nil, "", err
 	}
 	if git == nil {
-		return "", "", errors.New("git unavailable")
+		return nil, "", errors.New("git unavailable")
 	}
 	format, err := git.ObjectFormat(ctx, portalRef)
 	if err != nil {
-		return "", "", err
+		return nil, "", err
 	}
+	return git, format, nil
+}
+
+func (s *StepScheduler) reverifiedFailure(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, cause error, reason string,
+) (reverifiedCandidate, error) {
+	if ctx.Err() != nil {
+		return reverifiedCandidate{}, cause
+	}
+	return reverifiedCandidate{parked: true}, s.parkRecoveryRun(ctx, runID, grant, reason)
+}
+
+func (s *StepScheduler) reverifiedBranchTree(
+	ctx context.Context, runID leaf.RunID, portalRef broker.PortalRef,
+	git broker.PortalGit, format l0.GitObjectFormat, state l1.RunTreeReverifiedState,
+) (headOID, treeOID l0.GitOID, err error) {
 	expected, err := l0.ParseGitOID(format, state.NewTreeHash)
 	if err != nil || expected == l0.ZeroGitOID(format) {
 		return "", "", errors.New("reverified tree oid invalid")

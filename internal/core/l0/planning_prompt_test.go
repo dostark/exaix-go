@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/dostark/exaix-go/internal/leaf"
 )
 
 type planningPromptReference struct {
@@ -48,6 +50,10 @@ func loadPlanningPromptReference(t *testing.T) planningPromptReference {
 	for _, text := range []*string{&reference.SchemaInstructions, &reference.PlainPrompt} {
 		*text = offerExecutableToolsOnly(t, *text)
 	}
+	reference.SchemaInstructions = correctedString(t, "planning_prompt.json", "", 0,
+		"schema_instructions", reference.SchemaInstructions)
+	reference.PlainPrompt = correctedString(t, "planning_prompt.json", "", 0,
+		"plain_prompt", reference.PlainPrompt)
 	return reference
 }
 
@@ -170,6 +176,42 @@ func TestAssemblePlanningPromptKeepsCriticalAndTaskUnderPressure(t *testing.T) {
 	}
 	if !strings.Contains(result.Prompt, "Critical body.") || !strings.Contains(result.Prompt, "Do the task.") {
 		t.Fatalf("critical skill or task was dropped:\n%s", result.Prompt)
+	}
+}
+
+// TestPlanningInstructionsRequireSurfaceAPlanEnvelope checks that every planning producer prompt asks for the
+// same top-level envelope object that the production planner parser accepts.
+func TestPlanningInstructionsRequireSurfaceAPlanEnvelope(t *testing.T) {
+	assertPromptContains(t, "planning instructions", PlanSchemaInstructions(),
+		[]string{
+			`"envelope"`, `"plan"`, `"schema_version"`, `"code_delivery"`, `"non_code_deliverable"`,
+			`"subtasks"`, `"criteria"`, `"owned_globs"`,
+		},
+		[]string{"<content>", "<thought>", "</content>", "</thought>"},
+	)
+	assertPromptContains(t, "validation feedback",
+		BuildPlanValidationFeedbackPrompt("Do the task.", "title is required", "{}"),
+		[]string{`"envelope"`, `"plan"`}, []string{"<content>", "<thought>"},
+	)
+	assertPromptContains(t, "final round", leaf.PlanningToolsFinalRoundInstruction,
+		[]string{"envelope"}, []string{"<content>", "<thought>"})
+	assertPromptContains(t, "explore round", leaf.PlanningToolsExploreRoundInstruction,
+		nil, []string{"<content>", "<thought>"})
+}
+
+func assertPromptContains(
+	t *testing.T, label, text string, wants, forbidden []string,
+) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s lacks %s", label, want)
+		}
+	}
+	for _, legacy := range forbidden {
+		if strings.Contains(text, legacy) {
+			t.Errorf("%s still contains legacy %s", label, legacy)
+		}
 	}
 }
 

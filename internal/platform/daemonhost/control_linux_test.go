@@ -1125,6 +1125,64 @@ func assertPlanClientEndpoint(t *testing.T, success daemon.ControlResponse, show
 	}
 }
 
+func TestRunReverifyClientStrictReplies(t *testing.T) {
+	const requestID = "reverify-1"
+	result := daemon.RunReverifyResult{
+		RunID: planPeerRunID, RequestID: requestID, State: leaf.RunStateVerifying,
+		BaseSHA: strings.Repeat("1", 40), PreviousTreeHash: strings.Repeat("a", 40),
+		NewTreeHash: strings.Repeat("b", 40), ReverifiedBy: "uid:1000",
+		ReverifiedAt: "2026-12-20T10:00:00.000Z",
+	}
+	success := daemon.ControlResponse{
+		Version: daemon.ControlProtocolVersion, OK: true, Reverify: &result,
+	}
+	call := func(c *Client) (daemon.ControlResponse, error) {
+		return c.RunReverify(t.Context(), leaf.RunID(planPeerRunID), requestID)
+	}
+	line := strings.TrimSuffix(string(planReplyLine(t, success)), "\n")
+	open := strings.TrimSuffix(line, "}")
+	refusal := daemon.ControlResponse{
+		Version: daemon.ControlProtocolVersion, Reason: daemon.PlanReasonStateConflict,
+	}
+	for name, reply := range map[string]string{
+		"success": line,
+		"refusal": strings.TrimSuffix(string(planReplyLine(t, refusal)), "\n"),
+	} {
+		got := planExchange(t, []byte(reply+"\n"), call)
+		if got.err != nil || got.resp.OK == (got.resp.Reason != "") {
+			t.Errorf("%s = %+v, %v", name, got.resp, got.err)
+		}
+		if got.resp.OK && (got.resp.Reverify == nil || got.resp.Reverify.RunID != planPeerRunID ||
+			got.resp.Reverify.RequestID != requestID) {
+			t.Errorf("%s reverify binding = %+v", name, got.resp.Reverify)
+		}
+	}
+	refused := map[string]string{
+		"unknown member":          open + `,"extra":1}`,
+		"unknown reverify member": strings.Replace(line, `"reverify":{`, `"reverify":{"extra":1,`, 1),
+		"duplicate member":        open + `,"ok":true}`,
+		"wrong version":           strings.Replace(line, `"v":1`, `"v":2`, 1),
+		"success without object":  `{"v":1,"ok":true}`,
+		"success with a reason":   open + `,"reason":"store_error"}`,
+		"success with a message":  open + `,"message":"note"}`,
+		"success with status":     open + `,"status":{}}`,
+		"success with plan":       open + `,"plan":{}}`,
+		"refusal without reason":  `{"v":1,"ok":false}`,
+		"refusal with an object":  strings.Replace(line, `"ok":true`, `"ok":false,"reason":"store_error"`, 1),
+		"wrong run id": strings.Replace(line, `"run_id":"`+planPeerRunID+`"`,
+			`"run_id":"11111111-2222-4333-8444-555555555556"`, 1),
+		"wrong request id": strings.Replace(line, `"request_id":"`+requestID+`"`,
+			`"request_id":"reverify-2"`, 1),
+		"not an object": `[]`,
+		"malformed":     `{"v":1`,
+	}
+	for name, reply := range refused {
+		if got := planExchange(t, []byte(reply+"\n"), call); !errors.Is(got.err, ErrControlUnavailable) {
+			t.Errorf("%s = %+v, %v, want unavailable", name, got.resp, got.err)
+		}
+	}
+}
+
 func TestPlanClientRejectAndRevise(t *testing.T) {
 	result := testPlanResult()
 	success := daemon.ControlResponse{Version: daemon.ControlProtocolVersion, OK: true, Plan: &result}

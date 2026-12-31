@@ -106,6 +106,31 @@ func TestExactlRequestCreateWritesKeptFile(t *testing.T) {
 	}
 }
 
+func TestExactlRequestCreatePreservesDeliverableFromFrontmatter(t *testing.T) {
+	t.Parallel()
+	binary := buildBinary(t)
+	root, cfg := requestTestConfig(t)
+	input := writeRequestInput(t, root,
+		"---\ndeliverable: investigation\nagent_role: researcher\n---\n\nInvestigate the failure.\n")
+	got := runExactl(t, binary, "request", "create", "--file", input, "--trace-id", requestTestTrace,
+		"--config", cfg, "-o", "json")
+	if got.code != wantOK {
+		t.Fatalf("create = %+v", got)
+	}
+	name, parsed := readOnlyRequest(t, root)
+	if parsed.Frontmatter.Deliverable == nil ||
+		*parsed.Frontmatter.Deliverable != leaf.DeliverableInvestigation {
+		t.Fatalf("deliverable = %v,\nfile:\n%s", parsed.Frontmatter.Deliverable, parsed.RawContent)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "Workspace", "Requests", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "\ndeliverable: investigation\n") {
+		t.Fatalf("stored request lacks deliverable:\n%s", raw)
+	}
+}
+
 func TestExactlRequestCreateMergesFileFrontmatter(t *testing.T) {
 	t.Parallel()
 	binary := buildBinary(t)

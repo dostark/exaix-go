@@ -168,10 +168,15 @@ func TestBuildPlanValidationFeedbackPromptPreservesOriginalTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
 	var reference struct {
 		Feedback []string `json:"feedback"`
 	}
-	if err = json.Unmarshal(raw, &reference); err != nil {
+	feedbackRaw := correctedRaw(t, "planning_prompt.json", "", 0, "feedback", fields["feedback"])
+	if err = json.Unmarshal(feedbackRaw, &reference.Feedback); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
