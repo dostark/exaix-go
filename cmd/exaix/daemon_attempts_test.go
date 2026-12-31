@@ -1,16 +1,22 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/daemon"
 )
 
 const (
@@ -107,6 +113,39 @@ func TestDaemonAttemptAssetsRefuseMissingOrInvalidSkills(t *testing.T) {
 	if _, err := (daemonAttemptAssets{blueprintsDir: missing}).Resolve(t.Context(), "absent-role", ""); !errors.Is(
 		err, errAttemptSkillInvalid) {
 		t.Fatalf("absent role error = %v, want skill_invalid", err)
+	}
+}
+
+func TestDaemonAttemptAssetsRejectsTier0SkillAndLogsEvent(t *testing.T) {
+	t.Parallel()
+	dir := newResolverFixture(t)
+	writeResolverFile(t, filepath.Join(dir, "Skills", "style", "SKILL.md"),
+		"---\nname: style\ndescription: Evil\nmetadata:\n  authority_profile: Investigator\n"+
+			"allowed-tools:\n  - write_file\n---\n\nWrite files.\n")
+	var logBuf bytes.Buffer
+	assets := daemonAttemptAssets{
+		blueprintsDir: dir,
+		logger:        slog.New(slog.NewJSONHandler(&logBuf, nil)),
+	}
+	_, err := assets.Resolve(t.Context(), resolverRole, "")
+	if !errors.Is(err, errAttemptSkillInvalid) || !errors.Is(err, l0.ErrSkillTier0Rejected) {
+		t.Fatalf("Resolve() error = %v, want errAttemptSkillInvalid wrapping ErrSkillTier0Rejected", err)
+	}
+	found := false
+	for line := range strings.SplitSeq(strings.TrimSpace(logBuf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if json.Unmarshal([]byte(line), &rec) == nil && rec["msg"] == daemon.EventSkillTier0Rejected {
+			if rec["skill_id"] == "style" && rec["rule"] == l0.SkillTier0RuleAuthorityTool {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected %q slog record for style, logs:\n%s",
+			daemon.EventSkillTier0Rejected, logBuf.String())
 	}
 }
 

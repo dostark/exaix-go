@@ -54,6 +54,8 @@ const (
 	EventSkillsMatchCompleted = "skills.match_completed"
 	// EventSkillsResolved is the kept action of one resolved skill set.
 	EventSkillsResolved = leaf.SkillEventResolved
+	// EventSkillTier0Rejected is the structured slog record emitted when Tier-0 lint rejects a skill.
+	EventSkillTier0Rejected = "skills.tier0.rejected"
 	// DefaultMaxPlanValidationRetries bounds the plan-validation retries after the first reply.
 	DefaultMaxPlanValidationRetries = 2
 	fieldPlanDigest                 = "plan_digest"
@@ -62,6 +64,8 @@ const (
 	fieldEscalationID               = "escalation_id"
 	fieldEscalationKind             = "kind"
 	fieldBindingRefusal             = "binding_refusal"
+	fieldSkillID                    = "skill_id"
+	fieldRule                       = "rule"
 	reasonPortalBindingMissing      = "portal_binding_missing"
 	reasonPortalBindingStale        = "portal_binding_stale"
 	reasonPromptBudgetExceeded      = "prompt_budget_exceeded"

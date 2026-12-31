@@ -1,8 +1,11 @@
 package l1
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/dostark/exaix-go/internal/leaf"
@@ -15,7 +18,25 @@ const (
 
 	maxResolvedSkills       = 256
 	maxResolvedSkillIDBytes = 128
+	skillDigestPrefix       = "sha256:"
 )
+
+// SkillDigest returns the lowercase hex SHA-256 digest of a raw SKILL.md file.
+func SkillDigest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// FormatSkillDigest formats a hex SHA-256 skill digest with the canonical sha256: prefix.
+func FormatSkillDigest(digest string) string {
+	if digest == "" {
+		return ""
+	}
+	if strings.HasPrefix(digest, skillDigestPrefix) {
+		return digest
+	}
+	return skillDigestPrefix + digest
+}
 
 // ErrInvalidResolvedSkills reports a skills slot that has no valid form.
 var ErrInvalidResolvedSkills = errors.New("invalid_resolved_skills")

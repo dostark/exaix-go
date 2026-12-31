@@ -743,3 +743,74 @@ func assertSkillsSlotRefusals(t *testing.T) {
 		})
 	}
 }
+
+type failingSkillLoader struct {
+	err error
+}
+
+func (f failingSkillLoader) LoadSkills(context.Context, daemon.SkillLoadRequest) (daemon.SkillLoadResult, error) {
+	return daemon.SkillLoadResult{}, f.err
+}
+
+func TestPlanContinuationSkillsResolvedJournalsDigests(t *testing.T) {
+	p := newSkillsPlanning(t, "[guide, suppressed]", func(cfg *daemon.PlanContinuationConfig) {
+		cfg.SuppressedSkills = []string{"suppressed"}
+	},
+		l0.SkillMatch{SkillID: "guide", Content: "guide text"},
+		l0.SkillMatch{SkillID: "suppressed", Content: "suppressed text"},
+	)
+	if err := p.h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+		t.Fatal(err)
+	}
+	rows := skillsResolvedRows(t, p.h.journal)
+	if len(rows) != 1 {
+		t.Fatalf("skills.resolved rows = %d, want 1", len(rows))
+	}
+	var payload struct {
+		SkillIDs     []string          `json:"skill_ids"`
+		SkillDigests map[string]string `json:"skill_digests"`
+	}
+	if err := json.Unmarshal(rows[0].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	wantDigest := l1.FormatSkillDigest(p.catalog.resolved("guide").SHA256)
+	if payload.SkillDigests["guide"] != wantDigest || len(payload.SkillDigests) != 1 {
+		t.Fatalf("skill_digests = %+v, want only guide=%q", payload.SkillDigests, wantDigest)
+	}
+}
+
+func TestPlanContinuationEmitsSkillTier0RejectedEvent(t *testing.T) {
+	var logBuf bytes.Buffer
+	tier0Err := &l0.SkillTier0Error{
+		Rule:   l0.SkillTier0RuleInvariantWeakening,
+		Detail: "directive weakens tests or invariants",
+	}
+	p := newSkillsPlanning(t, "[evil-skill]", func(cfg *daemon.PlanContinuationConfig) {
+		cfg.Logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
+		cfg.Skills = failingSkillLoader{
+			err: &daemon.SkillLoadError{SkillID: "evil-skill", Err: tier0Err},
+		}
+	})
+	if err := p.h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+		t.Fatal(err)
+	}
+	if failedReason(t, p.h.journal) != "skill_load_failed" {
+		t.Fatalf("failed reason = %q, want skill_load_failed", failedReason(t, p.h.journal))
+	}
+	found := false
+	for line := range strings.SplitSeq(strings.TrimSpace(logBuf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if json.Unmarshal([]byte(line), &rec) == nil && rec["msg"] == daemon.EventSkillTier0Rejected {
+			if rec["skill_id"] == "evil-skill" && rec["rule"] == l0.SkillTier0RuleInvariantWeakening {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected %q slog record for evil-skill, logs:\n%s",
+			daemon.EventSkillTier0Rejected, logBuf.String())
+	}
+}

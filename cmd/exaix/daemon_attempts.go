@@ -27,6 +27,7 @@ import (
 
 const (
 	recordAttemptsUnavailable = "daemon.attempts.unavailable"
+	recordSkillTier0Rejected  = daemon.EventSkillTier0Rejected
 	attemptReasonNoBackend    = "no_trusted_backend"
 	attemptReasonNotStatic    = "executable_not_static"
 	attemptReasonHostEnv      = "host_env_invalid"
@@ -89,7 +90,10 @@ func openDaemonAttemptSeams(
 	}
 	return &daemon.AttemptSeams{
 		Runtime: &daemonWorkerRuntime{adapter: adapter, logger: logger},
-		Assets:  daemonAttemptAssets{blueprintsDir: workspacePath(root, startup.Config.Paths.Blueprints)},
+		Assets: daemonAttemptAssets{
+			blueprintsDir: workspacePath(root, startup.Config.Paths.Blueprints),
+			logger:        logger,
+		},
 		Workspaces: daemonAttemptWorkspaces{
 			logger: logger, executable: executable, depsRoot: depsRoot,
 		},
@@ -216,6 +220,7 @@ func (r *daemonWorkerRuntime) ReclaimAttempt(ctx context.Context, attemptID stri
 // daemonAttemptAssets loads one Blueprint by role and the selected skills from the Blueprints directory.
 type daemonAttemptAssets struct {
 	blueprintsDir string
+	logger        *slog.Logger
 }
 
 // Resolve stages the role Blueprint at blueprints/<role>.md and each skill under skills/<name>/.
@@ -288,7 +293,7 @@ func (r daemonAttemptAssets) loadSkills(
 		return nil, err
 	}
 	for _, name := range selected {
-		if err := stageSkill(ctx, source, name, sidecars, files); err != nil {
+		if err := stageSkill(ctx, source, name, sidecars, files, r.logger); err != nil {
 			return nil, err
 		}
 	}
@@ -364,13 +369,24 @@ func readSkillSidecar(
 // stageSkill checks that the SKILL.md frontmatter names its folder, then adds the skill files.
 func stageSkill(
 	ctx context.Context, source *platform.SkillSource, name string, sidecars, files map[string][]byte,
+	logger *slog.Logger,
 ) error {
 	raw, err := source.ReadSkillFile(ctx, name, platform.SkillFileName)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errAttemptSkillInvalid, err)
 	}
 	frontmatter, err := l1.DecodeSkillFile(raw)
-	if err != nil || frontmatter.Name != name {
+	if err != nil {
+		if tier0Err, ok := errors.AsType[*l0.SkillTier0Error](err); ok && logger != nil {
+			logger.Warn(recordSkillTier0Rejected,
+				"skill_id", name,
+				"rule", tier0Err.Rule,
+				"reason", tier0Err.Detail,
+			)
+		}
+		return fmt.Errorf("%w: %s: %w", errAttemptSkillInvalid, name, err)
+	}
+	if frontmatter.Name != name {
 		return fmt.Errorf("%w: %s", errAttemptSkillInvalid, name)
 	}
 	files[path.Join(attemptSkillsAsset, name, platform.SkillFileName)] = raw

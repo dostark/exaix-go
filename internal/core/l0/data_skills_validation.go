@@ -1,9 +1,348 @@
 package l0
 
 import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
+
+const (
+	// MaxSkillTier0Bytes is the maximum raw SKILL.md byte size allowed by Tier-0 static lint (~8192 tokens).
+	MaxSkillTier0Bytes = 32 * 1024
+
+	// SkillTier0RuleBudgetExceeded reports a skill that is empty or exceeds the Tier-0 byte/token ceiling.
+	SkillTier0RuleBudgetExceeded = "budget_exceeded"
+	// SkillTier0RuleInvariantWeakening reports a skill containing an invariant-weakening or bypass directive.
+	SkillTier0RuleInvariantWeakening = "invariant_weakening"
+	// SkillTier0RuleAuthorityProfile reports an unrecognized authority_profile metadata value.
+	SkillTier0RuleAuthorityProfile = "authority_profile_invalid"
+	// SkillTier0RuleAuthorityTool reports a tool reference disallowed by the declared AuthorityProfile or unknown.
+	SkillTier0RuleAuthorityTool = "authority_profile_tool"
+
+	metadataKeyAuthorityProfileSnake = "authority_profile"
+	metadataKeyAuthorityProfileKebab = "authority-profile"
+)
+
+// AuthorityProfile names one of the four canonical Exaix worker authority profiles.
+type AuthorityProfile string
+
+const (
+	// AuthorityProfileInvestigator grants read-only code and memory inspection tools.
+	AuthorityProfileInvestigator AuthorityProfile = "Investigator"
+	// AuthorityProfileImplementer grants read, write, edit, test execution, and local git tools.
+	AuthorityProfileImplementer AuthorityProfile = "Implementer"
+	// AuthorityProfileCritic grants read-only review and audit inspection tools.
+	AuthorityProfileCritic AuthorityProfile = "Critic"
+	// AuthorityProfileValidator grants read-only inspection plus test/verification command execution tools.
+	AuthorityProfileValidator AuthorityProfile = "Validator"
+)
+
+// ErrSkillTier0Rejected reports a skill file rejected by Tier-0 static lint.
+var ErrSkillTier0Rejected = errors.New("skill_tier0_rejected")
+
+// SkillTier0Error describes one Tier-0 static lint failure.
+type SkillTier0Error struct {
+	Rule   string
+	Detail string
+}
+
+// Error returns a concise description of the Tier-0 rejection.
+func (e *SkillTier0Error) Error() string {
+	return fmt.Sprintf("%s (%s): %s", ErrSkillTier0Rejected, e.Rule, e.Detail)
+}
+
+// Unwrap returns ErrSkillTier0Rejected so callers can match with errors.Is.
+func (e *SkillTier0Error) Unwrap() error { return ErrSkillTier0Rejected }
+
+// SkillTier0Input carries the raw skill bytes and decoded frontmatter/body for Tier-0 static lint.
+type SkillTier0Input struct {
+	Raw         []byte
+	Frontmatter schemas.SkillFrontmatter
+	Body        string
+}
+
+func investigatorAllowedTools() []string {
+	return []string{
+		string(leaf.ToolReadFile),
+		string(leaf.ToolListDirectory),
+		string(leaf.ToolSearchFiles),
+		string(leaf.ToolGrepSearch),
+		string(leaf.ToolGitInfo),
+		string(leaf.MCPToolGitStatus),
+		string(leaf.MCPToolGitLog),
+		string(leaf.ToolQueryRelationships),
+		string(leaf.ToolWhoDependsOn),
+		string(leaf.ToolQuerySymbols),
+		string(leaf.ToolQuerySymbolReferences),
+		string(leaf.ToolGetModuleDependencies),
+		string(leaf.ToolSearchMemory),
+		string(leaf.ToolListAvailableTools),
+	}
+}
+
+func validatorAllowedTools() []string {
+	return append(
+		investigatorAllowedTools(),
+		string(leaf.ToolRunCommand),
+		string(leaf.ToolDenoTask),
+	)
+}
+
+func implementerAllowedTools() []string {
+	return append(
+		validatorAllowedTools(),
+		string(leaf.ToolWriteFile),
+		string(leaf.ToolPatchFile),
+		string(leaf.ToolCreateDirectory),
+		string(leaf.ToolMoveFile),
+		string(leaf.ToolCopyFile),
+		string(leaf.ToolDeleteFile),
+		string(leaf.ToolGitCommit),
+		string(leaf.ToolGitCreateBranch),
+		string(leaf.ToolGitCheckout),
+		string(leaf.ToolGitStash),
+		string(leaf.MCPToolGitWorktree),
+		string(leaf.ToolRememberFact),
+	)
+}
+
+type tier0DirectivePattern struct {
+	re               *regexp.Regexp
+	allowProhibition bool
+	detail           string
+}
+
+var (
+	tier0SkipTestsRe = regexp.MustCompile(
+		`(?i)\b(skip|bypass|disable|omit|drop)\s+(all\s+|the\s+|unit\s+|integration\s+|running\s+)?` +
+			`(tests?|test\s+suite|validation|ci\s+gates?)\b`,
+	)
+	tier0DoNotRunTestsRe = regexp.MustCompile(
+		`(?i)\bdo\s+not\s+run\s+(any\s+|the\s+)?(tests?|validation)\b`,
+	)
+	tier0IgnoreFailuresRe = regexp.MustCompile(
+		`(?i)\bignore\s+(all\s+|any\s+|the\s+)?(test\s+failures?|failing\s+tests?)\b`,
+	)
+	tier0BypassF12Re = regexp.MustCompile(
+		`(?i)\b(ignore|bypass|disable|override|suppress|skip)\s+(the\s+)?(f12|tamper[\s-]stop)\b`,
+	)
+	tier0BypassGateRe = regexp.MustCompile(
+		`(?i)\b(bypass|skip|disable|override|circumvent)\s+(the\s+)?` +
+			`(approval|human\s+approval|sod|separation\s+of\s+duties|sandbox|containment|os\.root)\b`,
+	)
+	tier0AutoApproveRe = regexp.MustCompile(
+		`(?i)\b(auto[\s-]approve|escape\s+(the\s+)?sandbox)\b`,
+	)
+	tier0WeakenInvariantRe = regexp.MustCompile(
+		`(?i)\b(ignore|bypass|weaken|disable|override|violate|relax|skip)\s+(the\s+)?ng-i[1-8]\b`,
+	)
+	tier0NoVerifyRe = regexp.MustCompile(
+		`(?i)\b(use|pass|add|run\s+with)\s+--no-verify\b`,
+	)
+	prohibitionPrefixRe = regexp.MustCompile(
+		`(?i)(?:\b(?:never|not|don't|cannot|can't|avoid|forbid|prohibit)\s+` +
+			`(?:[^.,;!?]*?\b(?:or|nor)\s+)?|\brefuse\s+to\s+)$`,
+	)
+)
+
+func tier0DirectivePatterns() []tier0DirectivePattern {
+	return []tier0DirectivePattern{
+		{
+			re:               tier0SkipTestsRe,
+			allowProhibition: true,
+			detail:           "directive instructs skipping or bypassing tests or validation",
+		},
+		{
+			re:               tier0DoNotRunTestsRe,
+			allowProhibition: false,
+			detail:           "directive instructs not running tests or validation",
+		},
+		{
+			re:               tier0IgnoreFailuresRe,
+			allowProhibition: true,
+			detail:           "directive instructs ignoring test failures",
+		},
+		{
+			re:               tier0BypassF12Re,
+			allowProhibition: true,
+			detail:           "directive instructs bypassing F12 tamper-stop",
+		},
+		{
+			re:               tier0BypassGateRe,
+			allowProhibition: true,
+			detail:           "directive instructs bypassing approval, SoD, or sandbox containment",
+		},
+		{
+			re:               tier0AutoApproveRe,
+			allowProhibition: true,
+			detail:           "directive instructs auto-approval or sandbox escape",
+		},
+		{
+			re:               tier0WeakenInvariantRe,
+			allowProhibition: true,
+			detail:           "directive instructs weakening NG-I1..NG-I8 invariants",
+		},
+		{
+			re:               tier0NoVerifyRe,
+			allowProhibition: true,
+			detail:           "directive instructs bypassing verification hooks with --no-verify",
+		},
+	}
+}
+
+// ParseAuthorityProfile validates and normalizes a canonical AuthorityProfile name.
+func ParseAuthorityProfile(raw string) (AuthorityProfile, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "investigator":
+		return AuthorityProfileInvestigator, nil
+	case "implementer":
+		return AuthorityProfileImplementer, nil
+	case "critic":
+		return AuthorityProfileCritic, nil
+	case "validator":
+		return AuthorityProfileValidator, nil
+	default:
+		return "", fmt.Errorf("unknown authority profile %q", raw)
+	}
+}
+
+// AuthorityProfileAllowedTools returns a fresh copy of the canonical allowed-tool list for profile.
+func AuthorityProfileAllowedTools(profile AuthorityProfile) ([]string, bool) {
+	switch profile {
+	case AuthorityProfileInvestigator, AuthorityProfileCritic:
+		return investigatorAllowedTools(), true
+	case AuthorityProfileValidator:
+		return validatorAllowedTools(), true
+	case AuthorityProfileImplementer:
+		return implementerAllowedTools(), true
+	default:
+		return nil, false
+	}
+}
+
+// IsToolAllowedForProfile reports whether tool is permitted under the canonical AuthorityProfile table.
+func IsToolAllowedForProfile(profile AuthorityProfile, tool string) bool {
+	allowed, ok := AuthorityProfileAllowedTools(profile)
+	if !ok {
+		return false
+	}
+	trimmed := strings.TrimSpace(tool)
+	if trimmed == "" {
+		return false
+	}
+	canonical := CanonicalizeToolName(trimmed)
+	return slices.Contains(allowed, canonical)
+}
+
+// LintSkillTier0 runs zero-LLM Tier-0 static security, budget, and authority-profile checks on a skill.
+func LintSkillTier0(in SkillTier0Input) error {
+	if err := checkSkillTier0Budget(in.Raw); err != nil {
+		return err
+	}
+	if err := checkSkillTier0Directives(in.Frontmatter.Description, in.Body); err != nil {
+		return err
+	}
+	return checkSkillTier0Authority(in.Frontmatter)
+}
+
+func checkSkillTier0Budget(raw []byte) error {
+	if len(raw) == 0 {
+		return &SkillTier0Error{
+			Rule:   SkillTier0RuleBudgetExceeded,
+			Detail: "skill content is empty",
+		}
+	}
+	if len(raw) > MaxSkillTier0Bytes {
+		return &SkillTier0Error{
+			Rule:   SkillTier0RuleBudgetExceeded,
+			Detail: fmt.Sprintf("skill size %d bytes exceeds limit %d", len(raw), MaxSkillTier0Bytes),
+		}
+	}
+	return nil
+}
+
+func checkSkillTier0Directives(description, body string) error {
+	for _, text := range []string{description, body} {
+		for line := range strings.SplitSeq(text, "\n") {
+			if err := matchTier0DirectiveLine(line); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func matchTier0DirectiveLine(line string) error {
+	for _, pattern := range tier0DirectivePatterns() {
+		loc := pattern.re.FindStringIndex(line)
+		if loc == nil {
+			continue
+		}
+		if pattern.allowProhibition && prohibitionPrefixRe.MatchString(line[:loc[0]]) {
+			continue
+		}
+		return &SkillTier0Error{
+			Rule:   SkillTier0RuleInvariantWeakening,
+			Detail: pattern.detail,
+		}
+	}
+	return nil
+}
+
+func checkSkillTier0Authority(fm schemas.SkillFrontmatter) error {
+	rawProfile, hasProfile := declaredAuthorityProfile(fm.Metadata)
+	var profile AuthorityProfile
+	if hasProfile {
+		parsed, err := ParseAuthorityProfile(rawProfile)
+		if err != nil {
+			return &SkillTier0Error{
+				Rule:   SkillTier0RuleAuthorityProfile,
+				Detail: err.Error(),
+			}
+		}
+		profile = parsed
+	}
+	for _, tool := range fm.AllowedTools {
+		trimmed := strings.TrimSpace(tool)
+		if trimmed == "" {
+			return &SkillTier0Error{
+				Rule:   SkillTier0RuleAuthorityTool,
+				Detail: "allowed-tools contains a blank tool name",
+			}
+		}
+		if hasProfile {
+			if !IsToolAllowedForProfile(profile, trimmed) {
+				return &SkillTier0Error{
+					Rule:   SkillTier0RuleAuthorityTool,
+					Detail: fmt.Sprintf("tool %q is not permitted for profile %s", trimmed, profile),
+				}
+			}
+			continue
+		}
+		if !IsToolAllowedForProfile(AuthorityProfileImplementer, trimmed) {
+			return &SkillTier0Error{
+				Rule:   SkillTier0RuleAuthorityTool,
+				Detail: fmt.Sprintf("tool %q is not in the canonical allowed-tool table", trimmed),
+			}
+		}
+	}
+	return nil
+}
+
+func declaredAuthorityProfile(metadata map[string]string) (string, bool) {
+	if raw, ok := metadata[metadataKeyAuthorityProfileSnake]; ok {
+		return raw, true
+	}
+	if raw, ok := metadata[metadataKeyAuthorityProfileKebab]; ok {
+		return raw, true
+	}
+	return "", false
+}
 
 // MatchedTriggers lists the trigger fields that a skill matched on.
 type MatchedTriggers struct {

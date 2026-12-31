@@ -35,6 +35,7 @@ type resolvedSkills struct {
 	matched    []string
 	defaults   []string
 	suppressed []string
+	digests    map[string]string
 }
 
 const (
@@ -148,6 +149,18 @@ func (c *PlanContinuation) buildPrompt(
 		Match: match, Settings: snapshot.Config.Skills,
 	})
 	if err != nil {
+		if tier0Err, ok := errors.AsType[*l0.SkillTier0Error](err); ok {
+			skillID := ""
+			if loadErr, hasID := errors.AsType[*SkillLoadError](err); hasID {
+				skillID = loadErr.SkillID
+			}
+			c.cfg.Logger.Warn(EventSkillTier0Rejected,
+				fieldRunID, string(run.RunID),
+				fieldSkillID, skillID,
+				fieldRule, tier0Err.Rule,
+				fieldReasonCode, tier0Err.Detail,
+			)
+		}
 		return builtPrompt{}, reasonSkillLoadFailed
 	}
 	matchedIDs := make([]string, 0)
@@ -186,9 +199,11 @@ func (c *PlanContinuation) buildPrompt(
 	if err != nil {
 		return built, reasonPromptBudgetExceeded
 	}
+	resolvedEntries := resolvedSkillEntries(result.Skills)
+	resolved.digests = skillDigestsMap(resolvedEntries)
 	// The slot is written after the provider call, so its limits must refuse here.
 	built.skillsSlot, err = l1.EncodeResolvedSkillsState(l1.ResolvedSkillsState{
-		SchemaVersion: l1.ResolvedSkillsSchemaV1, Skills: resolvedSkillEntries(result.Skills),
+		SchemaVersion: l1.ResolvedSkillsSchemaV1, Skills: resolvedEntries,
 	})
 	if err != nil {
 		return built, reasonSkillLoadFailed
@@ -222,6 +237,10 @@ func (c *PlanContinuation) journalSkillRows(
 }
 
 func skillsResolvedPayload(agentRole string, resolved resolvedSkills) map[string]any {
+	digests := resolved.digests
+	if digests == nil {
+		digests = map[string]string{}
+	}
 	return map[string]any{
 		"agent_role":           agentRole,
 		"skill_ids":            resolved.skillIDs,
@@ -230,7 +249,18 @@ func skillsResolvedPayload(agentRole string, resolved resolvedSkills) map[string
 		"matched_skill_ids":    resolved.matched,
 		"default_skill_ids":    resolved.defaults,
 		"suppressed_skill_ids": resolved.suppressed,
+		"skill_digests":        digests,
 	}
+}
+
+func skillDigestsMap(entries []l1.ResolvedSkill) map[string]string {
+	digests := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if formatted := l1.FormatSkillDigest(entry.SHA256); formatted != "" {
+			digests[entry.ID] = formatted
+		}
+	}
+	return digests
 }
 
 func skillsMatchCompletedPayload(result l0.SkillMatchResult) map[string]any {

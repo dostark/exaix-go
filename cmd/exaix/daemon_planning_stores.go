@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"os"
 	"path"
@@ -70,7 +68,7 @@ func (r daemonPlanSkills) loadPinnedSkill(
 	critical := hasSidecar && sidecar.Critical.IsSet() && sidecar.Critical.Value
 	return l0.SkillMatch{
 		SkillID: name, Name: name, Description: frontmatter.Description, Content: string(raw), Critical: critical,
-		ContentSha256: skillDigest(raw), SourcePath: path.Join(attemptSkillsAsset, name, platform.SkillFileName),
+		ContentSha256: l1.SkillDigest(raw), SourcePath: path.Join(attemptSkillsAsset, name, platform.SkillFileName),
 	}, true, nil
 }
 
@@ -88,7 +86,7 @@ func (r daemonPlanSkills) loadMatchedSkills(
 	for _, name := range names {
 		entry, tools, loadErr := r.catalogEntry(ctx, name, req.Settings)
 		if loadErr != nil {
-			return daemon.SkillLoadResult{}, loadErr
+			return daemon.SkillLoadResult{}, &daemon.SkillLoadError{SkillID: name, Err: loadErr}
 		}
 		catalog = append(catalog, entry)
 		byName[name] = entry.Skill
@@ -193,7 +191,7 @@ func (r daemonPlanSkills) catalogEntry(
 	skill := l0.SkillMatch{
 		SkillID: name, Name: title, Description: frontmatter.Description,
 		Content: skillBody(raw), Critical: critical, Tags: tags,
-		ContentSha256: skillDigest(raw), SourcePath: path.Join(attemptSkillsAsset, name, platform.SkillFileName),
+		ContentSha256: l1.SkillDigest(raw), SourcePath: path.Join(attemptSkillsAsset, name, platform.SkillFileName),
 	}
 	return l0.SkillTriggerEntry{
 		Name: name, Triggers: triggers, Tools: tools, Source: source, Skill: skill,
@@ -220,12 +218,6 @@ func (r daemonPlanSkills) skillSidecar(
 		return schemas.SkillSidecar{}, false, err
 	}
 	return *sidecar, true, nil
-}
-
-// skillDigest covers the raw file, because the two loaders put different text in Content.
-func skillDigest(raw []byte) string {
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
 }
 
 func skillBody(raw []byte) string {
