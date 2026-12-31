@@ -9,12 +9,12 @@ scope: dev
 title: "Review a Go Phase Plan"
 description: Focused 4-gate pre-implementation review of a Go phase plan with guaranteed <= 3-round convergence.
 short_summary: "Focused 4-gate Go plan review (security, architecture/reachability, owner decisions, anti-overengineering) with binary verdict and guaranteed <= 3-round convergence."
-version: "2.0.0"
+version: "2.1.0"
 topics: ["go", "workflow", "plan", "security"]
 qwen_skill: review-phase-plan
 ---
 
-# Review a Go Phase Plan (`v2.0.0` — 4-Gate Convergent Review)
+# Review a Go Phase Plan (`v2.1.0` — 4-Gate Convergent Review)
 
 Pre-implementation review makes a Go phase plan **safe and unambiguous to implement** in
 **at most 3 rounds** (typically 1–2). Do **not** treat a Markdown plan as a Go compiler:
@@ -57,6 +57,9 @@ Check only load-bearing security boundaries:
   hosts, `local_only` taint enforcement, `localapi` `forbidigo` outbound ban).
 - Filesystem containment (`os.Root`, `O_NOFOLLOW`, symlink/hardlink/traversal guards).
 - Authority / approval boundaries (single-use `RunTx`, SoD, F12 tamper-stop, MCP refusal).
+- Persisted security contract: for every persisted security-sensitive artifact or value the
+  plan changes, name every runtime reader and require the same digest or binding validation,
+  or state why that reader needs none.
 
 ### Gate 2 — Architecture & Reachability (`🔴 Critical`)
 Check only load-bearing structural viability:
@@ -64,6 +67,11 @@ Check only load-bearing structural viability:
   cutover step (no production-dead packages, no forward-deferral chains).
 - Missing load-bearing data flow across a boundary (e.g., an approved artifact/digest never
   passed to its consuming step).
+- Existing failure-path trace: for every new outcome or control branch added to an existing
+  function, trace the existing failure or refusal path it bypasses.
+- Planned-symbol reachability: reconcile every new exported symbol or interface method named
+  in Actions, Architecture Notes or Planned Tests against a production caller or a
+  Reachability Ledger row.
 - Layer / `cgo` / `depguard` boundary violations (`internal/core/l0` zero I/O, no `import "C"`
   outside `cmd/exaix_native`).
 - Duplicate infrastructure (plan rebuilds something `internal/` already owns).

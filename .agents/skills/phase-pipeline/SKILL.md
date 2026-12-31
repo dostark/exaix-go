@@ -10,7 +10,7 @@ scope: dev
 title: "Phase Pipeline (#phase-pipeline)"
 description: Run a complete Go phase through a master orchestrator that launches a fresh subagent for every plan review, step implementation, step review, code review, remediation, closing, and optional process retrospective.
 short_summary: "Orchestrate a full Go phase through fresh subagents for cycled plan review, per-step implementation and review, cycled code review, closing, and optional process retrospective."
-version: "2.0.0"
+version: "2.0.1"
 topics: ["go", "workflow", "plan", "pipeline", "subagents"]
 qwen_skill: phase-pipeline
 ---
@@ -134,7 +134,7 @@ repository evidence.
 ### Loop and stop rules
 
 1. Plan review loop: **guaranteed ≤ 3 rounds** via the monotonic convergence ratchet in
-   [review-phase-plan](../review-phase-plan/SKILL.md) (`v2.0.0`). Only `🔴 Critical`,
+   [review-phase-plan](../review-phase-plan/SKILL.md) (`v2.1.0`). Only `🔴 Critical`,
    `🔒 Security`, and open Owner Decisions block `READY_FOR_IMPLEMENTATION`; `🟡`/`🟠`/`🔵`
    are recorded as non-blocking Implementation Notes. Round 1 runs the 4-gate audit (≤ 8
    blockers); Round 2 is **closure-only** (no new `🟡`/`🟠`/`🔵` or untouched-section
@@ -167,7 +167,7 @@ every step (`scripts/check_step_manifests.ts` passes). Non-blocking `🟡`/`🟠
 to `### Implementation Notes` for Stage 2 and never block Stage 1.
 
 1. **Round 1 — Full 4-Gate Audit:** Launch a fresh **plan-reviewer** subagent following
-   [review-phase-plan](../review-phase-plan/SKILL.md) (`v2.0.0`, Gates 1–4 only). It verifies
+   [review-phase-plan](../review-phase-plan/SKILL.md) (`v2.1.0`, Gates 1–4 only). It verifies
    security boundaries, reachability, owner decisions, and anti-overengineering against real
    Go source, replaces any prior `## Pre-Gap Analysis`, commits planning changes per
    [commit](../commit/SKILL.md), and reports verdict, `🔴`/`🔒` blockers, owner decisions,
