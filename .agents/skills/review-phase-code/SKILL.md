@@ -9,7 +9,7 @@ scope: dev
 title: "Review Go Phase Code"
 description: Verify a completed Go phase against its parent plan and write gaps into the plan.
 short_summary: "Verify a completed Go phase against its parent plan and write gaps into the plan."
-version: "1.4.0"
+version: "1.4.1"
 topics: ["go", "workflow"]
 qwen_skill: review-phase-code
 ---
@@ -467,9 +467,9 @@ correct implementation of the plan as written still have this gap?
 | `impl`     | No. The plan was clear and the code diverged. Quote the plan text that the code did not follow. |
 
 **Missed by.** Tag each `plan` and `evidence` gap in the Gap Summary `Missed by` column with
-the process check that should have found it: `review-phase-plan Phase <n>` only when the
-approved plan text, contract or test plan already carried the defect and the review read past
-it; for a later evidence record, step note or closing record produced after
+the process check that should have found it: `review-phase-plan Gate <n>` (Gates 1–4) only
+when the approved plan text, contract or test plan already carried the defect and the review
+read past it; for a later evidence record, step note or closing record produced after
 approval, name the owning later check (`next-steps step 14a`, `review-phase-code Phase 2`,
 `phase-pipeline Stage 4`) instead. Use `no check` when no rule covers it. Write `—` for an
 `impl` gap. Each `no check` row is a mandatory skill patch in #self-improvement-retro.
@@ -567,8 +567,9 @@ criteria as `- [ ] <text>` and tests as a backticked name without a `->` path. T
 skill rewrites met items to the done form; the gate blocks any `- [ ]` left in a committed step.
 
 No plan review reads these steps. Before the commit, check each step that changes behavior
-against [review-phase-plan](../review-phase-plan/SKILL.md) Phase 2E, and add a documentation
-Action for each effect that an operator can see.
+against the Falsification Matrix and Gates 1–2 of
+[review-phase-plan](../review-phase-plan/SKILL.md#the-4-blocking-gates-strict-review-scope),
+and add a documentation Action for each effect that an operator can see.
 
 State in the step's Actions when the work is Go-only and cite exact paths inside this
 repository. State when a parent file or the parent conformance-case generator must change, and
