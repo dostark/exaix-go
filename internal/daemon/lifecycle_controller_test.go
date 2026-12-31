@@ -1017,6 +1017,108 @@ func TestLifecycleControllerManualReverifyRefusesMismatchedPreviousTreeRow(t *te
 	}
 }
 
+type reverifyPauseKey struct{}
+
+// pausingReverifyJournal holds the first marked reverify transaction after its previous-tree check.
+type pausingReverifyJournal struct {
+	*planJournal
+	paused  chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (j *pausingReverifyJournal) WithWriteTx(
+	ctx context.Context, fn func(l1.JournalTx) error,
+) (l1.JournalAck, error) {
+	if ctx.Value(reverifyPauseKey{}) != nil {
+		j.once.Do(func() {
+			close(j.paused)
+			<-j.release
+		})
+	}
+	return j.planJournal.WithWriteTx(ctx, fn)
+}
+
+func TestLifecycleControllerManualReverifyRechecksPreviousTreeInsideTransaction(t *testing.T) {
+	f := newPlanFixture(t, func(s *planFixtureSpec) {
+		s.states = []leaf.RunState{
+			leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting,
+			leaf.RunStateVerifying, leaf.RunStateAwaitingIntegrationApproval,
+		}
+	})
+	oldTree := strings.Repeat("c", 40)
+	treeA := strings.Repeat("d", 40)
+	treeB := strings.Repeat("e", 40)
+	head := l0.GitOID(strings.Repeat("f", 40))
+	git := &lifecyclePortalGit{
+		format: l0.GitObjectFormatSHA1, head: head, headFound: true, tree: l0.GitOID(treeA),
+	}
+	progress := &lifecycleProgress{progress: l1.StepProgress{
+		Committed: 1, Round: 1, Head: string(head), Tree: oldTree,
+	}}
+	journal := &pausingReverifyJournal{
+		planJournal: f.journal, paused: make(chan struct{}), release: make(chan struct{}),
+	}
+	handler, err := daemon.NewRunReverifyHandler(daemon.RunReverifyConfig{
+		Journal: journal, Runs: fixtureRunDirectory(f), Portals: newExecutorPortals(),
+		Progress: progress, Git: lifecycleGitResolver{git: git},
+		Notify: func(leaf.RunID) {}, OwnerUID: planOwnerUID, Clock: planClockValue, NewID: f.newID,
+		Logger: slog.New(slog.NewJSONHandler(f.logs, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(id string) daemon.ControlRequest {
+		return daemon.ControlRequest{
+			Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpRunReverify,
+			RunID: planRunIDValue, RequestID: id, Peer: daemon.PeerIdentity{UID: planOwnerUID},
+		}
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(journal.release) }) }
+	defer release()
+	firstDone := make(chan daemon.ControlResponse, 1)
+	firstCtx := context.WithValue(t.Context(), reverifyPauseKey{}, true)
+	go func() {
+		firstDone <- handler.Handle(firstCtx, request("reverify-first"))
+	}()
+	select {
+	case <-journal.paused:
+	case <-t.Context().Done():
+		t.Fatal("first reverify did not pause before its transaction")
+	}
+	git.tree = l0.GitOID(treeB)
+	if resp := handler.Handle(t.Context(), request("reverify-second")); !resp.OK {
+		t.Fatalf("second reverify = %+v, want OK", resp)
+	}
+	progress.mu.Lock()
+	progress.progress.Tree = treeB
+	progress.mu.Unlock()
+	f.journal.mu.Lock()
+	f.journal.events = append(f.journal.events, f.stateEvent(
+		leaf.RunStateAwaitingIntegrationApproval, f.planDigest))
+	f.journal.mu.Unlock()
+	release()
+	var first daemon.ControlResponse
+	select {
+	case first = <-firstDone:
+	case <-t.Context().Done():
+		t.Fatal("first reverify did not finish")
+	}
+	if first.OK || first.Reason != daemon.ReverifyReasonTreeInvalid {
+		t.Fatalf("stale first reverify = %+v, want %s", first, daemon.ReverifyReasonTreeInvalid)
+	}
+	rows := f.journal.rowsOf(daemon.EventRunTreeReverified)
+	if len(rows) != 1 {
+		t.Fatalf("tree reverified rows = %d, want 1", len(rows))
+	}
+	row, err := l1.DecodeRunTreeReverifiedState(rows[0].Payload, schemas.DefaultLimits())
+	if err != nil || row.RequestID != "reverify-second" || row.PreviousTreeHash != oldTree ||
+		row.NewTreeHash != treeB {
+		t.Fatalf("tree row = %+v, %v; want second row from old tree to tree B", row, err)
+	}
+}
+
 //nolint:gocognit // The test checks every reverify refusal path end to end.
 func TestLifecycleControllerManualReverifyRefusesMalformedAndUnchanged(t *testing.T) {
 	newHandler := func(

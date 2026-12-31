@@ -243,7 +243,10 @@ func (s *StepScheduler) reverifiedGitFormat(
 func (s *StepScheduler) reverifiedFailure(
 	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, cause error, reason string,
 ) (reverifiedCandidate, error) {
-	if ctx.Err() != nil {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if cause == nil {
+			cause = ctxErr
+		}
 		return reverifiedCandidate{}, cause
 	}
 	return reverifiedCandidate{parked: true}, s.parkRecoveryRun(ctx, runID, grant, reason)

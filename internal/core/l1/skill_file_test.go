@@ -20,21 +20,34 @@ func TestResponseContractSkillRequiresSurfaceAPlanEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = source.Close() }()
-	for _, name := range []string{platform.SkillFileName, platform.SkillSidecarFileName} {
-		raw, readErr := source.ReadSkillFile(t.Context(), "response-contract", name)
-		if readErr != nil {
-			t.Fatal(readErr)
-		}
-		text := string(raw)
-		for _, want := range []string{`"envelope"`, `"plan"`} {
-			if !strings.Contains(text, want) {
-				t.Errorf("response-contract %s lacks %s", name, want)
+	planStageSkills := []string{
+		"response-contract",
+		"response-contract-code-analysis",
+		"response-contract-security-analysis",
+		"response-contract-qa",
+		"response-contract-performance",
+	}
+	for _, skill := range planStageSkills {
+		for _, name := range []string{platform.SkillFileName, platform.SkillSidecarFileName} {
+			raw, readErr := source.ReadSkillFile(t.Context(), skill, name)
+			if readErr != nil {
+				t.Fatal(readErr)
 			}
+			assertSurfaceAContractText(t, skill+" "+name, string(raw))
 		}
-		for _, legacy := range []string{"<content>", "<thought>"} {
-			if strings.Contains(text, legacy) {
-				t.Errorf("response-contract %s still contains legacy %s", name, legacy)
-			}
+	}
+}
+
+func assertSurfaceAContractText(t *testing.T, label, text string) {
+	t.Helper()
+	for _, want := range []string{`"envelope"`, `"plan"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s lacks %s", label, want)
+		}
+	}
+	for _, legacy := range []string{"<content>", "<thought>"} {
+		if strings.Contains(text, legacy) {
+			t.Errorf("%s still contains legacy %s", label, legacy)
 		}
 	}
 }

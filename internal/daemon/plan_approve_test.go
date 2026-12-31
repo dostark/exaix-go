@@ -135,11 +135,12 @@ func TestApproveRechecksBindingInsideTransaction(t *testing.T) {
 		}
 	}
 	cases := map[string]func(*planFixture){
-		"request":    changeRun(func(r *schemas.Run) { r.RequestID = "request-other" }),
-		"repository": changeRun(func(r *schemas.Run) { r.Repository.ID = "portal/other" }),
-		"base ref":   changeRun(func(r *schemas.Run) { r.Repository.BaseRef = "dev" }),
-		"base":       changeRun(func(r *schemas.Run) { r.Repository.BaseSHA = strings.Repeat("1", 40) }),
-		"tenant":     changeRun(func(r *schemas.Run) { r.Requester.Tenant = schemas.Set(leaf.TenantID("t-2")) }),
+		"request":     changeRun(func(r *schemas.Run) { r.RequestID = "request-other" }),
+		"repository":  changeRun(func(r *schemas.Run) { r.Repository.ID = "portal/other" }),
+		"base ref":    changeRun(func(r *schemas.Run) { r.Repository.BaseRef = "dev" }),
+		"base":        changeRun(func(r *schemas.Run) { r.Repository.BaseSHA = strings.Repeat("1", 40) }),
+		"deliverable": changeRun(func(r *schemas.Run) { r.Deliverable = leaf.DeliverableInvestigation }),
+		"tenant":      changeRun(func(r *schemas.Run) { r.Requester.Tenant = schemas.Set(leaf.TenantID("t-2")) }),
 		"validation": func(f *planFixture) {
 			f.config.set(func(s *daemon.PlanningConfigSnapshot) {
 				s.Config.Portals = []schemas.PortalPermissions{{

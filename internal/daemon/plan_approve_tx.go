@@ -88,9 +88,11 @@ func (c *PlanController) recheckStoredPlan(
 		return schemas.Plan{}, err
 	}
 	if run.RequestID != before.run.RequestID || run.Repository != before.run.Repository ||
+		run.Deliverable != before.run.Deliverable ||
 		approvalTenant(run) != approvalTenant(before.run) {
 		return schemas.Plan{}, refusePlan(PlanReasonStateConflict)
 	}
+	attempt.stored.run = run
 	active, err := resolveActivePlan(ctx, journalTxRevisions{tx: tx}, before.directory, attempt.command.runID)
 	if err != nil {
 		return schemas.Plan{}, planLoadError(err)
@@ -112,10 +114,7 @@ func (c *PlanController) recheckBinding(tx l1.JournalTx, attempt *approvalAttemp
 	if attempt.stored.run.Deliverable != leaf.DeliverableCodeChange &&
 		isWorkspaceRepository(attempt.stored.run.Repository) {
 		expected := workspaceApprovalBinding(attempt.stored, snapshot)
-		if !reflect.DeepEqual(expected.submission, attempt.binding.submission) ||
-			!reflect.DeepEqual(expected, attempt.binding) ||
-			expected.validation != attempt.binding.validation ||
-			snapshot.Generation != attempt.binding.generation ||
+		if !reflect.DeepEqual(expected, attempt.binding) ||
 			policyRevisionOf(snapshot.Generation) != attempt.grant.PolicyRevision {
 			return refusePlan(PlanReasonStateConflict)
 		}

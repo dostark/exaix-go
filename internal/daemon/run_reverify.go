@@ -119,7 +119,7 @@ func (h *RunReverifyHandler) reverify(
 	if err != nil {
 		return nil, err
 	}
-	previousOID, err := h.reverifyPreviousTree(ctx, runID, format)
+	progressTree, previousOID, err := h.reverifyPreviousTree(ctx, runID, format)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,10 @@ func (h *RunReverifyHandler) reverify(
 	if err != nil {
 		return nil, refusePlan(ReverifyReasonTreeInvalid)
 	}
-	stored, replayed, err := h.commitReverify(ctx, runID, requestID, PlanReplyDigest(rawRun), encoded, now)
+	stored, replayed, err := h.commitReverify(ctx, reverifyCommit{
+		runID: runID, requestID: requestID, runDigest: PlanReplyDigest(rawRun),
+		payload: encoded, now: now, format: format, progressTree: progressTree,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -252,20 +255,20 @@ func validateReverifyCommitOID(format l0.GitObjectFormat, oid l0.GitOID) error {
 
 func (h *RunReverifyHandler) reverifyPreviousTree(
 	ctx context.Context, runID leaf.RunID, format l0.GitObjectFormat,
-) (l0.GitOID, error) {
+) (string, l0.GitOID, error) {
 	progress, err := h.cfg.Progress.RunStepProgress(ctx, runID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	history, err := h.cfg.Journal.RunTreeReverifiedHistoryByRun(ctx, runID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	bound, ok := verifiedTreeBound(progress.Tree, history, format)
 	if !ok {
-		return "", refusePlan(ReverifyReasonTreeInvalid)
+		return "", "", refusePlan(ReverifyReasonTreeInvalid)
 	}
-	return bound, nil
+	return progress.Tree, bound, nil
 }
 
 // verifiedTreeBound validates the committed re-verify chain from the git tree progress and returns the current
@@ -357,9 +360,22 @@ type reverifyReplayTx interface {
 	RunTreeReverifiedByRequestID(requestID string) (l1.RunTreeReverifiedState, bool, error)
 }
 
+type reverifyHistoryTx interface {
+	RunTreeReverifiedHistoryByRun(runID leaf.RunID) ([]l1.RunTreeReverifiedState, error)
+}
+
+type reverifyCommit struct {
+	runID        leaf.RunID
+	requestID    string
+	runDigest    leaf.Digest
+	payload      []byte
+	now          time.Time
+	format       l0.GitObjectFormat
+	progressTree string
+}
+
 func (h *RunReverifyHandler) commitReverify(
-	ctx context.Context, runID leaf.RunID, requestID string, runDigest leaf.Digest,
-	payload []byte, now time.Time,
+	ctx context.Context, in reverifyCommit,
 ) (l1.RunTreeReverifiedState, bool, error) {
 	var stored l1.RunTreeReverifiedState
 	replayed := false
@@ -368,18 +384,18 @@ func (h *RunReverifyHandler) commitReverify(
 		if !ok {
 			return refusePlan(PlanReasonStoreError)
 		}
-		existing, found, readErr := reader.RunTreeReverifiedByRequestID(requestID)
+		existing, found, readErr := reader.RunTreeReverifiedByRequestID(in.requestID)
 		if readErr != nil {
 			return readErr
 		}
 		if found {
-			if existing.RunID != runID {
+			if existing.RunID != in.runID {
 				return refusePlan(PlanReasonStateConflict)
 			}
 			stored, replayed = existing, true
 			return nil
 		}
-		decoded, appendErr := h.appendReverifyTx(tx, runID, runDigest, payload, now)
+		decoded, appendErr := h.appendReverifyTx(tx, in)
 		if appendErr != nil {
 			return appendErr
 		}
@@ -390,20 +406,27 @@ func (h *RunReverifyHandler) commitReverify(
 }
 
 func (h *RunReverifyHandler) appendReverifyTx(
-	tx l1.JournalTx, runID leaf.RunID, runDigest leaf.Digest, payload []byte, now time.Time,
+	tx l1.JournalTx, in reverifyCommit,
 ) (l1.RunTreeReverifiedState, error) {
-	events, err := tx.RunEvents(runID)
+	decoded, decodeErr := l1.DecodeRunTreeReverifiedState(in.payload, schemas.DefaultLimits())
+	if decodeErr != nil {
+		return l1.RunTreeReverifiedState{}, refusePlan(ReverifyReasonTreeInvalid)
+	}
+	if err := verifyHistoryLinkTx(tx, in.runID, decoded, in.format, in.progressTree); err != nil {
+		return l1.RunTreeReverifiedState{}, err
+	}
+	events, err := tx.RunEvents(in.runID)
 	if err != nil {
 		return l1.RunTreeReverifiedState{}, err
 	}
-	state, err := l0.FoldRunState(runID, events)
+	state, err := l0.FoldRunState(in.runID, events)
 	if err != nil {
 		return l1.RunTreeReverifiedState{}, err
 	}
 	if state != leaf.RunStateAwaitingIntegrationApproval {
 		return l1.RunTreeReverifiedState{}, refusePlan(PlanReasonStateConflict)
 	}
-	event, err := l0.TransitionRunState(runID, runDigest, events, leaf.RunStateVerifying)
+	event, err := l0.TransitionRunState(in.runID, in.runDigest, events, leaf.RunStateVerifying)
 	if err != nil {
 		return l1.RunTreeReverifiedState{}, err
 	}
@@ -417,24 +440,39 @@ func (h *RunReverifyHandler) appendReverifyTx(
 	}
 	entry := l1.FactoryJournalEntry{
 		Envelope: l1.JournalEnvelope{
-			ID: eventID, TraceID: string(runID), Actor: handoffActor, Timestamp: now,
+			ID: eventID, TraceID: string(in.runID), Actor: handoffActor, Timestamp: in.now,
 		},
 		Event: event,
 	}
-	if err := tx.AppendFactoryEvents(runID, []l1.FactoryJournalEntry{entry}); err != nil {
+	if err := tx.AppendFactoryEvents(in.runID, []l1.FactoryJournalEntry{entry}); err != nil {
 		return l1.RunTreeReverifiedState{}, err
 	}
 	if err := tx.AppendInputs([]l1.JournalInput{{
-		ID: rowID, TraceID: string(runID), Actor: daemonActor, ActionType: EventRunTreeReverified,
-		Payload: payload, Timestamp: now,
+		ID: rowID, TraceID: string(in.runID), Actor: daemonActor, ActionType: EventRunTreeReverified,
+		Payload: in.payload, Timestamp: in.now,
 	}}); err != nil {
 		return l1.RunTreeReverifiedState{}, err
 	}
-	decoded, decodeErr := l1.DecodeRunTreeReverifiedState(payload, schemas.DefaultLimits())
-	if decodeErr != nil {
-		return l1.RunTreeReverifiedState{}, refusePlan(ReverifyReasonTreeInvalid)
-	}
 	return decoded, nil
+}
+
+func verifyHistoryLinkTx(
+	tx l1.JournalTx, runID leaf.RunID, state l1.RunTreeReverifiedState,
+	format l0.GitObjectFormat, progressTree string,
+) error {
+	reader, ok := tx.(reverifyHistoryTx)
+	if !ok {
+		return refusePlan(PlanReasonStoreError)
+	}
+	history, err := reader.RunTreeReverifiedHistoryByRun(runID)
+	if err != nil {
+		return err
+	}
+	bound, valid := verifiedTreeBound(progressTree, history, format)
+	if !valid || string(bound) != state.PreviousTreeHash {
+		return refusePlan(ReverifyReasonTreeInvalid)
+	}
+	return nil
 }
 
 func reverifyResultFromState(state l1.RunTreeReverifiedState, runState leaf.RunState) *RunReverifyResult {

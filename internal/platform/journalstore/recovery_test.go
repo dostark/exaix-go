@@ -168,6 +168,42 @@ func TestRunTreeReverifiedByRunAndRequestReadLatestStrictRow(t *testing.T) {
 	}
 }
 
+func TestRunTreeReverifiedHistoryByRunInsideTx(t *testing.T) {
+	store := createdJournal(t)
+	first := l1.RunTreeReverifiedState{
+		RunID: "run-1", RequestID: "reverify-1", BaseSHA: testApprovalDigestA,
+		PreviousTreeHash: testApprovalDigestB, NewTreeHash: testApprovalDigestA,
+		ReverifiedBy: "uid:1000", ReverifiedAt: "2026-12-20T10:00:00.000Z",
+	}
+	second := first
+	second.RequestID = "reverify-2"
+	second.PreviousTreeHash = testApprovalDigestA
+	second.NewTreeHash = strings.Repeat("c", 64)
+	other := first
+	other.RunID = "run-2"
+	other.RequestID = "reverify-other"
+	appendDecisionRow(t, store, "reverified-hist-1", daemon.EventRunTreeReverified, first)
+	appendDecisionRow(t, store, "reverified-hist-2", daemon.EventRunTreeReverified, second)
+	appendDecisionRow(t, store, "reverified-hist-other", daemon.EventRunTreeReverified, other)
+	var history []l1.RunTreeReverifiedState
+	if _, err := store.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
+		reader, ok := tx.(interface {
+			RunTreeReverifiedHistoryByRun(leaf.RunID) ([]l1.RunTreeReverifiedState, error)
+		})
+		if !ok {
+			return errors.New("write transaction lacks run tree reverified history")
+		}
+		var readErr error
+		history, readErr = reader.RunTreeReverifiedHistoryByRun("run-1")
+		return readErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(history, []l1.RunTreeReverifiedState{first, second}) {
+		t.Fatalf("tx RunTreeReverifiedHistoryByRun = %+v, want [first second]", history)
+	}
+}
+
 func TestPlanRevisionCommittedAtReadsLatestTimestamp(t *testing.T) {
 	store := createdJournal(t)
 	stamp := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)

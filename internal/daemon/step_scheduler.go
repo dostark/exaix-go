@@ -920,11 +920,11 @@ func (s *StepScheduler) startDependencyApproval(
 		return false
 	}
 	go func() {
-		approved := s.cfg.Dependencies.waitApproval(ctx, runID, decision)
+		approved, waitErr := s.cfg.Dependencies.waitApproval(ctx, runID, decision)
 		if releaseErr := releaseAttemptWorkspace(outcome.Workspace); releaseErr != nil {
 			s.logParkFailed(runID, releaseErr)
 		}
-		if approved {
+		if waitErr == nil && approved {
 			s.Notify(runID)
 		}
 	}()

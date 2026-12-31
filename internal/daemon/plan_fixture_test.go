@@ -642,6 +642,30 @@ func (tx *planTx) RunTreeReverifiedByRequestID(
 	return l1.RunTreeReverifiedState{}, false, nil
 }
 
+func (tx *planTx) RunTreeReverifiedHistoryByRun(
+	runID leaf.RunID,
+) ([]l1.RunTreeReverifiedState, error) {
+	tx.journal.mu.Lock()
+	defer tx.journal.mu.Unlock()
+	if err := tx.journal.read("tx_run_tree_reverified_history"); err != nil {
+		return nil, err
+	}
+	matched := make([]l1.RunTreeReverifiedState, 0)
+	for _, row := range tx.pendingRows() {
+		if row.ActionType != daemon.EventRunTreeReverified {
+			continue
+		}
+		state, err := l1.DecodeRunTreeReverifiedState(row.Payload, schemas.DefaultLimits())
+		if err != nil {
+			return nil, err
+		}
+		if state.RunID == runID {
+			matched = append(matched, state)
+		}
+	}
+	return matched, nil
+}
+
 func (tx *planTx) IngressAdmitted(string) (bool, error) { return false, nil }
 
 func (tx *planTx) RequestClarification(leaf.RequestID, leaf.RunID) (l1.RequestClarificationState, error) {

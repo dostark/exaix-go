@@ -80,7 +80,7 @@ func (g *DependencyGate) AwaitApproval(ctx context.Context, req DependencyReques
 	if err != nil {
 		return false, err
 	}
-	return g.waitApproval(ctx, req.RunID, decision), nil
+	return g.waitApproval(ctx, req.RunID, decision)
 }
 
 // startApproval registers one pending dependency request and parks the run for owner approval.
@@ -127,13 +127,13 @@ func (g *DependencyGate) parkForApproval(ctx context.Context, req DependencyRequ
 	return nil
 }
 
-func (g *DependencyGate) waitApproval(ctx context.Context, runID leaf.RunID, decision chan bool) bool {
+func (g *DependencyGate) waitApproval(ctx context.Context, runID leaf.RunID, decision chan bool) (bool, error) {
 	defer g.removePending(runID, decision)
 	select {
 	case approved := <-decision:
-		return approved
+		return approved, nil
 	case <-ctx.Done():
-		return false
+		return false, ctx.Err()
 	}
 }
 
