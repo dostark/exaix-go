@@ -32,13 +32,13 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl daemon start [--config <path>] [--ready-timeout <sec>] [-o <text|json>]` starts the daemon in the background and returns when it is ready.
 - `exactl daemon status [--config <path>] [-o <text|json>]` queries authenticated local daemon state.
 - `exactl daemon stop [--config <path>] [-o <text|json>]` stops the running instance and waits for lock release.
-- `exactl portal activate|deactivate|grant issue|grant revoke|grant ack|read` manages configured portals and reads one granted regular file through the running daemon. The [portal broker guide](docs/portal-broker.md) lists the commands, limits and refusal reasons.
+- `exactl portal activate|deactivate|grant issue|grant revoke|grant ack|read` manages configured portals and reads one granted regular file through the running daemon. Portal activation also refreshes the zero-LLM Tier 1 repository card at `Portals/<portal>/knowledge.json` through a read-only `os.Root` scan whenever `config_files_hash` changes. The [portal broker guide](docs/portal-broker.md) lists the commands, limits and refusal reasons.
 - `exactl config check-file <path>` checks one configuration file.
 - `exactl config get <key>` prints the effective value of any registered setting. Pattern keys such as `paths.*` and `models.*.model` resolve one concrete dotted segment.
 - `exactl config set <key> <value>` and `exactl config unset <key>` write one override to `<root>/.exa/config.db` and ask a running daemon to reload. They store swap class `hot` and parse the value as JSON, JavaScript Number, boolean or text; a JSON string list stores as JSON array text. A stored override takes precedence over the startup file.
 - `exactl config history guardrail.screen_timeout_ms`, `exactl config rollback <key> <id>` and `exactl config compact [--recover]` inspect history, append a rollback row and compact or recover the override table. Rollback keeps the target row's swap class; startup and reload skip unset override rows.
 - `exactl config lock add|remove|list` and `exactl config block add|remove|list` lock keys and block patterns against config writes.
-- `exactl memory search <query>` ranks Memory entries from the derived FTS5 index and `exactl memory rebuild-index` rebuilds it from the canonical Memory files. `exactl memory project|execution|global` shows the canonical views and `exactl memory delete <id>` writes a durable tombstone. See [memory](docs/memory.md) for ranking fields, provenance, deletion, rebuild rules and the `search_memory` planning tool.
+- `exactl memory search <query>` ranks Memory entries from the disposable FTS5 index, `exactl memory rebuild-index` rebuilds `.exa/memory.db` from git-tracked `Memory/OKF/<portal>/*.md` and canonical Memory files (recovering automatically if the index is deleted or corrupt), and `exactl memory import --from <claude|codex|markdown> <path> --portal <name> [--config <path>] [-o <text|json>]` redacts secrets and writes external notes strictly as `untrusted` `status: pending` OKF candidates. `exactl memory project|execution|global` shows the canonical views and `exactl memory delete <id>` writes a durable tombstone. See [memory](docs/memory.md) for OKF schemas, `SUPERSEDE` chains, `code_hash` staleness, ranking fields, provenance, deletion, rebuild rules and the `search_memory` planning tool.
 - `exactl cost report` prints the LLM cost table from journal `llm.usage` and `provider.call.settled` rows with trace, portal, model and grouping filters. See [configuration](docs/config.md#cost-report) for fields, unknown rules and grouping.
   See [configuration tooling](docs/tooling.md#configuration-get) and [configuration](docs/config.md#durable-overrides) for flags, precedence and refusal categories.
 - `exactl factory fold <snapshot.json>` prints the run state and the open reachability keys of one exported snapshot. It reads one file, opens no journal database and writes nothing. [Tooling](docs/tooling.md#factory-snapshot-fold) lists the input shape, limits and status codes.
@@ -103,7 +103,7 @@ unstaged edits. Stage or revert them first.
 - `tools/` — the linter bootstrap, the layer checker, the documentation checker, and the
   commit-message validator.
 - `docs/` — [runtime architecture](docs/architecture.md), [layout](docs/layout.md), [tooling](docs/tooling.md), [daemon](docs/daemon.md), [configuration](docs/config.md),
-  [attempt isolation](docs/attempt-isolation.md), [provider egress](docs/provider-egress.md), [mock provider](docs/mock-provider.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
+  [memory](docs/memory.md), [attempt isolation](docs/attempt-isolation.md), [provider egress](docs/provider-egress.md), [mock provider](docs/mock-provider.md), [style](docs/style.md), [dependencies](docs/dependencies.md), the
   [Factory model](docs/factory-model.md) and the [glossary](docs/glossary.md).
 
 ## Core step execution
@@ -212,9 +212,13 @@ plan revision under the run directory and renders `Workspace/Plans/<request-id>_
 
 Planning replies are one raw JSON object with a strict `envelope` and an optional `plan`. The
 daemon parses `PlanEnvelope` or `EscalationEnvelope` codecs, resolves the active plan revision
-`plan/plan-v<n>` (`n` is 1 to 3), and renders the plan view. A portal run whose base moved after
-submission gets a bounded untrusted drift notice on its first planning turn. A plan revision,
-rejection, stale digest, verification, recovery and re-verify record is described in the
+`plan/plan-v<n>` (`n` is 1 to 3), and renders the plan view. Every loaded `SKILL.md` passes
+pure-Go Tier-0 static lint (32 KiB byte ceiling, invariant-weakening/bypass directive checks, and
+`AuthorityProfile` tool-table validation for `Investigator`, `Implementer`, `Critic`, and
+`Validator`) during both planning and attempt staging; rejected skills log `skills.tier0.rejected`
+and active SHA-256 `skill_digests` are journaled in `skills.resolved`. A portal run whose base
+moved after submission gets a bounded untrusted drift notice on its first planning turn. A plan
+revision, rejection, stale digest, verification, recovery and re-verify record is described in the
 [Factory model](docs/factory-model.md#plan-reject-and-revise) and
 [request planning](docs/request-planning.md#surface-a-planning-reply).
 

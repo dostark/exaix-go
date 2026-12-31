@@ -1,19 +1,29 @@
 # Memory
 
-The Memory files under `<workspace>/Memory` are canonical. `memory.db` is a derived SQLite
-index at `<workspace>/.exa/memory.db`. Hand edits to the files become searchable after
-`exactl memory rebuild-index`.
+The Memory files under `<workspace>/Memory` — including git-tracked OKF Markdown entries under
+`<workspace>/Memory/OKF/<portal>/*.md` — are canonical. `memory.db` is a disposable derived
+SQLite FTS5 index at `<workspace>/.exa/memory.db`. Deleting or corrupting `memory.db` and
+running `exactl memory rebuild-index` restores the exact searchable index from the canonical
+files.
 
 ## Files
 
 | Path | Content |
 | --- | --- |
+| `<workspace>/Memory/OKF/<portal>/*.md` | Git-tracked OKF YAML+Markdown entries (`id`, `trace_id`, `portal`, `code_hash`, `trust_level`, `source`, `status`, `supersedes`) |
 | `<workspace>/Memory/Projects/<portal>/overview.md` | Portal overview |
 | `<workspace>/Memory/Projects/<portal>/patterns.md` | Pattern sections with optional id marker, examples and tags |
 | `<workspace>/Memory/Projects/<portal>/decisions.md` | Decision sections with date, rationale, alternatives and tags |
 | `<workspace>/Memory/Projects/<portal>/references.md` | Reference links |
 | `<workspace>/Memory/Execution/<trace_id>/context.json` | Execution record with summary and changes |
 | `<workspace>/Memory/Global/learnings.json` | Global learnings, patterns, anti-patterns and statistics |
+
+OKF entries use a bounded YAML frontmatter block followed by Markdown body text. `status` is one
+of `pending`, `active`, `stale`, `superseded`, or `deleted`. Updating an entry writes a new entry
+with `supersedes: <prior-id>` rather than silently overwriting the prior file; during rebuild,
+the targeted prior ID is marked `superseded`. `code_hash` anchors each entry to the code digest
+it describes so staleness can be detected when code changes. Only `active` and `stale` entries
+appear in default search results; `pending`, `superseded`, and `deleted` entries are excluded.
 
 Pattern sections start with `## <name>` and decision sections start with
 `## <YYYY-MM-DD>: <decision>`. An optional `<!-- id: <uuid> -->` line keeps a stable id.
@@ -94,6 +104,28 @@ Entries with trust `run-derived` or `imported` expire after 90 days from `create
 unless they carry an explicit `expires_at` or a verified trust label. Expired entries are
 excluded from ranking and snippets.
 
+## Import
+
+```sh
+exactl memory import --from claude notes.md --portal demo
+exactl memory import --from codex ./notes-dir --portal demo -o json
+exactl memory import --from markdown guide.md --portal demo --config exa.config.toml
+```
+
+`memory import` converts external notes (`claude`, `codex`, or `markdown`) into git-tracked OKF
+candidate files under `<workspace>/Memory/OKF/<portal>/` and rebuilds the FTS5 index:
+
+- `--portal <name>` must be a single kebab-case segment (at most 64 characters).
+- `<path>` is read using `Lstat` and refuses symlinks, non-regular files, directories deeper than
+  8 levels, more than 1,024 items, or files over 4 MiB.
+- Common API keys, tokens, PEM private keys, and credential assignments are stripped before write
+  and replaced with `[REDACTED_SECRET]`.
+- Every imported file is written atomically via `os.Root` (`0600`) with `trust_level: untrusted`
+  and `status: pending`; imported candidates never auto-activate and stay excluded from default
+  `memory search` and planning `search_memory`.
+- The command logs and journals `memory.imported.pending` with the portal, source, imported file
+  count, redacted secret count, and indexed entry count.
+
 ## Rebuild
 
 ```sh
@@ -101,13 +133,16 @@ exactl memory rebuild-index
 exactl memory rebuild-index -o json
 ```
 
-`memory rebuild-index` reads the canonical Memory tree through an admitted root, refuses
-symlink components, non-regular files and files over 4 MiB, and replaces `memory_entries`
-and `memory_fts` in one transaction. A failed rebuild leaves the last valid index in
-place. The command journals `memory.indices.rebuilt` with the indexed entry count.
+`memory rebuild-index` reads the canonical Memory tree (including `Memory/OKF/<portal>/*.md`)
+through an admitted root, refuses symlink components, non-regular files and files over 4 MiB, and
+replaces `memory_entries` and `memory_fts` in one transaction. If `.exa/memory.db` is corrupt,
+rebuild wipes and recreates the database through a symlink-safe path check before repopulating it.
+A failed rebuild on a healthy database leaves the last valid index in place. The store logs
+`memory.fts.rebuilt` with entry, FTS, OKF, and recovery counts, and the CLI journals
+`memory.indices.rebuilt` with the indexed entry count.
 
-Entries with a deleted status or tombstone are not indexed. Embedding search is not
-ported; JSON output carries `"embeddings": null`.
+Entries with `pending`, `superseded`, or `deleted` status (or a tombstone) are excluded from
+search indexing. Embedding search is not ported; JSON output carries `"embeddings": null`.
 
 ## Delete
 
@@ -137,11 +172,12 @@ classified `restricted` and carry `content_trust: untrusted`.
 
 The result data lists `id`, `kind`, `portal`, `title`, `snippet`, `tags`, `trust`,
 `provenance` and `score` per hit. Memory text stays JSON string data and is never treated
-as an instruction. `run-derived` entries are excluded from planning results, and a hit
-whose cited `run_id` has no run directory under `<workspace>/<paths.runtime>/runs` (default
-`<workspace>/.exa/runs`) is dropped. The default limit is 5 and the maximum is 20. A role or blueprint without the
-memory tool grant receives no offered tool, and a call to the unoffered tool is refused
-with no search and no snippet.
+as an instruction. `run-derived` and `untrusted` entries (as well as `pending`, `superseded`,
+and `deleted` statuses) are excluded from planning results, and a hit whose cited `run_id` has no
+run directory under `<workspace>/<paths.runtime>/runs` (default `<workspace>/.exa/runs`) is
+dropped. The default limit is 5 and the maximum is 20. A role or blueprint without the memory
+tool grant receives no offered tool, and a call to the unoffered tool is refused with no search
+and no snippet.
 
 ## Refusals
 

@@ -19,7 +19,7 @@ The reserved trees are:
 | `internal/platform/gitport` | Bounded hardened Git plumbing over explicit argument slices: version floor, repository configuration refusal, object-format detection, base ref resolution, bounded names-and-counts diff summary, base tree and blob export, the `.gitignore` check of new paths, commit and ref compare-and-swap. It never invokes a shell or runs inside `/work`. |
 | `internal/platform/journalstore` | Owns the journal. It imports `internal/core/l1` and may import the SQLite driver. |
 | `internal/platform/configstore` | Owns durable configuration reads and may import the SQLite driver. |
-| `internal/platform/memorystore` | Owns the canonical Memory tree and the derived memory index. It may import the SQLite driver. |
+| `internal/platform/memorystore` | Owns the canonical Memory tree (including git-tracked `Memory/OKF/<portal>/*.md`) and the disposable SQLite FTS5 index (`.exa/memory.db`) with corrupt-DB wipe-and-rebuild recovery (`memory.fts.rebuilt`). It may import the SQLite driver. |
 | `internal/platform/sqlitefile` | Shares SQLite paths, read-only connections and schema table inspection. It may import the SQLite driver. |
 | `internal/platform/egress` | Sends approved provider requests and serves the per-attempt Unix-socket HTTP/SSE `ProxyServer` with `ScreenSSEStream` fail-closed secret screening for Mode A harnesses. It is the only runtime package that may import `net/http`. |
 | `internal/platform/credential` | Reads provider keys from the startup environment and the Linux Secret Service. It is the only package that may import `github.com/godbus/dbus/v5`. |
@@ -52,9 +52,9 @@ organized by file, one file per domain.
 
 | File group | Content |
 | --- | --- |
-| `data_*.go`, `vocabulary.go`, `tool_aliases.go`, `json_extract.go` | The kept plain data types with JSON forms, the enums with parsers, and the tool name helpers. |
+| `data_*.go`, `vocabulary.go`, `tool_aliases.go`, `json_extract.go` | The kept plain data types with JSON forms, the enums with parsers, the tool name helpers, and Skill Tier-0 static lint (`data_skills_validation.go`: `LintSkillTier0`, `MaxSkillTier0Bytes` 32 KiB cap, bypass-directive rejection, and canonical `AuthorityProfile` allowed-tool tables for `Investigator`, `Implementer`, `Critic`, and `Validator`). |
 | `errors.go` | Error kinds that work with `errors.Is` and `errors.As`. |
-| `func_*.go`, `portal_knowledge_*.go`, `parsing.go` | Prompt and skill rendering, flow transforms, JSON repair, redaction, the code response parser, portal knowledge scoring and the request frontmatter parser. |
+| `func_*.go`, `portal_knowledge_*.go`, `parsing.go`, `secret_redaction.go` | Prompt and skill rendering, flow transforms, JSON repair, redaction (`RedactSecrets` replacing credentials with `[REDACTED_SECRET]`), the code response parser, portal knowledge scoring and the request frontmatter parser. |
 | `cost.go`, `capabilities.go`, `request.go`, `retry.go`, `observability.go`, `prompt_budget.go` | Cost arithmetic, edition tier eligibility, request types, the retry delay, the milestone projection and the prompt section budgets. |
 | `run_state.go`, `completion.go`, `decision.go`, `policy.go`, `effect.go`, `evidence.go`, `escalation.go`, `dispatch.go`, `drift_notice.go`, `fix_iteration.go` | The [Factory rules](factory-model.md#factory-rules), including non-code completion, drift notice bounds and the fixed repair iteration cap. |
 | `execution_tree.go`, `execution_scope.go`, `execution_ignore.go`, `git_config.go`, `execution_tools.go`, `run_command.go`, `run_command_manifests.go`, `execution_write.go`, `execution_aci.go`, `execution_react.go`, `execution_native.go` | The Git tree, OID and digest rules, step scope and sensitive-path rules, the selection of new paths for the tracked `.gitignore` check, repository config refusal, the ten file tools and the optional `run_command` offer gate with their write identity and guidance, the command allowlist, manifest escape checks, protected-path (F12) checks, the text ReAct parser and prompt rules, and the rules of native tool rounds. |
@@ -176,6 +176,29 @@ in `Failed` with a reason and not loaded.
 Two limits hold also for a local agent: a load reads at most `MaxContextFiles` files, and the platform reads at most
 `MaxContextFileBytes` from one file. A cut never splits a character that needs two UTF-16 units.
 
+### Skill files and Tier-0 static lint
+
+`l1.DecodeSkillFile` decodes `SKILL.md` frontmatter with `schemas.DecodeSkillFrontmatter` and
+enforces `l0.LintSkillTier0` on every load, guarding both planning skill resolution and attempt
+staging. Tier-0 lint runs with zero LLM calls and enforces a 32 KiB raw-file ceiling
+(`MaxSkillTier0Bytes`), rejects directives that weaken invariants or bypass tests, tamper-stop,
+approval, separation of duties, sandbox containment, or `--no-verify`, and validates declared
+`authority_profile` tool references against the canonical four-profile table (`Investigator`,
+`Implementer`, `Critic`, `Validator`). Rejections emit `skills.tier0.rejected`, and resolved
+planning skills journal active SHA-256 `skill_digests` in `skills.resolved` reusing
+`l1.ResolvedSkill.SHA256`.
+
+### OKF memory files
+
+`l1.ParseOKFEntry` and `l1.FormatOKFEntry` (`internal/core/l1/okf.go`) decode and emit git-tracked
+OKF YAML+Markdown entries stored under `<workspace>/Memory/OKF/<portal>/*.md` using bounded
+`schemas.DecodeYAML`. Each entry carries `id`, `trace_id`, `portal`, `code_hash`, `trust_level`,
+`source`, `status` (`pending`, `active`, `stale`, `superseded`, `deleted`), and optional
+`supersedes`, `title`, `tags`, `created_at`, and `principal`. Edits preserve history via
+`supersedes` chains rather than silent overwrite, and `code_hash` anchors detect stale entries
+when source code changes. [Memory](memory.md) documents the CLI commands, rebuild rules, and
+search filters.
+
 ## The journal store
 
 `internal/platform/journalstore` owns the SQLite journal. It is a subpackage of `internal/platform` because Layer 1
@@ -256,6 +279,14 @@ After it acquires the lock, it holds the generation lease until its file operati
 the pass and waits for it to exit. The recovery facet then expires. It permits removal only of regular files
 with writer-owned temporary names.
 
+`internal/platform` also owns the Tier 1 repository card builder (`knowledge_card.go`).
+`platform.RefreshKnowledgeCard` scans a portal target directory strictly read-only through
+`os.Root` (refusing symlink escapes and bounding config-file reads to 256 KiB and top-level
+entries to 256), builds a deterministic `schemas.KnowledgeCard` with zero LLM calls, and writes
+`<portals>/<portal>/knowledge.json` atomically (`0600`) under the workspace root only when
+`config_files_hash` changes, emitting `broker.portal.knowledge_card.refreshed`. Portal activation
+invokes it while keeping the mounted portal target read-only.
+
 `internal/platform` also owns the execute-step workspace and work tree. `PrepareExecuteWorkspace`
 adds the owned `work` directory with mode `0700` to an attempt root, and
 `PrepareExecuteWorkspaceWithDeps` uses an external owner-only dependency cache instead of an
@@ -284,8 +315,9 @@ dependency prefetch and Git plumbing respectively; the
 `internal/schemas` holds the data types and bounded decoders for Exaix formats and the
 [Factory data model](factory-model.md#factory-data-types). It performs pure transformations,
 including validation, envelope hashing, strict bounded Surface A control-envelope codecs and
-conversions, canonical effect-intent encoding, the bounded held-change descriptor codec, and the
-projection of criteria into an implementer view.
+conversions, canonical effect-intent encoding, the bounded held-change descriptor codec, Tier 1
+repository-card schema, `config_files_hash` hashing, and language/command detection
+(`knowledge_card.go`), and the projection of criteria into an implementer view.
 
 - **One package, one file per domain.** Organize the package by file, for example
   `config.go`, `request.go` and `plan.go`. Add no sub-package. The file-size rule in
