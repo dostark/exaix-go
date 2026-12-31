@@ -112,12 +112,13 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 | Journal transition event | `schemas.FactoryEvent`, `schemas.FactoryEventType` | `schemas.FactoryEventTypes` |
 | Reachability row | `l0.ReachabilityRow`, `l0.VerifiedWiring`, `l0.ExpectedReachability` | `l0.FoldReachabilityLedger`, `l0.CheckVerificationClosure` |
 | Security event | `schemas.SecurityEvent`, `schemas.SecurityOutcome` | |
+| External harness & handover | `schemas.HarnessManifest`, `schemas.DelegatesConfig`, `schemas.HandoverPacket`, `schemas.HandoverWorkspaceSnapshot` | `harness.LoadManifest`, `harness.DetectQuotaWall`, `harness.DecideFailover`, `harness.BuildHandoverPacket` |
 
 ## Run, criterion and policy data
 
 - **Run (`schemas.Run`):** Write-once content naming the requester as an untrusted claim; admission resolves subject and tenant from trusted bindings. Mutable fields (`state`, worker claim, terminal outcome) derive from journal events and are rejected as unknown keys on the content form.
 - **Deliverable (`leaf.DeliverableKind`):** Every persisted Run requires `deliverable` to be one of `code_change`, `specification`, `brief`, `plan` or `investigation`. An optional request frontmatter `deliverable` key sets it at admission; omission defaults to `code_change`. An invalid or non-string value refuses the request with `deliverable_invalid`. The value is write-once at admission. Only `code_change` permits implementer dispatch. A non-code deliverable completes at `completed` through `CompleteNonCodeRun` on verified human plan approval, with empty holdout scope and zero Git commits. `exactl request create` preserves the key from its input frontmatter.
-- **Run state (`leaf.RunState`):** A closed set that includes `completed` for an accepted non-code deliverable and `handover` for a failover state. `schemas.RunStateTransitions` owns the list of structurally valid moves. `schemas.TerminalRunStates` derives the terminal states from the absence of an outgoing move. The caller must check the authority for a guarded move before it records the event. The `handover` moves are `executing → handover`, `handover → executing` and `handover → parked`. The manual re-verify move is `awaiting_integration_approval → verifying`. No command or scheduler path enters `handover`. Startup recovery validates a `handover` run and leaves it unchanged. `l0.PlanStatusOfRunState` maps `handover` to `approved`.
+- **Run state (`leaf.RunState`):** A closed set that includes `completed` for an accepted non-code deliverable and `handover` for a failover state. `schemas.RunStateTransitions` owns the list of structurally valid moves. `schemas.TerminalRunStates` derives the terminal states from the absence of an outgoing move. The caller must check the authority for a guarded move before it records the event. The `handover` moves are `executing → handover`, `handover → executing` and `handover → parked`. The manual re-verify move is `awaiting_integration_approval → verifying`. External harness quota failover enters `handover` during step execution, moving back to `executing` when a fallback harness starts or to `parked` when failover hops or fallbacks are exhausted. Startup recovery validates a `handover` run and leaves it unchanged. `l0.PlanStatusOfRunState` maps `handover` to `approved`.
 - **Acceptance criterion (`schemas.AcceptanceCriterion`):** EARS behavior statement with mandatory `visibility` (omission is rejected so hidden criteria never leak). `schemas.ProjectImplementerView` exposes hidden criteria to the implementer as references only — omitting text, check kind, digest and fixtures.
 - **Policy (`schemas.PolicyConfig`):** Ordered `[policy]` rules and required integration checks. Operators cannot set a default allow outcome; unmatched requests default to `ask`, so an empty policy grants nothing.
 
@@ -1030,6 +1031,53 @@ or validation failure parks it. Recovery from `verifying` follows the same path.
 `tree_invalid`, `tree_unchanged`, `approval_binding_missing`, `unsupported_repository`,
 `unauthorized`, `bad_request`, `not_ready`, `stopping`, `busy` and `store_error`. A replay of the same
 `request_id` for the same run returns the stored result with the current state and writes nothing.
+
+### Brokered harness execution and handover
+
+External coding harnesses run under brokered isolation rather than direct host access. The pure
+rules live in `internal/harness` (zero host filesystem, process, network or database I/O), and
+host-side containment and process execution live in `internal/platform/harness`.
+
+- **Manifest and worktree stripping:** `harness.LoadManifest` decodes and validates a YAML
+  `schemas.HarnessManifest`. `harness.EffectiveStripRepoPaths` merges the default untrusted
+  repository configuration paths (`.claude`, `.codex`, `.cursorrules`, `.clinerules`, `.mcp.json`,
+  `.opencode`) with any manifest-declared `strip_repo_paths`. Before launching a harness,
+  `platform/harness.StripRepoPaths` removes those paths inside `/work` using `os.Root` and `Lstat`
+  without following symlinks (unlinking a symlink itself and never touching its target).
+  `harness.PruneStrippedFromManifest` excludes stripped paths from the base manifest during the
+  attempt, and `harness.RestoreStrippedEntries` restores untouched stripped base entries into the
+  candidate manifest before post-exit scope diffing and Git commits.
+- **Driver transports and isolation modes:** `platform/harness.BrokeredDelegateDriver` drives
+  harnesses over ACP JSON-RPC or `cli_exec` in two isolation modes:
+  - **Mode A (container UDS proxy):** launches a digest-pinned rootless Podman container with
+    `--network=none` and a read-only bind-mounted `exaix` binary. Inside the container,
+    `exaix agent proxy` runs a raw loopback TCP→UDS forwarder (zero `net/http`) to the per-attempt
+    `proxy.sock`. On the host, `egress.ProxyServer` authenticates the peer via `SO_PEERCRED` and
+    attempt token, pins the manifest upstream origin, enforces `local_only` taint refusal, strips
+    container-supplied auth headers, injects credentials from `platform/credential`, disables
+    response compression, and screens streaming SSE replies through `egress.ScreenSSEStream`.
+  - **Mode B (opt-in host delegation):** requires `[delegates] enabled = true` (default `false`;
+    refused with `delegates_disabled` before touching `/work` when disabled) and
+    `ephemeral_home = true`. The driver creates an isolated `0700` ephemeral home directory and
+    scrubs `EXAIX_CLIENT_TOKEN`, `EXA_*` and undeclared provider keys from the child environment.
+- **Post-exit scope and snapshotting:** after a harness exits, the driver walks `/work` with
+  `WalkWorkTree` (`Lstat`) and computes changes with `l0.DiffTrees` without invoking `git` inside
+  `/work`. Out-of-scope edits quarantine the attempt with `out_of_scope_change`.
+- **Fail-closed SSE leak park:** if `egress.ScreenSSEStream` detects a secret (including across
+  split JSON delta tokens), `egress.ProxyServer` aborts the stream before bytes reach the harness
+  and marks the attempt leak-aborted. The daemon parks the run immediately with zero retry and
+  zero handover.
+- **Structured quota detection and `HandoverPacket` failover:** `harness.DetectQuotaWall` matches
+  configured `quota_signals` strictly on structured ACP/JSON error codes or bounded stderr footers
+  with non-zero exit codes; it never inspects stdout and never matches a leak abort.
+  `harness.DecideFailover` caps automatic failover at 2 hops (`MaxAutoFailoverHops`). On a quota
+  wall, `harness.BuildHandoverPacket` builds a canonical `schemas.HandoverPacket` (`≤ 32 KiB`,
+  trimming only non-critical tail fields while preserving `failover_count`, `tried_harnesses`,
+  `steering_directives`, `review_annotations` and `workspace_snapshot`), and
+  `l1.RunDirectory.WriteHandoverPacket` persists it atomically at `runs/<run-id>/handover-vN.json`.
+  The run transitions `executing → handover → executing` when a fallback harness starts on the
+  same worktree, or `executing → handover → parked` (`failover_hops_exhausted` or
+  `no_fallback_harness`) when failover is exhausted.
 
 ### Execution journal rows
 

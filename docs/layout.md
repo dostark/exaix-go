@@ -10,8 +10,10 @@ The reserved trees are:
 | `internal/core/l1`     | May use the lower layers. It reads platform state only through interfaces that it declares. It imports no host package and reads no wall clock. |
 | `internal/attempt`     | Pure attempt qualification policy, validation and strict `execute-step` task, result and worker-report codecs. Imports only non-host standard library packages, `internal/leaf`, and `internal/core/l1`; no `internal/platform`, host packages, or wall clock. |
 | `internal/broker`      | Pure portal and egress authorization, plus the trusted Git export, step commit and local CAS merge contracts over injected ports. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and itself. Reads no wall clock. |
-| `internal/daemon`      | Foreground daemon lifecycle state machine, provider broker, attempt coordinator, plan decision and revision controller, startup recovery, approved-run handoff, serial step scheduler, step executor, park writer and effect authority. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1`, `internal/attempt` and `internal/broker`; no `internal/platform`, host packages, or wall clock. |
+| `internal/daemon`      | Foreground daemon lifecycle state machine, provider broker, attempt coordinator, plan decision and revision controller, startup recovery, approved-run handoff, serial step scheduler, step executor, park writer and effect authority. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1`, `internal/attempt`, `internal/broker` and `internal/harness`; no `internal/platform`, host packages, or wall clock. |
+| `internal/harness`     | Pure external-harness rules: `HarnessManifest` loading and validation, `EffectiveStripRepoPaths`, `PruneStrippedFromManifest` and `RestoreStrippedEntries`, structured `quota_signals` detection and failover decisions, and canonical `HandoverPacket` construction. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas` and `internal/core/l0`; no `internal/platform`, host packages, or wall clock. |
 | `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces, per-attempt workspaces with the execute-step work tree, rootless Podman command-container launch, and work-tree writing and walking. |
+| `internal/platform/harness` | Host-side filesystem and process I/O for external coding harnesses: symlink-safe `StripRepoPaths` via `os.Root`/`Lstat`, `BrokeredDelegateDriver` for ACP JSON-RPC and `cli_exec`, Mode A digest-pinned Podman containers bridged via `exaix agent proxy` to the host `egress.ProxyServer`, opt-in Mode B host delegation (`[delegates] enabled = true`, `ephemeral_home`, child-environment scrubbing), and post-exit `WalkWorkTree`/`l0.DiffTrees` snapshotting. |
 | `internal/platform/prefetch` | Runs host dependency prefetch through `trustedbin`: validates dependency manifests, disables lifecycle scripts and writes only inside an `os.Root`-contained `/deps` cache. |
 | `internal/platform/trustedbin` | Resolves trusted binaries from fixed absolute system directories outside `PATH`. Rejects relative directories, path separators, symlink escapes and group- or world-writable files. |
 | `internal/platform/gitport` | Bounded hardened Git plumbing over explicit argument slices: version floor, repository configuration refusal, object-format detection, base ref resolution, bounded names-and-counts diff summary, base tree and blob export, the `.gitignore` check of new paths, commit and ref compare-and-swap. It never invokes a shell or runs inside `/work`. |
@@ -19,7 +21,7 @@ The reserved trees are:
 | `internal/platform/configstore` | Owns durable configuration reads and may import the SQLite driver. |
 | `internal/platform/memorystore` | Owns the canonical Memory tree and the derived memory index. It may import the SQLite driver. |
 | `internal/platform/sqlitefile` | Shares SQLite paths, read-only connections and schema table inspection. It may import the SQLite driver. |
-| `internal/platform/egress` | Sends approved provider requests. It is the only runtime package that may import `net/http`. |
+| `internal/platform/egress` | Sends approved provider requests and serves the per-attempt Unix-socket HTTP/SSE `ProxyServer` with `ScreenSSEStream` fail-closed secret screening for Mode A harnesses. It is the only runtime package that may import `net/http`. |
 | `internal/platform/credential` | Reads provider keys from the startup environment and the Linux Secret Service. It is the only package that may import `github.com/godbus/dbus/v5`. |
 | `internal/platform/tokenizer` | Counts `o200k_base` input tokens with an embedded vocabulary. It is the only package that may import `github.com/tiktoken-go/tokenizer`. |
 
@@ -403,7 +405,7 @@ Layer 1 rules:
   `l1-exemption`.
 
 The pure-service registry applies the host, platform and clock checks to `internal/attempt`,
-`internal/broker` and `internal/daemon`, including their test files. Each diagnostic uses the
+`internal/broker`, `internal/daemon` and `internal/harness`, including their test files. Each diagnostic uses the
 package label with the suffix `-host`, `-platform` or `-clock`.
 
 `depguard` repeats the import rules and `forbidigo` repeats the clock rule in `.golangci.yml`, so `make lint` reports them

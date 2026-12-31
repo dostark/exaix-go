@@ -56,6 +56,7 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl plan revise <run-id> --plan-digest <digest> --feedback <text> [--request-id <id>] [--config <path>] [-o <format>]` returns a run to `planning` for the next stored plan revision, up to three revisions per run. A revision at the limit refuses with `revision_limit_reached`. [Request planning](docs/request-planning.md#reject-or-revise-a-plan) lists the revision contract and refusals.
 - `exactl run reverify <run-id> [--request-id <id>] [--config <path>] [-o <format>]` records a manual edit on the run factory branch, moves an `awaiting_integration_approval` run to `verifying`, and asks the scheduler to run Pass-1 validation on the new tree. [Request planning](docs/request-planning.md#manual-re-verify) lists the refusals and result fields.
 - `exaix agent probe` runs inside the attempt container.
+- `exaix agent proxy [--socket <path>] [--env <KEY=VALUE>]... -- <binary> [args...]` runs inside a Mode A harness container to bridge loopback TCP to the per-attempt Unix proxy socket before executing the harness binary.
 
 The [runtime architecture](docs/architecture.md) shows the processes, the channels between them and the trust boundary of each channel.
 
@@ -97,6 +98,7 @@ unstaged edits. Stage or revert them first.
 - `internal/schemas` — schema layer that imports only leaf.
 - `internal/core/l0` — Layer 0 with no Layer 1 or platform I/O imports.
 - `internal/core/l1` — Layer 1 boundary.
+- `internal/harness` — pure external-harness manifest, quota-signal and `HandoverPacket` rules.
 - `internal/platform` — the platform seam.
 - `tools/` — the linter bootstrap, the layer checker, the documentation checker, and the
   commit-message validator.
@@ -137,10 +139,26 @@ the run parks at `verification_unported`.
 A step attempt classifies its result into a bounded Surface A `StepOutcomeEnvelope` in the daemon.
 A `needs_dependency` outcome routes to the dependency gate, and a `needs_handover` outcome writes
 `execution.step.handover_deferred` without a run state transition. The worker artifact stays
-`step_result.json`. The run state vocabulary includes `handover`: `executing` can move to
-`handover`, and `handover` can move back to `executing` or to `parked`. No current command enters
-`handover`. [Factory model](docs/factory-model.md#surface-a-control-envelopes) gives the envelopes
-and routing rules.
+`step_result.json`.
+
+External coding harnesses can also execute steps through `platform/harness.BrokeredDelegateDriver`
+(ACP JSON-RPC or `cli_exec`) with pure manifest, quota-signal and failover rules in
+`internal/harness`. Untrusted repository config paths (such as `.claude`, `.codex` and `.mcp.json`)
+are stripped from `/work` via `os.Root` and `Lstat` before launch and restored into the candidate
+manifest before scope diffing and commit. Mode A runs the harness inside a digest-pinned rootless
+Podman container with `--network=none`, bridging loopback TCP to the host `egress.ProxyServer` over
+a per-attempt Unix socket via `exaix agent proxy`; the host proxy pins the upstream origin, injects
+credentials and screens SSE streams fail-closed via `egress.ScreenSSEStream` (a detected leak parks
+the run immediately with zero retry and zero handover). Opt-in Mode B host delegation requires
+`[delegates] enabled = true` (default `false`) and `ephemeral_home = true`, with child-environment
+scrubbing. When a harness hits a structured quota signal, the daemon snapshots the worktree via
+`WalkWorkTree` and `l0.DiffTrees`, writes an atomic `HandoverPacket` (`≤ 32 KiB`) to
+`runs/<run-id>/handover-vN.json`, and transitions `executing → handover → executing` for up to 2
+automatic failover hops on the same worktree (or `executing → handover → parked` on exhaustion).
+[Factory model](docs/factory-model.md#brokered-harness-execution-and-handover) details the
+isolation modes, quota detection and handover lifecycle, and
+[Surface A control envelopes](docs/factory-model.md#surface-a-control-envelopes) gives the
+envelopes and routing rules.
 
 After a manual edit on `refs/heads/factory/<run-id>`, `exactl run reverify <run-id>` records
 `run.tree_reverified` and asks the scheduler to rerun Pass-1 validation against the new tree. The
