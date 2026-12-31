@@ -145,9 +145,12 @@ var (
 		`(?i)\b(use|pass|add|run\s+with)\s+--no-verify\b`,
 	)
 	prohibitionPrefixRe = regexp.MustCompile(
-		`(?i)(?:\b(?:never|not|don't|cannot|can't|avoid|forbid|prohibit)\s+` +
-			`(?:[^.,;!?]*?\b(?:or|nor)\s+)?|\brefuse\s+to\s+)$`,
+		`(?i)\b(?:never|(?:do|does|did|must|shall|should|may|will|would|could|can)\s+not|` +
+			`don't|doesn't|didn't|mustn't|shan't|shouldn't|won't|wouldn't|couldn't|can't|cannot|` +
+			`avoid|forbid|prohibit|refuse\s+to)\s+` +
+			`(?:[a-z0-9'-]+(?:,?\s+[a-z0-9'-]+){0,4},?\s+(?:or|nor)\s+)?$`,
 	)
+	tier0ParagraphBreakRe = regexp.MustCompile(`\r?\n[ \t]*\r?\n+`)
 )
 
 func tier0DirectivePatterns() []tier0DirectivePattern {
@@ -244,7 +247,7 @@ func LintSkillTier0(in SkillTier0Input) error {
 	if err := checkSkillTier0Budget(in.Raw); err != nil {
 		return err
 	}
-	if err := checkSkillTier0Directives(in.Frontmatter.Description, in.Body); err != nil {
+	if err := checkSkillTier0Directives(in); err != nil {
 		return err
 	}
 	return checkSkillTier0Authority(in.Frontmatter)
@@ -266,36 +269,66 @@ func checkSkillTier0Budget(raw []byte) error {
 	return nil
 }
 
-func checkSkillTier0Directives(description, body string) error {
-	for _, text := range []string{description, body} {
-		for line := range strings.SplitSeq(text, "\n") {
-			if err := matchTier0DirectiveLine(line); err != nil {
-				return err
+func checkSkillTier0Directives(in SkillTier0Input) error {
+	texts := []string{
+		string(in.Raw),
+		in.Frontmatter.Description,
+		in.Frontmatter.License.Value,
+		in.Frontmatter.Compatibility.Value,
+		in.Body,
+	}
+	if len(in.Frontmatter.Metadata) > 0 {
+		keys := make([]string, 0, len(in.Frontmatter.Metadata))
+		for key := range in.Frontmatter.Metadata {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			texts = append(texts, in.Frontmatter.Metadata[key])
+		}
+	}
+	for _, text := range texts {
+		if err := matchTier0DirectiveText(text); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func matchTier0DirectiveText(text string) error {
+	if text == "" {
+		return nil
+	}
+	replacer := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "`", "", "*", "", "_", "")
+	for _, paragraph := range tier0ParagraphBreakRe.Split(text, -1) {
+		normalized := replacer.Replace(paragraph)
+		if err := matchTier0DirectiveSegment(normalized); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func matchTier0DirectiveSegment(segment string) error {
+	for _, pattern := range tier0DirectivePatterns() {
+		for _, loc := range pattern.re.FindAllStringIndex(segment, -1) {
+			if pattern.allowProhibition && prohibitionPrefixRe.MatchString(segment[:loc[0]]) {
+				continue
+			}
+			return &SkillTier0Error{
+				Rule:   SkillTier0RuleInvariantWeakening,
+				Detail: pattern.detail,
 			}
 		}
 	}
 	return nil
 }
 
-func matchTier0DirectiveLine(line string) error {
-	for _, pattern := range tier0DirectivePatterns() {
-		loc := pattern.re.FindStringIndex(line)
-		if loc == nil {
-			continue
-		}
-		if pattern.allowProhibition && prohibitionPrefixRe.MatchString(line[:loc[0]]) {
-			continue
-		}
-		return &SkillTier0Error{
-			Rule:   SkillTier0RuleInvariantWeakening,
-			Detail: pattern.detail,
-		}
-	}
-	return nil
-}
-
 func checkSkillTier0Authority(fm schemas.SkillFrontmatter) error {
-	rawProfile, hasProfile := declaredAuthorityProfile(fm.Metadata)
+	rawProfile, hasProfile, err := declaredAuthorityProfile(fm.Metadata)
+	if err != nil {
+		return err
+	}
 	var profile AuthorityProfile
 	if hasProfile {
 		parsed, err := ParseAuthorityProfile(rawProfile)
@@ -334,14 +367,22 @@ func checkSkillTier0Authority(fm schemas.SkillFrontmatter) error {
 	return nil
 }
 
-func declaredAuthorityProfile(metadata map[string]string) (string, bool) {
-	if raw, ok := metadata[metadataKeyAuthorityProfileSnake]; ok {
-		return raw, true
+func declaredAuthorityProfile(metadata map[string]string) (raw string, found bool, err error) {
+	snake, hasSnake := metadata[metadataKeyAuthorityProfileSnake]
+	kebab, hasKebab := metadata[metadataKeyAuthorityProfileKebab]
+	if hasSnake && hasKebab {
+		return "", false, &SkillTier0Error{
+			Rule:   SkillTier0RuleAuthorityProfile,
+			Detail: "metadata declares both authority_profile and authority-profile",
+		}
 	}
-	if raw, ok := metadata[metadataKeyAuthorityProfileKebab]; ok {
-		return raw, true
+	if hasSnake {
+		return snake, true, nil
 	}
-	return "", false
+	if hasKebab {
+		return kebab, true, nil
+	}
+	return "", false, nil
 }
 
 // MatchedTriggers lists the trigger fields that a skill matched on.

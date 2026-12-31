@@ -353,4 +353,13 @@ func TestLoadSkillsRejectsTier0Violations(t *testing.T) {
 		loadErr.SkillID != "evil-skill" || !errors.Is(err, l0.ErrSkillTier0Rejected) {
 		t.Fatalf("matched LoadSkills error = %v, want SkillLoadError(evil-skill) wrapping ErrSkillTier0Rejected", err)
 	}
+
+	// selectMatchedSkills fallback loadPinnedSkill path wraps Tier-0 rejection with SkillLoadError.
+	_, err = loader.selectMatchedSkills(t.Context(), daemon.SkillLoadRequest{
+		Defaults: []string{"evil-skill"},
+	}, nil, map[string]l0.SkillMatch{}, map[string]l0.SkillMatch{})
+	if loadErr, ok := errors.AsType[*daemon.SkillLoadError](err); !ok ||
+		loadErr.SkillID != "evil-skill" || !errors.Is(err, l0.ErrSkillTier0Rejected) {
+		t.Fatalf("selectMatchedSkills error = %v, want SkillLoadError(evil-skill) wrapping ErrSkillTier0Rejected", err)
+	}
 }

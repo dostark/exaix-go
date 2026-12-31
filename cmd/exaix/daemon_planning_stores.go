@@ -131,7 +131,7 @@ func (r daemonPlanSkills) selectMatchedSkills(
 		}
 		pinned, found, loadErr := r.loadPinnedSkill(ctx, name)
 		if loadErr != nil {
-			return nil, loadErr
+			return nil, &daemon.SkillLoadError{SkillID: name, Err: loadErr}
 		}
 		if found {
 			skillsContext.Matched = append(skillsContext.Matched, pinned)
