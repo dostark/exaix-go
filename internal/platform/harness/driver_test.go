@@ -36,6 +36,7 @@ const (
 	testHelperToken      = "TEST_HARNESS_TOKEN"
 	testHelperACPCase    = "TEST_HARNESS_ACP_CASE"
 	testHelperCheckTmp   = "TEST_HARNESS_CHECK_TMP"
+	testHelperDumpCwd    = "TEST_HARNESS_DUMP_CWD"
 )
 
 // TestHelperHarnessProcess acts as a deterministic fake ACP, cli_exec, or podman child process.
@@ -85,26 +86,9 @@ func runHelperACP(t *testing.T) {
 				return
 			}
 		case "session/new":
-			_ = enc.Encode(map[string]any{
-				"jsonrpc": "2.0",
-				"id":      req.ID,
-				"result":  map[string]any{"sessionId": "sess-test-1"},
-			})
+			handleHelperACPSessionNew(enc, req.ID, req.Params)
 		case "session/prompt":
-			if acpCase == "bad_prompt_result" {
-				_ = enc.Encode(map[string]any{
-					"jsonrpc": "2.0",
-					"id":      req.ID,
-					"result":  "not-an-object",
-				})
-				return
-			}
-			helperPerformSideEffects()
-			_ = enc.Encode(map[string]any{
-				"jsonrpc": "2.0",
-				"id":      req.ID,
-				"result":  map[string]any{"stopReason": "end_turn"},
-			})
+			handleHelperACPPrompt(enc, acpCase, req.ID)
 			return
 		default:
 			_ = enc.Encode(map[string]any{
@@ -113,6 +97,46 @@ func runHelperACP(t *testing.T) {
 				"error":   map[string]any{"code": -32601, "message": "method not found"},
 			})
 		}
+	}
+}
+
+func handleHelperACPSessionNew(enc *json.Encoder, reqID int, params json.RawMessage) {
+	if dumpCwd := os.Getenv(testHelperDumpCwd); dumpCwd != "" {
+		var p struct {
+			Cwd string `json:"cwd"`
+		}
+		if json.Unmarshal(params, &p) == nil {
+			_ = os.WriteFile(dumpCwd, []byte(p.Cwd), 0o600)
+		}
+	}
+	_ = enc.Encode(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      reqID,
+		"result":  map[string]any{"sessionId": "sess-test-1"},
+	})
+}
+
+func handleHelperACPPrompt(enc *json.Encoder, acpCase string, reqID int) {
+	switch acpCase {
+	case "bad_prompt_result":
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      reqID,
+			"result":  "not-an-object",
+		})
+	case "error_zero_code":
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      reqID,
+			"error":   map[string]any{"code": 0, "message": "zero-code failure"},
+		})
+	default:
+		helperPerformSideEffects()
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      reqID,
+			"result":  map[string]any{"stopReason": "end_turn"},
+		})
 	}
 }
 
@@ -696,6 +720,7 @@ func TestFixACPProtocolFramingAndAbortNoHang(t *testing.T) {
 		"empty_response",
 		"both_result_and_error",
 		"bad_prompt_result",
+		"error_zero_code",
 		"oversized_and_stay_alive",
 	} {
 		t.Run(badCase, func(t *testing.T) {
@@ -1166,6 +1191,104 @@ func writeFakePodmanScriptForTest(t *testing.T, argsDump, envDump, triggerSSE, t
 	}
 	b.WriteString(os.Args[0] + " -test.run=^TestHelperHarnessProcess$ \"$@\"\n")
 	if err := os.WriteFile(script, []byte(b.String()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return script
+}
+
+func TestBrokeredDelegateDriverModeAACPCwd(t *testing.T) {
+	workDir := t.TempDir()
+	ipcDir := filepath.Join(t.TempDir(), "ipc")
+	if err := os.MkdirAll(ipcDir, 0o711); err != nil {
+		t.Fatal(err)
+	}
+	cwdDump := filepath.Join(t.TempDir(), "acp-cwd.txt")
+
+	sender, err := egress.NewSender(egress.SenderOptions{
+		Credentials: staticTestCredentialResolver{secret: "sk-test-mode-a-acp"},
+		Logger:      slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatalf("NewSender: %v", err)
+	}
+
+	hostExaix := filepath.Join(t.TempDir(), "exaix")
+	if writeErr := os.WriteFile(hostExaix, []byte("fake-exaix-binary"), 0o755); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+
+	fakePodman := writeFakePodmanACPScriptForTest(t, cwdDump)
+	driver := NewBrokeredDelegateDriver(DriverConfig{
+		Sender:         sender,
+		HostExecutable: hostExaix,
+		PodmanBinary:   fakePodman,
+		HostEnv: func() []string {
+			return []string{"PATH=" + os.Getenv("PATH")}
+		},
+	})
+
+	manifest := schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             "mode-a-acp-cwd",
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportACP,
+		IsolationMode:  schemas.HarnessIsolationModeContainerUDSProxy,
+		WorkerImage:    testModeADigestImage,
+		Binary:         "claude",
+		Args:           []string{"--acp"},
+		PromptDelivery: schemas.HarnessPromptDeliveryACPSession,
+		UDSProxyEnv: map[string]string{
+			"ANTHROPIC_BASE_URL": "http://127.0.0.1:{{.ProxyPort}}",
+		},
+		BillingMode: schemas.HarnessBillingModeAPIMetered,
+	}
+
+	res, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+		AttemptID:         "attempt-mode-a-acp-cwd",
+		Manifest:          manifest,
+		WorkDir:           workDir,
+		IPCDir:            ipcDir,
+		Prompt:            "hello",
+		Timeout:           15 * time.Second,
+		ObjectFormat:      l0.GitObjectFormatSHA1,
+		StepPlan:          testStepPlanForFile("src/a.txt"),
+		UpstreamOrigin:    "http://127.0.0.1:1",
+		AllowLoopbackTest: true,
+		CredentialRef:     "anthropic-default",
+		AttemptToken:      "attempt-token-acp-cwd",
+	})
+	if runtime.GOOS != "linux" {
+		if !errors.Is(err, attempt.ErrUnsupportedProfile) {
+			t.Fatalf("non-Linux Mode A ACP err = %v, want ErrUnsupportedProfile", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("Mode A ACP Execute err = %v", err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("Mode A ACP ExitCode = %d, want 0 (stderr=%q)", res.ExitCode, res.Stderr)
+	}
+	rawCwd, readErr := os.ReadFile(cwdDump)
+	if readErr != nil {
+		t.Fatalf("read ACP cwd dump: %v", readErr)
+	}
+	gotCwd := string(rawCwd)
+	if gotCwd != "/work" {
+		t.Fatalf("Mode A ACP session/new cwd = %q, want %q (must not leak host workDir %q)",
+			gotCwd, "/work", workDir)
+	}
+}
+
+func writeFakePodmanACPScriptForTest(t *testing.T, cwdDump string) string {
+	t.Helper()
+	script := filepath.Join(t.TempDir(), "fake-podman-acp.sh")
+	content := "#!/bin/sh\n" +
+		"exec env " +
+		testHelperEnvMode + "=acp " +
+		testHelperDumpCwd + "=" + cwdDump + " " +
+		os.Args[0] + " -test.run=^TestHelperHarnessProcess$\n"
+	if err := os.WriteFile(script, []byte(content), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return script

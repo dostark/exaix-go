@@ -898,7 +898,7 @@ func (s *stepExecutor) finishHarnessOutcome(
 		}
 		return held, qErr
 	}
-	if res.ExitCode != 0 || res.ACPErrorCode != 0 {
+	if res.ExitCode != 0 || res.ACPErrorCode != 0 || strings.TrimSpace(res.ACPErrorMessage) != "" {
 		return s.failAccepted(ctx, state, AttemptReasonAttemptFailed)
 	}
 	tampered, tamperErr := s.checkCompletedTamper(ctx, state, res.Candidate)

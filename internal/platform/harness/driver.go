@@ -212,37 +212,50 @@ func (d *BrokeredDelegateDriver) executeModeB(
 	if err != nil {
 		return harnesspkg.ExecuteResult{}, err
 	}
-	return runHarnessCommand(ctx, manifest, req.WorkDir, req.Prompt, manifest.Binary, manifest.Args, env)
+	return runHarnessCommand(ctx, harnessCommandSpec{
+		manifest: manifest,
+		cmdDir:   req.WorkDir,
+		acpCwd:   req.WorkDir,
+		prompt:   req.Prompt,
+		binary:   manifest.Binary,
+		args:     manifest.Args,
+		env:      env,
+	})
 }
 
-func runHarnessCommand(
-	ctx context.Context,
-	manifest schemas.HarnessManifest,
-	workDir, prompt, binary string,
-	args, env []string,
-) (harnesspkg.ExecuteResult, error) {
+type harnessCommandSpec struct {
+	manifest schemas.HarnessManifest
+	cmdDir   string
+	acpCwd   string
+	prompt   string
+	binary   string
+	args     []string
+	env      []string
+}
+
+func runHarnessCommand(ctx context.Context, spec harnessCommandSpec) (harnesspkg.ExecuteResult, error) {
 	// #nosec G204 -- Binary and args come from the validated HarnessManifest execve slice (zero shell).
-	cmd := exec.CommandContext(ctx, binary, args...)
-	cmd.Dir = workDir
-	cmd.Env = env
+	cmd := exec.CommandContext(ctx, spec.binary, spec.args...)
+	cmd.Dir = spec.cmdDir
+	cmd.Env = spec.env
 
 	var stderrBuf limitedBuffer
 	stderrBuf.limit = maxCapturedOutputBytes
 	cmd.Stderr = &stderrBuf
 
-	switch manifest.Transport {
+	switch spec.manifest.Transport {
 	case schemas.HarnessTransportACP:
-		return runACPCommand(ctx, cmd, workDir, prompt, &stderrBuf)
+		return runACPCommand(ctx, cmd, spec.acpCwd, spec.prompt, &stderrBuf)
 	case schemas.HarnessTransportCLIExec:
-		return runCLIExecCommand(ctx, cmd, manifest, prompt, &stderrBuf)
+		return runCLIExecCommand(ctx, cmd, spec.manifest, spec.prompt, &stderrBuf)
 	default:
 		return harnesspkg.ExecuteResult{}, fmt.Errorf("%w: unsupported transport %q",
-			ErrInvalidDriverRequest, manifest.Transport)
+			ErrInvalidDriverRequest, spec.manifest.Transport)
 	}
 }
 
 func runACPCommand(
-	ctx context.Context, cmd *exec.Cmd, workDir, prompt string, stderrBuf *limitedBuffer,
+	ctx context.Context, cmd *exec.Cmd, acpCwd, prompt string, stderrBuf *limitedBuffer,
 ) (harnesspkg.ExecuteResult, error) {
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
@@ -256,7 +269,7 @@ func runACPCommand(
 		return harnesspkg.ExecuteResult{}, fmt.Errorf("start acp harness: %w", startErr)
 	}
 
-	outcome, acpErr := runACPSession(ctx, stdinPipe, stdoutPipe, workDir, prompt)
+	outcome, acpErr := runACPSession(ctx, stdinPipe, stdoutPipe, acpCwd, prompt)
 	_ = stdinPipe.Close()
 	if acpErr != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()

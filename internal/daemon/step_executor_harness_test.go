@@ -254,6 +254,16 @@ func TestFixStepExecutorHarnessRejectsNonZeroExitAndACPError(t *testing.T) {
 				Candidate:       l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
 			},
 		},
+		{
+			name: "zero ACP error code with message",
+			res: harnesspkg.ExecuteResult{
+				AttemptID:       "attempt-acp-zero-code-err",
+				ExitCode:        0,
+				ACPErrorCode:    0,
+				ACPErrorMessage: "zero-code error",
+				Candidate:       l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

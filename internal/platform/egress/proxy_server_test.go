@@ -829,6 +829,8 @@ func TestFixProxyServerCapsConcurrentInFlightRequests(t *testing.T) {
 	const capLimit = 64
 	started := make(chan struct{}, capLimit+4)
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started <- struct{}{}
 		select {
@@ -838,7 +840,7 @@ func TestFixProxyServerCapsConcurrentInFlightRequests(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer upstream.Close()
-	defer close(release)
+	defer releaseAll()
 
 	creds := &staticSecretSource{secret: "sk-ant-daemon-key"}
 	sender, err := egress.NewSender(egress.SenderOptions{Credentials: creds})
@@ -856,6 +858,10 @@ func TestFixProxyServerCapsConcurrentInFlightRequests(t *testing.T) {
 	})
 
 	wg := launchBlockedProxyRequests(t, newUDSHTTPClient(srv.SocketPath()), capLimit, "tok-cap-1", started)
+	defer func() {
+		releaseAll()
+		wg.Wait()
+	}()
 
 	overflowClient := newUDSHTTPClient(srv.SocketPath())
 	overflowClient.Timeout = 1 * time.Second
@@ -874,7 +880,6 @@ func TestFixProxyServerCapsConcurrentInFlightRequests(t *testing.T) {
 	if overflowResp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("overflow status = %d, want 503 Service Unavailable", overflowResp.StatusCode)
 	}
-	go func() {
-		wg.Wait()
-	}()
+	releaseAll()
+	wg.Wait()
 }

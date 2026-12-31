@@ -222,6 +222,11 @@ func parseACPResponseLine(trimmed []byte, wantID int) (acpResponse, bool, error)
 			"%w: response id %d must contain exactly one of result or error", ErrACPProtocol, wantID,
 		)
 	}
+	if hasError && resp.Error.Code == 0 {
+		return acpResponse{}, false, fmt.Errorf(
+			"%w: response id %d error code must be non-zero", ErrACPProtocol, wantID,
+		)
+	}
 	return resp, true, nil
 }
 

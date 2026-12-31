@@ -2587,7 +2587,18 @@ func runScenarioHarnessModeASSESecretAbort(t *testing.T, helperBin string) {
 		t.Fatalf("factory refs = %q, want none on SSE leak abort", refs)
 	}
 
-	driverLogs := logBuf.String()
+	assertScenarioHarnessModeASSESecretAbortLogs(t, logBuf.String(), env.logBuf.String())
+	scenarioLogVerify(t, env.binary, env.journal)
+}
+
+func assertScenarioHarnessModeASSESecretAbortLogs(t *testing.T, driverLogs, daemonLogs string) {
+	t.Helper()
+	if strings.Contains(driverLogs, scenarioHarnessSecretFull) {
+		t.Fatalf("driver logs leaked secret %q", scenarioHarnessSecretFull)
+	}
+	if strings.Contains(daemonLogs, scenarioHarnessSecretFull) {
+		t.Fatalf("daemon logs leaked secret %q", scenarioHarnessSecretFull)
+	}
 	aborted := scenarioLogRecords(driverLogs, egress.EventSSESecretAborted)
 	if len(aborted) == 0 {
 		t.Fatalf("missing %s slog record in driver logs:\n%s", egress.EventSSESecretAborted, driverLogs)
@@ -2596,11 +2607,10 @@ func runScenarioHarnessModeASSESecretAbort(t *testing.T, helperBin string) {
 	if len(launched) != 1 || launched[0]["harness_id"] != "harness-mode-a" {
 		t.Fatalf("launched records = %v, want single harness-mode-a (no retry or handover)", launched)
 	}
-	parked := scenarioLogRecords(env.logBuf.String(), daemon.RecordRunParked)
+	parked := scenarioLogRecords(daemonLogs, daemon.RecordRunParked)
 	if len(parked) != 1 || parked[0]["reason"] != "sse_secret_aborted" {
 		t.Fatalf("parked records = %v, want reason=sse_secret_aborted", parked)
 	}
-	scenarioLogVerify(t, env.binary, env.journal)
 }
 
 func writeScenarioModeAFakePodman(t *testing.T) string {

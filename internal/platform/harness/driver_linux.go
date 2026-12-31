@@ -92,7 +92,15 @@ func (d *BrokeredDelegateDriver) executeModeA(
 		return harnesspkg.ExecuteResult{}, err
 	}
 	podmanEnv := buildScrubbedModeAPodmanEnv(d.cfg.HostEnv())
-	res, runErr := runHarnessCommand(ctx, manifest, req.WorkDir, req.Prompt, podmanBin, podmanArgs, podmanEnv)
+	res, runErr := runHarnessCommand(ctx, harnessCommandSpec{
+		manifest: manifest,
+		cmdDir:   req.WorkDir,
+		acpCwd:   modeAContainerWorkDir,
+		prompt:   req.Prompt,
+		binary:   podmanBin,
+		args:     podmanArgs,
+		env:      podmanEnv,
+	})
 
 	if leakErr := proxySrv.LeakAbortErr(); leakErr != nil {
 		res.LeakAborted = true
