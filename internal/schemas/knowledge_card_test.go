@@ -123,3 +123,19 @@ func assertDetectedKnowledgeCard(t *testing.T, card KnowledgeCard, tc detectCard
 		t.Fatalf("TopLevelDirs = %v, want [cmd internal]", card.TopLevelDirs)
 	}
 }
+
+func TestFixKnowledgeCardSanitizesControlChars(t *testing.T) {
+	now := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+	card := DetectKnowledgeCard("demo", nil, []string{
+		"cmd",
+		"bad\ndir",
+		"bad\rdir",
+		"\x1b[31mred",
+		"null\x00byte",
+		"tab\tdir",
+		"internal",
+	}, now)
+	if !slices.Equal(card.TopLevelDirs, []string{"cmd", "internal"}) {
+		t.Fatalf("TopLevelDirs = %q, want [cmd internal]", card.TopLevelDirs)
+	}
+}

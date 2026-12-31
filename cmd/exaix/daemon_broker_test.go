@@ -559,7 +559,8 @@ func TestDaemonPortalRootsActivateRefreshesKnowledgeCard(t *testing.T) {
 		_ = os.Chmod(filepath.Join(portalDir, "go.mod"), 0o600)
 	})
 
-	portalsMeta := filepath.Join(t.TempDir(), "Portals")
+	workspace := t.TempDir()
+	portalsMeta := filepath.Join(workspace, "Portals")
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
 	scoped := platform.NewScopedRoots()
@@ -568,7 +569,8 @@ func TestDaemonPortalRootsActivateRefreshesKnowledgeCard(t *testing.T) {
 	roots := &daemonPortalRoots{
 		roots:          scoped,
 		tenant:         "solo",
-		portalsMetaDir: portalsMeta,
+		workspaceRoot:  workspace,
+		portalsRelPath: "Portals",
 		logger:         logger,
 		clock:          func() time.Time { return time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC) },
 		active:         map[portalGitKey]string{},
@@ -598,5 +600,38 @@ func TestDaemonPortalRootsActivateRefreshesKnowledgeCard(t *testing.T) {
 	}
 	if logBuf.Len() != 0 {
 		t.Fatalf("second Activate with unchanged configFilesHash emitted unexpected refresh log: %s", logBuf.String())
+	}
+}
+
+func TestFixDaemonPortalRootsActivateFailClosed(t *testing.T) {
+	portalDir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(portalDir, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+
+	scoped := platform.NewScopedRoots()
+	t.Cleanup(func() { _ = scoped.Close() })
+	roots := &daemonPortalRoots{
+		roots:          scoped,
+		tenant:         "solo",
+		workspaceRoot:  t.TempDir(),
+		portalsRelPath: "Portals",
+		clock:          func() time.Time { return time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC) },
+		active:         map[portalGitKey]string{},
+	}
+
+	err := roots.Activate("docs", 1, "repo-1", portalDir)
+	if err == nil {
+		t.Fatalf("Activate with symlink go.mod = nil, want error")
+	}
+	if roots.gitRefActive(broker.PortalRef{Alias: "docs", Generation: 1, RepositoryID: "repo-1"}) {
+		t.Fatalf("failed Activate published portal in r.active")
+	}
+	if holdErr := roots.Hold(t.Context(), "docs", 1, func(broker.PortalFS) error { return nil }); holdErr == nil {
+		t.Fatalf("failed Activate left root active in r.roots")
 	}
 }

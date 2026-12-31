@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -35,15 +37,20 @@ type KnowledgeCardResult struct {
 }
 
 // RefreshKnowledgeCard scans portalTargetDir strictly read-only through os.Root and atomically writes
-// Portals/<portalAlias>/knowledge.json under portalsBaseDir when configFilesHash changes.
+// <portalsRelPath>/<portalAlias>/knowledge.json confined under workspaceRoot when configFilesHash changes.
 func RefreshKnowledgeCard(
-	portalAlias, portalTargetDir, portalsBaseDir string, now time.Time, logger *slog.Logger,
+	portalAlias, portalTargetDir, workspaceRoot, portalsRelPath string,
+	now time.Time, logger *slog.Logger,
 ) (KnowledgeCardResult, error) {
 	if !isSingleLocalSegment(portalAlias) {
 		return KnowledgeCardResult{}, &FileReadError{Name: portalAlias, Kind: FileReadInvalidName}
 	}
-	if strings.TrimSpace(portalTargetDir) == "" || strings.TrimSpace(portalsBaseDir) == "" {
+	if strings.TrimSpace(portalTargetDir) == "" || strings.TrimSpace(workspaceRoot) == "" {
 		return KnowledgeCardResult{}, &FileReadError{Name: portalAlias, Kind: FileReadInvalidName}
+	}
+	relParts, err := splitPortalRelPath(portalsRelPath)
+	if err != nil {
+		return KnowledgeCardResult{}, err
 	}
 
 	configFiles, topDirs, err := scanPortalKnowledgeTarget(portalTargetDir)
@@ -52,14 +59,14 @@ func RefreshKnowledgeCard(
 	}
 	card := schemas.DetectKnowledgeCard(portalAlias, configFiles, topDirs, now)
 
-	metaRoot, closeMeta, err := openPortalMetadataRoot(portalsBaseDir, portalAlias)
+	metaRoot, relDir, err := openPortalMetadataRoot(workspaceRoot, relParts, portalAlias)
 	if err != nil {
 		return KnowledgeCardResult{}, err
 	}
-	defer func() { _ = closeMeta() }()
+	defer func() { _ = metaRoot.Close() }()
 
-	outPath := filepath.Join(portalsBaseDir, portalAlias, schemas.KnowledgeCardFileName)
-	if existing, ok := readCachedKnowledgeCard(metaRoot, card.ConfigFilesHash); ok {
+	outPath := filepath.Join(workspaceRoot, filepath.FromSlash(relDir), schemas.KnowledgeCardFileName)
+	if existing, ok := readCachedKnowledgeCard(metaRoot, portalAlias, card.ConfigFilesHash); ok {
 		return KnowledgeCardResult{
 			Card:       existing,
 			Refreshed:  false,
@@ -149,7 +156,7 @@ func listKnowledgeTopLevelDirs(root *os.Root) ([]string, error) {
 	defer func() { _ = dir.Close() }()
 
 	entries, err := dir.ReadDir(maxKnowledgeTopLevelEntries)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, fs.ErrNotExist) {
 		return nil, classifyRead("", err)
 	}
 
@@ -159,7 +166,7 @@ func listKnowledgeTopLevelDirs(root *os.Root) ([]string, error) {
 		if entry.Type()&fs.ModeSymlink != 0 || !entry.Type().IsDir() {
 			continue
 		}
-		if strings.HasPrefix(name, ".") || isIgnoredKnowledgeDir(name) {
+		if strings.HasPrefix(name, ".") || hasControlRune(name) || isIgnoredKnowledgeDir(name) {
 			continue
 		}
 		dirs = append(dirs, name)
@@ -177,45 +184,78 @@ func isIgnoredKnowledgeDir(name string) bool {
 	}
 }
 
-func openPortalMetadataRoot(portalsBaseDir, portalAlias string) (*os.Root, func() error, error) {
-	if err := os.MkdirAll(portalsBaseDir, knowledgePortalDirMode); err != nil {
-		return nil, nil, fmt.Errorf("create portals metadata dir: %w", err)
+func splitPortalRelPath(portalsRelPath string) ([]string, error) {
+	if portalsRelPath == "" || portalsRelPath == "." ||
+		!filepath.IsLocal(portalsRelPath) ||
+		strings.ContainsRune(portalsRelPath, '\\') ||
+		hasControlRune(portalsRelPath) {
+		return nil, &FileReadError{Name: portalsRelPath, Kind: FileReadInvalidName}
 	}
-	portalsRoot, err := os.OpenRoot(portalsBaseDir)
-	if err != nil {
-		return nil, nil, &FileReadError{Kind: FileReadUnreadable, cause: err}
+	cleaned := filepath.ToSlash(filepath.Clean(portalsRelPath))
+	if cleaned == "" || cleaned == "." ||
+		strings.HasPrefix(cleaned, "/") || strings.HasPrefix(cleaned, "../") {
+		return nil, &FileReadError{Name: portalsRelPath, Kind: FileReadInvalidName}
 	}
-
-	info, statErr := portalsRoot.Lstat(portalAlias)
-	switch {
-	case errors.Is(statErr, fs.ErrNotExist):
-		if mkErr := portalsRoot.Mkdir(portalAlias, knowledgePortalDirMode); mkErr != nil {
-			_ = portalsRoot.Close()
-			return nil, nil, fmt.Errorf("create portal metadata dir %q: %w", portalAlias, mkErr)
+	parts := strings.Split(cleaned, "/")
+	for _, part := range parts {
+		if !isSingleLocalSegment(part) {
+			return nil, &FileReadError{Name: portalsRelPath, Kind: FileReadInvalidName}
 		}
-	case statErr != nil:
-		_ = portalsRoot.Close()
-		return nil, nil, classifyRead(portalAlias, statErr)
-	case info.Mode()&fs.ModeSymlink != 0:
-		_ = portalsRoot.Close()
-		return nil, nil, &FileReadError{Name: portalAlias, Kind: FileReadSymlink}
-	case !info.IsDir():
-		_ = portalsRoot.Close()
-		return nil, nil, &FileReadError{Name: portalAlias, Kind: FileReadNotDirectory}
 	}
-
-	portalMetaRoot, err := portalsRoot.OpenRoot(portalAlias)
-	if err != nil {
-		_ = portalsRoot.Close()
-		return nil, nil, classifyRead(portalAlias, err)
-	}
-	closeAll := func() error {
-		return errors.Join(portalMetaRoot.Close(), portalsRoot.Close())
-	}
-	return portalMetaRoot, closeAll, nil
+	return parts, nil
 }
 
-func readCachedKnowledgeCard(metaRoot *os.Root, expectedHash string) (schemas.KnowledgeCard, bool) {
+func openPortalMetadataRoot(workspaceRoot string, relParts []string, portalAlias string) (*os.Root, string, error) {
+	current, err := os.OpenRoot(workspaceRoot)
+	if err != nil {
+		return nil, "", &FileReadError{Kind: FileReadUnreadable, cause: err}
+	}
+	parts := make([]string, 0, len(relParts)+1)
+	parts = append(parts, relParts...)
+	parts = append(parts, portalAlias)
+	for _, part := range parts {
+		next, openErr := openPortalDirComponent(current, part)
+		_ = current.Close()
+		if openErr != nil {
+			return nil, "", openErr
+		}
+		current = next
+	}
+	return current, strings.Join(parts, "/"), nil
+}
+
+func openPortalDirComponent(parent *os.Root, part string) (*os.Root, error) {
+	info, err := parent.Lstat(part)
+	if errors.Is(err, fs.ErrNotExist) {
+		if mkErr := parent.Mkdir(part, knowledgePortalDirMode); mkErr != nil && !errors.Is(mkErr, fs.ErrExist) {
+			return nil, fmt.Errorf("create portal metadata dir %q: %w", part, mkErr)
+		}
+		info, err = parent.Lstat(part)
+	}
+	if err != nil {
+		return nil, classifyRead(part, err)
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return nil, &FileReadError{Name: part, Kind: FileReadSymlink}
+	}
+	if !info.IsDir() {
+		return nil, &FileReadError{Name: part, Kind: FileReadNotDirectory}
+	}
+	dir, err := parent.OpenRoot(part)
+	if err != nil {
+		return nil, classifyRead(part, err)
+	}
+	opened, err := dir.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		_ = dir.Close()
+		return nil, &FileReadError{Name: part, Kind: FileReadSymlink}
+	}
+	return dir, nil
+}
+
+func readCachedKnowledgeCard(
+	metaRoot *os.Root, portalAlias, expectedHash string,
+) (schemas.KnowledgeCard, bool) {
 	raw, err := ReadBoundedNestedFile(metaRoot, schemas.KnowledgeCardFileName, maxKnowledgeCardBytes)
 	if err != nil {
 		return schemas.KnowledgeCard{}, false
@@ -224,7 +264,9 @@ func readCachedKnowledgeCard(metaRoot *os.Root, expectedHash string) (schemas.Kn
 	if err := json.Unmarshal(raw, &existing); err != nil {
 		return schemas.KnowledgeCard{}, false
 	}
-	if existing.SchemaVersion != schemas.KnowledgeCardSchemaVersion || existing.ConfigFilesHash != expectedHash {
+	if existing.SchemaVersion != schemas.KnowledgeCardSchemaVersion ||
+		existing.Portal != portalAlias ||
+		existing.ConfigFilesHash != expectedHash {
 		return schemas.KnowledgeCard{}, false
 	}
 	return existing, true
@@ -234,8 +276,17 @@ func isSingleLocalSegment(name string) bool {
 	if name == "" || name == "." || name == ".." {
 		return false
 	}
-	if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, '\x00') {
+	if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) || hasControlRune(name) {
 		return false
 	}
 	return true
+}
+
+func hasControlRune(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
 }

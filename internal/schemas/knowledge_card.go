@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -188,6 +189,9 @@ func sortedUniqueStrings(values []string) []string {
 	}
 	out := make([]string, 0, len(values))
 	for _, value := range values {
+		if hasControlRune(value) {
+			continue
+		}
 		trimmed := strings.TrimSpace(value)
 		if trimmed != "" {
 			out = append(out, trimmed)
@@ -195,4 +199,13 @@ func sortedUniqueStrings(values []string) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+func hasControlRune(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
 }

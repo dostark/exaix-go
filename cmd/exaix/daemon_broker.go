@@ -107,11 +107,12 @@ func (a *daemonPortalAdapter) Close() error {
 	return a.portalRoots.Close()
 }
 
-func (a *daemonPortalAdapter) setPortalsMetaDir(dir string) {
+func (a *daemonPortalAdapter) setPortalsMetaRoot(workspaceRoot, portalsRelPath string) {
 	if a == nil || a.portalRoots == nil {
 		return
 	}
-	a.portalRoots.portalsMetaDir = dir
+	a.portalRoots.workspaceRoot = workspaceRoot
+	a.portalRoots.portalsRelPath = portalsRelPath
 }
 
 func (a *daemonPortalAdapter) Git(ref broker.PortalRef) (broker.PortalGit, error) {
@@ -131,7 +132,8 @@ type daemonPortalRoots struct {
 	roots          *platform.ScopedRoots
 	tenant         string
 	gitRunner      *oci.ProcessRunner
-	portalsMetaDir string
+	workspaceRoot  string
+	portalsRelPath string
 	logger         *slog.Logger
 	clock          func() time.Time
 	mu             sync.Mutex
@@ -152,13 +154,13 @@ func (r *daemonPortalRoots) Activate(
 	}, target); err != nil {
 		return err
 	}
-	if r.portalsMetaDir != "" {
+	if r.workspaceRoot != "" || r.portalsRelPath != "" {
 		now := time.Now
 		if r.clock != nil {
 			now = r.clock
 		}
 		if _, err := platform.RefreshKnowledgeCard(
-			alias, target, r.portalsMetaDir, now(), r.logger,
+			alias, target, r.workspaceRoot, r.portalsRelPath, now(), r.logger,
 		); err != nil {
 			_ = r.roots.Revoke(r.tenant, resource)
 			return err

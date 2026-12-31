@@ -70,7 +70,8 @@ func TestRefreshKnowledgeCardDetectsLanguages(t *testing.T) {
 func runKnowledgeLangCase(t *testing.T, tc knowledgeLangCase, now time.Time) {
 	t.Helper()
 	portalDir := t.TempDir()
-	portalsMeta := filepath.Join(t.TempDir(), "Portals")
+	workspace := t.TempDir()
+	portalsMeta := filepath.Join(workspace, "Portals")
 	if err := os.WriteFile(filepath.Join(portalDir, tc.file), []byte(tc.content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +81,7 @@ func runKnowledgeLangCase(t *testing.T, tc knowledgeLangCase, now time.Time) {
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
-	res, err := RefreshKnowledgeCard("repo", portalDir, portalsMeta, now, logger)
+	res, err := RefreshKnowledgeCard("repo", portalDir, workspace, "Portals", now, logger)
 	if err != nil {
 		t.Fatalf("RefreshKnowledgeCard: %v", err)
 	}
@@ -130,7 +131,7 @@ func assertKnowledgeRefreshLog(t *testing.T, raw []byte, wantPortal, wantHash st
 
 func TestRefreshKnowledgeCardCacheHitAndInvalidation(t *testing.T) {
 	portalDir := t.TempDir()
-	portalsMeta := filepath.Join(t.TempDir(), "Portals")
+	workspace := t.TempDir()
 	goModPath := filepath.Join(portalDir, "go.mod")
 	if err := os.WriteFile(goModPath, []byte("module example.com/v1\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -139,14 +140,14 @@ func TestRefreshKnowledgeCardCacheHitAndInvalidation(t *testing.T) {
 	t2 := t1.Add(5 * time.Minute)
 	t3 := t1.Add(10 * time.Minute)
 
-	first, err := RefreshKnowledgeCard("svc", portalDir, portalsMeta, t1, nil)
+	first, err := RefreshKnowledgeCard("svc", portalDir, workspace, "Portals", t1, nil)
 	if err != nil || !first.Refreshed {
 		t.Fatalf("first RefreshKnowledgeCard = %+v, %v; want Refreshed=true", first, err)
 	}
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
-	second, err := RefreshKnowledgeCard("svc", portalDir, portalsMeta, t2, logger)
+	second, err := RefreshKnowledgeCard("svc", portalDir, workspace, "Portals", t2, logger)
 	if err != nil {
 		t.Fatalf("second RefreshKnowledgeCard: %v", err)
 	}
@@ -160,7 +161,7 @@ func TestRefreshKnowledgeCardCacheHitAndInvalidation(t *testing.T) {
 	if writeErr := os.WriteFile(goModPath, []byte("module example.com/v2\n"), 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	third, err := RefreshKnowledgeCard("svc", portalDir, portalsMeta, t3, logger)
+	third, err := RefreshKnowledgeCard("svc", portalDir, workspace, "Portals", t3, logger)
 	if err != nil {
 		t.Fatalf("third RefreshKnowledgeCard: %v", err)
 	}
@@ -196,8 +197,9 @@ func checkSymlinkEscapeRefused(t *testing.T, now time.Time) {
 	if err := os.Symlink(outside, filepath.Join(portalDir, "go.mod")); err != nil {
 		t.Fatal(err)
 	}
-	portalsMeta := filepath.Join(t.TempDir(), "Portals")
-	_, err := RefreshKnowledgeCard("escape", portalDir, portalsMeta, now, nil)
+	workspace := t.TempDir()
+	portalsMeta := filepath.Join(workspace, "Portals")
+	_, err := RefreshKnowledgeCard("escape", portalDir, workspace, "Portals", now, nil)
 	var readErr *FileReadError
 	if !errors.As(err, &readErr) || readErr.Kind != FileReadSymlink {
 		t.Fatalf("RefreshKnowledgeCard(symlink go.mod) = %v, want FileReadSymlink", err)
@@ -211,9 +213,9 @@ func checkSymlinkEscapeRefused(t *testing.T, now time.Time) {
 func checkInvalidPortalAliases(t *testing.T, now time.Time) {
 	t.Helper()
 	portalDir := t.TempDir()
-	portalsMeta := filepath.Join(t.TempDir(), "Portals")
+	workspace := t.TempDir()
 	for _, alias := range []string{"", ".", "..", "../escape", "a/b", `a\b`} {
-		_, err := RefreshKnowledgeCard(alias, portalDir, portalsMeta, now, nil)
+		_, err := RefreshKnowledgeCard(alias, portalDir, workspace, "Portals", now, nil)
 		var readErr *FileReadError
 		if !errors.As(err, &readErr) || readErr.Kind != FileReadInvalidName {
 			t.Fatalf("alias %q: err = %v, want FileReadInvalidName", alias, err)
@@ -224,12 +226,12 @@ func checkInvalidPortalAliases(t *testing.T, now time.Time) {
 func checkOversizedConfigFile(t *testing.T, now time.Time) {
 	t.Helper()
 	portalDir := t.TempDir()
-	portalsMeta := filepath.Join(t.TempDir(), "Portals")
+	workspace := t.TempDir()
 	oversized := bytes.Repeat([]byte("a"), maxKnowledgeConfigFileBytes+1)
 	if err := os.WriteFile(filepath.Join(portalDir, "go.mod"), oversized, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := RefreshKnowledgeCard("big", portalDir, portalsMeta, now, nil)
+	_, err := RefreshKnowledgeCard("big", portalDir, workspace, "Portals", now, nil)
 	var readErr *FileReadError
 	if !errors.As(err, &readErr) || readErr.Kind != FileReadTooLarge {
 		t.Fatalf("oversized go.mod err = %v, want FileReadTooLarge", err)
@@ -250,8 +252,9 @@ func TestRefreshKnowledgeCardKeepsReadOnlyPortalUntouched(t *testing.T) {
 		_ = os.Chmod(goModPath, 0o600)
 	})
 
-	portalsMeta := filepath.Join(t.TempDir(), "Portals")
-	res, err := RefreshKnowledgeCard("ro-portal", portalDir, portalsMeta, time.Now(), nil)
+	workspace := t.TempDir()
+	portalsMeta := filepath.Join(workspace, "Portals")
+	res, err := RefreshKnowledgeCard("ro-portal", portalDir, workspace, "Portals", time.Now(), nil)
 	if err != nil {
 		t.Fatalf("RefreshKnowledgeCard on read-only portal: %v", err)
 	}
@@ -261,5 +264,187 @@ func TestRefreshKnowledgeCardKeepsReadOnlyPortalUntouched(t *testing.T) {
 	outPath := filepath.Join(portalsMeta, "ro-portal", schemas.KnowledgeCardFileName)
 	if _, statErr := os.Stat(outPath); statErr != nil {
 		t.Fatalf("expected workspace knowledge.json: %v", statErr)
+	}
+}
+
+func TestFixKnowledgeCardEmptyPortalDir(t *testing.T) {
+	portalDir := t.TempDir()
+	workspace := t.TempDir()
+	now := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+
+	res, err := RefreshKnowledgeCard("empty-repo", portalDir, workspace, "Portals", now, nil)
+	if err != nil {
+		t.Fatalf("RefreshKnowledgeCard(empty dir) = %v, want nil", err)
+	}
+	if !res.Refreshed {
+		t.Fatalf("expected Refreshed=true for empty portal dir")
+	}
+	if len(res.Card.Languages) != 0 || len(res.Card.TopLevelDirs) != 0 {
+		t.Fatalf("unexpected languages=%v dirs=%v, want empty", res.Card.Languages, res.Card.TopLevelDirs)
+	}
+	outPath := filepath.Join(workspace, "Portals", "empty-repo", schemas.KnowledgeCardFileName)
+	if _, statErr := os.Stat(outPath); statErr != nil {
+		t.Fatalf("expected knowledge.json for empty portal dir: %v", statErr)
+	}
+}
+
+func TestFixKnowledgeCardCacheMissOnPortalAliasMismatch(t *testing.T) {
+	portalDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(portalDir, "go.mod"), []byte("module example.com/m\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	workspace := t.TempDir()
+	now := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+
+	first, err := RefreshKnowledgeCard("svc", portalDir, workspace, "Portals", now, nil)
+	if err != nil || !first.Refreshed {
+		t.Fatalf("first RefreshKnowledgeCard = %+v, %v", first, err)
+	}
+	// Overwrite cached knowledge.json with matching hash/version but wrong portal alias.
+	tampered := first.Card
+	tampered.Portal = "other-portal"
+	raw, err := json.Marshal(tampered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outPath := filepath.Join(workspace, "Portals", "svc", schemas.KnowledgeCardFileName)
+	if writeErr := os.WriteFile(outPath, raw, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+
+	second, err := RefreshKnowledgeCard("svc", portalDir, workspace, "Portals", now.Add(time.Minute), nil)
+	if err != nil {
+		t.Fatalf("second RefreshKnowledgeCard = %v", err)
+	}
+	if !second.Refreshed || second.Card.Portal != "svc" {
+		t.Fatalf("expected cache miss and rewrite for portal alias mismatch, got refreshed=%v portal=%q",
+			second.Refreshed, second.Card.Portal)
+	}
+}
+
+func TestFixKnowledgeCardSkipsControlCharDirsAndRejectsControlAlias(t *testing.T) {
+	now := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+	portalDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(portalDir, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, badDir := range []string{"bad\ndir", "bad\rdir", "\x1b[31mred"} {
+		if err := os.Mkdir(filepath.Join(portalDir, badDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	workspace := t.TempDir()
+
+	res, err := RefreshKnowledgeCard("clean", portalDir, workspace, "Portals", now, nil)
+	if err != nil {
+		t.Fatalf("RefreshKnowledgeCard: %v", err)
+	}
+	if !slices.Equal(res.Card.TopLevelDirs, []string{"src"}) {
+		t.Fatalf("TopLevelDirs = %q, want [src]", res.Card.TopLevelDirs)
+	}
+
+	for _, badAlias := range []string{"bad\nalias", "bad\ralias", "\x1b[31mred", "tab\talias"} {
+		_, aliasErr := RefreshKnowledgeCard(badAlias, portalDir, workspace, "Portals", now, nil)
+		var readErr *FileReadError
+		if !errors.As(aliasErr, &readErr) || readErr.Kind != FileReadInvalidName {
+			t.Fatalf("alias %q: err = %v, want FileReadInvalidName", badAlias, aliasErr)
+		}
+	}
+}
+
+func TestFixKnowledgeCardRefusesNonRegularConfigFile(t *testing.T) {
+	now := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+	portalDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(portalDir, "go.mod"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	workspace := t.TempDir()
+
+	_, err := RefreshKnowledgeCard("dir-config", portalDir, workspace, "Portals", now, nil)
+	var readErr *FileReadError
+	if !errors.As(err, &readErr) || readErr.Kind != FileReadNotRegular {
+		t.Fatalf("RefreshKnowledgeCard(dir go.mod) = %v, want FileReadNotRegular", err)
+	}
+}
+
+func TestFixKnowledgeCardRefusesMetadataSymlink(t *testing.T) {
+	now := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+	portalDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(portalDir, "go.mod"), []byte("module example.com/s\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("symlinked Portals directory", func(t *testing.T) {
+		checkSymlinkedPortalsDir(t, portalDir, now)
+	})
+	t.Run("symlinked Portals alias directory", func(t *testing.T) {
+		checkSymlinkedPortalAliasDir(t, portalDir, now)
+	})
+	t.Run("workspace-escaping paths.portals", func(t *testing.T) {
+		checkWorkspaceEscapingPortalsPath(t, portalDir, now)
+	})
+}
+
+func checkSymlinkedPortalsDir(t *testing.T, portalDir string, now time.Time) {
+	t.Helper()
+	workspace := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(workspace, "Portals")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := RefreshKnowledgeCard("svc", portalDir, workspace, "Portals", now, nil)
+	var readErr *FileReadError
+	if !errors.As(err, &readErr) || readErr.Kind != FileReadSymlink {
+		t.Fatalf("RefreshKnowledgeCard(symlink Portals) = %v, want FileReadSymlink", err)
+	}
+	escapedPath := filepath.Join(outside, "svc", schemas.KnowledgeCardFileName)
+	if _, statErr := os.Stat(escapedPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("wrote knowledge.json outside workspace through symlinked Portals: statErr=%v", statErr)
+	}
+}
+
+func checkSymlinkedPortalAliasDir(t *testing.T, portalDir string, now time.Time) {
+	t.Helper()
+	workspace := t.TempDir()
+	outside := t.TempDir()
+	portalsDir := filepath.Join(workspace, "Portals")
+	if err := os.MkdirAll(portalsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(portalsDir, "svc")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := RefreshKnowledgeCard("svc", portalDir, workspace, "Portals", now, nil)
+	var readErr *FileReadError
+	if !errors.As(err, &readErr) || readErr.Kind != FileReadSymlink {
+		t.Fatalf("RefreshKnowledgeCard(symlink alias dir) = %v, want FileReadSymlink", err)
+	}
+	escapedPath := filepath.Join(outside, schemas.KnowledgeCardFileName)
+	if _, statErr := os.Stat(escapedPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("wrote knowledge.json outside workspace through symlinked alias dir: statErr=%v", statErr)
+	}
+}
+
+func checkWorkspaceEscapingPortalsPath(t *testing.T, portalDir string, now time.Time) {
+	t.Helper()
+	parent := t.TempDir()
+	workspace := filepath.Join(parent, "ws")
+	outside := filepath.Join(parent, "outside")
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, badRel := range []string{"../outside", outside, "/tmp/outside", "", ".", ".."} {
+		_, err := RefreshKnowledgeCard("svc", portalDir, workspace, badRel, now, nil)
+		var readErr *FileReadError
+		if !errors.As(err, &readErr) || readErr.Kind != FileReadInvalidName {
+			t.Fatalf("portalsRelPath %q: err = %v, want FileReadInvalidName", badRel, err)
+		}
+	}
+	escapedPath := filepath.Join(outside, "svc", schemas.KnowledgeCardFileName)
+	if _, statErr := os.Stat(escapedPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("wrote knowledge.json outside workspace: statErr=%v", statErr)
 	}
 }
