@@ -74,6 +74,9 @@ func (s *Store) recoverCorruptDB(ctx context.Context) error {
 }
 
 func (s *Store) writeRebuiltIndex(ctx context.Context, entries []memoryEntry) (int, error) {
+	if err := s.requireDB(); err != nil {
+		return 0, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err

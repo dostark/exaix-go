@@ -150,6 +150,8 @@ func memoryFailureCategory(ctx context.Context, err error) string {
 		return memoryCategoryPath
 	case errors.Is(err, memorystore.ErrFileTooLarge):
 		return memoryCategoryLarge
+	case errors.Is(err, l1.ErrOKFInvalid):
+		return memoryCategoryEntry
 	}
 	if _, ok := errors.AsType[*schemas.ValidationError](err); ok {
 		return memoryCategoryEntry

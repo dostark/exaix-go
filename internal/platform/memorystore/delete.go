@@ -39,6 +39,9 @@ func (s *Store) Delete(ctx context.Context, id, reason string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := s.requireDB(); err != nil {
+		return err
+	}
 	if strings.TrimSpace(id) == "" {
 		return ErrEntryNotFound
 	}
@@ -144,6 +147,9 @@ func (s *Store) reconcileDeleted(ctx context.Context) error {
 func (s *Store) applyTombstones(ctx context.Context, tombstones []tombstoneRow) error {
 	if len(tombstones) == 0 {
 		return nil
+	}
+	if err := s.requireDB(); err != nil {
+		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

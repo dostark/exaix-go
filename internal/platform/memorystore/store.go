@@ -73,6 +73,9 @@ const (
 	enableSecureDeleteSQL = `INSERT INTO memory_fts(memory_fts, rank) VALUES('secure-delete', 1)`
 )
 
+// ErrStoreUnavailable reports an operation attempted when the store database handle is unavailable.
+var ErrStoreUnavailable = errors.New("memory store database unavailable")
+
 // Store owns the derived memory index and the admitted Memory tree root.
 type Store struct {
 	db      *sql.DB
@@ -81,6 +84,13 @@ type Store struct {
 	runsDir string
 	now     func() time.Time
 	logger  *slog.Logger
+}
+
+func (s *Store) requireDB() error {
+	if s == nil || s.db == nil {
+		return ErrStoreUnavailable
+	}
+	return nil
 }
 
 // SetLogger configures the structured logger used by memorystore operations.
@@ -182,8 +192,25 @@ func wipeCorruptDB(dbPath string) error {
 	if err != nil {
 		return err
 	}
+	dirRoot, err := os.OpenRoot(filepath.Dir(absolute))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrPathRefused, err)
+	}
+	defer func() { _ = dirRoot.Close() }()
+	base := filepath.Base(absolute)
 	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		if rmErr := os.Remove(absolute + suffix); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+		name := base + suffix
+		info, statErr := dirRoot.Lstat(name)
+		if errors.Is(statErr, fs.ErrNotExist) {
+			continue
+		}
+		if statErr != nil {
+			return statErr
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: non-regular db file %q", ErrPathRefused, name)
+		}
+		if rmErr := dirRoot.Remove(name); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 			return rmErr
 		}
 	}

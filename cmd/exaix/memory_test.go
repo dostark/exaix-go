@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/dostark/exaix-go/internal/core/l1"
 )
 
 func copyMemoryTree(t *testing.T, source, target string) {
@@ -268,4 +271,12 @@ func TestBuiltBinaryMemoryViewsMatchKept(t *testing.T) {
 	t.Run("execution views", func(t *testing.T) { assertMemoryExecutionViews(t, binary, root, explicit) })
 	t.Run("global views", func(t *testing.T) { assertMemoryGlobalViews(t, binary, root, explicit) })
 	t.Run("search and delete", func(t *testing.T) { assertMemorySearchAndDelete(t, binary, root, explicit) })
+}
+
+func TestFixMemoryFailureCategoryMapsOKFInvalid(t *testing.T) {
+	t.Parallel()
+	got := memoryFailureCategory(t.Context(), fmt.Errorf("okf parse: %w", l1.ErrOKFInvalid))
+	if got != memoryCategoryEntry {
+		t.Fatalf("memoryFailureCategory(ErrOKFInvalid) = %q, want %q", got, memoryCategoryEntry)
+	}
 }

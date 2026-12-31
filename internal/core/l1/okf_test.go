@@ -169,6 +169,122 @@ func TestOKFSupersedeChain(t *testing.T) {
 	}
 }
 
+func TestFixOKFSupersedeRejectsUntrustedLowerTrustAndCrossPortal(t *testing.T) {
+	target := OKFEntry{
+		ID:         "okf-target",
+		Portal:     "demo",
+		TrustLevel: schemas.MemoryTrustOperatorVerified,
+		Status:     OKFStatusActive,
+		Body:       "verified active guidance",
+	}
+	untrustedTarget := OKFEntry{
+		ID:         "okf-untrusted-target",
+		Portal:     "demo",
+		TrustLevel: schemas.MemoryTrustUntrusted,
+		Status:     OKFStatusActive,
+		Body:       "untrusted target",
+	}
+	attempts := []OKFEntry{
+		{
+			ID:         "okf-poison-untrusted",
+			Portal:     "demo",
+			TrustLevel: schemas.MemoryTrustUntrusted,
+			Status:     OKFStatusActive,
+			Supersedes: target.ID,
+			Body:       "untrusted poison",
+		},
+		{
+			ID:         "okf-poison-run-derived",
+			Portal:     "demo",
+			TrustLevel: schemas.MemoryTrustRunDerived,
+			Status:     OKFStatusActive,
+			Supersedes: target.ID,
+			Body:       "run-derived poison",
+		},
+		{
+			ID:         "okf-poison-imported",
+			Portal:     "demo",
+			TrustLevel: schemas.MemoryTrustImported,
+			Status:     OKFStatusActive,
+			Supersedes: target.ID,
+			Body:       "imported poison",
+		},
+		{
+			ID:         "okf-poison-operator",
+			Portal:     "demo",
+			TrustLevel: schemas.MemoryTrustOperator,
+			Status:     OKFStatusActive,
+			Supersedes: target.ID,
+			Body:       "lower-trust operator poison",
+		},
+		{
+			ID:         "okf-poison-cross-portal",
+			Portal:     "other",
+			TrustLevel: schemas.MemoryTrustOperatorVerified,
+			Status:     OKFStatusActive,
+			Supersedes: target.ID,
+			Body:       "cross-portal poison",
+		},
+		{
+			ID:         "okf-poison-untrusted-vs-untrusted",
+			Portal:     "demo",
+			TrustLevel: schemas.MemoryTrustUntrusted,
+			Status:     OKFStatusActive,
+			Supersedes: untrustedTarget.ID,
+			Body:       "untrusted cannot supersede even untrusted",
+		},
+	}
+
+	resolved := ResolveOKFSupersedeChain(append([]OKFEntry{target, untrustedTarget}, attempts...))
+	byID := make(map[string]OKFStatus, len(resolved))
+	for _, item := range resolved {
+		byID[item.ID] = item.Status
+	}
+	if byID[target.ID] != OKFStatusActive {
+		t.Fatalf("%s status = %q, want active", target.ID, byID[target.ID])
+	}
+	if byID[untrustedTarget.ID] != OKFStatusActive {
+		t.Fatalf("%s status = %q, want active", untrustedTarget.ID, byID[untrustedTarget.ID])
+	}
+
+	validSuperseder := OKFEntry{
+		ID:         "okf-valid-superseder",
+		Portal:     "demo",
+		TrustLevel: schemas.MemoryTrustOperatorVerified,
+		Status:     OKFStatusActive,
+		Supersedes: target.ID,
+		Body:       "authorized replacement",
+	}
+	resolvedValid := ResolveOKFSupersedeChain(append([]OKFEntry{target, validSuperseder}, attempts...))
+	for _, item := range resolvedValid {
+		if item.ID == target.ID && item.Status != OKFStatusSuperseded {
+			t.Fatalf("%s status with valid superseder = %q, want superseded", target.ID, item.Status)
+		}
+	}
+}
+
+func TestFixOKFValidateRejectsControlRuneInTags(t *testing.T) {
+	prior := OKFEntry{
+		ID:         "okf-prior",
+		Portal:     "demo",
+		TrustLevel: schemas.MemoryTrustOperator,
+		Status:     OKFStatusActive,
+	}
+	replacement := OKFEntry{
+		ID:         "okf-next",
+		Portal:     "demo",
+		TrustLevel: schemas.MemoryTrustOperator,
+		Status:     OKFStatusActive,
+		Tags:       []string{"ok", "bad\x07tag"},
+	}
+	if _, err := SupersedeOKFEntry(prior, replacement); !errors.Is(err, ErrOKFInvalid) {
+		t.Fatalf("SupersedeOKFEntry control rune in tags err = %v, want ErrOKFInvalid", err)
+	}
+	if _, err := FormatOKFEntry(replacement); !errors.Is(err, ErrOKFInvalid) {
+		t.Fatalf("FormatOKFEntry control rune in tags err = %v, want ErrOKFInvalid", err)
+	}
+}
+
 func TestOKFCodeHashStaleness(t *testing.T) {
 	entry := OKFEntry{
 		ID:       "okf-hash-1",

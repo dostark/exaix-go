@@ -45,6 +45,15 @@ const (
 	okfHeadingPrefix    = "# "
 )
 
+const (
+	okfTrustRankUnknown = iota - 1
+	okfTrustRankUntrusted
+	okfTrustRankRunDerived
+	okfTrustRankImported
+	okfTrustRankOperator
+	okfTrustRankOperatorVerified
+)
+
 // OKFEntry represents one git-tracked OKF YAML+Markdown memory entry.
 type OKFEntry struct {
 	ID         string
@@ -265,6 +274,9 @@ func validateOKFEntry(entry OKFEntry) error {
 	if slices.ContainsFunc(metadataFields, hasControlRune) {
 		return fmt.Errorf("%w: control character in metadata", ErrOKFInvalid)
 	}
+	if slices.ContainsFunc(entry.Tags, hasControlRune) {
+		return fmt.Errorf("%w: tag contains control character", ErrOKFInvalid)
+	}
 	return nil
 }
 
@@ -316,9 +328,6 @@ func FormatOKFEntry(entry OKFEntry) ([]byte, error) {
 	if len(entry.Tags) > 0 {
 		quoted := make([]string, 0, len(entry.Tags))
 		for _, tag := range entry.Tags {
-			if hasControlRune(tag) {
-				return nil, fmt.Errorf("%w: tag contains control character", ErrOKFInvalid)
-			}
 			quoted = append(quoted, strconv.Quote(tag))
 		}
 		b.WriteString(okfKeyTags + ": [" + strings.Join(quoted, ", ") + "]\n")
@@ -365,23 +374,65 @@ func SupersedeOKFEntry(prior, replacement OKFEntry) (OKFEntry, error) {
 	return next, nil
 }
 
+func okfTrustRank(trust schemas.MemoryTrust) int {
+	switch trust {
+	case schemas.MemoryTrustUntrusted:
+		return okfTrustRankUntrusted
+	case schemas.MemoryTrustRunDerived:
+		return okfTrustRankRunDerived
+	case schemas.MemoryTrustImported:
+		return okfTrustRankImported
+	case schemas.MemoryTrustOperator:
+		return okfTrustRankOperator
+	case schemas.MemoryTrustOperatorVerified:
+		return okfTrustRankOperatorVerified
+	default:
+		return okfTrustRankUnknown
+	}
+}
+
+func canSupersedeOKF(superseder, target OKFEntry) bool {
+	if superseder.Supersedes == "" || superseder.Supersedes != target.ID {
+		return false
+	}
+	if superseder.Status == OKFStatusPending || superseder.Status == OKFStatusDeleted {
+		return false
+	}
+	if superseder.TrustLevel == schemas.MemoryTrustUntrusted {
+		return false
+	}
+	if superseder.Portal != target.Portal {
+		return false
+	}
+	supersederRank := okfTrustRank(superseder.TrustLevel)
+	targetRank := okfTrustRank(target.TrustLevel)
+	return supersederRank >= okfTrustRankUntrusted && supersederRank >= targetRank
+}
+
 // ResolveOKFSupersedeChain returns a copy of entries where any entry targeted by a non-pending,
-// non-deleted entry's Supersedes field is marked OKFStatusSuperseded.
+// non-deleted, non-untrusted, same-portal entry with equal or higher trust rank is marked
+// OKFStatusSuperseded.
 func ResolveOKFSupersedeChain(entries []OKFEntry) []OKFEntry {
-	supersededIDs := make(map[string]bool)
+	superseders := make(map[string][]OKFEntry)
 	for _, entry := range entries {
-		if entry.Supersedes == "" {
+		if entry.Supersedes == "" || entry.Status == OKFStatusPending || entry.Status == OKFStatusDeleted {
 			continue
 		}
-		if entry.Status == OKFStatusPending || entry.Status == OKFStatusDeleted {
+		if entry.TrustLevel == schemas.MemoryTrustUntrusted {
 			continue
 		}
-		supersededIDs[entry.Supersedes] = true
+		superseders[entry.Supersedes] = append(superseders[entry.Supersedes], entry)
 	}
 	resolved := slices.Clone(entries)
 	for i := range resolved {
-		if supersededIDs[resolved[i].ID] && resolved[i].Status != OKFStatusDeleted {
-			resolved[i].Status = OKFStatusSuperseded
+		if resolved[i].Status == OKFStatusDeleted {
+			continue
+		}
+		for _, candidate := range superseders[resolved[i].ID] {
+			if canSupersedeOKF(candidate, resolved[i]) {
+				resolved[i].Status = OKFStatusSuperseded
+				break
+			}
 		}
 	}
 	return resolved

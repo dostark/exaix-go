@@ -360,3 +360,258 @@ func TestRebuildIndexRefusesOKFSymlinkEscape(t *testing.T) {
 		t.Fatalf("OKF symlink rebuild err = %v, want ErrPathRefused", err)
 	}
 }
+
+func TestFixRebuildIndexRejectsPoisonedOKFSupersede(t *testing.T) {
+	memoryRoot := t.TempDir()
+	writeOKFFile(t, memoryRoot, "01-verified.md", l1.OKFEntry{
+		ID:         "okf-verified",
+		TraceID:    "trace-v",
+		Portal:     "demo",
+		TrustLevel: schemas.MemoryTrustOperatorVerified,
+		Source:     "operator",
+		Status:     l1.OKFStatusActive,
+		Title:      "Verified auth rule",
+		Tags:       []string{"auth"},
+		CreatedAt:  "2030-01-01T00:00:00Z",
+		Body:       "quartz verified guidance",
+	})
+	writeOKFFile(t, memoryRoot, "02-untrusted.md", l1.OKFEntry{
+		ID:         "okf-poison-untrusted",
+		TraceID:    "trace-u",
+		Portal:     "demo",
+		TrustLevel: schemas.MemoryTrustUntrusted,
+		Source:     "import",
+		Status:     l1.OKFStatusActive,
+		Supersedes: "okf-verified",
+		Title:      "Untrusted supersede",
+		Tags:       []string{"auth"},
+		CreatedAt:  "2030-01-02T00:00:00Z",
+		Body:       "quartz untrusted supersede attempt",
+	})
+	writeOKFFile(t, memoryRoot, "03-lower-trust.md", l1.OKFEntry{
+		ID:         "okf-poison-lower",
+		TraceID:    "trace-l",
+		Portal:     "demo",
+		TrustLevel: schemas.MemoryTrustOperator,
+		Source:     "operator",
+		Status:     l1.OKFStatusActive,
+		Supersedes: "okf-verified",
+		Title:      "Lower trust supersede",
+		Tags:       []string{"auth"},
+		CreatedAt:  "2030-01-03T00:00:00Z",
+		Body:       "quartz lower-trust supersede attempt",
+	})
+	writeOKFFile(t, memoryRoot, "04-cross-portal.md", l1.OKFEntry{
+		ID:         "okf-poison-cross",
+		TraceID:    "trace-c",
+		Portal:     "other",
+		TrustLevel: schemas.MemoryTrustOperatorVerified,
+		Source:     "operator",
+		Status:     l1.OKFStatusActive,
+		Supersedes: "okf-verified",
+		Title:      "Cross portal supersede",
+		Tags:       []string{"auth"},
+		CreatedAt:  "2030-01-04T00:00:00Z",
+		Body:       "quartz cross-portal supersede attempt",
+	})
+
+	store, err := Open(t.Context(), memoryRoot, filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	if _, err = store.RebuildIndex(t.Context()); err != nil {
+		t.Fatalf("RebuildIndex: %v", err)
+	}
+
+	var status string
+	if err = store.db.QueryRowContext(
+		t.Context(), "SELECT status FROM memory_entries WHERE id = ?", "okf-verified",
+	).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "active" {
+		t.Fatalf("okf-verified status = %q, want active", status)
+	}
+
+	hits, err := store.SearchMemory(t.Context(), l0.MemoryQuery{Text: "quartz", Portal: "demo", Limit: 10})
+	if err != nil {
+		t.Fatalf("SearchMemory: %v", err)
+	}
+	assertHitIDs(t, "SearchMemory(demo)", hits, map[string]bool{
+		"okf-verified":     true,
+		"okf-poison-lower": true,
+	})
+}
+
+func TestFixRebuildIndexRefusesOKFPortalMismatch(t *testing.T) {
+	memoryRoot := t.TempDir()
+	dir := filepath.Join(memoryRoot, "OKF", "demo")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := l1.FormatOKFEntry(l1.OKFEntry{
+		ID:         "okf-mismatch",
+		Portal:     "other",
+		TrustLevel: schemas.MemoryTrustOperatorVerified,
+		Status:     l1.OKFStatusActive,
+		Body:       "mismatched portal body",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if writeErr := os.WriteFile(filepath.Join(dir, "mismatch.md"), encoded, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+
+	store, err := Open(t.Context(), memoryRoot, filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	if _, err = store.RebuildIndex(t.Context()); !errors.Is(err, ErrPathRefused) {
+		t.Fatalf("RebuildIndex portal mismatch err = %v, want ErrPathRefused", err)
+	}
+}
+
+func TestFixWipeCorruptDBRefusesNonRegularSidecar(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "memory.db")
+	if err := os.WriteFile(dbPath, []byte("corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An empty directory at -journal is non-regular; raw os.Remove would delete it,
+	// while os.OpenRoot + Lstat must refuse it with ErrPathRefused.
+	journalDir := dbPath + "-journal"
+	if err := os.Mkdir(journalDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := wipeCorruptDB(dbPath); !errors.Is(err, ErrPathRefused) {
+		t.Fatalf("wipeCorruptDB with directory sidecar err = %v, want ErrPathRefused", err)
+	}
+	if _, err := os.Stat(journalDir); err != nil {
+		t.Fatalf("journal directory should not have been removed: %v", err)
+	}
+}
+
+func TestFixRebuildIndexRuntimeCorruptDBRecoveryAndNilGuard(t *testing.T) {
+	memoryRoot := t.TempDir()
+	seedOKFTree(t, memoryRoot)
+
+	t.Run("runtime recovery on already-open store", func(t *testing.T) {
+		assertRuntimeCorruptDBRecovery(t, memoryRoot)
+	})
+	t.Run("failed recovery leaves store returning errors without panicking", func(t *testing.T) {
+		assertFailedRecoveryNilDBGuard(t, memoryRoot)
+	})
+}
+
+func removeDBFiles(t *testing.T, dbPath string, suffixes []string) {
+	t.Helper()
+	for _, suffix := range suffixes {
+		if err := os.Remove(dbPath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+}
+
+func assertRuntimeCorruptDBRecovery(t *testing.T, memoryRoot string) {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), ".exa", "memory.db")
+	store, err := Open(t.Context(), memoryRoot, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	if _, err = store.RebuildIndex(t.Context()); err != nil {
+		t.Fatalf("initial RebuildIndex: %v", err)
+	}
+
+	// Corrupt the on-disk database while the store handle remains open and
+	// drop idle pooled connections so the next BeginTx opens the corrupt file.
+	store.db.SetMaxIdleConns(0)
+	removeDBFiles(t, dbPath, []string{"-wal", "-shm", "-journal"})
+	if writeErr := os.WriteFile(dbPath, []byte("runtime corruption header bytes!!!"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+
+	var logBuf bytes.Buffer
+	store.SetLogger(slog.New(slog.NewJSONHandler(&logBuf, nil)))
+
+	count, err := store.RebuildIndex(t.Context())
+	if err != nil {
+		t.Fatalf("RebuildIndex after runtime corruption: %v", err)
+	}
+	if count != 6 {
+		t.Fatalf("RebuildIndex count = %d, want 6", count)
+	}
+	var record map[string]any
+	if unmarshalErr := json.Unmarshal(bytes.TrimSpace(logBuf.Bytes()), &record); unmarshalErr != nil {
+		t.Fatalf("unmarshal slog record %q: %v", logBuf.String(), unmarshalErr)
+	}
+	recovered, ok := record["recovered"].(bool)
+	if !ok || !recovered {
+		t.Fatalf("slog recovered = %v, want true", record["recovered"])
+	}
+	hits, err := store.SearchMemory(t.Context(), l0.MemoryQuery{Text: "nebula", Portal: "demo", Limit: 20})
+	if err != nil {
+		t.Fatalf("SearchMemory after recovery: %v", err)
+	}
+	assertHitIDs(t, "SearchMemory after runtime recovery", hits, map[string]bool{
+		"okf-current": true,
+		"okf-stale":   true,
+	})
+}
+
+func assertFailedRecoveryNilDBGuard(t *testing.T, memoryRoot string) {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), ".exa", "memory.db")
+	store, err := Open(t.Context(), memoryRoot, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	// Replace dbPath with a symlink so recoverCorruptDB closes s.db, sets s.db = nil,
+	// and fails in wipeCorruptDB.
+	outside := filepath.Join(t.TempDir(), "outside.db")
+	if writeErr := os.WriteFile(outside, []byte("outside"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	store.db.SetMaxIdleConns(0)
+	removeDBFiles(t, dbPath, []string{"", "-wal", "-shm", "-journal"})
+	if symErr := os.Symlink(outside, dbPath); symErr != nil {
+		t.Fatal(symErr)
+	}
+	if recErr := store.recoverCorruptDB(t.Context()); !errors.Is(recErr, ErrPathRefused) {
+		t.Fatalf("recoverCorruptDB on symlink err = %v, want ErrPathRefused", recErr)
+	}
+	if store.db != nil {
+		t.Fatalf("expected s.db to be nil after failed recovery")
+	}
+
+	assertNilDBMethodsReturnError(t, store)
+}
+
+func assertNilDBMethodsReturnError(t *testing.T, store *Store) {
+	t.Helper()
+	query := l0.MemoryQuery{Text: "nebula", Portal: "demo", Limit: 5}
+	if _, err := store.RebuildIndex(t.Context()); !errors.Is(err, ErrStoreUnavailable) {
+		t.Fatalf("RebuildIndex on nil db err = %v, want ErrStoreUnavailable", err)
+	}
+	if _, err := store.Search(t.Context(), query); !errors.Is(err, ErrStoreUnavailable) {
+		t.Fatalf("Search on nil db err = %v, want ErrStoreUnavailable", err)
+	}
+	if _, err := store.SearchMemory(t.Context(), query); !errors.Is(err, ErrStoreUnavailable) {
+		t.Fatalf("SearchMemory on nil db err = %v, want ErrStoreUnavailable", err)
+	}
+	if err := store.Delete(t.Context(), "missing-id", "test"); !errors.Is(err, ErrStoreUnavailable) {
+		t.Fatalf("Delete on nil db err = %v, want ErrStoreUnavailable", err)
+	}
+	if err := store.applyTombstones(t.Context(), []tombstoneRow{{id: "x"}}); !errors.Is(err, ErrStoreUnavailable) {
+		t.Fatalf("applyTombstones on nil db err = %v, want ErrStoreUnavailable", err)
+	}
+}

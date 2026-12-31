@@ -2,6 +2,7 @@ package memorystore
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -206,6 +207,13 @@ func collectPortalOKFEntries(root *os.Root, portal string) ([]l1.OKFEntry, []str
 		}
 		if okf.Portal == "" {
 			okf.Portal = portal
+		} else if okf.Portal != portal {
+			return nil, nil, fmt.Errorf(
+				"%w: okf portal %q does not match directory %q",
+				ErrPathRefused,
+				okf.Portal,
+				portal,
+			)
 		}
 		parsed = append(parsed, okf)
 		timestamps = append(timestamps, fileTimestamp(root, rel))

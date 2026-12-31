@@ -67,6 +67,9 @@ func (s *Store) search(ctx context.Context, q l0.MemoryQuery, includeGlobal bool
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := s.requireDB(); err != nil {
+		return nil, err
+	}
 	limit := normalizedLimit(q.Limit)
 	tokens := queryTokens(q.Text)
 	tags := normalizedTags(q.Tags)
