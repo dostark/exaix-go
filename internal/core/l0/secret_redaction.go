@@ -37,23 +37,30 @@ var (
 	)
 )
 
-func directSecretPatterns() []*regexp.Regexp {
-	return []*regexp.Regexp{
-		secretPEMPrivateKey,
-		secretAnthropicKey,
-		secretSKKey,
-		secretGitHubClassic,
-		secretGitHubFine,
-		secretGoogleAPIKey,
-		secretAWSAccessKey,
-		secretSlackToken,
+type guardedSecretPattern struct {
+	pattern *regexp.Regexp
+	mayHave func(string) bool
+}
+
+func directSecretPatterns() []guardedSecretPattern {
+	return []guardedSecretPattern{
+		{secretPEMPrivateKey, func(s string) bool { return strings.Contains(s, "-----BEGIN ") }},
+		{secretAnthropicKey, func(s string) bool { return strings.Contains(s, "sk-ant-") }},
+		{secretSKKey, func(s string) bool { return strings.Contains(s, "sk-") }},
+		{secretGitHubClassic, func(s string) bool { return strings.Contains(s, "gh") }},
+		{secretGitHubFine, func(s string) bool { return strings.Contains(s, "github_pat_") }},
+		{secretGoogleAPIKey, func(s string) bool { return strings.Contains(s, "AIza") }},
+		{secretAWSAccessKey, func(s string) bool {
+			return strings.Contains(s, "AKIA") || strings.Contains(s, "ASIA")
+		}},
+		{secretSlackToken, func(s string) bool { return strings.Contains(s, "xox") }},
 	}
 }
 
-func prefixSecretPatterns() []*regexp.Regexp {
-	return []*regexp.Regexp{
-		secretAuthBearer,
-		secretGenericKV,
+func prefixSecretPatterns() []guardedSecretPattern {
+	return []guardedSecretPattern{
+		{secretAuthBearer, func(s string) bool { return strings.Contains(s, ":") }},
+		{secretGenericKV, func(s string) bool { return strings.ContainsAny(s, ":=") }},
 	}
 }
 
@@ -64,14 +71,20 @@ func RedactSecrets(text string) (redacted string, count int) {
 		return "", 0
 	}
 	redacted = text
-	for _, pattern := range directSecretPatterns() {
+	for _, entry := range directSecretPatterns() {
+		if !entry.mayHave(redacted) {
+			continue
+		}
 		var n int
-		redacted, n = replaceDirectSecrets(redacted, pattern)
+		redacted, n = replaceDirectSecrets(redacted, entry.pattern)
 		count += n
 	}
-	for _, pattern := range prefixSecretPatterns() {
+	for _, entry := range prefixSecretPatterns() {
+		if !entry.mayHave(redacted) {
+			continue
+		}
 		var n int
-		redacted, n = replacePrefixSecrets(redacted, pattern)
+		redacted, n = replacePrefixSecrets(redacted, entry.pattern)
 		count += n
 	}
 	return redacted, count
