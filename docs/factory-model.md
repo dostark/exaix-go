@@ -161,8 +161,9 @@ The plan gate compares the decision with the exact holdout set from frozen valid
   (`ambiguity`, `drift` or `policy`) and up to 20 bounded questions (`id`, `prompt`, `kind`,
   `options`; kinds `single_select`, `multi_select` and `free_text`; up to 20 options per question;
   unique question IDs). `EscalationEnvelope.ToEscalation` maps the reason to
-  `interview_required`, `blocked` or `approval_required`, requires the plan gate, joins the prompt
-  text into the escalation context, and keeps the options.
+  `interview_required`, `blocked` or `approval_required`, uses the caller-supplied decision and
+  `Context`, returns the questions separately, and sets `Escalation.Options` to the deduplicated
+  union of the question options. Prompt text is not joined into the context.
 - **Step outcome:** `schemas.StepOutcomeEnvelope` is the daemon classification of one step attempt.
   `schemas.StepOutcomeFromAttempt` builds it from the strict worker `attempt.StepResult` and the
   terminal attempt response without changing the worker artifact. Its status is `ok`, `blocked`,
@@ -451,8 +452,10 @@ state change must also name that digest. One decision wins a race; the other rec
 
 A reused `request_id` with the same operation, run, digest and (for revise) feedback replays the
 stored result with the current folded state and writes no new row, slot, view or revision. A retry
-of a retryable journal contention returns `journal_busy` (`journalstore.StoreBusy`). Missing or
-corrupt recovered content returns `run_content_unrecoverable`.
+of a retryable journal contention returns `journal_busy` (`journalstore.StoreBusy`). Plan control
+refuses a missing slot with `not_found` and a corrupt or malformed slot with
+`approval_binding_missing`. Startup recovery refuses missing or corrupt recovered content with
+`run_content_unrecoverable`.
 
 ### Approval grant version 2
 
@@ -1025,7 +1028,7 @@ tree without a merge: success returns the run to `awaiting_integration_approval`
 or validation failure parks it. Recovery from `verifying` follows the same path. Refusals are
 `STATE_CONFLICT` for the wrong state or a replayed ID for another run, `factory_branch_missing`,
 `tree_invalid`, `tree_unchanged`, `approval_binding_missing`, `unsupported_repository`,
-`unauthorized`, `bad_request`, `not_ready`, `stopping` and `store_error`. A replay of the same
+`unauthorized`, `bad_request`, `not_ready`, `stopping`, `busy` and `store_error`. A replay of the same
 `request_id` for the same run returns the stored result with the current state and writes nothing.
 
 ### Execution journal rows

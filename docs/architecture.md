@@ -102,11 +102,12 @@ snapshot.
 
 `exactl plan approve`, `reject` and `revise` send their operation on `daemon.sock`. The daemon
 checks the peer UID, resolves the active plan revision and its digest, and compares the requested
-digest. The three decisions share one immediate journal transaction: a stale digest appends a
-`plan.digest_stale` audit row, reject appends `plan.rejected` and cancels the run, revise appends
-`plan.revised` and returns the run to planning for the next revision using stored request content
-and bounded feedback, and approve appends the grant events and `plan.approved` row. The journal is
-the authority. The daemon handles one plan decision at a time, and a repeated request ID returns
+digest. The three decisions share one immediate journal transaction: reject appends `plan.rejected`
+and cancels the run, revise appends `plan.revised` and returns the run to planning for the next
+revision using stored request content and bounded feedback, and approve appends the grant events
+and `plan.approved` row. When the presented digest is stale, the decision transaction refuses, and
+the daemon then appends the `plan.digest_stale` audit row after that refusal, outside the decision
+transaction. The journal is the authority. The daemon handles one plan decision at a time, and a repeated request ID returns
 the stored result without repeating side effects; the handler does not watch for client
 disconnect, so a decision can still commit after the client stops waiting. A revise at revision 3
 refuses with `revision_limit_reached`.

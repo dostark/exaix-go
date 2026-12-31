@@ -78,7 +78,6 @@ type RunTreeReverifiedReader interface {
 
 // RunTreeReverifiedRunReader reads the committed run.tree_reverified rows of one run.
 type RunTreeReverifiedRunReader interface {
-	RunTreeReverifiedByRun(ctx context.Context, runID leaf.RunID) (RunTreeReverifiedState, bool, error)
 	// RunTreeReverifiedHistoryByRun returns the rows of one run in commit order.
 	RunTreeReverifiedHistoryByRun(ctx context.Context, runID leaf.RunID) ([]RunTreeReverifiedState, error)
 }

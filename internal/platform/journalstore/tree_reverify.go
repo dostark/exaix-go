@@ -53,15 +53,6 @@ func (s *Store) RunTreeReverifiedByRequestID(
 	})
 }
 
-// RunTreeReverifiedByRun reads the newest committed run.tree_reverified row of one run.
-func (s *Store) RunTreeReverifiedByRun(
-	ctx context.Context, runID leaf.RunID,
-) (l1.RunTreeReverifiedState, bool, error) {
-	return s.latestRunTreeReverified(ctx, func(state l1.RunTreeReverifiedState) bool {
-		return state.RunID == runID
-	})
-}
-
 // RunTreeReverifiedHistoryByRun returns the committed run.tree_reverified rows of one run in commit order.
 func (s *Store) RunTreeReverifiedHistoryByRun(
 	ctx context.Context, runID leaf.RunID,

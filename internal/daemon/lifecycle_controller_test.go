@@ -390,15 +390,6 @@ type lifecycleReverifiedRunReader struct {
 	state l1.RunTreeReverifiedState
 }
 
-func (r *lifecycleReverifiedRunReader) RunTreeReverifiedByRun(
-	_ context.Context, runID leaf.RunID,
-) (l1.RunTreeReverifiedState, bool, error) {
-	if r.state.RunID != runID {
-		return l1.RunTreeReverifiedState{}, false, nil
-	}
-	return r.state, true, nil
-}
-
 func (r *lifecycleReverifiedRunReader) RunTreeReverifiedHistoryByRun(
 	_ context.Context, runID leaf.RunID,
 ) ([]l1.RunTreeReverifiedState, error) {

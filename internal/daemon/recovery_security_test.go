@@ -46,6 +46,50 @@ func alterRecoveryRunDefinition(t *testing.T, f *planFixture) {
 	f.replaceSlot(l1.RunSlotRun, "definition", f.encodeRun(run))
 }
 
+func alterRecoveryRequestIngressFields(
+	t *testing.T, f *planFixture, mutate func(*schemas.IngressProvenance),
+) {
+	t.Helper()
+	raw, err := f.directory().ReadRunContent(
+		t.Context(), l1.RunSlot{Kind: l1.RunSlotRequest, Item: "ingress"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := schemas.DecodeFactoryRequest(raw, schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutate(&request.Ingress)
+	altered, err := schemas.EncodeFactoryRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.replaceSlot(l1.RunSlotRequest, "ingress", altered)
+}
+
+func assertRecoveryRefusesTamperedContent(
+	t *testing.T, mutate func(t *testing.T, f *planFixture),
+) {
+	t.Helper()
+	f := newPlanFixture(t, func(s *planFixtureSpec) {
+		s.states = []leaf.RunState{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval}
+	})
+	publishRecoveryAdmission(t, f, recoveryRequestSource(f.run.RunID))
+	mutate(t, f)
+	views := &recordingPlanViews{}
+	cont := newRecoveryContinuation(t, f, views, &queuedPlanAttempts{})
+	err := cont.RenderPlanView(t.Context(), f.run.RunID)
+	if reason, ok := runContentRefusalForTest(err); !ok ||
+		reason != daemon.PlanReasonRunContentUnrecoverable {
+		t.Fatalf("RenderPlanView error = %v, want %s", err,
+			daemon.PlanReasonRunContentUnrecoverable)
+	}
+	if writes := views.snapshot(); len(writes) != 0 {
+		t.Fatalf("view writes = %+v, want none", writes)
+	}
+}
+
 func TestSecurityRecoveryRefusesTamperedAdmissionSlots(t *testing.T) {
 	cases := map[string]func(t *testing.T, f *planFixture){
 		"swapped request source":  alterRecoveryRequestSource,
@@ -64,22 +108,29 @@ func TestSecurityRecoveryRefusesTamperedAdmissionSlots(t *testing.T) {
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
-			f := newPlanFixture(t, func(s *planFixtureSpec) {
-				s.states = []leaf.RunState{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval}
+			assertRecoveryRefusesTamperedContent(t, mutate)
+		})
+	}
+}
+
+func TestSecurityRecoveryRefusesTamperedIngressFields(t *testing.T) {
+	cases := map[string]func(t *testing.T, f *planFixture){
+		"signature_ref": func(t *testing.T, f *planFixture) {
+			t.Helper()
+			alterRecoveryRequestIngressFields(t, f, func(ingress *schemas.IngressProvenance) {
+				ingress.SignatureRef = schemas.Set("receipt-1")
 			})
-			publishRecoveryAdmission(t, f, recoveryRequestSource(f.run.RunID))
-			mutate(t, f)
-			views := &recordingPlanViews{}
-			cont := newRecoveryContinuation(t, f, views, &queuedPlanAttempts{})
-			err := cont.RenderPlanView(t.Context(), f.run.RunID)
-			if reason, ok := runContentRefusalForTest(err); !ok ||
-				reason != daemon.PlanReasonRunContentUnrecoverable {
-				t.Fatalf("RenderPlanView error = %v, want %s", err,
-					daemon.PlanReasonRunContentUnrecoverable)
-			}
-			if writes := views.snapshot(); len(writes) != 0 {
-				t.Fatalf("view writes = %+v, want none", writes)
-			}
+		},
+		"parent_trace_ids": func(t *testing.T, f *planFixture) {
+			t.Helper()
+			alterRecoveryRequestIngressFields(t, f, func(ingress *schemas.IngressProvenance) {
+				ingress.ParentTraceIDs = []string{"trace-1"}
+			})
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			assertRecoveryRefusesTamperedContent(t, mutate)
 		})
 	}
 }

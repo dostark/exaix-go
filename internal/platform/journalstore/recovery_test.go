@@ -111,8 +111,7 @@ func TestPlanRevisedByRunReadsLatestStrictRow(t *testing.T) {
 	}
 }
 
-//nolint:gocyclo // The test checks latest, history, request replay, tx replay and corrupt-row refusals.
-func TestRunTreeReverifiedByRunAndRequestReadLatestStrictRow(t *testing.T) {
+func TestRunTreeReverifiedByRequestIDReadsLatestStrictRow(t *testing.T) {
 	store := createdJournal(t)
 	first := l1.RunTreeReverifiedState{
 		RunID: "run-1", RequestID: "reverify-1", BaseSHA: testApprovalDigestA,
@@ -129,15 +128,8 @@ func TestRunTreeReverifiedByRunAndRequestReadLatestStrictRow(t *testing.T) {
 	appendDecisionRow(t, store, "reverified-1", daemon.EventRunTreeReverified, first)
 	appendDecisionRow(t, store, "reverified-2", daemon.EventRunTreeReverified, second)
 	appendDecisionRow(t, store, "reverified-other", daemon.EventRunTreeReverified, other)
-	got, found, err := store.RunTreeReverifiedByRun(t.Context(), "run-1")
-	if err != nil || !found || got != second {
-		t.Fatalf("RunTreeReverifiedByRun = %+v, found=%t, err=%v; want %+v", got, found, err, second)
-	}
-	if _, found, err = store.RunTreeReverifiedByRun(t.Context(), "run-absent"); err != nil || found {
-		t.Fatalf("absent RunTreeReverifiedByRun found=%t err=%v; want false nil", found, err)
-	}
-	if got, found, err = store.RunTreeReverifiedByRequestID(t.Context(), "reverify-1"); err != nil ||
-		!found || got != first {
+	got, found, err := store.RunTreeReverifiedByRequestID(t.Context(), "reverify-1")
+	if err != nil || !found || got != first {
 		t.Fatalf("RunTreeReverifiedByRequestID = %+v, found=%t, err=%v; want %+v", got, found, err, first)
 	}
 	history, err := store.RunTreeReverifiedHistoryByRun(t.Context(), "run-1")
@@ -163,7 +155,7 @@ func TestRunTreeReverifiedByRunAndRequestReadLatestStrictRow(t *testing.T) {
 	corrupt := createdJournal(t)
 	insertRawJournalRow(t, corrupt, "bad-reverified", "run-1",
 		daemon.EventRunTreeReverified, `{"run_id":"run-1"}`)
-	if _, _, err = corrupt.RunTreeReverifiedByRun(t.Context(), "run-1"); KindOf(err) != StoreNotJournal {
+	if _, _, err = corrupt.RunTreeReverifiedByRequestID(t.Context(), "reverify-1"); KindOf(err) != StoreNotJournal {
 		t.Fatalf("corrupt reverified error = %v, kind %q; want %q", err, KindOf(err), StoreNotJournal)
 	}
 }

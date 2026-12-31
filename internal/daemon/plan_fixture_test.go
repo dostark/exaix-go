@@ -475,16 +475,6 @@ func (j *planJournal) RunTreeReverifiedHistoryByRequestID(
 	return matched, nil
 }
 
-func (j *planJournal) RunTreeReverifiedByRun(
-	ctx context.Context, runID leaf.RunID,
-) (l1.RunTreeReverifiedState, bool, error) {
-	history, err := j.RunTreeReverifiedHistoryByRun(ctx, runID)
-	if err != nil || len(history) == 0 {
-		return l1.RunTreeReverifiedState{}, false, err
-	}
-	return history[len(history)-1], true, nil
-}
-
 func (j *planJournal) RunTreeReverifiedHistoryByRun(
 	_ context.Context, runID leaf.RunID,
 ) ([]l1.RunTreeReverifiedState, error) {

@@ -220,7 +220,9 @@ func verifyRequestIngress(
 	return request.Ingress.Source == leaf.IngressLocal &&
 		request.Ingress.SourceRef == filename &&
 		request.Ingress.ExternalEventID == filename &&
-		request.Ingress.SenderClaim == string(run.Requester.Subject)
+		request.Ingress.SenderClaim == string(run.Requester.Subject) &&
+		request.Ingress.SignatureRef.IsAbsent() &&
+		len(request.Ingress.ParentTraceIDs) == 0
 }
 
 // loadVerifiedRunDefinition reads the run definition slot and verifies its admission digest.
