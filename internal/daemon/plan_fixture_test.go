@@ -27,7 +27,7 @@ const (
 	planOwnerUID     = uint32(1000)
 	planSubject      = "uid:1000"
 	planAlias        = "app"
-	planBaseSHA      = "0000000000000000000000000000000000000000"
+	planBaseSHA      = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	planApprovedAt   = "2026-03-04T05:06:07.891Z"
 	planGeneration   = uint64(7)
 	planConfigGen    = "config-generation-1"
@@ -1028,6 +1028,62 @@ func (f *planFixture) replaceSlot(kind, item string, data []byte) {
 	f.publish(kind, item, data)
 }
 
+// tamperRunDefinition replaces the run definition slot after admission with an edited run.
+func (f *planFixture) tamperRunDefinition(edit func(*schemas.Run)) {
+	f.t.Helper()
+	run := f.run
+	edit(&run)
+	f.replaceSlot(l1.RunSlotRun, "definition", f.encodeRun(run))
+}
+
+// isZeroBaseSHA reports whether a base SHA is the placeholder or zero object id.
+func isZeroBaseSHA(raw string) bool {
+	return raw == "" || raw == strings.Repeat("0", len(raw))
+}
+
+// approvedPlaceholder approves one run with a valid portal base and then restores its placeholder base in the
+// stored approval and grant for executor and verification fixtures that model an already approved run.
+func (f *planFixture) approvedPlaceholder() {
+	f.t.Helper()
+	raw, err := f.directory().ReadRunContent(
+		f.t.Context(), l1.RunSlot{Kind: l1.RunSlotRun, Item: "definition"},
+	)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	valid := f.run
+	valid.Repository.BaseSHA = planBaseSHA
+	validRaw := f.encodeRun(valid)
+	originalDigest := daemon.PlanReplyDigest(raw)
+	f.replaceSlot(l1.RunSlotRun, "definition", validRaw)
+	f.setAdmissionDigest(daemon.PlanReplyDigest(validRaw))
+	f.journal.removeRows(daemon.EventRequestPortalBound)
+	f.bindSubmission(map[string]any{"submitted_base_sha": planBaseSHA})
+	f.approved()
+	f.replaceSlot(l1.RunSlotRun, "definition", raw)
+	f.setAdmissionDigest(originalDigest)
+	f.editGrant(f.grantSlots()[0], func(g *schemas.ApprovalGrant) {
+		g.BaseRevision = f.run.Repository.BaseSHA
+	})
+	f.editApprovalRow(func(s *l1.PlanApprovalState) { s.BaseRevision = f.run.Repository.BaseSHA })
+}
+
+// setAdmissionDigest rewrites the admission state-event content digest of the fixture journal.
+func (f *planFixture) setAdmissionDigest(digest leaf.Digest) {
+	f.t.Helper()
+	f.journal.mu.Lock()
+	defer f.journal.mu.Unlock()
+	for index := range f.journal.events {
+		event := &f.journal.events[index]
+		if event.Type == schemas.FactoryEventRunStateChanged && event.RecordID == planRunIDValue &&
+			event.RunState.IsSet() && event.RunState.Value == leaf.RunStatePlanning {
+			event.ContentDigest = digest
+			return
+		}
+	}
+	f.t.Fatal("no admission state event")
+}
+
 func (f *planFixture) rawSlot(kind, item string, descriptor []byte) {
 	f.store.mu.Lock()
 	defer f.store.mu.Unlock()
@@ -1042,11 +1098,15 @@ func (f *planFixture) stateEvent(state leaf.RunState, digest leaf.Digest) schema
 }
 
 func (f *planFixture) submission() map[string]any {
-	return map[string]any{
+	payload := map[string]any{
 		"alias": planAlias, "generation": planGeneration, "grant_id": "grant-portal-1",
 		"expires_at": "2026-03-04T06:00:00Z", "file_sha256": strings.Repeat("a", leaf.DigestHexLength),
 		"request_id": string(f.run.RequestID), "trace_id": planRunIDValue,
 	}
+	if base := f.run.Repository.BaseSHA; !isZeroBaseSHA(base) {
+		payload["submitted_base_sha"] = base
+	}
+	return payload
 }
 
 // bindSubmission replaces the portal submission row of the run; a nil map keeps the matching payload.

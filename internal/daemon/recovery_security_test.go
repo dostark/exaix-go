@@ -179,6 +179,47 @@ func publishSyntheticRecoveryAdmission(
 	t.Fatal("no run state event for admission digest")
 }
 
+//nolint:gocognit // The test checks matching, empty and mismatched portal base cases.
+func TestPortalSubmissionRequiresMatchingSubmittedBaseSHA(t *testing.T) {
+	cases := map[string]struct {
+		base       string
+		wantReason string
+	}{
+		"matching":   {planBaseSHA, ""},
+		"empty":      {"", daemon.PlanReasonApprovalBindingMissing},
+		"mismatched": {strings.Repeat("2", 40), daemon.PlanReasonApprovalBindingMissing},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newPlanFixture(t)
+			f.bindSubmission(map[string]any{"submitted_base_sha": tc.base})
+			if tc.wantReason == "" {
+				if shown := f.show(); !shown.OK || shown.Plan == nil || shown.Plan.BaseRevision != planBaseSHA {
+					t.Fatalf("show = %+v, want base revision %s", shown, planBaseSHA)
+				}
+				if result := f.approved(); result.State != leaf.RunStateAwaitingPlanApproval {
+					t.Fatalf("state = %q, want awaiting_plan_approval", result.State)
+				}
+				return
+			}
+			rows := len(f.journal.rows)
+			events := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged))
+			assertRefused(t, f.show(), tc.wantReason, "")
+			assertRefused(t, f.approve(), tc.wantReason, "")
+			if got := decisionRowCount(f); got != 0 {
+				t.Errorf("decision rows = %d, want none", got)
+			}
+			if len(f.journal.rows) != rows {
+				t.Errorf("rows = %d, want %d", len(f.journal.rows), rows)
+			}
+			if got := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged)); got != events {
+				t.Errorf("state events = %d, want %d", got, events)
+			}
+			f.assertNoApproval()
+		})
+	}
+}
+
 func TestRenderRecoveredPlanViewRefusesHostileRequestIDs(t *testing.T) {
 	cases := map[string]string{
 		"parent traversal": "../x",

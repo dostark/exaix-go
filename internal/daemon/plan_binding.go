@@ -47,7 +47,7 @@ func (c *PlanController) loadPlan(ctx context.Context, runID leaf.RunID) (stored
 	if err != nil {
 		return storedPlan{}, err
 	}
-	run, err := readRunDefinition(ctx, directory, runID)
+	run, err := readRunDefinition(ctx, directory, runID, storedRunEvents(ctx, c.cfg.Store))
 	if err != nil {
 		return storedPlan{}, err
 	}
@@ -61,13 +61,31 @@ func (c *PlanController) loadPlan(ctx context.Context, runID leaf.RunID) (stored
 	}, nil
 }
 
-func readRunDefinition(ctx context.Context, directory *l1.RunDirectory, runID leaf.RunID) (schemas.Run, error) {
+// runEventsSource reads the persisted transition events of one run.
+type runEventsSource func(runID leaf.RunID) ([]schemas.FactoryEvent, error)
+
+func storedRunEvents(ctx context.Context, store l1.RunStateReader) runEventsSource {
+	return func(runID leaf.RunID) ([]schemas.FactoryEvent, error) {
+		return store.RunEvents(ctx, runID)
+	}
+}
+
+func readRunDefinition(
+	ctx context.Context, directory *l1.RunDirectory, runID leaf.RunID, events runEventsSource,
+) (schemas.Run, error) {
 	raw, err := readPlanningSlot(ctx, directory, l1.RunSlotRun, runDefinitionSlotItem)
 	if err != nil {
 		return schemas.Run{}, err
 	}
 	run, err := schemas.DecodeRun(raw, schemas.DefaultLimits())
 	if err != nil || run.RunID != runID {
+		return schemas.Run{}, refusePlan(PlanReasonApprovalBindingMissing)
+	}
+	committed, err := events(runID)
+	if err != nil {
+		return schemas.Run{}, err
+	}
+	if !verifyRunDefinitionDigest(committed, runID, raw) {
 		return schemas.Run{}, refusePlan(PlanReasonApprovalBindingMissing)
 	}
 	return run, nil
@@ -144,7 +162,8 @@ func (c *PlanController) bindPortal(ctx context.Context, run schemas.Run, alias 
 func submissionMatches(submission l1.PortalSubmissionState, run schemas.Run, alias string) bool {
 	return submission.Alias == alias && (submission.Portal == "" || submission.Portal == alias) &&
 		submission.Generation > 0 && submission.TraceID == string(run.RunID) &&
-		submission.RequestID == string(run.RequestID)
+		submission.RequestID == string(run.RequestID) &&
+		submission.SubmittedBaseSHA != "" && submission.SubmittedBaseSHA == run.Repository.BaseSHA
 }
 
 func workspaceApprovalBinding(stored storedPlan, snapshot PlanningConfigSnapshot) portalBinding {

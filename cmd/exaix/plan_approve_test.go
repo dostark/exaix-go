@@ -116,7 +116,8 @@ func seedWorkspaceRun(t *testing.T, store *journalstore.Store, runs daemon.RunDi
 	plan := planFixtureBytes(t)
 	publishRunSlot(t, runs, planWorkspaceRunID, l1.RunSlotRun, "definition", run)
 	publishRunSlot(t, runs, planWorkspaceRunID, l1.RunSlotPlan, daemon.PlanSlotItem, plan)
-	seedPlanStates(t, newCheckpointedJournal(store, nil), planWorkspaceRunID, daemon.PlanReplyDigest(plan))
+	seedPlanStatesWithRunDigest(t, newCheckpointedJournal(store, nil), planWorkspaceRunID,
+		daemon.PlanReplyDigest(plan), daemon.PlanReplyDigest(run))
 }
 
 func planFixtureBytes(t *testing.T) []byte {
@@ -200,7 +201,7 @@ func (f planFixture) shown(t *testing.T) daemon.PlanResult {
 	return daemon.PlanResult{
 		RunID: planControllerRunID, RequestID: planControllerRequest, State: leaf.RunStateAwaitingPlanApproval,
 		PlanDigest: f.digest, ValidationDigest: validation, RepositoryID: "portal/app",
-		PortalGeneration: &generation, BaseRevision: strings.Repeat("0", 40),
+		PortalGeneration: &generation, BaseRevision: planControllerBaseSHA,
 	}
 }
 

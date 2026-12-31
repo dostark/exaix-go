@@ -83,7 +83,7 @@ func (c *PlanController) recheckStoredPlan(
 	ctx context.Context, tx l1.JournalTx, attempt *approvalAttempt,
 ) (schemas.Plan, error) {
 	before := attempt.stored
-	run, err := readRunDefinition(ctx, before.directory, attempt.command.runID)
+	run, err := readRunDefinition(ctx, before.directory, attempt.command.runID, tx.RunEvents)
 	if err != nil {
 		return schemas.Plan{}, err
 	}

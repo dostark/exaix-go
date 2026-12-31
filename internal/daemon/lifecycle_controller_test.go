@@ -924,6 +924,99 @@ func appendStoredReverifiedRow(t *testing.T, f *planFixture, state l1.RunTreeRev
 
 const daemonActorForTest = "daemon"
 
+// TestReverifyAndHandoffRefuseTamperedRunDefinition refuses a run definition changed after admission.
+//
+//nolint:gocognit,gocyclo // The test checks every tamper for re-verify and handoff.
+func TestReverifyAndHandoffRefuseTamperedRunDefinition(t *testing.T) {
+	tampers := map[string]func(*schemas.Run){
+		"non-code deliverable": func(run *schemas.Run) { run.Deliverable = leaf.DeliverableInvestigation },
+		"changed base sha":     func(run *schemas.Run) { run.Repository.BaseSHA = strings.Repeat("2", 40) },
+		"zeroed base sha":      func(run *schemas.Run) { run.Repository.BaseSHA = strings.Repeat("0", 40) },
+		"working branch":       func(run *schemas.Run) { run.WorkingBranch = "factory/evil" },
+	}
+	for name, tamper := range tampers {
+		t.Run("reverify "+name, func(t *testing.T) {
+			f := newPlanFixture(t, func(s *planFixtureSpec) {
+				s.states = []leaf.RunState{
+					leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting,
+					leaf.RunStateVerifying, leaf.RunStateAwaitingIntegrationApproval,
+				}
+			})
+			previousTree := strings.Repeat("c", 40)
+			newTree := strings.Repeat("d", 40)
+			head := l0.GitOID(strings.Repeat("e", 40))
+			git := &lifecyclePortalGit{
+				format: l0.GitObjectFormatSHA1, head: head, headFound: true, tree: l0.GitOID(newTree),
+			}
+			progress := &lifecycleProgress{progress: l1.StepProgress{
+				Committed: 1, Round: 1, Head: string(head), Tree: previousTree,
+			}}
+			notified := 0
+			handler, err := daemon.NewRunReverifyHandler(daemon.RunReverifyConfig{
+				Journal: f.journal, Runs: fixtureRunDirectory(f), Portals: newExecutorPortals(),
+				Progress: progress, Git: lifecycleGitResolver{git: git},
+				Notify:   func(leaf.RunID) { notified++ },
+				OwnerUID: planOwnerUID, Clock: planClockValue, NewID: f.newID,
+				Logger: slog.New(slog.NewJSONHandler(f.logs, nil)),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.tamperRunDefinition(tamper)
+			events := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged))
+			rows := len(f.journal.rows)
+			resp := handler.Handle(t.Context(), daemon.ControlRequest{
+				Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpRunReverify,
+				RunID: planRunIDValue, RequestID: "reverify-tamper",
+				Peer: daemon.PeerIdentity{UID: planOwnerUID},
+			})
+			if resp.OK || resp.Reverify != nil || resp.Reason != daemon.PlanReasonApprovalBindingMissing ||
+				resp.Message != "" {
+				t.Fatalf("reverify response = %+v, want reason %q", resp,
+					daemon.PlanReasonApprovalBindingMissing)
+			}
+			if got := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged)); got != events {
+				t.Errorf("state events = %d, want %d", got, events)
+			}
+			if len(f.journal.rows) != rows {
+				t.Errorf("rows = %d, want %d", len(f.journal.rows), rows)
+			}
+			if state := lastPlanRunState(f.journal.events); state != leaf.RunStateAwaitingIntegrationApproval {
+				t.Errorf("state = %q, want awaiting_integration_approval", state)
+			}
+			if notified != 0 {
+				t.Errorf("notifications = %d, want none", notified)
+			}
+			if got := len(f.journal.rowsOf(daemon.EventRunTreeReverified)); got != 0 {
+				t.Errorf("tree reverified rows = %d, want none", got)
+			}
+		})
+		t.Run("handoff "+name, func(t *testing.T) {
+			f := corePlanFixture(t)
+			f.approved()
+			f.tamperRunDefinition(tamper)
+			events := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged))
+			rows := len(f.journal.rows)
+			handoff := newTestHandoff(t, f, nil, nil)
+			err := handoff.StartApprovedRun(t.Context(), planRunIDValue)
+			var refusal *daemon.HandoffRefusal
+			if !errors.As(err, &refusal) || refusal.Reason != daemon.PlanReasonApprovalBindingMissing {
+				t.Fatalf("StartApprovedRun error = %v, want %s refusal", err,
+					daemon.PlanReasonApprovalBindingMissing)
+			}
+			if got := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged)); got != events {
+				t.Errorf("state events = %d, want %d", got, events)
+			}
+			if len(f.journal.rows) != rows {
+				t.Errorf("rows = %d, want %d", len(f.journal.rows), rows)
+			}
+			if state := lastPlanRunState(f.journal.events); state != leaf.RunStateAwaitingPlanApproval {
+				t.Errorf("state = %q, want awaiting_plan_approval", state)
+			}
+		})
+	}
+}
+
 func TestLifecycleControllerManualReverifySecondRunRefusesUnchangedTree(t *testing.T) {
 	f := newPlanFixture(t, func(s *planFixtureSpec) {
 		s.states = []leaf.RunState{

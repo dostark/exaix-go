@@ -227,6 +227,26 @@ func verifyRequestIngress(
 func loadVerifiedRunDefinition(
 	ctx context.Context, journal RunJournal, directory *l1.RunDirectory, runID leaf.RunID,
 ) ([]byte, schemas.Run, error) {
+	var raw []byte
+	var run schemas.Run
+	_, err := journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		loadedRaw, loadedRun, loadErr := loadVerifiedRunDefinitionTx(ctx, tx, directory, runID)
+		if loadErr != nil {
+			return loadErr
+		}
+		raw, run = loadedRaw, loadedRun
+		return nil
+	})
+	if err != nil {
+		return nil, schemas.Run{}, err
+	}
+	return raw, run, nil
+}
+
+// loadVerifiedRunDefinitionTx reads the run definition slot and verifies its admission digest inside tx.
+func loadVerifiedRunDefinitionTx(
+	ctx context.Context, tx l1.JournalTx, directory *l1.RunDirectory, runID leaf.RunID,
+) ([]byte, schemas.Run, error) {
 	raw, err := readRevisionSlot(ctx, directory, l1.RunSlotRun, runDefinitionSlotItem)
 	if err != nil {
 		return nil, schemas.Run{}, err
@@ -235,22 +255,42 @@ func loadVerifiedRunDefinition(
 	if err != nil || run.RunID != runID {
 		return nil, schemas.Run{}, corruptRunContent()
 	}
-	var events []schemas.FactoryEvent
-	_, err = journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
-		read, readErr := tx.RunEvents(runID)
-		if readErr != nil {
-			return readErr
-		}
-		events = read
-		return nil
-	})
+	valid, err := verifyRunDefinitionDigestTx(tx, runID, raw)
 	if err != nil {
 		return nil, schemas.Run{}, err
 	}
-	if !verifyRunDefinitionDigest(events, runID, raw) {
+	if !valid {
 		return nil, schemas.Run{}, corruptRunContent()
 	}
 	return raw, run, nil
+}
+
+// verifyRunDefinitionDigestTx reads the run events inside tx and verifies the admission content digest.
+func verifyRunDefinitionDigestTx(tx l1.JournalTx, runID leaf.RunID, runRaw []byte) (bool, error) {
+	events, err := tx.RunEvents(runID)
+	if err != nil {
+		return false, err
+	}
+	return verifyRunDefinitionDigest(events, runID, runRaw), nil
+}
+
+// verifyRunDefinitionDigestJournal verifies the admission content digest through a read-only transaction.
+func verifyRunDefinitionDigestJournal(
+	ctx context.Context, journal RunJournal, runID leaf.RunID, runRaw []byte,
+) (bool, error) {
+	var valid bool
+	_, err := journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		verified, verifyErr := verifyRunDefinitionDigestTx(tx, runID, runRaw)
+		if verifyErr != nil {
+			return verifyErr
+		}
+		valid = verified
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return valid, nil
 }
 
 // RecoverPlanning resumes an interrupted planning run or pending plan revision.

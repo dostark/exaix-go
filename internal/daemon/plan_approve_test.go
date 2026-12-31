@@ -127,37 +127,45 @@ func changedVerification() schemas.PortalVerification {
 }
 
 func TestApproveRechecksBindingInsideTransaction(t *testing.T) {
-	changeRun := func(edit func(*schemas.Run)) func(*planFixture) {
-		return func(f *planFixture) {
-			run := f.run
-			edit(&run)
-			f.replaceSlot(l1.RunSlotRun, "definition", f.encodeRun(run))
+	type bindingCase struct {
+		change func(*planFixture)
+		reason string
+	}
+	changeRun := func(edit func(*schemas.Run)) bindingCase {
+		return bindingCase{
+			change: func(f *planFixture) { f.tamperRunDefinition(edit) },
+			reason: daemon.PlanReasonApprovalBindingMissing,
 		}
 	}
-	cases := map[string]func(*planFixture){
+	conflict := func(change func(*planFixture)) bindingCase {
+		return bindingCase{change: change, reason: daemon.PlanReasonStateConflict}
+	}
+	cases := map[string]bindingCase{
 		"request":     changeRun(func(r *schemas.Run) { r.RequestID = "request-other" }),
 		"repository":  changeRun(func(r *schemas.Run) { r.Repository.ID = "portal/other" }),
 		"base ref":    changeRun(func(r *schemas.Run) { r.Repository.BaseRef = "dev" }),
 		"base":        changeRun(func(r *schemas.Run) { r.Repository.BaseSHA = strings.Repeat("1", 40) }),
 		"deliverable": changeRun(func(r *schemas.Run) { r.Deliverable = leaf.DeliverableInvestigation }),
 		"tenant":      changeRun(func(r *schemas.Run) { r.Requester.Tenant = schemas.Set(leaf.TenantID("t-2")) }),
-		"validation": func(f *planFixture) {
+		"validation": conflict(func(f *planFixture) {
 			f.config.set(func(s *daemon.PlanningConfigSnapshot) {
 				s.Config.Portals = []schemas.PortalPermissions{{
 					Alias: planAlias, Verification: schemas.Set(changedVerification()),
 				}}
 			})
-		},
-		"permission": func(f *planFixture) {
+		}),
+		"permission": conflict(func(f *planFixture) {
 			f.config.set(func(s *daemon.PlanningConfigSnapshot) { s.Config.Portals = nil })
-		},
-		"submission":         func(f *planFixture) { f.bindSubmission(map[string]any{"generation": 8}) },
-		"submission grant":   func(f *planFixture) { f.bindSubmission(map[string]any{"grant_id": "grant-portal-2"}) },
-		"missing submission": func(f *planFixture) { f.journal.removeRows(daemon.EventRequestPortalBound) },
-		"grant bytes": func(f *planFixture) {
+		}),
+		"submission": conflict(func(f *planFixture) { f.bindSubmission(map[string]any{"generation": 8}) }),
+		"submission grant": conflict(func(f *planFixture) {
+			f.bindSubmission(map[string]any{"grant_id": "grant-portal-2"})
+		}),
+		"missing submission": conflict(func(f *planFixture) { f.journal.removeRows(daemon.EventRequestPortalBound) }),
+		"grant bytes": conflict(func(f *planFixture) {
 			f.editGrant(f.grantSlots()[0], func(g *schemas.ApprovalGrant) { g.TenantID = "tenant-b" })
-		},
-		"grant removed": func(f *planFixture) { f.dropSlot(l1.RunSlotGrant, f.grantSlots()[0]) },
+		}),
+		"grant removed": conflict(func(f *planFixture) { f.dropSlot(l1.RunSlotGrant, f.grantSlots()[0]) }),
 	}
 	changed, err := schemas.ValidationBindingDigest([]schemas.PortalPermissions{{
 		Alias: planAlias, Verification: schemas.Set(changedVerification()),
@@ -165,11 +173,11 @@ func TestApproveRechecksBindingInsideTransaction(t *testing.T) {
 	if err != nil || changed == newPlanFixture(t).unapprovedResult().ValidationDigest {
 		t.Fatalf("changed verification digest = %q %v", changed, err)
 	}
-	for name, change := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newPlanFixture(t)
-			f.journal.beforeTx = func() { change(f) }
-			assertRefused(t, f.approve(), daemon.PlanReasonStateConflict, "")
+			f.journal.beforeTx = func() { tc.change(f) }
+			assertRefused(t, f.approve(), tc.reason, "")
 			f.assertNoApproval()
 		})
 	}
@@ -271,12 +279,21 @@ func TestApproveRejectsPlanStateDigestMismatch(t *testing.T) {
 	}
 	noEvents := func(f *planFixture) { f.journal.events = nil }
 	cases := map[string]struct {
-		change  func(*planFixture)
-		message string
+		change        func(*planFixture)
+		reason        string
+		message       string
+		insideReason  string
+		insideMessage string
 	}{
-		"latest event differs": {wrongLatest, ""},
-		// A run without a state event folds to queued, so the wrong-state refusal answers first.
-		"no state event": {noEvents, planConflictPrefix + "pending"},
+		"latest event differs": {
+			wrongLatest, daemon.PlanReasonStateConflict, "",
+			daemon.PlanReasonStateConflict, "",
+		},
+		// A run without an admission event has no verified run definition digest.
+		"no state event": {
+			noEvents, daemon.PlanReasonApprovalBindingMissing, "",
+			daemon.PlanReasonStateConflict, planConflictPrefix + "pending",
+		},
 	}
 	for name, tc := range cases {
 		for _, inside := range []bool{false, true} {
@@ -287,15 +304,20 @@ func TestApproveRejectsPlanStateDigestMismatch(t *testing.T) {
 				} else {
 					tc.change(f)
 				}
-				assertRefused(t, f.approve(), daemon.PlanReasonStateConflict, tc.message)
+				reason, message := tc.reason, tc.message
+				if inside {
+					reason, message = tc.insideReason, tc.insideMessage
+				}
+				assertRefused(t, f.approve(), reason, message)
 				f.assertNoApproval()
 			})
 		}
 	}
-	t.Run("earlier event differs", func(t *testing.T) {
+	t.Run("earlier admission event differs", func(t *testing.T) {
 		f := newPlanFixture(t)
 		f.journal.events[0].ContentDigest = otherDigest()
-		f.approved()
+		assertRefused(t, f.approve(), daemon.PlanReasonApprovalBindingMissing, "")
+		f.assertNoApproval()
 	})
 }
 
@@ -366,26 +388,54 @@ func TestApproveRefusesWrongState(t *testing.T) {
 	verified := append(slices.Clone(executed), leaf.RunStateVerifying)
 	gated := append(slices.Clone(verified), leaf.RunStateAwaitingIntegrationApproval)
 	cases := []struct {
-		status string
-		states []leaf.RunState
+		status  string
+		states  []leaf.RunState
+		reason  string
+		message string
 	}{
-		{"pending", nil},
-		{"pending", []leaf.RunState{planning}},
-		{"approved", executed},
-		{"approved", verified},
-		{"approved", gated},
-		{"approved", append(slices.Clone(gated), leaf.RunStateIntegrating)},
-		{"completed", append(slices.Clone(gated), leaf.RunStateIntegrating, leaf.RunStateIntegrated)},
-		{"completed", []leaf.RunState{planning, leaf.RunStateCompleted}},
-		{"failed", []leaf.RunState{planning, leaf.RunStateParked}},
-		{"failed", []leaf.RunState{planning, leaf.RunStateParked, leaf.RunStateEscalated}},
-		{"failed", []leaf.RunState{planning, leaf.RunStateFailed}},
-		{"failed", []leaf.RunState{planning, awaiting, leaf.RunStateCancelled}},
+		{"pending", nil, daemon.PlanReasonApprovalBindingMissing, ""},
+		{"pending", []leaf.RunState{planning}, daemon.PlanReasonStateConflict, planConflictPrefix + "pending"},
+		{"approved", executed, daemon.PlanReasonStateConflict, planConflictPrefix + "approved"},
+		{"approved", verified, daemon.PlanReasonStateConflict, planConflictPrefix + "approved"},
+		{"approved", gated, daemon.PlanReasonStateConflict, planConflictPrefix + "approved"},
+		{
+			"approved", append(slices.Clone(gated), leaf.RunStateIntegrating),
+			daemon.PlanReasonStateConflict, planConflictPrefix + "approved",
+		},
+		{
+			"completed", append(slices.Clone(gated), leaf.RunStateIntegrating, leaf.RunStateIntegrated),
+			daemon.PlanReasonStateConflict, planConflictPrefix + "completed",
+		},
+		{
+			"completed",
+			[]leaf.RunState{planning, leaf.RunStateCompleted},
+			daemon.PlanReasonStateConflict, planConflictPrefix + "completed",
+		},
+		{
+			"failed",
+			[]leaf.RunState{planning, leaf.RunStateParked},
+			daemon.PlanReasonStateConflict, planConflictPrefix + "failed",
+		},
+		{
+			"failed",
+			[]leaf.RunState{planning, leaf.RunStateParked, leaf.RunStateEscalated},
+			daemon.PlanReasonStateConflict, planConflictPrefix + "failed",
+		},
+		{
+			"failed",
+			[]leaf.RunState{planning, leaf.RunStateFailed},
+			daemon.PlanReasonStateConflict, planConflictPrefix + "failed",
+		},
+		{
+			"failed",
+			[]leaf.RunState{planning, awaiting, leaf.RunStateCancelled},
+			daemon.PlanReasonStateConflict, planConflictPrefix + "failed",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(fmt.Sprint(tc.states), func(t *testing.T) {
 			f := newPlanFixture(t, func(s *planFixtureSpec) { s.states = tc.states })
-			assertRefused(t, f.approve(), daemon.PlanReasonStateConflict, planConflictPrefix+tc.status)
+			assertRefused(t, f.approve(), tc.reason, tc.message)
 			f.assertNoApproval()
 		})
 	}

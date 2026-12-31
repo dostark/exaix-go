@@ -132,6 +132,7 @@ type execScenarioFixture struct {
 
 func newExecScenarioFixture(
 	t *testing.T, plan schemas.Plan, replies []string, injectOutside string,
+	baseFiles ...map[string]string,
 ) *execScenarioFixture {
 	t.Helper()
 	t.Setenv("EXA_COMPAT_TEST_API_KEY", fixtureCompletionKey)
@@ -152,6 +153,9 @@ func newExecScenarioFixture(
 		binary: binary, binDir: binDir, root: root, repo: repo, head: head,
 		config: configPath, body: body, journal: filepath.Join(root, planTestRuntime, "journal.db"),
 		startup: startup, requestID: execScenarioRequestID, format: l0.GitObjectFormatSHA1, server: server,
+	}
+	for _, files := range baseFiles {
+		f.commitBaseFiles(t, files)
 	}
 	f.seedRun(t, plan)
 	return f
@@ -396,7 +400,7 @@ func (f *execScenarioFixture) seedRun(t *testing.T, plan schemas.Plan) {
 			Requester: schemas.RunRequesterClaim{Subject: "local-operator"},
 			Agent:     schemas.RunAgent{Blueprint: "coder", Model: "local-test", Version: "1.0.0"},
 			Repository: schemas.RunRepository{
-				ID: "portal/" + execScenarioAlias, BaseRef: "main", BaseSHA: strings.Repeat("0", 40),
+				ID: "portal/" + execScenarioAlias, BaseRef: "main", BaseSHA: f.head,
 			},
 			WorkingBranch: "feat/exec-scenario", WorkflowVersion: "1.0.0",
 		})
@@ -446,18 +450,18 @@ func (f *execScenarioFixture) seedRun(t *testing.T, plan schemas.Plan) {
 		}}); err != nil {
 			t.Fatal(err)
 		}
-		seedScenarioPortalBound(t, store, f.repo)
+		seedScenarioPortalBound(t, store, f.repo, f.head)
 	})
 }
 
-func seedScenarioPortalBound(t *testing.T, store *journalstore.Store, target string) {
+func seedScenarioPortalBound(t *testing.T, store *journalstore.Store, target, baseSHA string) {
 	t.Helper()
 	payload, err := json.Marshal(map[string]any{
 		"alias": execScenarioAlias, "generation": 1,
 		"grant_id":    "grant-11111111-1111-4111-8111-111111111111",
 		"expires_at":  time.Now().UTC().Add(time.Hour).Format(time.RFC3339),
 		"file_sha256": strings.Repeat("a", 64), "request_id": string(execScenarioRequestID),
-		"trace_id": string(execScenarioRunID),
+		"trace_id": string(execScenarioRunID), "submitted_base_sha": baseSHA,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -922,12 +926,11 @@ func TestFixExecutionCommitLeavesOutIgnoredOutput(t *testing.T) {
 				scenarioChatReply(scenarioWriteTurn("src/a.txt", "covered")),
 				scenarioChatReply(scenarioCompleteTurn()),
 			}
-			f := newExecScenarioFixture(t, execScenarioSingleWritePlan(), replies, "build/out.o")
 			files := map[string]string{".gitignore": "/build/\n"}
 			if tracked != "" {
 				files[tracked] = ignoredContent
 			}
-			f.commitBaseFiles(t, files)
+			f := newExecScenarioFixture(t, execScenarioSingleWritePlan(), replies, "build/out.o", files)
 			d := f.start(t)
 			defer d.stop()
 			f.activatePortal(t)
@@ -952,9 +955,8 @@ func TestExecutionScenarioWithConfigDirectory(t *testing.T) {
 		scenarioChatReply(scenarioWriteTurn("src/a.txt", "covered")),
 		scenarioChatReply(scenarioCompleteTurn()),
 	}
-	f := newExecScenarioFixture(t, execScenarioSingleWritePlan(), replies, "")
 	files := map[string]string{"config/app.yml": "name: app\n"}
-	f.commitBaseFiles(t, files)
+	f := newExecScenarioFixture(t, execScenarioSingleWritePlan(), replies, "", files)
 	d := f.start(t)
 	defer d.stop()
 	f.activatePortal(t)

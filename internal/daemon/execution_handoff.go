@@ -234,6 +234,13 @@ func (h *ExecutionHandoff) loadRunDefinition(
 	if err != nil || run.RunID != runID {
 		return schemas.Run{}, &HandoffRefusal{Reason: PlanReasonApprovalBindingMissing}
 	}
+	valid, err := verifyRunDefinitionDigestJournal(ctx, h.cfg.Journal, runID, raw)
+	if err != nil {
+		return schemas.Run{}, err
+	}
+	if !valid {
+		return schemas.Run{}, &HandoffRefusal{Reason: PlanReasonApprovalBindingMissing}
+	}
 	return run, nil
 }
 

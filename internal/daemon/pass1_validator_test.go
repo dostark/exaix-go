@@ -404,7 +404,11 @@ func newPass1FixtureWithBase(
 	f.config.set(func(snap *daemon.PlanningConfigSnapshot) {
 		snap.Config.Tools.RunCommand = pass1RunConfig()
 	})
-	f.approved()
+	if isZeroBaseSHA(f.run.Repository.BaseSHA) {
+		f.approvedPlaceholder()
+	} else {
+		f.approved()
+	}
 	f.journal.events = append(f.journal.events, f.stateEvent(leaf.RunStateExecuting, f.planDigest))
 	state := &schedulerState{
 		runs: []leaf.RunID{planRunIDValue},

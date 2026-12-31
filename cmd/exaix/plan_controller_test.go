@@ -24,6 +24,7 @@ const (
 	planControllerRunID   = leaf.RunID("11111111-2222-4333-8444-555555555555")
 	planControllerRequest = leaf.RequestID("request-11111111")
 	planControllerView    = "request-11111111_plan.md"
+	planControllerBaseSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 )
 
 // seedPlanRun stores what a planned portal run leaves behind and returns the stored plan digest.
@@ -33,7 +34,7 @@ func seedPlanRun(t *testing.T, s *planningSetup, runs daemon.RunDirectoryFactory
 		RunID: planControllerRunID, RequestID: planControllerRequest, Deliverable: leaf.DeliverableCodeChange,
 		Requester:     schemas.RunRequesterClaim{Subject: "local-operator"},
 		Agent:         schemas.RunAgent{Blueprint: "coder", Model: "mock", Version: "1.0.0"},
-		Repository:    schemas.RunRepository{ID: "portal/app", BaseRef: "main", BaseSHA: strings.Repeat("0", 40)},
+		Repository:    schemas.RunRepository{ID: "portal/app", BaseRef: "main", BaseSHA: planControllerBaseSHA},
 		WorkingBranch: "feat/request-11111111", WorkflowVersion: "1.0.0",
 	})
 	if err != nil {
@@ -82,7 +83,7 @@ func seedPlanJournal(t *testing.T, s *planningSetup, digest, runDigest leaf.Dige
 	submission, err := json.Marshal(map[string]any{
 		"alias": "app", "generation": 1, "grant_id": "grant-portal-1", "expires_at": "2030-01-01T00:00:00Z",
 		"file_sha256": string(digest), "request_id": string(planControllerRequest),
-		"trace_id": string(planControllerRunID),
+		"trace_id": string(planControllerRunID), "submitted_base_sha": planControllerBaseSHA,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -96,12 +97,6 @@ func seedPlanJournal(t *testing.T, s *planningSetup, digest, runDigest leaf.Dige
 		t.Fatal(err)
 	}
 	seedPlanStatesWithRunDigest(t, s.journal, planControllerRunID, digest, runDigest)
-}
-
-// seedPlanStates appends the state events that leave a run in awaiting_plan_approval with this plan.
-func seedPlanStates(t *testing.T, journal *checkpointedJournal, runID leaf.RunID, digest leaf.Digest) {
-	t.Helper()
-	seedPlanStatesWithRunDigest(t, journal, runID, digest, digest)
 }
 
 func seedPlanStatesWithRunDigest(

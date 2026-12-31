@@ -45,6 +45,7 @@ type RunReverifyResult struct {
 // RunReverifyJournal is the journal contract of the manual re-verify handler.
 type RunReverifyJournal interface {
 	RunJournal
+	l1.RunStateReader
 	l1.RunTreeReverifiedReader
 	l1.RunTreeReverifiedRunReader
 }
@@ -193,6 +194,13 @@ func (h *RunReverifyHandler) readReverifyRun(
 	}
 	run, err := schemas.DecodeRun(rawRun, schemas.DefaultLimits())
 	if err != nil || run.RunID != runID {
+		return schemas.Run{}, nil, refusePlan(PlanReasonApprovalBindingMissing)
+	}
+	events, err := h.cfg.Journal.RunEvents(ctx, runID)
+	if err != nil {
+		return schemas.Run{}, nil, err
+	}
+	if !verifyRunDefinitionDigest(events, runID, rawRun) {
 		return schemas.Run{}, nil, refusePlan(PlanReasonApprovalBindingMissing)
 	}
 	return run, rawRun, nil

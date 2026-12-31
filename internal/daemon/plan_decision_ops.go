@@ -143,7 +143,7 @@ func (c *PlanController) loadDecisionRun(ctx context.Context, runID leaf.RunID) 
 	if err != nil {
 		return schemas.Run{}, err
 	}
-	return readRunDefinition(ctx, directory, runID)
+	return readRunDefinition(ctx, directory, runID, storedRunEvents(ctx, c.cfg.Store))
 }
 
 func decisionResult(
@@ -274,7 +274,7 @@ type decisionRecheck struct {
 func (c *PlanController) recheckDecisionTx(
 	ctx context.Context, tx l1.JournalTx, command planDecisionCommand, stored storedPlan,
 ) (decisionRecheck, error) {
-	run, err := readRunDefinition(ctx, stored.directory, command.runID)
+	run, err := readRunDefinition(ctx, stored.directory, command.runID, tx.RunEvents)
 	if err != nil {
 		return decisionRecheck{}, err
 	}

@@ -329,11 +329,12 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 	for _, edit := range edits {
 		edit(&opts)
 	}
+	if opts.baseSHA == "" {
+		opts.baseSHA = strings.Repeat("0", 40)
+	}
 	f := newPlanFixture(t, func(s *planFixtureSpec) {
 		s.plan = opts.plan
-		if opts.baseSHA != "" {
-			s.repository.BaseSHA = opts.baseSHA
-		}
+		s.repository.BaseSHA = opts.baseSHA
 	})
 	f.config.set(func(snap *daemon.PlanningConfigSnapshot) {
 		snap.Generation = "gen-1"
@@ -366,7 +367,11 @@ func newExecutorFixture(t *testing.T, edits ...func(*executorOptions)) *executor
 	}
 	f.publish(l1.RunSlotRequest, "ingress", requestBytes)
 	f.publish(l1.RunSlotSkills, daemon.SkillsSlotItem, resolvedSkillsBytes(t, opts.catalog, opts.approved...))
-	f.approved()
+	if isZeroBaseSHA(f.run.Repository.BaseSHA) {
+		f.approvedPlaceholder()
+	} else {
+		f.approved()
+	}
 	f.journal.events = append(f.journal.events, f.stateEvent(leaf.RunStateExecuting, f.planDigest))
 	grant := f.grant(f.grantSlots()[0])
 

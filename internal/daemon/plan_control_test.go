@@ -196,7 +196,7 @@ func TestShowWorkspaceRunReportsStateBeforeGrant(t *testing.T) {
 		RunID: planRunIDValue, RequestID: planRequestID, State: leaf.RunStatePlanning,
 		PlanDigest: f.planDigest, RepositoryID: "workspace",
 	})
-	if got := f.journal.readNames(); !reflect.DeepEqual(got, []string{"plan_revisions", "events"}) ||
+	if got := f.journal.readNames(); !reflect.DeepEqual(got, []string{"events", "plan_revisions", "events"}) ||
 		f.config.reads != 0 {
 		t.Errorf("reads = %v, config reads = %d", got, f.config.reads)
 	}

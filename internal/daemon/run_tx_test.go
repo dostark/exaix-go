@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -625,6 +626,88 @@ func TestPlanReadersResolveHighestRevisionWithoutInitialSlot(t *testing.T) {
 		if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err != nil {
 			t.Fatalf("ExecuteStep = %v", err)
 		}
+	})
+}
+
+// TestPlanDecisionAndApprovalRefuseTamperedRunDefinition refuses a run definition changed after admission.
+//
+//nolint:gocognit,gocyclo // The test checks every tamper and plan operation pair.
+func TestPlanDecisionAndApprovalRefuseTamperedRunDefinition(t *testing.T) {
+	tampers := map[string]func(*schemas.Run){
+		"non-code deliverable": func(run *schemas.Run) { run.Deliverable = leaf.DeliverableInvestigation },
+		"changed base sha":     func(run *schemas.Run) { run.Repository.BaseSHA = strings.Repeat("2", 40) },
+		"zeroed base sha":      func(run *schemas.Run) { run.Repository.BaseSHA = strings.Repeat("0", 40) },
+	}
+	operations := map[string]func(*planFixture) daemon.ControlResponse{
+		"approve": func(f *planFixture) daemon.ControlResponse { return f.approve() },
+		"reject": func(f *planFixture) daemon.ControlResponse {
+			return f.reject(f.rejectRequest("reject-tamper"))
+		},
+		"revise": func(f *planFixture) daemon.ControlResponse {
+			return f.revise(f.reviseRequest("revise-tamper", "split step two"))
+		},
+	}
+	for tamperName, tamper := range tampers {
+		for operationName, operation := range operations {
+			for _, inside := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s %s inside=%t", tamperName, operationName, inside), func(t *testing.T) {
+					f := newPlanFixture(t)
+					if inside {
+						f.journal.beforeTx = func() { f.tamperRunDefinition(tamper) }
+					} else {
+						f.tamperRunDefinition(tamper)
+					}
+					stateEvents := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged))
+					rows := len(f.journal.rows)
+					resp := operation(f)
+					if resp.OK || resp.Plan != nil || resp.Reason != daemon.PlanReasonApprovalBindingMissing ||
+						resp.Message != "" {
+						t.Fatalf("response = %+v, want reason %q", resp,
+							daemon.PlanReasonApprovalBindingMissing)
+					}
+					if got := decisionRowCount(f); got != 0 {
+						t.Errorf("decision rows = %d, want none", got)
+					}
+					if got := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged)); got != stateEvents {
+						t.Errorf("state events = %d, want %d", got, stateEvents)
+					}
+					if state := lastPlanRunState(f.journal.events); state != leaf.RunStateAwaitingPlanApproval {
+						t.Errorf("state = %q, want awaiting_plan_approval", state)
+					}
+					for _, event := range f.journal.eventsOf(schemas.FactoryEventRunStateChanged) {
+						if event.RunState.Value == leaf.RunStateCompleted {
+							t.Errorf("tampered run definition completed the run: %+v", event)
+						}
+					}
+					if len(f.journal.rows) != rows {
+						t.Errorf("rows = %d, want %d", len(f.journal.rows), rows)
+					}
+					f.assertNoApproval()
+				})
+			}
+		}
+	}
+	t.Run("workspace non-code completion refused", func(t *testing.T) {
+		f := newPlanFixture(t, func(s *planFixtureSpec) {
+			s.repository = workspaceRepository()
+			s.deliverable = leaf.DeliverableInvestigation
+			s.plan = lifecycleReportPlan()
+		})
+		f.tamperRunDefinition(func(run *schemas.Run) { run.Repository.BaseSHA = strings.Repeat("0", 40) })
+		events := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged))
+		assertRefused(t, f.approve(), daemon.PlanReasonApprovalBindingMissing, "")
+		if got := decisionRowCount(f); got != 0 {
+			t.Errorf("decision rows = %d, want none", got)
+		}
+		if got := len(f.journal.eventsOf(schemas.FactoryEventRunStateChanged)); got != events {
+			t.Errorf("state events = %d, want %d", got, events)
+		}
+		for _, event := range f.journal.eventsOf(schemas.FactoryEventRunStateChanged) {
+			if event.RunState.Value == leaf.RunStateCompleted {
+				t.Errorf("tampered run definition completed the run: %+v", event)
+			}
+		}
+		f.assertNoApproval()
 	})
 }
 
