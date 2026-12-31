@@ -857,7 +857,7 @@ check each result before you continue.
    error, stop. Do this step again in each new shell:
 
    ```bash
-   export TMPDIR="$(readlink -e '<daemon-tmpdir>')"; echo "${TMPDIR:?}"
+   TMPDIR='<daemon-tmpdir>'; export TMPDIR="$(readlink -e "${TMPDIR:?}")"; echo "${TMPDIR:?}"
    ```
 
 1. Find the names of the directories that you must keep: each kept directory of a quarantined attempt

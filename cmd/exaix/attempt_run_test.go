@@ -889,7 +889,8 @@ const (
 	daemonTempPlaceholder = "<daemon-tmpdir>"
 	keptNamePlaceholder   = "<kept-name>"
 	// The export selects the temporary directory for the cleanup commands.
-	documentedTempDirExport = `export TMPDIR="$(readlink -e '` + daemonTempPlaceholder + `')"; echo "${TMPDIR:?}"`
+	documentedTempDirExport = `TMPDIR='` + daemonTempPlaceholder +
+		`'; export TMPDIR="$(readlink -e "${TMPDIR:?}")"; echo "${TMPDIR:?}"`
 	// The search selects the attempt directories below TMPDIR, except one kept name.
 	orphanAttemptDirs = `find "${TMPDIR:?}" -mindepth 1 -maxdepth 1 -type d -name 'exaix-attempt-*' ! -name '` +
 		keptNamePlaceholder + `'`
