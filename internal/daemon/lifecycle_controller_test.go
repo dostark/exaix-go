@@ -691,8 +691,9 @@ func TestLifecycleControllerStepOutcomeEnvelopeRouting(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f := newSchedulerFixture(t, nil)
 			stateEventsBefore := len(f.f.journal.eventsOf(schemas.FactoryEventRunStateChanged))
+			ws := workspaceForEffectTest(schedulerAttemptA)
 			f.executor.onCall = func(context.Context, schedulerCall) (daemon.StepOutcome, error) {
-				return daemon.StepOutcome{Outcome: schemas.StepOutcomeEnvelope{
+				return daemon.StepOutcome{Workspace: ws, Outcome: schemas.StepOutcomeEnvelope{
 					SchemaVersion: 1, Status: schemas.StepOutcomeStatusNeedsHandover,
 					Summary: "handover needed", ArtifactPaths: []string{}, Discoveries: []string{},
 					RequestedDependencies: []string{},
@@ -716,6 +717,9 @@ func TestLifecycleControllerStepOutcomeEnvelopeRouting(t *testing.T) {
 			if len(records) != 1 || records[0]["run_id"] != planRunIDValue ||
 				records[0]["status"] != string(schemas.StepOutcomeStatusNeedsHandover) {
 				t.Fatalf("handover deferred records = %v", records)
+			}
+			if !slices.Equal(ws.released, []bool{false}) {
+				t.Fatalf("handover retained workspace releases = %v, want [false]", ws.released)
 			}
 			if len(f.f.journal.eventsOf(schemas.FactoryEventRunStateChanged)) != stateEventsBefore {
 				t.Fatalf("handover deferred added a state transition: %+v",

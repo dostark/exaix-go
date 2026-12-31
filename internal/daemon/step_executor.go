@@ -1144,6 +1144,15 @@ func (s *stepExecutor) finishFailedAttempt(ctx context.Context, state stepAttemp
 			Classification: state.classification, Taint: state.taint,
 		}, nil
 	}
+	if envelope.Status == schemas.StepOutcomeStatusNeedsHandover {
+		if err := state.prepared.releaseWorkspace(); err != nil {
+			return StepOutcome{}, err
+		}
+		return StepOutcome{
+			Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round,
+			Outcome: envelope,
+		}, nil
+	}
 	if err := s.failPrepared(
 		ctx, state.runID, state.step, state.round, state.grant, state.prepared, reason,
 	); err != nil {

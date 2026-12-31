@@ -2038,6 +2038,175 @@ func TestStepExecutorRealResultOutcomeEnvelope(t *testing.T) {
 	})
 }
 
+// billingFailureProvider returns one declared provider billing refusal on each provider call.
+type billingFailureProvider struct{ err error }
+
+func (p billingFailureProvider) Complete(
+	context.Context, daemon.AdmittedCompletion,
+) (attempt.ProviderCompletion, error) {
+	return attempt.ProviderCompletion{}, p.err
+}
+
+func (p billingFailureProvider) CompleteRound(
+	context.Context, daemon.AdmittedRound,
+) (l0.ProviderRoundResponse, error) {
+	return l0.ProviderRoundResponse{}, p.err
+}
+
+// installBillingFailure wires a real executor and worker whose turn fails with provider_billing_failed.
+func installBillingFailure(t *testing.T, f *executorFixture) {
+	t.Helper()
+	refusal, ok := attempt.NewProviderError(leaf.ProviderBillingFailed)
+	if !ok {
+		t.Fatal("provider billing reason is not declared")
+	}
+	var next int
+	coord, err := daemon.NewAttemptCoordinator(daemon.AttemptCoordinatorConfig{
+		Journal: f.h.journal, Provider: billingFailureProvider{err: refusal},
+		Logger: slog.New(slog.NewJSONHandler(f.h.logs, nil)),
+		Clock:  func() time.Time { return time.Unix(1, 0) },
+		NewID: func() (string, error) {
+			next++
+			return fmt.Sprintf(planGrantUUIDFmt, next), nil
+		},
+		Attempts: &daemon.AttemptSeams{
+			Runtime: f.h.runtime, Assets: fakeAssets{}, Workspaces: f.h.workspaces,
+			Channels: f.h.channels, NewToken: func() (string, error) { return attemptToken, nil },
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewAttemptCoordinator: %v", err)
+	}
+	f.h.coord = coord
+	f.cfg.Attempts = coord
+	exec, err := daemon.NewStepExecutor(f.cfg)
+	if err != nil {
+		t.Fatalf("NewStepExecutor: %v", err)
+	}
+	f.exec = exec
+	workerDone := make(chan struct{})
+	task := expectedExecutorTask(t, f.opts)
+	f.h.channels.script = func(ctx context.Context, handler daemon.WorkerHandler) {
+		defer close(workerDone)
+		maxTokens := int64(task.MaxTokens)
+		temperature := task.Temperature
+		call := l0.ProviderRoundRequest{
+			Prompt: "execution prompt", CallIndex: 1,
+			MaxTokens: &maxTokens, Temperature: &temperature,
+		}
+		if _, turnErr := handler.ExecutionTurn(ctx, call, nil, nil); turnErr == nil {
+			t.Error("ExecutionTurn succeeded on a provider billing refusal")
+		}
+		if reportErr := handler.ReportResult(ctx, attempt.WorkerReport{AssetsReadOnly: true}); reportErr != nil {
+			t.Errorf("ReportResult: %v", reportErr)
+		}
+	}
+	f.h.runtime.run = func(ctx context.Context, _ attempt.WorkerRunSpec) (attempt.AttemptOutcome, error) {
+		select {
+		case <-workerDone:
+			return attempt.AttemptOutcome{
+				Category: attempt.OutcomeFailed, ExitCode: 1, CleanedUp: true,
+			}, nil
+		case <-ctx.Done():
+			return attempt.AttemptOutcome{Category: attempt.OutcomeCanceled, CleanedUp: true}, ctx.Err()
+		}
+	}
+}
+
+// TestStepExecutorQuotaFailureDefersHandoverWithoutPark checks the real quota failure route.
+//
+//nolint:gocognit,gocyclo // The test checks the executor and scheduler handover route end to end.
+func TestStepExecutorQuotaFailureDefersHandoverWithoutPark(t *testing.T) {
+	t.Run("executor returns needs_handover and releases workspace", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		installBillingFailure(t, f)
+		stateBefore := len(f.f.journal.eventsOf(schemas.FactoryEventRunStateChanged))
+		outcome, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+		if err != nil {
+			t.Fatalf("ExecuteStep: %v", err)
+		}
+		if outcome.Outcome.Status != schemas.StepOutcomeStatusNeedsHandover ||
+			outcome.Outcome.Summary != string(leaf.ProviderBillingFailed) {
+			t.Fatalf("outcome = %+v, want needs_handover with billing reason", outcome.Outcome)
+		}
+		if outcome.Workspace != nil {
+			t.Fatalf("needs_handover retained workspace: %+v", outcome.Workspace)
+		}
+		ws := f.h.workspaces.last(t)
+		if !reflect.DeepEqual(ws.released, []bool{false}) {
+			t.Fatalf("workspace releases = %v, want [false]", ws.released)
+		}
+		if rows := f.f.journal.rowsOf(daemon.EventExecutionStepFailed); len(rows) != 0 {
+			t.Fatalf("step failed rows = %d, want 0", len(rows))
+		}
+		if got := len(f.f.journal.eventsOf(schemas.FactoryEventRunStateChanged)); got != stateBefore {
+			t.Fatalf("state events = %d, want %d", got, stateBefore)
+		}
+		if got := lastParkRunState(f.f); got != leaf.RunStateExecuting {
+			t.Fatalf("run state = %q, want executing", got)
+		}
+		if rows := f.f.journal.rowsOf(daemon.EventStepHandoverDeferred); len(rows) != 0 {
+			t.Fatalf("executor wrote handover deferred rows = %d, want 0", len(rows))
+		}
+	})
+
+	t.Run("release error returns without park", func(t *testing.T) {
+		f := newExecutorFixture(t)
+		installBillingFailure(t, f)
+		releaseErr := errors.New("release failed")
+		f.h.workspaces.releaseErr = releaseErr
+		if _, err := f.exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); !errors.Is(err, releaseErr) {
+			t.Fatalf("ExecuteStep err = %v, want release error", err)
+		}
+		if rows := f.f.journal.rowsOf(daemon.EventExecutionStepFailed); len(rows) != 0 {
+			t.Fatalf("step failed rows = %d, want 0", len(rows))
+		}
+		if got := lastParkRunState(f.f); got != leaf.RunStateExecuting {
+			t.Fatalf("run state = %q, want executing", got)
+		}
+	})
+
+	t.Run("scheduler defers handover without park", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := newExecutorFixture(t)
+			installBillingFailure(t, f)
+			scheduler := newCommitDelegateScheduler(t, f, f.exec)
+			stateBefore := len(f.f.journal.eventsOf(schemas.FactoryEventRunStateChanged))
+			scheduler.Start(t.Context())
+			if err := scheduler.Reconcile(t.Context()); err != nil {
+				t.Fatalf("Reconcile: %v", err)
+			}
+			synctest.Wait()
+			rows := f.f.journal.rowsOf(daemon.EventStepHandoverDeferred)
+			if len(rows) != 1 {
+				t.Fatalf("handover deferred rows = %d, want 1", len(rows))
+			}
+			payload := decodeRowPayload(t, rows[0])
+			if payload["status"] != string(schemas.StepOutcomeStatusNeedsHandover) ||
+				payload["run_id"] != planRunIDValue ||
+				payload["step"] != float64(1) || payload["round"] != float64(1) {
+				t.Fatalf("handover deferred payload = %v", payload)
+			}
+			records := f.f.records(daemon.RecordStepHandoverDeferred)
+			if len(records) != 1 || records[0]["run_id"] != planRunIDValue ||
+				records[0]["status"] != string(schemas.StepOutcomeStatusNeedsHandover) {
+				t.Fatalf("handover deferred records = %v", records)
+			}
+			if len(f.f.journal.rowsOf(daemon.EventExecutionStepFailed)) != 0 {
+				t.Fatal("needs_handover attempt wrote execution.step.failed")
+			}
+			if got := len(f.f.journal.eventsOf(schemas.FactoryEventRunStateChanged)); got != stateBefore {
+				t.Fatalf("state events = %d, want %d", got, stateBefore)
+			}
+			ws := f.h.workspaces.last(t)
+			if !reflect.DeepEqual(ws.released, []bool{false}) {
+				t.Fatalf("workspace releases = %v, want [false]", ws.released)
+			}
+			_ = scheduler.Wait(t.Context())
+		})
+	})
+}
+
 func TestQuarantinedStepNamesDirectory(t *testing.T) {
 	for reason, setup := range quarantineSetups() {
 		t.Run(reason, func(t *testing.T) {

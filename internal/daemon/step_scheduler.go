@@ -940,8 +940,11 @@ func releaseAttemptWorkspace(ws AttemptWorkspace) error {
 }
 
 func (s *StepScheduler) handleNeedsHandoverOutcome(
-	ctx context.Context, runID leaf.RunID, selection stepSelection, _ StepOutcome,
+	ctx context.Context, runID leaf.RunID, selection stepSelection, outcome StepOutcome,
 ) {
+	if err := releaseAttemptWorkspace(outcome.Workspace); err != nil {
+		s.logParkFailed(runID, err)
+	}
 	payload := executionStepDeferredPayload{
 		RunID: runID, Step: selection.step, Round: selection.round,
 		Status: string(schemas.StepOutcomeStatusNeedsHandover),
