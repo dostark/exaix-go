@@ -10,19 +10,23 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/attempt"
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/journalstore"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -937,4 +941,772 @@ func TestLiveCutoverBuiltBinariesWithoutDeno(t *testing.T) {
 	env.stopAndVerify(t)
 	t.Logf("receipt: backend=podman tags=none image=%s exaix_sha256=%s log_verify=ok",
 		image, hex.EncodeToString(digest[:]))
+}
+
+const (
+	scenarioInvestigationPlan = `{"title":"Investigate the failure",` +
+		`"description":"Find the failure cause and report the findings.",` +
+		`"analysis":{"totalFiles":3}}`
+	scenarioReverifyConfig = "[tools.run_command]\nenabled = true\nimage = \"" +
+		execScenarioImage + "\"\ntimeout_ms = 120000\nstall_timeout_ms = 30000\n"
+	scenarioManualStepOne = "manual step one\n"
+	scenarioManualEdit    = "manual edit\n"
+	scenarioReverifyFirst = "reverify-e2e-1"
+	scenarioReverifyAgain = "reverify-e2e-2"
+)
+
+// TestScenarioPlanGateConcurrencyAndRecovery runs the built exaix binary against one daemon and a real
+// SQLite journal for the plan gate, crash recovery, non-code completion and manual re-verify scenarios.
+func TestScenarioPlanGateConcurrencyAndRecovery(t *testing.T) {
+	t.Parallel()
+	t.Run("competing-plan-approve-commits-one-decision", runScenarioCompetingPlanApprove)
+	t.Run("plan-revise-and-reject", runScenarioPlanReviseAndReject)
+	t.Run("crash-snapshot-restart-has-no-duplicate-commits", runScenarioCrashSnapshotRestart)
+	t.Run("investigation-deliverable-completes-with-zero-commits", runScenarioInvestigationCompleted)
+	t.Run("manual-reverify-rebinds-new-tree", runScenarioManualReverify)
+}
+
+func runScenarioCompetingPlanApprove(t *testing.T) {
+	t.Parallel()
+	f := newPlanFixture(t)
+	d := f.start(t)
+	defer d.stop()
+	assertScenarioSecondDaemonRefused(t, f)
+	results := raceScenarioPlanApprovals(t, f, []string{"approve-race-a", "approve-race-b"})
+	winner := classifyScenarioApprovalResults(t, results)
+	approved := decodePlanOutput(t, winner.stdout)
+	if approved.State != leaf.RunStateAwaitingPlanApproval || approved.ApprovalGrantID == "" {
+		t.Fatalf("winning approval = %+v, want awaiting approval with a grant", approved)
+	}
+	rows := f.rows(t)
+	if got := len(scenarioRowsOfAction(rows, daemon.EventPlanApproved)); got != 1 {
+		t.Fatalf("plan.approved rows = %d, want 1", got)
+	}
+	if got := len(f.grantSlots(t)); got != 1 {
+		t.Fatalf("grant slots = %d, want 1", got)
+	}
+}
+
+func assertScenarioSecondDaemonRefused(t *testing.T, f planFixture) {
+	t.Helper()
+	second := runExaix(t, f.binary, "daemon", "--config", f.config)
+	if second.code != wantAlreadyRunning || !strings.Contains(second.stderr, "daemon error: already_running") {
+		t.Fatalf("second daemon process = %+v, want exit %d with already_running", second, wantAlreadyRunning)
+	}
+	started := runExactl(t, f.binary, "daemon", "start", "--config", f.config)
+	if started.code != wantOK || !strings.Contains(started.stdout, "daemon.already_running") {
+		t.Fatalf("daemon start while running = %+v, want daemon.already_running", started)
+	}
+}
+
+func raceScenarioPlanApprovals(t *testing.T, f planFixture, requestIDs []string) []result {
+	t.Helper()
+	results := make([]result, len(requestIDs))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for index, requestID := range requestIDs {
+		wg.Add(1)
+		go func(index int, requestID string) {
+			defer wg.Done()
+			<-start
+			results[index] = runExactl(t, f.binary, "plan", "approve", string(planControllerRunID),
+				"--plan-digest", string(f.digest), "--request-id", requestID,
+				"--config", f.config, "-o", "json")
+		}(index, requestID)
+	}
+	close(start)
+	wg.Wait()
+	return results
+}
+
+func classifyScenarioApprovalResults(t *testing.T, results []result) result {
+	t.Helper()
+	var winner result
+	approved, conflicts := 0, 0
+	for _, got := range results {
+		switch {
+		case got.code == wantOK && got.stderr == "":
+			approved++
+			winner = got
+		case got.code == exitPlanRefused && got.stderr == daemon.PlanReasonStateConflict+"\n":
+			conflicts++
+		default:
+			t.Errorf("racing approve = %+v, want success or %s", got, daemon.PlanReasonStateConflict)
+		}
+	}
+	if approved != 1 || conflicts != 1 {
+		t.Fatalf("racing approvals: committed=%d conflict=%d, want 1 and 1", approved, conflicts)
+	}
+	return winner
+}
+
+func runScenarioPlanReviseAndReject(t *testing.T) {
+	t.Parallel()
+	f := newExecFullScenarioFixture(t, execFullScenarioOptions{
+		format: l0.GitObjectFormatSHA1, planJSON: scenarioOneStepPlanJSON(t), plans: 2,
+	})
+	f.server.responses[1] = scenarioChatReply(surfaceAPlanReplyFromJSON(t, scenarioRevisedPlanJSON(t)))
+	d := f.start(t)
+	defer d.stop()
+	f.activatePortal(t)
+	f.createRequest(t, "Update src/a.txt.")
+	f.waitEvent(t, daemon.EventRequestPlanned, 0)
+	first := f.showPlan(t)
+	if first.State != leaf.RunStateAwaitingPlanApproval || first.PlanDigest == "" {
+		t.Fatalf("initial plan = %+v, want awaiting approval with a digest", first)
+	}
+	beforeRevise := f.maxRowID(t)
+	revisedResult := runExactl(t, f.binary, "plan", "revise", string(execScenarioRunID),
+		"--plan-digest", string(first.PlanDigest), "--feedback", "split the change",
+		"--request-id", "revise-flow-1", "--config", f.config, "-o", "json")
+	if revisedResult.code != wantOK {
+		t.Fatalf("plan revise = %+v", revisedResult)
+	}
+	revised := decodePlanOutput(t, revisedResult.stdout)
+	if revised.Outcome != "revised" || revised.State != leaf.RunStatePlanning {
+		t.Fatalf("revise result = %+v, want revised planning", revised)
+	}
+	f.waitEvent(t, daemon.EventRequestPlanned, beforeRevise)
+	second := f.showPlan(t)
+	if second.State != leaf.RunStateAwaitingPlanApproval || second.PlanDigest == first.PlanDigest {
+		t.Fatalf("revised plan = %+v, want awaiting approval with a new digest", second)
+	}
+	assertScenarioPlanRevisionSlot(t, f, 2, second.PlanDigest)
+
+	rejectedResult := runExactl(t, f.binary, "plan", "reject", string(execScenarioRunID),
+		"--plan-digest", string(second.PlanDigest), "--request-id", "reject-flow-1",
+		"--config", f.config, "-o", "json")
+	if rejectedResult.code != wantOK {
+		t.Fatalf("plan reject = %+v", rejectedResult)
+	}
+	rejected := decodePlanOutput(t, rejectedResult.stdout)
+	if rejected.Outcome != "rejected" || rejected.State != leaf.RunStateCancelled {
+		t.Fatalf("reject result = %+v, want rejected cancelled", rejected)
+	}
+	if shown := f.showPlan(t); shown.State != leaf.RunStateCancelled {
+		t.Fatalf("final plan = %+v, want cancelled", shown)
+	}
+	rows := f.runRows(t)
+	if got := len(scenarioRowsOfAction(rows, daemon.EventPlanRevised)); got != 1 {
+		t.Fatalf("plan.revised rows = %d, want 1", got)
+	}
+	if got := len(scenarioRowsOfAction(rows, daemon.EventPlanRejected)); got != 1 {
+		t.Fatalf("plan.rejected rows = %d, want 1", got)
+	}
+	revisedRows := scenarioRowsOfAction(rows, daemon.EventPlanRevised)
+	if !strings.Contains(revisedRows[0].Payload, `"feedback":"split the change"`) {
+		t.Fatalf("plan.revised payload = %s, want the feedback", revisedRows[0].Payload)
+	}
+	d.stop()
+	scenarioLogVerifyOK(t, f)
+}
+
+func scenarioRevisedPlanJSON(t *testing.T) string {
+	t.Helper()
+	return scenarioPlanJSON(t, scenarioPlanSpec{
+		Title: "Revised scenario plan", Description: "Edit src/a.txt after operator feedback.",
+		Steps: []scenarioStepSpec{{
+			Step: 1, Title: "Write revised a.txt", Description: "Update src/a.txt with the revised edit.",
+			Actions: []scenarioPlanAction{{
+				Tool: "write_file", Params: map[string]string{"path": "src/a.txt", "content": "revised"},
+			}},
+		}},
+	})
+}
+
+func assertScenarioPlanRevisionSlot(t *testing.T, f *execScenarioFixture, revision int, want leaf.Digest) {
+	t.Helper()
+	f.withStore(t, func(_ *journalstore.Store, runs daemon.RunDirectoryFactory) {
+		directory, err := runs(execScenarioRunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item, itemErr := l1.PlanSlotItemForRevision(revision)
+		if itemErr != nil {
+			t.Fatal(itemErr)
+		}
+		slot, slotErr := l1.NewRunSlot(l1.RunSlotPlan, item)
+		if slotErr != nil {
+			t.Fatal(slotErr)
+		}
+		raw, readErr := directory.ReadRunContent(t.Context(), slot)
+		if readErr != nil {
+			t.Fatalf("plan-v%d slot: %v", revision, readErr)
+		}
+		if got := daemon.PlanReplyDigest(raw); got != want {
+			t.Fatalf("plan-v%d digest = %s, want %s", revision, got, want)
+		}
+	})
+}
+
+func runScenarioCrashSnapshotRestart(t *testing.T) {
+	t.Parallel()
+	f, entered := newInterruptedScenario(t, providerCallStepTwo)
+	first := f.start(t)
+	defer first.stop()
+	f.activatePortal(t)
+	digest := f.planRun(t, execScenarioRunID, execScenarioAlias)
+	f.approveRun(t, execScenarioRunID, "approve-crash-recovery", digest)
+	scenarioWaitSignal(t, entered, "the interrupted provider call")
+	first.kill(t)
+	persisted := f.runRows(t)
+	if got := len(scenarioCommitRows(t, persisted)); got != 1 {
+		t.Fatalf("commits persisted before the crash = %d, want 1", got)
+	}
+
+	restarted, prevRowID := f.restartWaiting(t, execScenarioRunID)
+	defer restarted.stop()
+	f.activatePortal(t)
+	f.waitRunParked(t, execScenarioRunID, prevRowID)
+	restarted.stop()
+	commits := f.assertRunFinished(t, execScenarioRunID, f.repo, f.head, 1, 1)
+	if len(commits) != 2 {
+		t.Fatalf("commit rows after restart = %+v, want two", commits)
+	}
+	if got := len(scenarioCommitRows(t, f.runRows(t))); got != 2 {
+		t.Fatalf("total commit rows = %d, want 2 without duplicates", got)
+	}
+	scenarioLogVerifyOK(t, f)
+}
+
+func runScenarioInvestigationCompleted(t *testing.T) {
+	t.Parallel()
+	f := newExecFullScenarioFixture(t, execFullScenarioOptions{
+		format: l0.GitObjectFormatSHA1, planJSON: scenarioInvestigationPlan,
+	})
+	d := f.start(t)
+	defer d.stop()
+	requestPath := writeE2EFile(t, f.root, "request-investigation.md",
+		"---\ndeliverable: investigation\nagent_role: \"coder\"\n---\n\nInvestigate the failure cause.\n")
+	created := runExactl(t, f.binary, "request", "create", "--config", f.config,
+		"--file", requestPath, "--agent", "coder", "--trace-id", string(execScenarioRunID), "-o", "json")
+	if created.code != wantOK {
+		t.Fatalf("request create = %+v", created)
+	}
+	f.waitEvent(t, daemon.EventRequestPlanned, 0)
+	shown := f.showPlan(t)
+	if shown.State != leaf.RunStateAwaitingPlanApproval || shown.PlanDigest == "" ||
+		shown.RepositoryID != "workspace" {
+		t.Fatalf("investigation plan = %+v, want awaiting approval on a workspace run", shown)
+	}
+	approved := f.approveRun(t, execScenarioRunID, "approve-investigation", shown.PlanDigest)
+	if approved.State != leaf.RunStateCompleted {
+		t.Fatalf("approved investigation = %+v, want completed", approved)
+	}
+	rows := f.runRows(t)
+	if got := len(scenarioRowsOfAction(rows, string(schemas.FactoryEventDecisionConsumed))); got != 1 {
+		t.Fatalf("decision consumed rows = %d, want 1", got)
+	}
+	if got := len(scenarioRowsOfAction(rows, daemon.EventPlanApproved)); got != 1 {
+		t.Fatalf("plan.approved rows = %d, want 1", got)
+	}
+	if got := len(scenarioRowsOfAction(rows, daemon.EventExecutionStepStarted)); got != 0 {
+		t.Fatalf("execution step rows = %d, want 0", got)
+	}
+	states, _ := scenarioRunStateRows(t, rows)
+	if len(states) == 0 || states[len(states)-1] != leaf.RunStateCompleted {
+		t.Fatalf("run states = %v, want final completed", states)
+	}
+	assertScenarioNoCommits(t, f, rows)
+	d.stop()
+	records := scenarioLogRecords(d.logs.String(), daemon.EventRunCompletedNonCode)
+	if len(records) != 1 || records[0]["run_id"] != string(execScenarioRunID) ||
+		records[0]["deliverable"] != string(leaf.DeliverableInvestigation) ||
+		records[0]["plan_digest"] != string(shown.PlanDigest) {
+		t.Fatalf("non-code completion records = %v, want one for investigation", records)
+	}
+	scenarioLogVerifyOK(t, f)
+}
+
+func runScenarioManualReverify(t *testing.T) {
+	t.Parallel()
+	f := newScenarioReverifyFixture(t)
+	branch := "factory/" + string(execScenarioRunID)
+	edits := scenarioCreateManualFactoryEdits(t, f.repo, branch, f.head)
+	seedScenarioReverifyRun(t, f, edits)
+	d := f.start(t)
+	defer d.stop()
+	f.activatePortal(t)
+	result := invokeScenarioReverify(t, f, scenarioReverifyFirst)
+	assertScenarioReverifyAccepted(t, result, f.head, edits)
+	waitScenarioRunStateCount(t, f, leaf.RunStateAwaitingIntegrationApproval, 2)
+	rows := f.runRows(t)
+	assertScenarioReverifyStates(t, rows)
+	assertScenarioReverifyRow(t, rows, f.head, edits)
+	assertScenarioReverifyRefusedUnchanged(t, f)
+	if got := testGitOutput(t, f.repo, "rev-parse", "refs/heads/"+branch); got != edits.newCommit {
+		t.Fatalf("factory branch = %s, want the manual edit %s", got, edits.newCommit)
+	}
+	if got := testGitOutput(t, f.repo, "rev-parse", "refs/heads/main"); got != f.head {
+		t.Fatalf("main branch = %s, want %s", got, f.head)
+	}
+	d.stop()
+	assertScenarioReverifyLogs(t, d, edits)
+	scenarioLogVerifyOK(t, f)
+}
+
+func newScenarioReverifyFixture(t *testing.T) *execScenarioFixture {
+	t.Helper()
+	f := newExecFullScenarioFixture(t, execFullScenarioOptions{
+		format: l0.GitObjectFormatSHA1, planJSON: scenarioOneStepPlanJSON(t), config: scenarioReverifyConfig,
+	})
+	path := filepath.Join(f.binDir, fakePodmanName)
+	if err := os.WriteFile(path, []byte(scenarioValidationPodmanScript(t)), fakeOCIDirMode); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func invokeScenarioReverify(t *testing.T, f *execScenarioFixture, requestID string) daemon.RunReverifyResult {
+	t.Helper()
+	got := runExactl(t, f.binary, "run", "reverify", string(execScenarioRunID),
+		"--request-id", requestID, "--config", f.config, "-o", "json")
+	if got.code != wantOK {
+		t.Fatalf("run reverify = %+v", got)
+	}
+	var result daemon.RunReverifyResult
+	if err := json.Unmarshal([]byte(got.stdout), &result); err != nil {
+		t.Fatalf("decode reverify result %q: %v", got.stdout, err)
+	}
+	return result
+}
+
+func scenarioApprover() leaf.SubjectID {
+	return leaf.SubjectID("uid:" + strconv.Itoa(os.Geteuid()))
+}
+
+func assertScenarioReverifyAccepted(
+	t *testing.T, result daemon.RunReverifyResult, baseSHA string, edits scenarioFactoryEdits,
+) {
+	t.Helper()
+	approver := scenarioApprover()
+	if result.RunID != execScenarioRunID || result.RequestID != scenarioReverifyFirst ||
+		result.State != leaf.RunStateVerifying || result.BaseSHA != baseSHA ||
+		result.PreviousTreeHash != edits.oldTree || result.NewTreeHash != edits.newTree ||
+		result.ReverifiedBy != approver {
+		t.Fatalf("reverify result = %+v, want verifying from %s to %s", result, edits.oldTree, edits.newTree)
+	}
+}
+
+func assertScenarioReverifyStates(t *testing.T, rows []daemonActivityRow) {
+	t.Helper()
+	states, _ := scenarioRunStateRows(t, rows)
+	want := []leaf.RunState{
+		leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting,
+		leaf.RunStateVerifying, leaf.RunStateAwaitingIntegrationApproval,
+		leaf.RunStateVerifying, leaf.RunStateAwaitingIntegrationApproval,
+	}
+	if !slices.Equal(states, want) {
+		t.Fatalf("run states = %v, want %v", states, want)
+	}
+}
+
+func assertScenarioReverifyRow(t *testing.T, rows []daemonActivityRow, baseSHA string, edits scenarioFactoryEdits) {
+	t.Helper()
+	treeRows := scenarioRowsOfAction(rows, daemon.EventRunTreeReverified)
+	if len(treeRows) != 1 {
+		t.Fatalf("run.tree_reverified rows = %d, want 1", len(treeRows))
+	}
+	reverified, err := l1.DecodeRunTreeReverifiedState([]byte(treeRows[0].Payload), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatalf("decode run.tree_reverified: %v", err)
+	}
+	if reverified.RunID != execScenarioRunID || reverified.RequestID != scenarioReverifyFirst ||
+		reverified.BaseSHA != baseSHA || reverified.PreviousTreeHash != edits.oldTree ||
+		reverified.NewTreeHash != edits.newTree || reverified.ReverifiedBy != scenarioApprover() {
+		t.Fatalf("run.tree_reverified = %+v", reverified)
+	}
+}
+
+func assertScenarioReverifyRefusedUnchanged(t *testing.T, f *execScenarioFixture) {
+	t.Helper()
+	again := runExactl(t, f.binary, "run", "reverify", string(execScenarioRunID),
+		"--request-id", scenarioReverifyAgain, "--config", f.config, "-o", "json")
+	if again.code != exitPlanRefused || again.stderr != daemon.ReverifyReasonTreeUnchanged+"\n" {
+		t.Fatalf("second reverify = %+v, want exit %d with %s",
+			again, exitPlanRefused, daemon.ReverifyReasonTreeUnchanged)
+	}
+	if got := len(scenarioRowsOfAction(f.runRows(t), daemon.EventRunTreeReverified)); got != 1 {
+		t.Fatalf("run.tree_reverified rows after refusal = %d, want 1", got)
+	}
+}
+
+func assertScenarioReverifyLogs(t *testing.T, d attemptDaemon, edits scenarioFactoryEdits) {
+	t.Helper()
+	records := scenarioLogRecords(d.logs.String(), daemon.EventRunTreeReverified)
+	if len(records) != 1 || records[0]["new_tree_hash"] != edits.newTree ||
+		records[0]["previous_tree_hash"] != edits.oldTree || records[0]["run_id"] != string(execScenarioRunID) {
+		t.Fatalf("run.tree_reverified log records = %v", records)
+	}
+	if !scenarioHasRecoveredVerification(d.logs.String()) {
+		t.Fatalf("run.recovered records lack verification_passed: %v",
+			scenarioLogRecords(d.logs.String(), daemon.EventRunRecovered))
+	}
+}
+
+func scenarioHasRecoveredVerification(logs string) bool {
+	for _, record := range scenarioLogRecords(logs, daemon.EventRunRecovered) {
+		if record["run_id"] == string(execScenarioRunID) &&
+			record["state"] == string(leaf.RunStateVerifying) &&
+			record["reason"] == daemon.RecoveryReasonVerificationPassed {
+			return true
+		}
+	}
+	return false
+}
+
+func scenarioValidationPodmanScript(t *testing.T) string {
+	t.Helper()
+	const marker = "case \"$*\" in\n"
+	const goTest = "*\"go test\"*) printf 'ok\\n'; exit 0 ;;\n"
+	script := strings.Replace(fakePodmanScript, marker, marker+goTest, 1)
+	if script == fakePodmanScript {
+		t.Fatal("fake podman script lacks the command subcommand case")
+	}
+	return script
+}
+
+type scenarioFactoryEdits struct {
+	oldCommit string
+	oldTree   string
+	newCommit string
+	newTree   string
+}
+
+func scenarioCreateManualFactoryEdits(t *testing.T, repo, branch, base string) scenarioFactoryEdits {
+	t.Helper()
+	work := filepath.Join(t.TempDir(), "worktree")
+	runTestGit(t, repo, "worktree", "add", "-q", "-b", branch, work, base)
+	edits := scenarioFactoryEdits{}
+	scenarioWriteTreeFile(t, work, "src/a.txt", scenarioManualStepOne)
+	runTestGit(t, work, "add", "src/a.txt")
+	runTestGit(t, work, "commit", "-q", "-m", "manual step one")
+	edits.oldCommit = testGitOutput(t, repo, "rev-parse", "refs/heads/"+branch)
+	edits.oldTree = testGitOutput(t, repo, "rev-parse", edits.oldCommit+"^{tree}")
+	scenarioWriteTreeFile(t, work, "src/a.txt", scenarioManualEdit)
+	runTestGit(t, work, "add", "src/a.txt")
+	runTestGit(t, work, "commit", "-q", "-m", "manual edit")
+	edits.newCommit = testGitOutput(t, repo, "rev-parse", "refs/heads/"+branch)
+	edits.newTree = testGitOutput(t, repo, "rev-parse", edits.newCommit+"^{tree}")
+	runTestGit(t, repo, "worktree", "remove", "--force", work)
+	return edits
+}
+
+func scenarioWriteTreeFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type scenarioReverifyRequest struct {
+	runRaw       []byte
+	reqRaw       []byte
+	source       []byte
+	runDigest    leaf.Digest
+	sourceDigest leaf.Digest
+	requestFile  string
+}
+
+type scenarioReverifyApproval struct {
+	grantID       leaf.GrantID
+	grantRaw      []byte
+	approvalRaw   []byte
+	submissionRaw []byte
+}
+
+func seedScenarioReverifyRun(t *testing.T, f *execScenarioFixture, edits scenarioFactoryEdits) {
+	t.Helper()
+	planRaw, planDigest := scenarioReverifyPlan(t)
+	request := scenarioReverifyRequestFiles(t, f)
+	validation := scenarioReverifyValidationDigest(t, f)
+	now := time.Now().UTC()
+	approval := scenarioReverifyApprovalFiles(t, f, planDigest, validation, request.sourceDigest, now)
+	entries := scenarioReverifyStateEntries(t, now, request, planDigest, approval.grantID)
+	inputs := scenarioReverifyInputs(t, f, now, planDigest, request, approval, edits)
+	f.withStore(t, func(store *journalstore.Store, runs daemon.RunDirectoryFactory) {
+		if err := store.EnsureSchema(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		scenarioPublishReverifySlots(t, runs, planRaw, request, approval)
+		_, writeErr := store.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
+			if err := tx.AppendFactoryEvents(execScenarioRunID, entries); err != nil {
+				return err
+			}
+			return tx.AppendInputs(inputs)
+		})
+		if writeErr != nil {
+			t.Fatalf("seed reverify run: %v", writeErr)
+		}
+	})
+}
+
+func scenarioReverifyPlan(t *testing.T) ([]byte, leaf.Digest) {
+	t.Helper()
+	planRaw, err := schemas.EncodePlan(execScenarioSingleWritePlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return planRaw, daemon.PlanReplyDigest(planRaw)
+}
+
+func scenarioReverifyRequestFiles(t *testing.T, f *execScenarioFixture) scenarioReverifyRequest {
+	t.Helper()
+	requestFile := string(f.requestID) + ".md"
+	runRaw, err := schemas.EncodeRun(schemas.Run{
+		RunID: execScenarioRunID, RequestID: f.requestID, Deliverable: leaf.DeliverableCodeChange,
+		Requester: schemas.RunRequesterClaim{Subject: "local-operator"},
+		Agent:     schemas.RunAgent{Blueprint: "coder", Model: "local-test", Version: "1.0.0"},
+		Repository: schemas.RunRepository{
+			ID: "portal/" + execScenarioAlias, BaseRef: "main", BaseSHA: f.head,
+		},
+		WorkingBranch: "feat/exec-scenario", WorkflowVersion: "1.0.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqRaw, err := schemas.EncodeFactoryRequest(schemas.FactoryRequest{
+		RequestID: f.requestID, Deliverable: leaf.DeliverableCodeChange, Objective: "Update src/a.txt",
+		Scope: schemas.RequestScope{},
+		Ingress: schemas.IngressProvenance{
+			Source: leaf.IngressLocal, SourceRef: requestFile, ExternalEventID: requestFile,
+			SenderClaim: "local-operator",
+		},
+		Requester: schemas.RunRequesterClaim{Subject: "local-operator"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := []byte("---\ntrace_id: " + string(execScenarioRunID) +
+		"\nagent_role: coder\n---\n\nUpdate src/a.txt\n")
+	return scenarioReverifyRequest{
+		runRaw: runRaw, reqRaw: reqRaw, source: source,
+		runDigest: daemon.PlanReplyDigest(runRaw), sourceDigest: daemon.PlanReplyDigest(source),
+		requestFile: requestFile,
+	}
+}
+
+func scenarioReverifyValidationDigest(t *testing.T, f *execScenarioFixture) leaf.Digest {
+	t.Helper()
+	digest, err := schemas.ValidationBindingDigest(f.startup.Config.Portals, execScenarioAlias, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.startup.Generation == "" {
+		t.Fatal("fixture startup has no config generation")
+	}
+	return digest
+}
+
+func scenarioReverifyApprovalFiles(
+	t *testing.T, f *execScenarioFixture, planDigest, validationDigest, sourceDigest leaf.Digest, now time.Time,
+) scenarioReverifyApproval {
+	t.Helper()
+	const (
+		submissionGrantID = leaf.GrantID("grant-11111111-1111-4111-8111-111111111111")
+		grantID           = leaf.GrantID("grant-00000000-0000-4000-8000-000000000001")
+		receiptID         = leaf.ApprovalReceiptID("00000000-0000-4000-8000-000000000002")
+		requirementID     = leaf.RequirementID("00000000-0000-4000-8000-000000000003")
+	)
+	approver := scenarioApprover()
+	expires := now.Add(time.Hour)
+	grantRaw, err := schemas.EncodeApprovalGrant(schemas.ApprovalGrant{
+		GrantID: grantID, OperationID: leaf.OperationID("plan.approve:" + string(execScenarioRunID)),
+		ApprovalReceiptID: receiptID, RequirementID: requirementID, ApproverSubjectID: approver,
+		TenantID: leaf.TenantID("local"), ResourceID: "portal/" + execScenarioAlias,
+		PolicyRevision: f.startup.Generation, ContentDigest: planDigest,
+		ExpiresAt: expires.Format(time.RFC3339), PlanDigest: planDigest,
+		ValidationDigest: validationDigest, RepositoryID: "portal/" + execScenarioAlias,
+		PortalGeneration: 1, BaseRevision: f.head,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvalRaw := scenarioJSON(t, l1.PlanApprovalState{
+		RunID: execScenarioRunID, TraceID: string(execScenarioRunID),
+		ReplayRequestID: "approve-seed-1", RequestID: f.requestID,
+		PlanDigest: planDigest, ValidationDigest: validationDigest,
+		RepositoryID: "portal/" + execScenarioAlias, PortalGeneration: 1,
+		BaseRevision: f.head, ApprovalGrantID: grantID, ApprovedBy: approver,
+		ApprovedAt: now.Format(daemon.PlanApprovalTimestampLayout),
+		Outcome:    "approved", Via: "cli",
+	})
+	if _, err = l1.DecodePlanApprovalState(approvalRaw, schemas.DefaultLimits()); err != nil {
+		t.Fatalf("seed approval row: %v", err)
+	}
+	submissionRaw := scenarioJSON(t, l1.PortalSubmissionState{
+		Alias: execScenarioAlias, Generation: 1, GrantID: submissionGrantID,
+		ExpiresAt: expires, FileSHA256: sourceDigest, RequestID: string(f.requestID),
+		TraceID: string(execScenarioRunID), SubmittedBaseSHA: f.head,
+	})
+	if _, err = l1.DecodePortalSubmissionState(submissionRaw, schemas.DefaultLimits()); err != nil {
+		t.Fatalf("seed portal submission row: %v", err)
+	}
+	return scenarioReverifyApproval{
+		grantID: grantID, grantRaw: grantRaw, approvalRaw: approvalRaw, submissionRaw: submissionRaw,
+	}
+}
+
+func scenarioReverifyStateEntries(
+	t *testing.T, now time.Time, request scenarioReverifyRequest, planDigest leaf.Digest, grantID leaf.GrantID,
+) []l1.FactoryJournalEntry {
+	t.Helper()
+	events := make([]schemas.FactoryEvent, 0, 5)
+	entries := make([]l1.FactoryJournalEntry, 0, 7)
+	for index, state := range []leaf.RunState{
+		leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting,
+		leaf.RunStateVerifying, leaf.RunStateAwaitingIntegrationApproval,
+	} {
+		digest := planDigest
+		if state == leaf.RunStatePlanning {
+			digest = request.runDigest
+		}
+		event, err := l0.TransitionRunState(execScenarioRunID, digest, events, state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, event)
+		entries = append(entries, l1.FactoryJournalEntry{
+			Envelope: l1.JournalEnvelope{
+				ID: fmt.Sprintf("seed-state-%d", index), TraceID: string(execScenarioRunID),
+				Actor: "system", Timestamp: now,
+			},
+			Event: event,
+		})
+	}
+	for index, state := range []leaf.ApprovalGrantState{
+		leaf.ApprovalGrantApproved, leaf.ApprovalGrantConsumed,
+	} {
+		entries = append(entries, l1.FactoryJournalEntry{
+			Envelope: l1.JournalEnvelope{
+				ID: fmt.Sprintf("seed-grant-%d", index), TraceID: string(execScenarioRunID),
+				Actor: "system", Timestamp: now,
+			},
+			Event: schemas.FactoryEvent{
+				Version: 1, Type: schemas.FactoryEventGrantStateChanged,
+				RecordID: string(grantID), ContentDigest: planDigest, GrantState: schemas.Set(state),
+			},
+		})
+	}
+	return entries
+}
+
+func scenarioReverifyInputs(
+	t *testing.T, f *execScenarioFixture, now time.Time, planDigest leaf.Digest,
+	request scenarioReverifyRequest, approval scenarioReverifyApproval, edits scenarioFactoryEdits,
+) []l1.JournalInput {
+	t.Helper()
+	revisionRaw := scenarioJSON(t, l1.PlanRevisionState{
+		RunID: execScenarioRunID, PlanDigest: planDigest, PlanRevision: 1,
+	})
+	admissionRaw := scenarioJSON(t, map[string]any{
+		"ingress_key": string(request.sourceDigest), "run_id": string(execScenarioRunID),
+		"request_id": string(f.requestID), "file_sha256": string(request.sourceDigest),
+	})
+	baseRaw := scenarioJSON(t, map[string]any{
+		"run_id": string(execScenarioRunID), "step": 1, "round": 1, "commit": f.head,
+		"object_format": string(f.format), "entries": 2, "bytes": 128,
+	})
+	commitRaw := scenarioJSON(t, map[string]any{
+		"run_id": string(execScenarioRunID), "step": 1, "round": 1,
+		"commit": edits.oldCommit, "tree": edits.oldTree,
+	})
+	target := request.requestFile
+	return []l1.JournalInput{
+		{
+			ID: "seed-plan-revision", TraceID: string(execScenarioRunID), Actor: "system",
+			ActionType: daemon.EventPlanParsed, Payload: revisionRaw, Timestamp: now,
+		},
+		{
+			ID: "seed-ingress-admission", TraceID: string(execScenarioRunID), Actor: "system",
+			ActionType: daemon.EventFactoryIngressAdmitted, Target: &target,
+			Payload: admissionRaw, Timestamp: now,
+		},
+		portalActivatedInput(t, seedInstanceA, f.repo, 1),
+		{
+			ID: "seed-portal-bound", TraceID: string(execScenarioRunID), Actor: "local-operator",
+			ActionType: daemon.EventRequestPortalBound, Payload: approval.submissionRaw, Timestamp: now,
+		},
+		{
+			ID: "seed-plan-approved", TraceID: string(execScenarioRunID), Actor: "daemon",
+			ActionType: daemon.EventPlanApproved, Payload: approval.approvalRaw, Timestamp: now,
+		},
+		{
+			ID: "seed-base-exported", TraceID: string(execScenarioRunID), Actor: "daemon",
+			ActionType: "execution.base.exported", Payload: baseRaw, Timestamp: now,
+		},
+		{
+			ID: "seed-commit-created", TraceID: string(execScenarioRunID), Actor: "daemon",
+			ActionType: daemon.EventGitCommitCreated, Payload: commitRaw, Timestamp: now,
+		},
+	}
+}
+
+func scenarioPublishReverifySlots(
+	t *testing.T, runs daemon.RunDirectoryFactory, planRaw []byte,
+	request scenarioReverifyRequest, approval scenarioReverifyApproval,
+) {
+	t.Helper()
+	slots := []struct {
+		kind string
+		item string
+		data []byte
+	}{
+		{l1.RunSlotRun, "definition", request.runRaw},
+		{l1.RunSlotRequest, "source", request.source},
+		{l1.RunSlotRequest, "ingress", request.reqRaw},
+		{l1.RunSlotPlan, daemon.PlanSlotItem, planRaw},
+		{l1.RunSlotSkills, daemon.SkillsSlotItem, emptySkillsSlot},
+		{l1.RunSlotGrant, string(approval.grantID), approval.grantRaw},
+	}
+	for _, slot := range slots {
+		publishRunSlot(t, runs, execScenarioRunID, slot.kind, slot.item, slot.data)
+	}
+}
+
+func scenarioJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func waitScenarioRunStateCount(
+	t *testing.T, f *execScenarioFixture, want leaf.RunState, count int,
+) {
+	t.Helper()
+	deadline := time.Now().Add(execScenarioTimeout)
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		rows := readDaemonActivityRows(t, f.journal)
+		states, _ := scenarioRunStateRows(t, rows)
+		if scenarioCountRunState(states, want) >= count && len(states) > 0 && states[len(states)-1] == want {
+			return
+		}
+		if len(states) > 0 && states[len(states)-1] == leaf.RunStateParked && want != leaf.RunStateParked {
+			t.Fatalf("run parked before reaching %s count %d; rows = %+v", want, count, rows)
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("timed out waiting for %s count %d; rows = %+v", want, count, rows)
+		}
+		select {
+		case <-t.Context().Done():
+			t.Fatalf("context ended waiting for %s count %d: %v", want, count, t.Context().Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func scenarioCountRunState(states []leaf.RunState, want leaf.RunState) int {
+	count := 0
+	for _, state := range states {
+		if state == want {
+			count++
+		}
+	}
+	return count
 }

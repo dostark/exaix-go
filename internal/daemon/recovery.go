@@ -220,6 +220,8 @@ func (s *StepScheduler) reverifiedVerificationCandidate(
 		return s.reverifiedFailure(ctx, runID, grant, nil, parkReasonTamperRule)
 	}
 	progress.Tree = state.NewTreeHash
+	// The manual edit moved the factory head, so bind the head of the re-verified tree.
+	progress.Head = string(head)
 	return reverifiedCandidate{progress: progress, candidate: head}, nil
 }
 
