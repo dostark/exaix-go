@@ -879,6 +879,70 @@ func TestFixPreStripBaseManifestNoFalseOutOfScope(t *testing.T) {
 	}
 }
 
+func TestFixPrepareBaseManifestStripDoesNotAbsorbDirtyOutOfScope(t *testing.T) {
+	workDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workDir, ".mcp.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-walk clean base worktree BEFORE any harness runs.
+	baseManifest, err := walkWorkDir(t.Context(), workDir, l0.GitObjectFormatSHA1)
+	if err != nil {
+		t.Fatalf("walkWorkDir: %v", err)
+	}
+
+	// Simulate an out-of-scope file left on disk in the dirty worktree before stripping .mcp.json.
+	if mkErr := os.MkdirAll(filepath.Join(workDir, "secret"), 0o755); mkErr != nil {
+		t.Fatal(mkErr)
+	}
+	if writeErr := os.WriteFile(
+		filepath.Join(workDir, "secret", "outside.txt"), []byte("leaked\n"), 0o600,
+	); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+
+	bin, args := testSelfBinaryArgs()
+	driver := NewBrokeredDelegateDriver(DriverConfig{})
+	manifest := schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             "dirty-strip-check",
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportCLIExec,
+		IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+		Binary:         bin,
+		Args:           args,
+		PromptDelivery: schemas.HarnessPromptDeliveryStdin,
+		MemoryBridge:   schemas.HarnessMemoryBridge{EphemeralHome: true},
+		BillingMode:    schemas.HarnessBillingModeSubscription,
+	}
+
+	res, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+		AttemptID:       "attempt-dirty-strip-1",
+		Manifest:        manifest,
+		WorkDir:         workDir,
+		Prompt:          "edit in scope",
+		Timeout:         15 * time.Second,
+		Delegates:       schemas.DelegatesConfig{Enabled: true},
+		ObjectFormat:    l0.GitObjectFormatSHA1,
+		BaseManifest:    baseManifest,
+		HasBaseManifest: true,
+		StepPlan:        testStepPlanForFile("src/a.txt"),
+		AuthEnv: map[string]string{
+			testHelperEnvMode:   "cli_exec",
+			testHelperWritePath: "src/a.txt",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	outside := res.ScopeDecision.Outside
+	if !res.Quarantined || len(outside) != 1 || outside[0].Path != "secret/outside.txt" {
+		t.Fatalf(
+			"dirty out-of-scope file must remain quarantined after .mcp.json strip: quarantined=%v outside=%+v",
+			res.Quarantined, outside,
+		)
+	}
+}
+
 type staticTestCredentialResolver struct {
 	secret string
 }

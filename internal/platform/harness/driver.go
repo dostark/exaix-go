@@ -152,14 +152,40 @@ func prepareBaseManifest(
 	if err != nil {
 		return nil, l0.TreeManifest{}, fmt.Errorf("strip repo paths: %w", err)
 	}
-	if req.HasBaseManifest && len(stripped) == 0 {
-		return stripped, req.BaseManifest, nil
+	if req.HasBaseManifest {
+		return stripped, pruneStrippedFromManifest(req.BaseManifest, stripped), nil
 	}
 	baseManifest, err := walkWorkDir(ctx, req.WorkDir, format)
 	if err != nil {
 		return nil, l0.TreeManifest{}, fmt.Errorf("walk base worktree: %w", err)
 	}
 	return stripped, baseManifest, nil
+}
+
+func pruneStrippedFromManifest(base l0.TreeManifest, stripped []string) l0.TreeManifest {
+	if len(stripped) == 0 || len(base.Entries) == 0 {
+		return base
+	}
+	kept := make([]l0.TreeEntry, 0, len(base.Entries))
+	for _, entry := range base.Entries {
+		if isStrippedPath(entry.Path, stripped) {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	return l0.TreeManifest{
+		ObjectFormat: base.ObjectFormat,
+		Entries:      kept,
+	}
+}
+
+func isStrippedPath(path string, stripped []string) bool {
+	for _, s := range stripped {
+		if path == s || strings.HasPrefix(path, s+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *BrokeredDelegateDriver) runIsolationMode(

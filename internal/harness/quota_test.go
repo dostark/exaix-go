@@ -131,6 +131,60 @@ func TestDetectQuotaWallStructuredACPError(t *testing.T) {
 			wantMatch:  true,
 			wantSource: harness.QuotaMatchExitCode,
 		},
+		{
+			name: "stderr JSON error line matches json_error_types",
+			res: harness.ExecuteResult{
+				ExitCode: 1,
+				Stderr:   "warn: retrying\n{\"error\":{\"type\":\"quota_exceeded\",\"code\":\"limit\"}}\n",
+			},
+			wantMatch:  true,
+			wantSource: harness.QuotaMatchACPJSONError,
+		},
+		{
+			name: "stderr JSON top-level type matches json_error_types",
+			res: harness.ExecuteResult{
+				ExitCode: 1,
+				Stderr:   "{\"type\":\"rate_limit_exceeded\"}\n",
+			},
+			wantMatch:  true,
+			wantSource: harness.QuotaMatchACPJSONError,
+		},
+		{
+			name: "stderr signal before 4096-byte footer window is truncated and ignored",
+			res: harness.ExecuteResult{
+				ExitCode: 1,
+				Stderr:   "Error: 5-hour quota exceeded\n" + strings.Repeat("x", 4200),
+			},
+			wantMatch:  false,
+			wantSource: harness.QuotaMatchNone,
+		},
+		{
+			name: "stderr signal within 4096-byte footer window matches",
+			res: harness.ExecuteResult{
+				ExitCode: 1,
+				Stderr:   strings.Repeat("x", 4200) + "\nError: 5-hour quota exceeded\n",
+			},
+			wantMatch:  true,
+			wantSource: harness.QuotaMatchStderrFooter,
+		},
+		{
+			name: "stderr signal before 32-line footer window is truncated and ignored",
+			res: harness.ExecuteResult{
+				ExitCode: 1,
+				Stderr:   "{\"error\":{\"type\":\"quota_exceeded\"}}\n" + strings.Repeat("benign line\n", 35),
+			},
+			wantMatch:  false,
+			wantSource: harness.QuotaMatchNone,
+		},
+		{
+			name: "stderr signal within 32-line footer window matches",
+			res: harness.ExecuteResult{
+				ExitCode: 1,
+				Stderr:   strings.Repeat("benign line\n", 35) + "{\"error\":{\"type\":\"quota_exceeded\"}}\n",
+			},
+			wantMatch:  true,
+			wantSource: harness.QuotaMatchACPJSONError,
+		},
 	}
 
 	for _, tc := range cases {

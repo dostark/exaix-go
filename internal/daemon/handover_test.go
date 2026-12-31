@@ -383,3 +383,206 @@ func TestStepExecutorHarnessHandoverNoFallbackParks(t *testing.T) {
 		t.Fatalf("run state transitions = %v, want %v", statesAfter, wantStates)
 	}
 }
+
+func newQuotaHandoverFixture(
+	t *testing.T, driver daemon.HarnessDriver,
+) (*executorFixture, daemon.StepExecutor) {
+	t.Helper()
+	f := newExecutorFixture(t, func(opts *executorOptions) {
+		opts.config = func(cfg *schemas.Config) {
+			cfg.Delegates.Enabled = true
+		}
+	})
+	setValidHarnessBaseExport(f)
+	manifestA := testQuotaHarnessManifest("harness-a")
+	manifestB := testQuotaHarnessManifest("harness-b")
+	f.cfg.HarnessDriver = driver
+	f.cfg.HarnessManifest = &manifestA
+	f.cfg.HarnessFallbacks = []schemas.HarnessManifest{manifestB}
+	exec, err := daemon.NewStepExecutor(f.cfg)
+	if err != nil {
+		t.Fatalf("NewStepExecutor: %v", err)
+	}
+	return f, exec
+}
+
+func TestFixStepExecutorHarnessOutOfScopeAndMarkerNeverHandover(t *testing.T) {
+	t.Run("out-of-scope edit plus quota signal quarantines without handover", testOutOfScopeQuotaQuarantines)
+	t.Run("candidate marker plus quota signal fails closed without handover", testCandidateMarkerQuotaFailsClosed)
+}
+
+func testOutOfScopeQuotaQuarantines(t *testing.T) {
+	outsideChange := l0.TreeChange{Path: "secret/outside.txt", Op: l0.TreeChangeCreate}
+	driver := &scriptedHarnessDriver{
+		fn: func(_ int, req harnesspkg.ExecuteRequest) (harnesspkg.ExecuteResult, error) {
+			return harnesspkg.ExecuteResult{
+				AttemptID:       req.AttemptID,
+				HarnessID:       req.Manifest.ID,
+				Transport:       req.Manifest.Transport,
+				ACPErrorCode:    -32000,
+				ACPErrorMessage: "quota_exceeded",
+				Quarantined:     true,
+				RefusalReason:   "out_of_scope_change",
+				Source:          "delegate",
+				Candidate:       l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
+				Changes:         []l0.TreeChange{outsideChange},
+				ScopeDecision:   l0.ScopeDecision{Outside: []l0.TreeChange{outsideChange}},
+			}, nil
+		},
+	}
+
+	f, exec := newQuotaHandoverFixture(t, driver)
+	statesBefore := len(runStateSequence(f))
+	outcome, err := exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if len(driver.calls) != 1 {
+		t.Fatalf("driver calls = %d, want 1 (must not hand over out-of-scope worktree)", len(driver.calls))
+	}
+	if !outcome.Quarantined || outcome.RefusalReason != "out_of_scope_change" {
+		t.Fatalf("outcome = %+v, want quarantined out_of_scope_change", outcome)
+	}
+	if slices.Contains(runStateSequence(f)[statesBefore:], leaf.RunStateHandover) {
+		t.Fatalf("out-of-scope worktree must never enter Handover state")
+	}
+	if recs := f.f.records(daemon.EventHandoverEntered); len(recs) != 0 {
+		t.Fatalf("EventHandoverEntered = %d, want 0", len(recs))
+	}
+}
+
+func testCandidateMarkerQuotaFailsClosed(t *testing.T) {
+	driver := &scriptedHarnessDriver{
+		fn: func(_ int, req harnesspkg.ExecuteRequest) (harnesspkg.ExecuteResult, error) {
+			return harnesspkg.ExecuteResult{
+				AttemptID:       req.AttemptID,
+				HarnessID:       req.Manifest.ID,
+				Transport:       req.Manifest.Transport,
+				ACPErrorCode:    -32000,
+				ACPErrorMessage: "quota_exceeded",
+				Candidate: l0.TreeManifest{
+					ObjectFormat: l0.GitObjectFormatSHA1,
+					Entries: []l0.TreeEntry{{
+						Path:   "HEAD",
+						Kind:   l0.TreeEntryKindFile,
+						Mode:   0o100644,
+						GitOID: "1111111111111111111111111111111111111111",
+					}},
+				},
+			}, nil
+		},
+	}
+
+	f, exec := newQuotaHandoverFixture(t, driver)
+	statesBefore := len(runStateSequence(f))
+	if _, err := exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if len(driver.calls) != 1 {
+		t.Fatalf("driver calls = %d, want 1 (must not hand over candidate marker)", len(driver.calls))
+	}
+	if slices.Contains(runStateSequence(f)[statesBefore:], leaf.RunStateHandover) {
+		t.Fatalf("candidate marker must never enter Handover state")
+	}
+	records := f.f.records(daemon.RecordRunParked)
+	if len(records) != 1 || records[0]["reason"] != "unsupported_tree_entry" {
+		t.Fatalf("park records = %v, want unsupported_tree_entry", records)
+	}
+}
+
+func TestFixStepExecutorMultiStepHandoverSeqAndErrorWorkspaceRelease(t *testing.T) {
+	t.Run("second handover in new ExecuteStep writes handover-v2.json", testMultiStepHandoverSeqV2)
+	t.Run("handover persistence error releases workspace", testHandoverErrorReleasesWorkspace)
+}
+
+func testMultiStepHandoverSeqV2(t *testing.T) {
+	driver := &scriptedHarnessDriver{
+		fn: func(call int, req harnesspkg.ExecuteRequest) (harnesspkg.ExecuteResult, error) {
+			if call == 0 {
+				return harnesspkg.ExecuteResult{
+					AttemptID:       req.AttemptID,
+					HarnessID:       req.Manifest.ID,
+					Transport:       req.Manifest.Transport,
+					ACPErrorCode:    -32000,
+					ACPErrorMessage: "quota_exceeded",
+					Candidate:       l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
+				}, nil
+			}
+			return harnesspkg.ExecuteResult{
+				AttemptID: req.AttemptID,
+				HarnessID: req.Manifest.ID,
+				Transport: req.Manifest.Transport,
+				ExitCode:  0,
+				Candidate: l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
+			}, nil
+		},
+	}
+
+	f, exec := newQuotaHandoverFixture(t, driver)
+	dir, err := f.cfg.Runs(planRunIDValue)
+	if err != nil {
+		t.Fatalf("Runs: %v", err)
+	}
+	priorRaw, err := schemas.EncodeHandoverPacket(schemas.HandoverPacket{
+		SchemaVersion:    schemas.HandoverPacketSchemaVersion,
+		RunID:            string(planRunIDValue),
+		HandoverSeq:      1,
+		FailoverCount:    1,
+		TriedHarnesses:   []string{"harness-a"},
+		Trigger:          schemas.HandoverTriggerQuotaExceeded,
+		FromHarness:      "harness-a",
+		ToHarness:        "harness-b",
+		Tier:             "coder",
+		SensitivityTaint: schemas.HandoverTaintNone,
+		Goal:             "prior step handover",
+	})
+	if err != nil {
+		t.Fatalf("EncodeHandoverPacket: %v", err)
+	}
+	if _, writeErr := dir.WriteHandoverPacket(t.Context(), 1, priorRaw); writeErr != nil {
+		t.Fatalf("WriteHandoverPacket(1): %v", writeErr)
+	}
+
+	if _, execErr := exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); execErr != nil {
+		t.Fatalf("ExecuteStep: %v", execErr)
+	}
+	pkt2, err := dir.ReadHandoverPacket(t.Context(), 2)
+	if err != nil {
+		t.Fatalf("ReadHandoverPacket(2): %v", err)
+	}
+	if pkt2.HandoverSeq != 2 || pkt2.FromHarness != "harness-a" || pkt2.ToHarness != "harness-b" {
+		t.Fatalf("handover-v2.json = %+v", pkt2)
+	}
+}
+
+func testHandoverErrorReleasesWorkspace(t *testing.T) {
+	driver := &scriptedHarnessDriver{
+		fn: func(_ int, req harnesspkg.ExecuteRequest) (harnesspkg.ExecuteResult, error) {
+			return harnesspkg.ExecuteResult{
+				AttemptID:       req.AttemptID,
+				HarnessID:       req.Manifest.ID,
+				Transport:       req.Manifest.Transport,
+				ACPErrorCode:    -32000,
+				ACPErrorMessage: "quota_exceeded",
+				Candidate:       l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
+			}, nil
+		},
+	}
+
+	f, exec := newQuotaHandoverFixture(t, driver)
+	f.f.store.failWrite = func(name string) error {
+		const suffix = "handover-v1.json"
+		if len(name) >= len(suffix) && name[len(name)-len(suffix):] == suffix {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+
+	if _, err := exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant); err == nil {
+		t.Fatalf("expected error when handover packet write fails")
+	}
+	ws := f.h.workspaces.last(t)
+	if !slices.Equal(ws.released, []bool{false}) {
+		t.Fatalf("workspace releases = %v, want [false]", ws.released)
+	}
+}

@@ -1,6 +1,7 @@
 package l1_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -79,4 +80,86 @@ func TestRunDirectoryHandoverPacketAtomicRoundTrip(t *testing.T) {
 	if _, seqErr := dir.WriteHandoverPacket(t.Context(), 0, raw); seqErr == nil {
 		t.Fatalf("expected error for seq=0")
 	}
+}
+
+func makeTestHandoverRaw(t *testing.T, runID string, seq int) []byte {
+	t.Helper()
+	raw, err := schemas.EncodeHandoverPacket(schemas.HandoverPacket{
+		SchemaVersion:    schemas.HandoverPacketSchemaVersion,
+		RunID:            runID,
+		HandoverSeq:      seq,
+		FailoverCount:    1,
+		TriedHarnesses:   []string{"harness-a"},
+		Trigger:          schemas.HandoverTriggerQuotaExceeded,
+		FromHarness:      "harness-a",
+		ToHarness:        "harness-b",
+		Tier:             "coder",
+		SensitivityTaint: schemas.HandoverTaintNone,
+		Goal:             "cross-check test",
+	})
+	if err != nil {
+		t.Fatalf("EncodeHandoverPacket: %v", err)
+	}
+	return raw
+}
+
+func assertRunDirCorrupt(t *testing.T, label string, err error) {
+	t.Helper()
+	if dirErr, ok := errors.AsType[*l1.RunDirectoryError](err); !ok || dirErr.Category != l1.RunErrorCorrupt {
+		t.Fatalf("%s err = %v, want RunErrorCorrupt", label, err)
+	}
+}
+
+func assertNextHandoverSeq(t *testing.T, dir *l1.RunDirectory, want int) {
+	t.Helper()
+	got, err := dir.NextHandoverSeq(t.Context())
+	if err != nil || got != want {
+		t.Fatalf("NextHandoverSeq() = (%d, %v), want (%d, nil)", got, err, want)
+	}
+}
+
+func TestFixRunDirectoryHandoverPacketCrossChecksAndNextSeq(t *testing.T) {
+	t.Parallel()
+
+	runsDir := t.TempDir()
+	store, err := platform.OpenRunRoot(runsDir, l1.MapRunStoreName)
+	if err != nil {
+		t.Fatalf("OpenRunRoot: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	dir, err := l1.NewRunDirectory("run-handover-check", store)
+	if err != nil {
+		t.Fatalf("NewRunDirectory: %v", err)
+	}
+
+	assertNextHandoverSeq(t, dir, 1)
+
+	_, err = dir.WriteHandoverPacket(t.Context(), 1, makeTestHandoverRaw(t, "other-run-id", 1))
+	assertRunDirCorrupt(t, "WriteHandoverPacket(wrong RunID)", err)
+
+	if _, writeErr := dir.WriteHandoverPacket(
+		t.Context(), 1, makeTestHandoverRaw(t, "run-handover-check", 1),
+	); writeErr != nil {
+		t.Fatalf("WriteHandoverPacket(v1): %v", writeErr)
+	}
+	assertNextHandoverSeq(t, dir, 2)
+
+	v2Path := "runs/run-handover-check/handover-v2.json"
+	if writeErr := store.WriteRunFile(t.Context(), v2Path, makeTestHandoverRaw(t, "other-run-id", 2)); writeErr != nil {
+		t.Fatalf("seed tampered v2: %v", writeErr)
+	}
+	_, err = dir.ReadHandoverPacket(t.Context(), 2)
+	assertRunDirCorrupt(t, "ReadHandoverPacket(wrong RunID)", err)
+
+	v3Path := "runs/run-handover-check/handover-v3.json"
+	if writeErr := store.WriteRunFile(
+		t.Context(), v3Path, makeTestHandoverRaw(t, "run-handover-check", 1),
+	); writeErr != nil {
+		t.Fatalf("seed tampered v3: %v", writeErr)
+	}
+	_, err = dir.ReadHandoverPacket(t.Context(), 3)
+	assertRunDirCorrupt(t, "ReadHandoverPacket(wrong HandoverSeq)", err)
+
+	assertNextHandoverSeq(t, dir, 4)
 }

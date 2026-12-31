@@ -522,11 +522,7 @@ type harnessStepInput struct {
 }
 
 func (s *stepExecutor) executeHarnessStep(ctx context.Context, in harnessStepInput) (StepOutcome, error) {
-	taint := schemas.HandoverTaintNone
-	if in.runCtx.taint == DependencyTaintLocalOnly ||
-		in.runCtx.classification == leaf.DataClassificationRestricted {
-		taint = schemas.HandoverTaintLocalOnly
-	}
+	taint := harnessTaint(in.runCtx)
 	current := *s.cfg.HarnessManifest
 	prompt := in.spec.Prompt
 	failoverCount := 0
@@ -534,34 +530,23 @@ func (s *stepExecutor) executeHarnessStep(ctx context.Context, in harnessStepInp
 	var tried []string
 
 	for {
-		req := harness.ExecuteRequest{
-			AttemptID:        in.prepared.AttemptID(),
-			Manifest:         current,
-			WorkDir:          in.execWS.WorkDir(),
-			IPCDir:           in.prepared.Workspace().IPCDir(),
-			Prompt:           prompt,
-			Timeout:          time.Duration(in.runCtx.timeoutMS) * time.Millisecond,
-			Delegates:        in.runCtx.snapshot.Config.Delegates,
-			ObjectFormat:     in.runCtx.format,
-			BaseManifest:     in.base.Manifest,
-			HasBaseManifest:  true,
-			StepPlan:         in.runCtx.binding.step,
-			IgnoreCheck:      s.cfg.IgnoreCheck,
-			SensitivityTaint: taint,
-		}
+		req := s.buildHarnessRequest(in, current, prompt, taint)
 		res, err := s.cfg.HarnessDriver.Execute(ctx, req)
-		if res.LeakAborted {
-			return s.parkHarnessLeakAbort(ctx, in)
-		}
-		if err != nil {
-			return s.failHarnessError(ctx, in, err)
+		if outcome, done, outErr := s.evaluateHarnessAttempt(ctx, in, res, err); done {
+			return outcome, outErr
 		}
 		quota := harness.DetectQuotaWall(current.QuotaSignals, res)
 		if !quota.Matched {
 			return s.finishHarnessOutcome(ctx, in, res)
 		}
 
-		handoverSeq++
+		nextSeq, seqErr := s.advanceHandoverSeq(ctx, in.runID, handoverSeq)
+		if seqErr != nil {
+			_ = in.prepared.releaseWorkspace()
+			return StepOutcome{}, seqErr
+		}
+		handoverSeq = nextSeq
+
 		next, done, hoErr := s.handleHarnessQuotaHandover(ctx, harnessQuotaContext{
 			stepIn:        in,
 			current:       current,
@@ -580,6 +565,63 @@ func (s *stepExecutor) executeHarnessStep(ctx context.Context, in harnessStepInp
 		tried = next.TriedHarnesses
 		prompt = in.spec.Prompt + "\n\nHandoverPacket:\n" + string(next.packetRaw)
 	}
+}
+
+func harnessTaint(runCtx executionContext) schemas.HandoverTaint {
+	if runCtx.taint == DependencyTaintLocalOnly ||
+		runCtx.classification == leaf.DataClassificationRestricted {
+		return schemas.HandoverTaintLocalOnly
+	}
+	return schemas.HandoverTaintNone
+}
+
+func (s *stepExecutor) buildHarnessRequest(
+	in harnessStepInput, manifest schemas.HarnessManifest, prompt string, taint schemas.HandoverTaint,
+) harness.ExecuteRequest {
+	return harness.ExecuteRequest{
+		AttemptID:        in.prepared.AttemptID(),
+		Manifest:         manifest,
+		WorkDir:          in.execWS.WorkDir(),
+		IPCDir:           in.prepared.Workspace().IPCDir(),
+		Prompt:           prompt,
+		Timeout:          time.Duration(in.runCtx.timeoutMS) * time.Millisecond,
+		Delegates:        in.runCtx.snapshot.Config.Delegates,
+		ObjectFormat:     in.runCtx.format,
+		BaseManifest:     in.base.Manifest,
+		HasBaseManifest:  true,
+		StepPlan:         in.runCtx.binding.step,
+		IgnoreCheck:      s.cfg.IgnoreCheck,
+		SensitivityTaint: taint,
+	}
+}
+
+func (s *stepExecutor) evaluateHarnessAttempt(
+	ctx context.Context, in harnessStepInput, res harness.ExecuteResult, err error,
+) (StepOutcome, bool, error) {
+	if res.LeakAborted {
+		out, parkErr := s.parkHarnessLeakAbort(ctx, in)
+		return out, true, parkErr
+	}
+	if err != nil {
+		out, failErr := s.failHarnessError(ctx, in, err)
+		return out, true, failErr
+	}
+	if l0.CheckCandidateMarkers(in.base.Manifest, res.Candidate) != nil {
+		out, failErr := s.failAccepted(ctx, s.harnessAttemptState(in), parkReasonUnsupportedTreeEntry)
+		return out, true, failErr
+	}
+	if len(res.ScopeDecision.Outside) > 0 || res.Quarantined {
+		out, finErr := s.finishHarnessOutcome(ctx, in, res)
+		return out, true, finErr
+	}
+	return StepOutcome{}, false, nil
+}
+
+func (s *stepExecutor) advanceHandoverSeq(ctx context.Context, runID leaf.RunID, current int) (int, error) {
+	if current > 0 {
+		return current + 1, nil
+	}
+	return s.nextHandoverSeq(ctx, runID)
 }
 
 type harnessQuotaContext struct {
@@ -644,10 +686,12 @@ func (s *stepExecutor) handleHarnessQuotaHandover(
 		changes:       hc.res.Changes,
 	})
 	if err != nil {
+		_ = in.prepared.releaseWorkspace()
 		return harnessHandoverStep{}, true, err
 	}
 
 	if err := s.transitionRunState(ctx, in.runID, digest, leaf.RunStateHandover); err != nil {
+		_ = in.prepared.releaseWorkspace()
 		return harnessHandoverStep{}, true, err
 	}
 	s.cfg.Logger.Info(
@@ -679,9 +723,27 @@ func (s *stepExecutor) handleHarnessQuotaHandover(
 	}
 
 	if err := s.transitionRunState(ctx, in.runID, digest, leaf.RunStateExecuting); err != nil {
+		_ = in.prepared.releaseWorkspace()
 		return harnessHandoverStep{}, true, err
 	}
 	return harnessHandoverStep{FailoverDecision: decision, packetRaw: rawPacket}, false, nil
+}
+
+func (s *stepExecutor) nextHandoverSeq(ctx context.Context, runID leaf.RunID) (int, error) {
+	directory, err := s.cfg.Runs(runID)
+	if err != nil {
+		return 0, err
+	}
+	return directory.NextHandoverSeq(ctx)
+}
+
+func (s *stepExecutor) harnessAttemptState(in harnessStepInput) stepAttemptState {
+	return stepAttemptState{
+		runID: in.runID, step: in.step, round: in.runCtx.round, grant: in.grant,
+		stepPlan: in.runCtx.binding.step, prepared: in.prepared, base: in.base, format: in.runCtx.format,
+		portalRef: in.runCtx.portalRef, runBase: in.runCtx.runBase,
+		approvedPaths: approvedPlanPaths(in.runCtx.binding.plan),
+	}
 }
 
 func (s *stepExecutor) persistHandoverPacket(
@@ -805,15 +867,7 @@ func (s *stepExecutor) failHarnessError(
 func (s *stepExecutor) finishHarnessOutcome(
 	ctx context.Context, in harnessStepInput, res harness.ExecuteResult,
 ) (StepOutcome, error) {
-	state := stepAttemptState{
-		runID: in.runID, step: in.step, round: in.runCtx.round, grant: in.grant,
-		stepPlan: in.runCtx.binding.step, prepared: in.prepared, base: in.base, format: in.runCtx.format,
-		portalRef: in.runCtx.portalRef, runBase: in.runCtx.runBase,
-		approvedPaths: approvedPlanPaths(in.runCtx.binding.plan),
-	}
-	if res.ExitCode != 0 || res.ACPErrorCode != 0 {
-		return s.failAccepted(ctx, state, AttemptReasonAttemptFailed)
-	}
+	state := s.harnessAttemptState(in)
 	if l0.CheckCandidateMarkers(in.base.Manifest, res.Candidate) != nil {
 		return s.failAccepted(ctx, state, parkReasonUnsupportedTreeEntry)
 	}
@@ -833,6 +887,9 @@ func (s *stepExecutor) finishHarnessOutcome(
 			_ = in.prepared.releaseWorkspace()
 		}
 		return held, qErr
+	}
+	if res.ExitCode != 0 || res.ACPErrorCode != 0 {
+		return s.failAccepted(ctx, state, AttemptReasonAttemptFailed)
 	}
 	tampered, tamperErr := s.checkCompletedTamper(ctx, state, res.Candidate)
 	if tamperErr != nil {
