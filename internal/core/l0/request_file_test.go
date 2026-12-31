@@ -330,6 +330,43 @@ func TestFormatRequestFileRoundTripsScalars(t *testing.T) {
 	}
 }
 
+func TestRequestFrontmatterDeliverableRoundTrip(t *testing.T) {
+	const traceID = "12345678-1234-4123-8123-1234567890ab"
+	raw := "---\ntrace_id: \"" + traceID + "\"\ndeliverable: investigation\n---\n\nDo it.\n"
+	frontmatter, body := SplitInputFrontmatter(raw)
+	if frontmatter == nil || frontmatter.Deliverable == nil ||
+		*frontmatter.Deliverable != leaf.DeliverableInvestigation || body != "Do it.\n" {
+		t.Fatalf("split deliverable = %+v, body = %q", frontmatter, body)
+	}
+	kind := leaf.DeliverableInvestigation
+	_, content, err := FormatRequestFile(RequestCreateInput{
+		Description: "Do it.", Deliverable: &kind, Source: RequestSourceFile,
+		CreatedBy: "operator", TraceID: traceID,
+		CreatedAt: time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(content, "\ndeliverable: investigation\n") {
+		t.Fatalf("formatted request lacks deliverable:\n%s", content)
+	}
+	parsed, err := ParseRequestFile(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Frontmatter.Deliverable == nil || *parsed.Frontmatter.Deliverable != leaf.DeliverableInvestigation {
+		t.Fatalf("round-trip deliverable = %v", parsed.Frontmatter.Deliverable)
+	}
+	bad := leaf.DeliverableKind("invalid")
+	if _, _, err = FormatRequestFile(RequestCreateInput{
+		Description: "Do it.", Deliverable: &bad, Source: RequestSourceFile,
+		CreatedBy: "operator", TraceID: traceID,
+		CreatedAt: time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC),
+	}); err == nil {
+		t.Fatal("FormatRequestFile accepted an invalid deliverable")
+	}
+}
+
 //nolint:gocognit,gocyclo // The key test checks decode, warning and format cases together.
 func TestRequestFrontmatterAnalyzeKey(t *testing.T) {
 	const traceID = "12345678-1234-4123-8123-1234567890ab"

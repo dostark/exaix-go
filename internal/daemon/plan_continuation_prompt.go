@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
+	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -258,32 +260,48 @@ func requestedSkills(raw json.RawMessage) []string {
 }
 
 func (c *PlanContinuation) publishPlan(
-	ctx context.Context, admitted AdmittedIngress, plan schemas.Plan,
-) (string, error) {
+	ctx context.Context, admitted AdmittedIngress, plan schemas.Plan, revision int,
+) (string, schemas.Plan, error) {
 	runDir, err := c.cfg.Runs(admitted.RunID)
 	if err != nil {
-		return "", err
+		return "", schemas.Plan{}, err
 	}
-	slot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
+	item, err := l1.PlanSlotItemForRevision(revision)
 	if err != nil {
-		return "", err
+		return "", schemas.Plan{}, err
+	}
+	slot, err := l1.NewRunSlot(l1.RunSlotPlan, item)
+	if err != nil {
+		return "", schemas.Plan{}, err
 	}
 	encoded, err := schemas.EncodePlan(plan)
 	if err != nil {
-		return "", err
+		return "", schemas.Plan{}, err
+	}
+	if _, err = schemas.DecodePlan(encoded, schemas.DefaultLimits()); err != nil {
+		return "", schemas.Plan{}, err
 	}
 	published, err := runDir.PublishRunContent(ctx, slot, encoded)
 	if err != nil {
-		return "", err
+		if slotConflict(err) {
+			return "", schemas.Plan{}, corruptRunContent()
+		}
+		return "", schemas.Plan{}, err
 	}
 	stored, err := runDir.ReadRunContent(ctx, slot)
 	if err != nil {
-		return "", err
+		return "", schemas.Plan{}, err
 	}
-	if _, err = schemas.DecodePlan(stored, schemas.DefaultLimits()); err != nil {
-		return "", err
+	storedPlan, err := schemas.DecodePlan(stored, schemas.DefaultLimits())
+	if err != nil {
+		return "", schemas.Plan{}, &l1.RunDirectoryError{Category: l1.RunErrorCorrupt}
 	}
-	return published.Digest, nil
+	return published.Digest, storedPlan, nil
+}
+
+func slotConflict(err error) bool {
+	runErr, ok := errors.AsType[*l1.RunDirectoryError](err)
+	return ok && runErr.Category == l1.RunErrorConflict
 }
 
 // publishSkills stores the skills that shaped the plan. Execution loads the same names and compares them.
@@ -312,27 +330,59 @@ func resolvedSkillEntries(skills []l0.SkillMatch) []l1.ResolvedSkill {
 	return entries
 }
 
-func (c *PlanContinuation) commitPlanState(ctx context.Context, admitted AdmittedIngress, digest string) error {
-	_, err := c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
-		events, err := tx.RunEvents(admitted.RunID)
-		if err != nil {
-			return err
+// commitRevision commits the plan revision rows and awaiting state in one transaction.
+func (c *PlanContinuation) commitRevision(
+	ctx context.Context, admitted AdmittedIngress, revision int, digest string,
+) (time.Time, error) {
+	state := l1.PlanRevisionState{
+		RunID: admitted.RunID, PlanDigest: leaf.Digest(digest), PlanRevision: revision,
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if _, err = l1.DecodePlanRevisionState(raw, schemas.DefaultLimits()); err != nil {
+		return time.Time{}, err
+	}
+	committedAt := c.cfg.Clock()
+	_, err = c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		events, readErr := tx.RunEvents(admitted.RunID)
+		if readErr != nil {
+			return readErr
 		}
-		event, err := l0.TransitionRunState(
+		event, transitionErr := l0.TransitionRunState(
 			admitted.RunID, leaf.Digest(digest), events, leaf.RunStateAwaitingPlanApproval,
 		)
-		if err != nil {
-			return err
+		if transitionErr != nil {
+			return transitionErr
 		}
 		entry := l1.FactoryJournalEntry{
 			Envelope: l1.JournalEnvelope{
-				ID: c.newID(), TraceID: admitted.TraceID, Actor: daemonActor, Timestamp: c.cfg.Clock(),
+				ID: c.newID(), TraceID: admitted.TraceID, Actor: daemonActor, Timestamp: committedAt,
 			},
 			Event: event,
 		}
-		return tx.AppendFactoryEvents(admitted.RunID, []l1.FactoryJournalEntry{entry})
+		if appendErr := tx.AppendFactoryEvents(admitted.RunID, []l1.FactoryJournalEntry{entry}); appendErr != nil {
+			return appendErr
+		}
+		return tx.AppendInputs([]l1.JournalInput{
+			c.journalInputAt(admitted, EventPlanParsed, raw, committedAt),
+			c.journalInputAt(admitted, EventPlanCreated, raw, committedAt),
+		})
 	})
-	return err
+	if err != nil {
+		return time.Time{}, err
+	}
+	return committedAt, nil
+}
+
+func (c *PlanContinuation) journalInputAt(
+	admitted AdmittedIngress, action string, payload []byte, at time.Time,
+) l1.JournalInput {
+	return l1.JournalInput{
+		ID: c.newID(), TraceID: admitted.TraceID, Actor: daemonActor, ActionType: action,
+		Payload: payload, Timestamp: at,
+	}
 }
 
 // planViewState carries the parsed plan and trusted facts of one view.
@@ -346,11 +396,26 @@ type planViewState struct {
 }
 
 func (c *PlanContinuation) writeView(
-	ctx context.Context, admitted AdmittedIngress, state planViewState,
-) error {
+	ctx context.Context, admitted AdmittedIngress, state planViewState, createdAt time.Time,
+) {
+	filename, markdown, err := c.renderPlanView(ctx, admitted, state, createdAt)
+	if err == nil {
+		err = c.storePlanView(ctx, filename, []byte(markdown))
+	}
+	if err != nil {
+		c.logPlanViewWriteFailed(admitted.RunID, state.request.RequestID, err)
+		return
+	}
+	c.cfg.Logger.Info(RecordPlanViewWritten, fieldRunID, string(admitted.RunID),
+		fieldRequestID, string(state.request.RequestID), fieldPlanDigest, state.digest)
+}
+
+func (c *PlanContinuation) renderPlanView(
+	ctx context.Context, admitted AdmittedIngress, state planViewState, createdAt time.Time,
+) (filename, markdown string, err error) {
 	usage, err := c.cfg.Tokens(ctx, admitted.TraceID)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	// The view keeps the originating request subject and never the subject the model wrote, as the frozen
 	// PlanWriter does. A request without a subject gives a view without one.
@@ -366,21 +431,34 @@ func (c *PlanContinuation) writeView(
 	if state.parsed.Frontmatter.Portal != nil {
 		portal = *state.parsed.Frontmatter.Portal
 	}
-	filename, markdown, err := l0.RenderPlanMarkdown(l0.PlanRenderInput{
+	filename, markdown, err = l0.RenderPlanMarkdown(l0.PlanRenderInput{
 		Plan: state.plan, Thought: state.thought, RequestID: string(admitted.RequestID),
 		TraceID: admitted.TraceID, AgentRole: state.run.Agent.Blueprint, Model: state.run.Agent.Model,
-		Portal: portal, TargetBranch: targetBranch, Subject: subject, CreatedAt: c.cfg.Clock(),
+		Portal: portal, TargetBranch: targetBranch, Subject: subject, CreatedAt: createdAt,
 		Usage: usage,
 	})
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	if err := c.cfg.Views(ctx, filename, []byte(markdown)); err != nil {
-		return err
+	if _, idErr := l0.ApprovedArchiveName(string(admitted.RequestID), createdAt, 0); idErr != nil ||
+		!ValidRequestFileName(filename) {
+		return "", "", &PlanViewError{Reason: PlanViewReasonInvalidRequest}
 	}
-	c.cfg.Logger.Info(RecordPlanViewWritten, fieldRunID, string(admitted.RunID),
-		fieldRequestID, string(state.request.RequestID), fieldPlanDigest, state.digest)
-	return nil
+	return filename, markdown, nil
+}
+
+func (c *PlanContinuation) storePlanView(ctx context.Context, filename string, data []byte) error {
+	if c.cfg.Views == nil {
+		return ErrInvalidStartup
+	}
+	return c.cfg.Views(ctx, filename, data)
+}
+
+func (c *PlanContinuation) logPlanViewWriteFailed(
+	runID leaf.RunID, requestID leaf.RequestID, err error,
+) {
+	c.cfg.Logger.Error(RecordPlanViewWriteFailed, fieldRunID, string(runID),
+		fieldRequestID, string(requestID), fieldReasonCode, planViewFailureReason(err))
 }
 
 // PlanReplyDigest returns the SHA-256 digest of one plan reply.

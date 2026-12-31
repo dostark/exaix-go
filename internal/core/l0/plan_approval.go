@@ -33,8 +33,8 @@ func PlanStatusOfRunState(state leaf.RunState) (string, error) {
 		return "pending", nil
 	case leaf.RunStateAwaitingPlanApproval:
 		return "review", nil
-	case leaf.RunStateExecuting, leaf.RunStateVerifying, leaf.RunStateAwaitingIntegrationApproval,
-		leaf.RunStateIntegrating:
+	case leaf.RunStateExecuting, leaf.RunStateHandover, leaf.RunStateVerifying,
+		leaf.RunStateAwaitingIntegrationApproval, leaf.RunStateIntegrating:
 		return "approved", nil
 	case leaf.RunStateIntegrated, leaf.RunStateCompleted:
 		return "completed", nil

@@ -30,6 +30,7 @@ const (
 	requestSubmitReasonUnbound   = "portal_binding_missing"
 	requestSubmitActor           = "system"
 	requestSubmitLockCount       = 32
+	requestSubmitBaseRef         = "main"
 )
 
 type requestGrantIssuer interface {
@@ -45,6 +46,7 @@ type requestSubmitJournal interface {
 
 type daemonRequestSubmitter struct {
 	broker      requestGrantIssuer
+	git         daemon.PortalGitResolver
 	journal     requestSubmitJournal
 	requestsDir *os.Root
 	uid         uint32
@@ -56,11 +58,11 @@ type daemonRequestSubmitter struct {
 }
 
 func newDaemonRequestSubmitter(
-	requestsDir *os.Root, portal *broker.Broker,
+	requestsDir *os.Root, portal *broker.Broker, git daemon.PortalGitResolver,
 	journal requestSubmitJournal, ownerUID uint32, logger *slog.Logger,
 ) *daemonRequestSubmitter {
 	return &daemonRequestSubmitter{
-		broker: portal, journal: journal, requestsDir: requestsDir, uid: ownerUID,
+		broker: portal, git: git, journal: journal, requestsDir: requestsDir, uid: ownerUID,
 		clock: time.Now, newID: newUUIDv4, logger: logger,
 		publish: func(name string, data []byte) error {
 			return platform.WriteRequestFileNoReplace(requestsDir, name, data)
@@ -191,10 +193,18 @@ func (s *daemonRequestSubmitter) bind(
 	if reply.Reason != "" {
 		return daemon.PortalBinding{}, string(reply.Reason)
 	}
+	baseSHA, resolveErr := s.resolveSubmittedBase(ctx, reply.Portal, reply.Generation)
+	if resolveErr != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), daemon.PortalControlDeadline)
+		defer cancel()
+		s.broker.RevokeGrant(cleanup, s.uid, reply.GrantID)
+		return daemon.PortalBinding{}, requestSubmitReasonUnbound
+	}
 	submission := journalstore.PortalSubmission{
 		Alias: reply.Portal, Generation: reply.Generation, GrantID: reply.GrantID,
 		ExpiresAt: reply.ExpiresAt, FileSHA256: leaf.Digest(req.FileSHA256),
-		Created: created, PeerUID: &req.Peer.UID, RequestID: trimRequestSuffix(req.RequestName), TraceID: req.TraceID,
+		Created: created, PeerUID: &req.Peer.UID, RequestID: trimRequestSuffix(req.RequestName),
+		TraceID: req.TraceID, SubmittedBaseSHA: baseSHA,
 	}
 	if err := s.journalBinding(ctx, req.RequestName, submission); err != nil {
 		s.logger.Error(recordDaemonFailed, daemonFieldReason, string(broker.ReasonAuditUnavailable))
@@ -208,6 +218,26 @@ func (s *daemonRequestSubmitter) bind(
 
 // BindingRefusal reports the broker reason that refuses one durable binding, or "" when it is live.
 // The broker applies the same rule as a portal read; see broker.Broker.BindingRefusal.
+func (s *daemonRequestSubmitter) resolveSubmittedBase(
+	ctx context.Context, alias string, generation uint64,
+) (string, error) {
+	if s.git == nil {
+		return "", errors.New("portal git unavailable")
+	}
+	ref := broker.PortalRef{
+		Alias: alias, Generation: generation, RepositoryID: leaf.ResourceID("portal/" + alias),
+	}
+	git, err := s.git.Git(ref)
+	if err != nil || git == nil {
+		return "", errors.New("portal git unavailable")
+	}
+	_, oid, err := git.ResolveBase(ctx, ref, requestSubmitBaseRef)
+	if err != nil || oid == "" {
+		return "", errors.New("portal base unavailable")
+	}
+	return string(oid), nil
+}
+
 func (s *daemonRequestSubmitter) BindingRefusal(_ context.Context, binding daemon.PortalBinding) string {
 	return string(s.broker.BindingRefusal(s.uid, binding.GrantID, binding.Alias, binding.Generation))
 }

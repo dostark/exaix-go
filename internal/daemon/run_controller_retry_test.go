@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -23,7 +24,11 @@ const planningTraceID = "11111111-1111-4111-8111-111111111111"
 
 const retryRequest = "---\ntrace_id: " + planningTraceID + "\nagent_role: coder\n---\n\nDo it.\n"
 
-const validPlanReply = `{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`
+const validPlanBody = `{"description":"Do it.","steps":[{"step":1,"title":"One","description":"First."}]}`
+
+const validPlanReply = `{"envelope":{"schema_version":1,"outcome":"code_delivery","summary":"Do it.",` +
+	`"criteria":[],"subtasks":[{"id":"s1","tier":"workhorse","owned_globs":[],"goal":"One"}]},` +
+	`"plan":` + validPlanBody + `}`
 
 type queuedPlanAttempts struct {
 	mu      sync.Mutex
@@ -105,12 +110,27 @@ func newRetryHarnessWith(
 ) retryHarness {
 	t.Helper()
 	journal := newRecordingAdmissionJournal()
+	seeded := retryAdmittedFrom(t, retryRequest)
 	journal.events = []l1.FactoryJournalEntry{{
 		Event: schemas.FactoryEvent{
 			Type: schemas.FactoryEventRunStateChanged, RecordID: planningTraceID,
-			RunState: schemas.Set(leaf.RunStatePlanning),
+			ContentDigest: daemon.PlanReplyDigest(seeded.RunJSON),
+			RunState:      schemas.Set(leaf.RunStatePlanning),
 		},
 	}}
+	admissionPayload, err := json.Marshal(map[string]any{
+		"ingress_key": seeded.IngressKey, "run_id": string(seeded.RunID),
+		"request_id": string(seeded.RequestID), "file_sha256": string(seeded.RequestSHA256),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := "request-12345678.md"
+	journal.inputs = append(journal.inputs, l1.JournalInput{
+		ID: "retry-ingress-admission", TraceID: string(seeded.RunID), Actor: "system",
+		ActionType: daemon.EventFactoryIngressAdmitted, Target: &target, Payload: admissionPayload,
+		Timestamp: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC),
+	})
 	views := &viewSpy{seen: make(chan struct{}), journal: journal}
 	attempts := &queuedPlanAttempts{replies: replies}
 	store := &memoryRunStore{files: map[string][]byte{}}
@@ -126,8 +146,9 @@ func newRetryHarnessWith(
 		Image: "registry.example/planner@sha256:" +
 			"1111111111111111111111111111111111111111111111111111111111111111",
 		Model: "mock/model", PolicyRevision: "gen-1", NewID: newID,
-		Clock:  func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
-		Logger: slog.New(slog.DiscardHandler),
+		Clock:     func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
+		Logger:    slog.New(slog.DiscardHandler),
+		Revisions: admissionRevisionReader{journal: journal},
 	}
 	if configure != nil {
 		configure(&cfg)
@@ -197,6 +218,50 @@ func assertRetryExhausts(t *testing.T) {
 		t.Fatal("an exhausted retry loop wrote a plan view")
 	default:
 	}
+}
+
+//nolint:gocognit // The test checks both legacy rejection and the raw Surface A success path.
+func TestRunControllerRequiresSurfaceAPlanReply(t *testing.T) {
+	legacy := `<thought>Reasoning.</thought><content>` + validPlanBody + `</content>`
+	t.Run("legacy wrapper fails validation", func(t *testing.T) {
+		h := newRetryHarness(t, completedReply(legacy), completedReply(legacy), completedReply(legacy))
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+			t.Fatal(err)
+		}
+		if got := lastRunState(t, h.journal); got != leaf.RunStateFailed {
+			t.Fatalf("state = %q, want failed", got)
+		}
+		if countAction(h.journal.actions(), daemon.EventPlanValidationFailed) != 1 {
+			t.Fatalf("actions = %v, want plan_validation_failed", h.journal.actions())
+		}
+		if len(h.attempts.prompts) != 3 {
+			t.Fatalf("attempts = %d, want 3", len(h.attempts.prompts))
+		}
+		if !strings.Contains(h.attempts.prompts[0], `"envelope"`) ||
+			strings.Contains(h.attempts.prompts[0], "<content>") {
+			t.Errorf("first prompt does not ask for the Surface A envelope")
+		}
+		for index := 1; index < len(h.attempts.prompts); index++ {
+			if !strings.Contains(h.attempts.prompts[index], `"envelope"`) ||
+				!strings.Contains(h.attempts.prompts[index], `"plan"`) {
+				t.Errorf("retry prompt %d does not require the Surface A envelope and plan members", index)
+			}
+		}
+	})
+	t.Run("raw Surface A reply reaches awaiting plan approval", func(t *testing.T) {
+		h := newRetryHarness(t, completedReply(validPlanReply))
+		if err := h.cont.ContinueAdmitted(t.Context(), retryAdmitted(t)); err != nil {
+			t.Fatal(err)
+		}
+		if got := lastRunState(t, h.journal); got != leaf.RunStateAwaitingPlanApproval {
+			t.Fatalf("state = %q, want awaiting_plan_approval", got)
+		}
+		select {
+		case <-h.views.seen:
+		default:
+			t.Fatal("a Surface A plan reply did not write the plan view")
+		}
+	})
 }
 
 func TestRunControllerParksOnBudgetAndPolicyRefusal(t *testing.T) {

@@ -81,7 +81,11 @@ func sameRunTree(left, right map[string]string) bool {
 
 func publishPlan(t *testing.T, run *l1.RunDirectory) (l1.RunSlot, []byte, l1.RunPublishResult) {
 	t.Helper()
-	slot, err := l1.NewRunSlot(l1.RunSlotPlan, "plan-1")
+	item, err := l1.PlanSlotItemForRevision(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot, err := l1.NewRunSlot(l1.RunSlotPlan, item)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,8 +588,21 @@ func TestRunDirectoryListRemoveRefusesOtherKinds(t *testing.T) {
 	if err = run.RemoveRunContent(t.Context(), effectSlot); err != nil {
 		t.Fatalf("RemoveRunContent(effect) = %v, want nil", err)
 	}
+	planItem, err := l1.PlanSlotItemForRevision(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planSlot, err := l1.NewRunSlot(l1.RunSlotPlan, planItem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = run.ListRunContent(t.Context(), planSlot.Kind); err != nil {
+		t.Fatalf("ListRunContent(plan) = %v, want nil", err)
+	}
+	if err = run.RemoveRunContent(t.Context(), planSlot); !isRunCategory(err, l1.RunErrorInvalidSlot) {
+		t.Fatalf("RemoveRunContent(plan) = %v, want invalid_slot", err)
+	}
 	for _, slot := range []l1.RunSlot{
-		{Kind: l1.RunSlotPlan, Item: "plan-1"},
 		{Kind: l1.RunSlotRun, Item: "definition"},
 		{Kind: l1.RunSlotRequest, Item: "ingress"},
 		{Kind: "skills", Item: "skill-1"},

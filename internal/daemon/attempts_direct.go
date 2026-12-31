@@ -3,9 +3,11 @@ package daemon
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 
 	"github.com/dostark/exaix-go/internal/attempt"
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/leaf"
 )
 
@@ -264,6 +266,7 @@ type attemptHandler struct {
 	report          *attempt.WorkerReport
 	reportRejected  bool
 	providerRefusal leaf.ProviderReason
+	requestedDeps   []string
 	denied          int
 	executionCall   int
 	native          nativeTurns
@@ -312,5 +315,26 @@ func (h *attemptHandler) result() workerResult {
 	defer h.mu.Unlock()
 	return workerResult{
 		report: h.report, reportRejected: h.reportRejected, refusal: h.providerRefusal,
+		requestedDependencies: slices.Clone(h.requestedDeps),
 	}
+}
+
+func (h *attemptHandler) noteRequestedDependency(toolchain l0.Toolchain) {
+	if h == nil || toolchain == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !slices.Contains(h.requestedDeps, string(toolchain)) {
+		h.requestedDeps = append(h.requestedDeps, string(toolchain))
+	}
+}
+
+func (h *attemptHandler) clearRequestedDependencies() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.requestedDeps = nil
 }

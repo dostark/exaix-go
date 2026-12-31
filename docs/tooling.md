@@ -454,25 +454,36 @@ An invalid snapshot reports `invalid_snapshot` with field paths and stable codes
 
 ## Plan commands
 
-`exactl plan show` and `exactl plan approve` send one request to the running daemon. They open no
-journal.
+`exactl plan show`, `approve`, `reject` and `revise` send one request to the running daemon. They
+open no journal.
 
 ```text
 exactl plan show <run-id> [--config <path>] [-o <format>]
 exactl plan approve <run-id> --plan-digest <digest> [--request-id <id>] [--config <path>] [-o <format>]
+exactl plan reject <run-id> --plan-digest <digest> [--request-id <id>] [--config <path>] [-o <format>]
+exactl plan revise <run-id> --plan-digest <digest> --feedback <text> [--request-id <id>] [--config <path>] [-o <format>]
 ```
 
 ```bash
 exactl plan show 11111111-1111-4111-8111-111111111111 --output=json
 exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> -o json
+exactl plan reject 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest>
+exactl plan revise 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> --feedback "split step two"
 ```
 
 The run ID comes first. Each option takes a separate value or an equals sign and may appear once.
-`-o` and `--output` select `text`, the default, or `json`. An invalid run ID, digest, request ID or
-option prints the usage line. Without `--request-id`, `exactl` generates a UUIDv4 and prints
-nothing about it; a lost reply uses `plan show`. The approval leaves the run in
-`awaiting_plan_approval` until the daemon's approved-run handoff moves the run to
-`executing`.
+`-o` and `--output` select `text`, the default, or `json`. An invalid run ID, digest, request ID,
+feedback or option prints the usage line. `--feedback` is required for `revise` and is non-empty
+printable UTF-8 of at most 2048 bytes. Without `--request-id`, `exactl` generates a UUIDv4 and
+prints nothing about it; a lost reply uses `plan show`. All four commands resolve the active plan
+revision `plan/plan-v<n>`, with at most three revisions per run. A code-change approval leaves the
+run in `awaiting_plan_approval` until the approved-run handoff moves it to `executing` when the
+execution image and worker runtime are configured. A non-code approval moves the run to
+`completed` with zero Git commits. `reject` moves an awaiting run to `cancelled`. `revise` moves an
+awaiting run to `planning` and starts the next stored plan revision; a revision at the limit
+refuses with `revision_limit_reached`. A stale digest refuses with `plan_digest_stale` and writes
+one `plan.digest_stale` audit row. A repeated `--request-id` with the same action, run, digest and
+feedback returns the stored result and writes nothing; other reuse gives `STATE_CONFLICT`.
 [Request planning](request-planning.md#show-and-approve-a-plan) lists the output fields and
 refusals.
 
@@ -482,6 +493,33 @@ refusals.
 | 1 | The configuration, the workspace root, the runtime directory, the daemon socket or dial, the request ID generation or the output write failed |
 | 2 | Usage error or `bad_request` |
 | 3 | `not_found` |
+| 4 | Another refusal by the daemon |
+| 5 | `not_running` or `unavailable` |
+
+## Run re-verify command
+
+`exactl run reverify` sends one `run.reverify` request to the running daemon and opens no journal.
+
+```text
+exactl run reverify <run-id> [--request-id <id>] [--config <path>] [-o <format>]
+```
+
+The run ID comes first. Each option takes a separate value or an equals sign and may appear once.
+`-o` and `--output` select `text`, the default, or `json`. Without `--request-id`, `exactl`
+generates a UUIDv4 and prints nothing about it. The daemon owner must call the command for a run in
+`awaiting_integration_approval` whose factory branch tree changed. The daemon appends
+`run.tree_reverified` and moves the run to `verifying`; the scheduler reruns Pass-1 validation
+without a merge. The result fields are `run_id`, `request_id`, `state`, `base_sha`,
+`previous_tree_hash`, `new_tree_hash`, `reverified_by` and `reverified_at`. A refused unchanged
+tree prints `tree_unchanged` and exits 4. A repeated request ID for the same run returns the stored
+result with the current state. [Request planning](request-planning.md#manual-re-verify) lists the
+refusals.
+
+| Exit | Result |
+| --- | --- |
+| 0 | Prints the re-verify result |
+| 1 | The configuration, the workspace root, the runtime directory, the daemon socket or dial, the request ID generation or the output write failed |
+| 2 | Usage error or `bad_request` |
 | 4 | Another refusal by the daemon |
 | 5 | `not_running` or `unavailable` |
 
@@ -495,7 +533,10 @@ active paths name one directory, the approved view replaces the source under tha
 archive keeps a copy. Startup refuses unsafe overlaps among the Requests, Plans, Active and Archive
 roots. It publishes the new view atomically, removes the Plans source last and returns a bounded
 reason on a refusal. A crash between the archive link and Active removal, or a FUSE or double-mount
-directory identity, can leave a stale or duplicated view; the view is never authority. The
+directory identity, can leave a stale or duplicated view; the view is never authority. Startup
+recovery re-renders the Plans view for each `awaiting_plan_approval` run deterministically from the
+active revision slot and its committed timestamp; a failure logs bounded `plan.view.write_failed`
+and does not change run state. The
 [approved plan view](request-planning.md#approved-plan-view) section owns the paths, the order,
 the read limits and the refusal reasons.
 

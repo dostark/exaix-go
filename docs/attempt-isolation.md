@@ -700,8 +700,15 @@ cache to the container UID and reclaims them before removal. A cleanup or reclai
 `execution.validation_cleanup_failed` and blocks the merge. The standalone validator container
 mounts the validation tree and `/deps` read-only with an exec-capable bounded `/tmp`, with no
 `worker.sock`, `/staging` or `EXA_ATTEMPT_TOKEN`, and runs `go test ./...`. A non-zero exit or run
-error logs `execution.pass1_failed` with bounded stdout and stderr, and parks the run with
-`validation_failed`.
+error logs `execution.pass1_failed` with bounded stdout and stderr.
+
+During finalization, the first three validation failures count against the fixed repair cap. Each
+failure appends an `execution.step.failed` row and schedules one repair round while the committed
+count is below three. A fourth failure parks the run with `fix_limit` and escalation kind
+`fix_limit`. The cap has no configuration key. A validation failure during `verifying` recovery or
+after `exactl run reverify` parks immediately with `validation_failed`; a successful manual
+re-verify returns the run to `awaiting_integration_approval` without a merge. See the
+[request planning guide](request-planning.md#manual-re-verify) for the manual re-verify command.
 
 A passing validator result proceeds to the local CAS merge through `internal/broker` and the
 portal Git port. The merge verifies the committed effect-intent receipt and preconditions and

@@ -34,8 +34,11 @@ const (
 		`"arguments":"{\"path\":\"src/alpha.ts\"}"}}]},"finish_reason":"tool_calls"}],` +
 		`"usage":{"prompt_tokens":50,"completion_tokens":15,"total_tokens":65}}`
 	compatibleRoundFinalResponse = `{"model":"compat-fixture-v1","choices":[{"message":` +
-		`{"role":"assistant","content":"{\"description\":\"Plan ready\",\"steps\":` +
-		`[{\"step\":1,\"title\":\"Edit\",\"description\":\"Update alpha.\"}]}"},` +
+		`{"role":"assistant","content":"{\"envelope\":{\"schema_version\":1,` +
+		`\"outcome\":\"code_delivery\",\"summary\":\"Plan ready\",\"criteria\":[],` +
+		`\"subtasks\":[{\"id\":\"s1\",\"tier\":\"workhorse\",\"owned_globs\":[],` +
+		`\"goal\":\"Edit\"}]},\"plan\":{\"description\":\"Plan ready\",\"steps\":` +
+		`[{\"step\":1,\"title\":\"Edit\",\"description\":\"Update alpha.\"}]}}"},` +
 		`"finish_reason":"stop"}],"usage":{"prompt_tokens":110,"completion_tokens":28,"total_tokens":138}}`
 )
 
@@ -52,11 +55,12 @@ func writeToolsSliceFixtureCalls(t *testing.T, root string, calls []map[string]a
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	response := `{"description":"Read docs.","steps":[{"step":1,"title":"One","description":"First."}]}`
+	response := surfaceAPlanReplyFromJSON(t,
+		`{"description":"Read docs.","steps":[{"step":1,"title":"One","description":"First."}]}`)
 	fixture := map[string]any{
 		"promptHash":    "0000000000000000",
 		"promptPreview": "",
-		"response":      "<content>" + response + "</content>",
+		"response":      response,
 		"model":         "mock:test",
 		"tokens":        map[string]any{"input": 10, "output": 5},
 		"recordedAt":    "2026-12-16T00:00:00.000Z",

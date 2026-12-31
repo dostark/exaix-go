@@ -104,12 +104,19 @@ func frozenField(fsys fs.FS, file, group string, index int, field string) (json.
 	if err != nil {
 		return nil, err
 	}
-	var groups map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &groups); err != nil {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
 	}
+	if group == "" {
+		value, ok := fields[field]
+		if !ok {
+			return nil, fmt.Errorf("field %q is absent", field)
+		}
+		return value, nil
+	}
 	var cases []map[string]json.RawMessage
-	if err := json.Unmarshal(groups[group], &cases); err != nil {
+	if err := json.Unmarshal(fields[group], &cases); err != nil {
 		return nil, fmt.Errorf("group %q: %w", group, err)
 	}
 	if index < 0 || index >= len(cases) {

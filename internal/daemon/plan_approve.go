@@ -34,20 +34,14 @@ const (
 	grantCleanupWriteFailed  = "write_failed"
 )
 
-// approvalCommand is the validated part of one plan.approve request.
-type approvalCommand struct {
-	runID     leaf.RunID
-	digest    leaf.Digest
-	requestID string
-}
-
 // approvalIDs are the identifiers of one approval, in allocation order.
 type approvalIDs struct{ grant, receipt, requirement, approved, consumed, row string }
 
 // approvalAttempt is one approval from the checked plan to the committed row.
 type approvalAttempt struct {
-	command     approvalCommand
+	command     planDecisionCommand
 	stored      storedPlan
+	plan        schemas.Plan
 	binding     portalBinding
 	approvedAt  time.Time
 	ids         approvalIDs
@@ -61,32 +55,31 @@ type approvalAttempt struct {
 // The run stays in awaiting_plan_approval.
 func (c *PlanController) Approve(ctx context.Context, req ControlRequest) ControlResponse {
 	if req.Peer.UID != c.cfg.OwnerUID {
-		return planResponse(PlanResult{}, refusePlan(PlanReasonUnauthorized))
+		return c.planResponse(PlanResult{}, refusePlan(PlanReasonUnauthorized))
 	}
-	return planResponse(c.approve(ctx, req))
+	return c.planResponse(c.approve(ctx, req))
 }
 
-func parseApproval(req ControlRequest) (approvalCommand, error) {
-	runID, runErr := leaf.ParseRunID(string(req.RunID))
-	digest, digestErr := leaf.ParseDigest(string(req.PlanDigest))
-	requestID, requestErr := leaf.ParseRequestID(req.RequestID)
-	if errors.Join(runErr, digestErr, requestErr) != nil {
-		return approvalCommand{}, refusePlan(PlanReasonBadRequest)
-	}
-	return approvalCommand{runID: runID, digest: digest, requestID: string(requestID)}, nil
+func parseApproval(req ControlRequest) (planDecisionCommand, error) {
+	return parsePlanDecision(req, l1.PlanOperationApprove, false)
 }
 
 // replayApproval returns the first stored success for the same run and plan digest.
 func (c *PlanController) replayApproval(
-	ctx context.Context, command approvalCommand, stored l1.PlanApprovalState,
+	ctx context.Context, command planDecisionCommand, stored l1.PlanApprovalState,
 ) (PlanResult, error) {
 	if stored.RunID != command.runID || stored.PlanDigest != command.digest {
 		return PlanResult{}, refusePlan(PlanReasonStateConflict)
 	}
-	c.invokeApproved(ctx, command.runID)
 	state, err := c.currentRunState(ctx, command.runID)
 	if err != nil {
 		return PlanResult{}, err
+	}
+	if state != leaf.RunStateCompleted && c.cfg.OnApproved != nil {
+		c.invokeApproved(ctx, command.runID)
+		if state, err = c.currentRunState(ctx, command.runID); err != nil {
+			return PlanResult{}, err
+		}
 	}
 	return approvalResult(stored, state), nil
 }
@@ -110,9 +103,9 @@ func handoffFailureReason(err error) string {
 	}
 	switch {
 	case errors.Is(err, context.Canceled):
-		return "canceled"
+		return PlanViewReasonCanceled
 	case errors.Is(err, context.DeadlineExceeded):
-		return "deadline_exceeded"
+		return PlanViewReasonDeadline
 	default:
 		return "handoff_failed"
 	}
@@ -141,12 +134,15 @@ func (c *PlanController) approve(ctx context.Context, req ControlRequest) (PlanR
 	case <-ctx.Done():
 		return PlanResult{}, ctx.Err()
 	}
-	stored, found, err := c.cfg.Store.PlanApprovalByRequestID(ctx, command.requestID)
+	decision, found, err := c.cfg.Store.PlanDecisionByRequestID(ctx, command.requestID)
 	if err != nil {
 		return PlanResult{}, err
 	}
 	if found {
-		return c.replayApproval(ctx, command, stored)
+		if decision.Action != EventPlanApproved {
+			return PlanResult{}, refusePlan(PlanReasonStateConflict)
+		}
+		return c.replayApproval(ctx, command, decision.Approval)
 	}
 	if _, found, err = c.cfg.Store.PlanApprovalByRun(ctx, command.runID); err != nil {
 		return PlanResult{}, err
@@ -168,7 +164,7 @@ func approvalResult(row l1.PlanApprovalState, state leaf.RunState) PlanResult {
 	}
 }
 
-func (c *PlanController) approveStored(ctx context.Context, command approvalCommand) (PlanResult, error) {
+func (c *PlanController) approveStored(ctx context.Context, command planDecisionCommand) (PlanResult, error) {
 	attempt, events, err := c.checkApproval(ctx, command)
 	if err != nil {
 		return PlanResult{}, err
@@ -180,18 +176,24 @@ func (c *PlanController) approveStored(ctx context.Context, command approvalComm
 	row, replayed, err := c.commitApproval(ctx, attempt)
 	if err != nil {
 		c.removeNewGrant(ctx, attempt)
-		return PlanResult{}, err
+		return PlanResult{}, c.resolveDecisionError(ctx, command, attempt.stored.run, err)
 	}
 	if replayed {
 		c.removeNewGrant(ctx, attempt)
-		c.invokeApproved(ctx, command.runID)
+		if attempt.stored.run.Deliverable == leaf.DeliverableCodeChange {
+			c.invokeApproved(ctx, command.runID)
+		}
 		state, stateErr := c.currentRunState(ctx, row.RunID)
 		if stateErr != nil {
 			return PlanResult{}, stateErr
 		}
 		return approvalResult(row, state), nil
 	}
-	c.invokeApproved(ctx, command.runID)
+	if attempt.stored.run.Deliverable == leaf.DeliverableCodeChange {
+		c.invokeApproved(ctx, command.runID)
+	} else {
+		c.logCompletedNonCode(attempt.stored.run, attempt.stored.digest)
+	}
 	c.publishApproval(ctx, attempt, row)
 	state, stateErr := c.currentRunState(ctx, row.RunID)
 	if stateErr != nil {
@@ -215,22 +217,19 @@ func (c *PlanController) prepareGrant(
 
 // checkApproval refuses every plan that cannot be approved, before any write.
 func (c *PlanController) checkApproval(
-	ctx context.Context, command approvalCommand,
+	ctx context.Context, command planDecisionCommand,
 ) (*approvalAttempt, []schemas.FactoryEvent, error) {
 	stored, err := c.loadPlan(ctx, command.runID)
 	if err != nil {
 		return nil, nil, err
 	}
 	if stored.digest != command.digest {
+		c.recordStaleDigest(ctx, command, stored.run, stored.digest, stored.revision)
 		return nil, nil, refusePlan(PlanReasonStaleDigest)
 	}
 	plan, err := decodeStoredPlan(stored.planBytes)
 	if err != nil {
 		return nil, nil, err
-	}
-	alias, ok := portalRepositoryAlias(stored.run.Repository)
-	if !ok {
-		return nil, nil, refusePlan(PlanReasonUnsupportedRepository)
 	}
 	events, err := c.cfg.Store.RunEvents(ctx, command.runID)
 	if err != nil {
@@ -240,18 +239,30 @@ func (c *PlanController) checkApproval(
 	if err != nil {
 		return nil, nil, err
 	}
-	binding, err := c.bindPortal(ctx, stored.run, alias)
-	if err != nil {
-		return nil, nil, err
+	codeChange := stored.run.Deliverable == leaf.DeliverableCodeChange
+	var binding portalBinding
+	if !codeChange && isWorkspaceRepository(stored.run.Repository) {
+		binding = workspaceApprovalBinding(stored, c.cfg.Config())
+	} else {
+		alias, ok := portalRepositoryAlias(stored.run.Repository)
+		if !ok {
+			return nil, nil, refusePlan(PlanReasonUnsupportedRepository)
+		}
+		binding, err = c.bindPortal(ctx, stored.run, alias)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
-	if err := validatePlanActions(plan); err != nil {
-		return nil, nil, err
+	if codeChange {
+		if err := validatePlanActions(plan); err != nil {
+			return nil, nil, err
+		}
 	}
-	return &approvalAttempt{command: command, stored: stored, binding: binding}, events, nil
+	return &approvalAttempt{command: command, stored: stored, plan: plan, binding: binding}, events, nil
 }
 
 // requireAwaitingPlan requires the awaiting state and that the latest state event names this plan.
-func requireAwaitingPlan(command approvalCommand, events []schemas.FactoryEvent) error {
+func requireAwaitingPlan(command planDecisionCommand, events []schemas.FactoryEvent) error {
 	state, err := l0.FoldRunState(command.runID, events)
 	if err != nil {
 		return err
@@ -420,4 +431,10 @@ func (c *PlanController) publishGrant(ctx context.Context, attempt *approvalAtte
 		c.removeNewGrant(ctx, attempt)
 	}
 	return err
+}
+
+func (c *PlanController) logCompletedNonCode(run schemas.Run, digest leaf.Digest) {
+	c.cfg.Logger.Info(EventRunCompletedNonCode,
+		fieldRunID, string(run.RunID), fieldRequestID, string(run.RequestID),
+		fieldPlanDigest, string(digest), "deliverable", string(run.Deliverable))
 }

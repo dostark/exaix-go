@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -15,11 +16,26 @@ import (
 // Journal actions and log records of plan approval.
 const (
 	EventPlanApproved        = "plan.approved"
+	EventPlanRejected        = "plan.rejected"
+	EventPlanRevised         = "plan.revised"
+	EventPlanDigestStale     = "plan.digest_stale"
 	EventPlanViewWriteFailed = "plan.view.write_failed"
 	// RecordPlanApproved is the log record of a committed approval.
 	RecordPlanApproved = EventPlanApproved
+	// RecordPlanRejected is the log record of a committed rejection.
+	RecordPlanRejected = EventPlanRejected
+	// RecordPlanRevised is the log record of a committed revision.
+	RecordPlanRevised = EventPlanRevised
+	// RecordPlanControlRefused is the log record of a refused plan control request.
+	RecordPlanControlRefused = "plan.control.refused"
 	// RecordPlanGrantSlotCleanupFailed is the log record of a grant slot that could not be removed.
-	RecordPlanGrantSlotCleanupFailed = "plan.grant_slot_cleanup_failed"
+	RecordPlanGrantSlotCleanupFailed     = "plan.grant_slot_cleanup_failed"
+	recordPlanRevisionContinuationFailed = "plan.revision.continuation_failed"
+	fieldPlanRevision                    = "plan_revision"
+	fieldRejectedBy                      = "rejected_by"
+	fieldRevisedBy                       = "revised_by"
+	fieldOp                              = "op"
+	planControlOpLogMaxBytes             = 64
 )
 
 // Plan control refusal reasons.
@@ -27,6 +43,9 @@ const (
 	PlanReasonNotFound                 = "not_found"
 	PlanReasonStateConflict            = "STATE_CONFLICT"
 	PlanReasonStaleDigest              = "plan_digest_stale"
+	PlanReasonRevisionLimitReached     = "revision_limit_reached"
+	PlanReasonJournalBusy              = "journal_busy"
+	PlanReasonRunContentUnrecoverable  = "run_content_unrecoverable"
 	PlanReasonUnsupportedRepository    = "unsupported_repository"
 	PlanReasonApprovalBindingMissing   = "approval_binding_missing"
 	PlanReasonUnsupportedExecutionPlan = l0.PlanApprovalReasonUnsupportedExecutionPlan
@@ -67,8 +86,12 @@ type PlanControllerConfig struct {
 	Clock    func() time.Time
 	NewID    func() (string, error)
 	Logger   *slog.Logger
+	// IsBusy reports whether a store error is retryable journal contention.
+	IsBusy func(error) bool
 	// OnApproved runs after an approval transaction commits, independently of view publication.
 	OnApproved func(context.Context, leaf.RunID) error
+	// OnRevised runs after a revision transaction commits with the next plan revision and feedback.
+	OnRevised func(context.Context, leaf.RunID, int, string) error
 }
 
 // PlanController shows and approves the stored plan of one run for the daemon owner.
@@ -77,6 +100,28 @@ type PlanController struct {
 	// approving admits one approval at a time. Grant slot cleanup would otherwise remove the slot that
 	// another approval published and has not committed yet.
 	approving chan struct{}
+
+	revisionMu      sync.Mutex
+	revisionQueue   []revisionTask
+	revisionPending map[revisionTaskKey]struct{}
+	revisionWake    chan struct{}
+	revisionDone    chan struct{}
+	revisionCtx     context.Context
+	revisionCancel  context.CancelFunc
+	closeOnce       sync.Once
+}
+
+// revisionTask is one background continuation after a committed plan revision.
+type revisionTask struct {
+	runID    leaf.RunID
+	revision int
+	feedback string
+}
+
+// revisionTaskKey identifies the one background task of a plan revision.
+type revisionTaskKey struct {
+	runID    leaf.RunID
+	revision int
 }
 
 // NewPlanController requires every dependency and returns ErrInvalidStartup without one.
@@ -86,29 +131,58 @@ func NewPlanController(cfg PlanControllerConfig) (*PlanController, error) {
 		cfg.NewID == nil || cfg.Logger == nil {
 		return nil, ErrInvalidStartup
 	}
-	return &PlanController{cfg: cfg, approving: make(chan struct{}, 1)}, nil
+	controller := &PlanController{cfg: cfg, approving: make(chan struct{}, 1)}
+	if cfg.OnRevised != nil {
+		controller.revisionCtx, controller.revisionCancel = context.WithCancel(context.Background())
+		controller.revisionPending = make(map[revisionTaskKey]struct{})
+		controller.revisionWake = make(chan struct{}, 1)
+		controller.revisionDone = make(chan struct{})
+		go controller.runRevisionWorker()
+	}
+	return controller, nil
+}
+
+// Close stops the background revision worker and waits for it to exit.
+func (c *PlanController) Close() {
+	if c == nil || c.revisionCancel == nil {
+		return
+	}
+	c.closeOnce.Do(func() {
+		c.revisionCancel()
+		<-c.revisionDone
+	})
 }
 
 // OwnerUID returns the only peer UID that may show or approve a plan.
 func (c *PlanController) OwnerUID() uint32 { return c.cfg.OwnerUID }
 
-// Handle authorizes the owner peer and dispatches plan.show or plan.approve.
+// Handle authorizes the owner peer and dispatches one plan command.
 func (c *PlanController) Handle(ctx context.Context, req ControlRequest) ControlResponse {
 	if req.Peer.UID != c.cfg.OwnerUID {
 		return ControlResponse{Version: ControlProtocolVersion, Reason: ControlReasonUnauthorized}
 	}
-	if req.Op == ControlOpPlanShow {
+	switch req.Op {
+	case ControlOpPlanShow:
 		return c.Show(ctx, req)
+	case ControlOpPlanApprove:
+		return c.Approve(ctx, req)
+	case ControlOpPlanReject:
+		return c.Reject(ctx, req)
+	case ControlOpPlanRevise:
+		return c.Revise(ctx, req)
+	default:
+		c.cfg.Logger.Warn(RecordPlanControlRefused,
+			fieldOp, boundedLogText(req.Op, planControlOpLogMaxBytes), fieldReason, PlanReasonBadRequest)
+		return c.planResponse(PlanResult{}, refusePlan(PlanReasonBadRequest))
 	}
-	return c.Approve(ctx, req)
 }
 
 // Show returns the stored plan digest, the folded run state and the approval binding of one run.
 func (c *PlanController) Show(ctx context.Context, req ControlRequest) ControlResponse {
 	if req.Peer.UID != c.cfg.OwnerUID {
-		return planResponse(PlanResult{}, refusePlan(PlanReasonUnauthorized))
+		return c.planResponse(PlanResult{}, refusePlan(PlanReasonUnauthorized))
 	}
-	return planResponse(c.show(ctx, req))
+	return c.planResponse(c.show(ctx, req))
 }
 
 // planRefusalError is a bounded answer to the operator. Every other error answers store_error.
@@ -118,12 +192,14 @@ func (r *planRefusalError) Error() string { return r.reason }
 
 func refusePlan(reason string) error { return &planRefusalError{reason: reason} }
 
-func planResponse(result PlanResult, err error) ControlResponse {
+func (c *PlanController) planResponse(result PlanResult, err error) ControlResponse {
 	if err == nil {
 		return ControlResponse{Version: ControlProtocolVersion, OK: true, Plan: &result}
 	}
 	refusal := &planRefusalError{reason: PlanReasonStoreError}
-	errors.As(err, &refusal)
+	if !errors.As(err, &refusal) && c.cfg.IsBusy != nil && c.cfg.IsBusy(err) {
+		refusal = &planRefusalError{reason: PlanReasonJournalBusy}
+	}
 	return ControlResponse{Version: ControlProtocolVersion, Reason: refusal.reason, Message: refusal.message}
 }
 

@@ -262,7 +262,7 @@ func runParityScenario(
 			"The reply comes from the prompt.", scenarioCompleteTurn(),
 		},
 		replies: []string{
-			scenarioChatReply("<content>" + scenarioOneStepPlanJSON(t) + "</content>"),
+			scenarioChatReply(surfaceAPlanReplyFromJSON(t, scenarioOneStepPlanJSON(t))),
 			scenarioChatReply(scenarioWriteTurn("src/a.txt", "refused")), scenarioChatReply(scenarioCompleteTurn()),
 		},
 	})

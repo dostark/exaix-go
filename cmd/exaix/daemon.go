@@ -158,6 +158,9 @@ func runDaemonOwned(
 		return failDaemonStart(stderr, logger, instanceID, daemonJournalReason(err))
 	}
 	defer func() { _ = store.Close() }()
+	if err = verifyDaemonJournalChain(context.Background(), store); err != nil {
+		return failDaemonJournalChain(stderr, logger, instanceID, err)
+	}
 
 	layer := openDaemonJournalLayer(root, ownerUID, store, logger)
 	portalJournal := seam.portalJournal(store, layer)
@@ -225,6 +228,7 @@ func runDaemonOwned(
 		RequestClarify:     planning.clarifier,
 		PlanControl:        handlePlan,
 		DependencyControl:  handleDependency,
+		RunReverify:        planning.reverifyControl,
 		ExecutionScheduler: planning.execution.scheduler,
 		Provider:           provider.broker,
 		ProviderConfigured: provider.remoteEgress(startup.Config),
@@ -341,6 +345,38 @@ func openDaemonJournal(
 		Create:        !exists,
 		Logger:        logger,
 	})
+}
+
+// errJournalChainInvalid reports a stored journal whose hash chain does not verify.
+var errJournalChainInvalid = errors.New("journal_chain_invalid")
+
+func failDaemonJournalChain(
+	stderr io.Writer, logger *slog.Logger, instanceID string, err error,
+) int {
+	reason := daemonJournalReason(err)
+	if errors.Is(err, errJournalChainInvalid) {
+		reason = string(daemon.StopReasonJournalFailed)
+	}
+	logger.Error(recordDaemonFailed, daemonFieldInstID, instanceID,
+		daemonFieldReason, reason, daemonFieldStop, string(daemon.StopReasonJournalFailed))
+	return writeLine(stderr, daemonErrorPrefix+reason, exitFailure)
+}
+
+// verifyDaemonJournalChain verifies the journal hash chain before any daemon row is appended.
+func verifyDaemonJournalChain(ctx context.Context, store *journalstore.Store) error {
+	checkCtx, cancel := context.WithTimeout(ctx, configCheckTimeout)
+	defer cancel()
+	if err := store.EnsureSchema(checkCtx); err != nil {
+		return err
+	}
+	rows, err := store.ChainRows(checkCtx)
+	if err != nil {
+		return err
+	}
+	if result := l1.VerifyJournalChain(rows); !result.OK {
+		return errJournalChainInvalid
+	}
+	return nil
 }
 
 func daemonJournalReason(err error) string {

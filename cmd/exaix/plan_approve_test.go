@@ -104,7 +104,7 @@ func (f planFixture) withStore(t *testing.T, use func(*journalstore.Store, daemo
 func seedWorkspaceRun(t *testing.T, store *journalstore.Store, runs daemon.RunDirectoryFactory) {
 	t.Helper()
 	run, err := schemas.EncodeRun(schemas.Run{
-		RunID: planWorkspaceRunID, RequestID: "request-99999999", Deliverable: leaf.DeliverablePlan,
+		RunID: planWorkspaceRunID, RequestID: "request-99999999", Deliverable: leaf.DeliverableCodeChange,
 		Requester:     schemas.RunRequesterClaim{Subject: "local-operator"},
 		Agent:         schemas.RunAgent{Blueprint: "coder", Model: "mock", Version: "1.0.0"},
 		Repository:    schemas.RunRepository{ID: "workspace", BaseRef: "none", BaseSHA: strings.Repeat("0", 40)},
@@ -116,7 +116,8 @@ func seedWorkspaceRun(t *testing.T, store *journalstore.Store, runs daemon.RunDi
 	plan := planFixtureBytes(t)
 	publishRunSlot(t, runs, planWorkspaceRunID, l1.RunSlotRun, "definition", run)
 	publishRunSlot(t, runs, planWorkspaceRunID, l1.RunSlotPlan, daemon.PlanSlotItem, plan)
-	seedPlanStates(t, newCheckpointedJournal(store, nil), planWorkspaceRunID, daemon.PlanReplyDigest(plan))
+	seedPlanStatesWithRunDigest(t, newCheckpointedJournal(store, nil), planWorkspaceRunID,
+		daemon.PlanReplyDigest(plan), daemon.PlanReplyDigest(run))
 }
 
 func planFixtureBytes(t *testing.T) []byte {
@@ -200,7 +201,7 @@ func (f planFixture) shown(t *testing.T) daemon.PlanResult {
 	return daemon.PlanResult{
 		RunID: planControllerRunID, RequestID: planControllerRequest, State: leaf.RunStateAwaitingPlanApproval,
 		PlanDigest: f.digest, ValidationDigest: validation, RepositoryID: "portal/app",
-		PortalGeneration: &generation, BaseRevision: strings.Repeat("0", 40),
+		PortalGeneration: &generation, BaseRevision: planControllerBaseSHA,
 	}
 }
 
@@ -419,7 +420,18 @@ func TestBuiltBinaryRefusesStaleDigest(t *testing.T) {
 	defer d.stop()
 
 	stale := leaf.Digest(strings.Repeat("a", 64))
-	f.requireRefusal(t, 4, daemon.PlanReasonStaleDigest, f.approveArgs("approve-1", stale)...)
+	rows, views := actionTypes(f.rows(t)), treeDigest(t, f.path("Workspace"))
+	got := f.exactl(t, f.approveArgs("approve-1", stale)...)
+	if got != (result{code: 4, stderr: daemon.PlanReasonStaleDigest + "\n"}) {
+		t.Errorf("approve stale = %+v, want exit 4 with %s", got, daemon.PlanReasonStaleDigest)
+	}
+	after := f.rows(t)
+	if types := actionTypes(after); !slices.Equal(types, append(rows, daemon.EventPlanDigestStale)) {
+		t.Errorf("journal rows = %q, want one %s audit row", types, daemon.EventPlanDigestStale)
+	}
+	if !sameTree(views, treeDigest(t, f.path("Workspace"))) {
+		t.Errorf("stale refusal changed a view")
+	}
 	if got := f.grantSlots(t); len(got) != 0 {
 		t.Errorf("grant slots = %q", got)
 	}

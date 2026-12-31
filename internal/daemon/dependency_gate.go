@@ -76,25 +76,41 @@ func (g *DependencyGate) Handle(ctx context.Context, req ControlRequest) Control
 
 // AwaitApproval parks one run for needs_dependency and waits for its single-use approval.
 func (g *DependencyGate) AwaitApproval(ctx context.Context, req DependencyRequest) (bool, error) {
+	decision, err := g.startApproval(ctx, req)
+	if err != nil {
+		return false, err
+	}
+	return g.waitApproval(ctx, req.RunID, decision)
+}
+
+// startApproval registers one pending dependency request and parks the run for owner approval.
+func (g *DependencyGate) startApproval(ctx context.Context, req DependencyRequest) (chan bool, error) {
 	if g == nil || !validDependencyRequest(req) {
-		return false, errDependencyNotPending
+		return nil, errDependencyNotPending
 	}
 	decision := make(chan bool, 1)
 	g.mu.Lock()
 	if _, exists := g.pending[req.RunID]; exists {
 		g.mu.Unlock()
-		return false, errDependencyNotPending
+		return nil, errDependencyNotPending
 	}
 	g.pending[req.RunID] = &dependencyPending{
 		step: req.Step, toolchain: req.Toolchain, workDir: req.WorkDir, depsDir: req.DepsDir,
 		classification: req.Classification, taint: req.Taint, decision: decision,
 	}
 	g.mu.Unlock()
-	defer g.removePending(req.RunID, decision)
+	if err := g.parkForApproval(ctx, req); err != nil {
+		g.removePending(req.RunID, decision)
+		return nil, err
+	}
+	return decision, nil
+}
+
+func (g *DependencyGate) parkForApproval(ctx context.Context, req DependencyRequest) error {
 	if err := g.cfg.Parks.ParkStepRun(
 		ctx, req.RunID, parkReasonNeedsDependency, schemas.ApprovalGrant{}, nil,
 	); err != nil {
-		return false, err
+		return err
 	}
 	payload := needsDependencyParkedPayload{
 		RunID: req.RunID, TraceID: req.TraceID,
@@ -103,11 +119,16 @@ func (g *DependencyGate) AwaitApproval(ctx context.Context, req DependencyReques
 	if err := appendRunCommandRow(
 		ctx, g.cfg.ExecutionRuntime, req.TraceID, EventNeedsDependencyParked, payload,
 	); err != nil {
-		return false, err
+		return err
 	}
 	g.cfg.Logger.Warn(EventNeedsDependencyParked,
 		fieldRunID, string(req.RunID), fieldTraceIDValue, req.TraceID,
 		fieldReasonCode, parkReasonNeedsDependency, fieldToolchain, string(req.Toolchain))
+	return nil
+}
+
+func (g *DependencyGate) waitApproval(ctx context.Context, runID leaf.RunID, decision chan bool) (bool, error) {
+	defer g.removePending(runID, decision)
 	select {
 	case approved := <-decision:
 		return approved, nil

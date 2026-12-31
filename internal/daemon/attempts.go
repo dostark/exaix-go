@@ -274,14 +274,15 @@ func ValidAttemptTimeoutMS(ms int64) bool {
 
 // AttemptRunResponse is the outcome of one attempt.run request. TraceID goes on the control response.
 type AttemptRunResponse struct {
-	AttemptID   string                      `json:"attempt_id,omitempty"`
-	Category    string                      `json:"category"`
-	Reason      string                      `json:"reason,omitempty"`
-	StagedFiles int                         `json:"staged_files"`
-	StagedBytes int64                       `json:"staged_bytes"`
-	KeptDir     string                      `json:"kept_dir,omitempty"`
-	TraceID     string                      `json:"-"`
-	Completion  *attempt.ProviderCompletion `json:"completion,omitempty"`
+	AttemptID             string                      `json:"attempt_id,omitempty"`
+	Category              string                      `json:"category"`
+	Reason                string                      `json:"reason,omitempty"`
+	RequestedDependencies []string                    `json:"requested_dependencies,omitempty"`
+	StagedFiles           int                         `json:"staged_files"`
+	StagedBytes           int64                       `json:"staged_bytes"`
+	KeptDir               string                      `json:"kept_dir,omitempty"`
+	TraceID               string                      `json:"-"`
+	Completion            *attempt.ProviderCompletion `json:"completion,omitempty"`
 }
 
 // AttemptControlDeadline bounds one attempt.run exchange: qualification, the attempt, cleanup and a margin.
@@ -943,6 +944,10 @@ func (c *AttemptCoordinator) judgeExecuteStep(
 ) AttemptRunResponse {
 	result := judgement.result
 	category, reason, reportValid := executeStepCategory(run, judgement.category, judgement.reason, result)
+	if len(result.requestedDependencies) > 0 && category != AttemptCategoryCancelled {
+		category = AttemptCategoryFailed
+		reason = l0.RunCommandReasonDependencyUnavailable
+	}
 	if category == AttemptCategoryCompleted && reportValid && !assetsMatch(run.assets.Files, result.report) {
 		return c.quarantine(ctx, run, ws, AttemptReasonAssetMismatch, nil)
 	}
@@ -963,6 +968,7 @@ func (c *AttemptCoordinator) judgeExecuteStep(
 		return run.response(AttemptCategoryFailed, AttemptReasonJournalUnavailable)
 	}
 	resp := run.response(category, reason)
+	resp.RequestedDependencies = slices.Clone(result.requestedDependencies)
 	for _, entry := range staging.Entries {
 		resp.StagedFiles++
 		resp.StagedBytes += entry.Size

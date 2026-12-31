@@ -76,6 +76,25 @@ func (c *Client) PlanApprove(
 	return daemon.ControlResponse{}, ErrUnsupportedProfile
 }
 
+// PlanReject refuses non-Linux targets with ErrUnsupportedProfile.
+func (c *Client) PlanReject(
+	_ context.Context, _ leaf.RunID, _ leaf.Digest, _ string,
+) (daemon.ControlResponse, error) {
+	return daemon.ControlResponse{}, ErrUnsupportedProfile
+}
+
+// PlanRevise refuses non-Linux targets with ErrUnsupportedProfile.
+func (c *Client) PlanRevise(
+	_ context.Context, _ leaf.RunID, _ leaf.Digest, _, _ string,
+) (daemon.ControlResponse, error) {
+	return daemon.ControlResponse{}, ErrUnsupportedProfile
+}
+
+// RunReverify refuses non-Linux targets with ErrUnsupportedProfile.
+func (c *Client) RunReverify(_ context.Context, _ leaf.RunID, _ string) (daemon.ControlResponse, error) {
+	return daemon.ControlResponse{}, ErrUnsupportedProfile
+}
+
 // RunAttempt refuses non-Linux targets with ErrUnsupportedProfile.
 func (c *Client) RunAttempt(_ context.Context, _ daemon.AttemptRunRequest) (daemon.ControlResponse, error) {
 	return daemon.ControlResponse{}, ErrUnsupportedProfile

@@ -318,7 +318,7 @@ func TestFirstRoundReusesRecordedBase(t *testing.T) {
 		wantBase           l0.GitOID
 	}{
 		"no export":              {"", "", "main", executorBaseSHA1},
-		"export before a move":   {string(recorded), "", string(recorded), recorded},
+		"export before a move":   {string(recorded), string(recorded), string(recorded), recorded},
 		"export of bound commit": {string(recorded), string(recorded), string(recorded), recorded},
 		"other bound revision":   {string(recorded), executorBaseSHA1, string(recorded), ""},
 	} {

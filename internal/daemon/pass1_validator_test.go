@@ -368,6 +368,7 @@ func (p *pass1Fixture) setFinalEffect(
 
 func newPass1Fixture(
 	t *testing.T, candidateTests string, commit callCommitOptions,
+	options ...func(*daemon.StepSchedulerConfig),
 ) *pass1Fixture {
 	t.Helper()
 	baseFiles := map[string]string{"src/main.go": pass1BaseSource, "pkg/a_test.go": pass1BaseTest}
@@ -378,18 +379,20 @@ func newPass1Fixture(
 	if commit.source != "" {
 		candidateFiles["src/main.go"] = commit.source
 	}
-	return newPass1FixtureWithFiles(t, baseFiles, candidateFiles)
+	return newPass1FixtureWithFiles(t, baseFiles, candidateFiles, options...)
 }
 
 func newPass1FixtureWithFiles(
 	t *testing.T, baseFiles, candidateFiles map[string]string,
+	options ...func(*daemon.StepSchedulerConfig),
 ) *pass1Fixture {
 	t.Helper()
-	return newPass1FixtureWithBase(t, baseFiles, candidateFiles, pass1BaseSHA)
+	return newPass1FixtureWithBase(t, baseFiles, candidateFiles, pass1BaseSHA, options...)
 }
 
 func newPass1FixtureWithBase(
 	t *testing.T, baseFiles, candidateFiles map[string]string, baseSHA string,
+	options ...func(*daemon.StepSchedulerConfig),
 ) *pass1Fixture {
 	t.Helper()
 	f := newPlanFixture(t, func(s *planFixtureSpec) {
@@ -401,17 +404,30 @@ func newPass1FixtureWithBase(
 	f.config.set(func(snap *daemon.PlanningConfigSnapshot) {
 		snap.Config.Tools.RunCommand = pass1RunConfig()
 	})
-	f.approved()
+	if isZeroBaseSHA(f.run.Repository.BaseSHA) {
+		f.approvedPlaceholder()
+	} else {
+		f.approved()
+	}
 	f.journal.events = append(f.journal.events, f.stateEvent(leaf.RunStateExecuting, f.planDigest))
 	state := &schedulerState{
 		runs: []leaf.RunID{planRunIDValue},
 		events: map[leaf.RunID][]schemas.FactoryEvent{
-			planRunIDValue: executingStateEvents(t, planRunIDValue, f.planDigest),
+			planRunIDValue: executingStateEvents(t, f, planRunIDValue, f.planDigest),
 		},
 	}
 	progress := &schedulerProgress{progress: map[leaf.RunID]l1.StepProgress{
 		planRunIDValue: {PendingStep: 1, PendingRound: 1},
 	}}
+	progress.fixCount = func(runID leaf.RunID) int {
+		count := 0
+		for _, row := range f.journal.rowsOf(daemon.EventExecutionStepFailed) {
+			if row.TraceID == string(runID) {
+				count++
+			}
+		}
+		return count
+	}
 	commitOID := l0.GitOID(pass1CandidateSHA)
 	candManifest := pass1Manifest(t, candidateFiles)
 	treeOID, err := l0.TreeObjectOID(candManifest)
@@ -462,14 +478,19 @@ func newPass1FixtureWithBase(
 	}
 	trees := &pass1FakeTrees{}
 	runner := &pass1FakeRunner{result: daemon.CommandRunResult{ExitCode: 0}}
-	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
+	schedulerCfg := daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f, nil),
 		Parks:            parks, State: state, Progress: progress,
-		Handoff: handoff, Executor: executor, Runtime: runtime,
+		Revisions: f.journal,
+		Handoff:   handoff, Executor: executor, Runtime: runtime,
 		Portals: portals, ActivePortals: portals, Git: git,
 		Config: f.config.Current, Broker: brokerFake, ValidatorTrees: trees, CommandRunner: runner,
 		Receipts: receipts,
-	})
+	}
+	for _, option := range options {
+		option(&schedulerCfg)
+	}
+	scheduler, err := daemon.NewStepScheduler(schedulerCfg)
 	if err != nil {
 		t.Fatalf("NewStepScheduler: %v", err)
 	}
@@ -561,7 +582,7 @@ func TestPass1TamperParksAndBlocksMerge(t *testing.T) {
 	})
 }
 
-//nolint:gocognit // The test drives the validator against the assembled tree and checks the park.
+//nolint:gocognit,gocyclo // The test drives the validator against the assembled tree and checks the park.
 func TestPass1RestoredBaseTestsCatchRegression(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPass1Fixture(t, "", callCommitOptions{source: "package main\nfunc main() { broken() }\n"})
@@ -586,9 +607,10 @@ func TestPass1RestoredBaseTestsCatchRegression(t *testing.T) {
 			t.Fatalf("run state = %q, want parked", state)
 		}
 		escalation, err := schemas.DecodeEscalation(
-			mustEscalation(t, p.f, "validation_failed"), schemas.DefaultLimits(),
+			mustEscalation(t, p.f, "fix_limit"), schemas.DefaultLimits(),
 		)
-		if err != nil || escalation.Context != "validation_failed" {
+		if err != nil || escalation.Context != "fix_limit" ||
+			escalation.Kind != leaf.EscalationKindFixLimit {
 			t.Fatalf("escalation = %+v, %v", escalation, err)
 		}
 		if len(p.broker.mergeCalls) != 0 {
@@ -597,11 +619,11 @@ func TestPass1RestoredBaseTestsCatchRegression(t *testing.T) {
 		if !slices.Contains(p.trees.tree.baseRestored, "pkg/a_test.go") {
 			t.Fatalf("base restores = %v, want pkg/a_test.go", p.trees.tree.baseRestored)
 		}
-		if !p.trees.tree.released || p.trees.tree.releaseCalls != 1 {
+		if !p.trees.tree.released || p.trees.tree.releaseCalls != int(l0.MaxFixIterations)+1 {
 			t.Fatalf("validation tree released=%v calls=%d", p.trees.tree.released, p.trees.tree.releaseCalls)
 		}
 		records := p.f.records(daemon.RecordPass1Failed)
-		if len(records) != 1 || records[0]["exit_code"] != float64(1) {
+		if len(records) != int(l0.MaxFixIterations)+1 || records[0]["exit_code"] != float64(1) {
 			t.Fatalf("pass1 failed records = %v", records)
 		}
 	})
@@ -986,8 +1008,8 @@ func TestFixPass1RunErrorLogsErrorAndBoundedOutput(t *testing.T) {
 			t.Fatalf("run state = %q, want parked", state)
 		}
 		records := p.f.records(daemon.RecordPass1Failed)
-		if len(records) != 1 {
-			t.Fatalf("pass1 failed records = %d, want 1", len(records))
+		if len(records) != int(l0.MaxFixIterations)+1 {
+			t.Fatalf("pass1 failed records = %d, want %d", len(records), int(l0.MaxFixIterations)+1)
 		}
 		record := records[0]
 		if record["exit_code"] != float64(1) {

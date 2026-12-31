@@ -47,6 +47,30 @@ func (j *offlineJournal) AppendInputs(_ context.Context, inputs []l1.JournalInpu
 	return l1.JournalAck{Rows: len(inputs)}, nil
 }
 
+func (j *offlineJournal) IngressAdmissionByRun(
+	_ context.Context, runID leaf.RunID,
+) (l1.IngressAdmissionState, bool, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, row := range slices.Backward(j.inputs) {
+		if row.ActionType != daemon.EventFactoryIngressAdmitted || row.TraceID != string(runID) {
+			continue
+		}
+		state, err := l1.DecodeIngressAdmissionState(row.Payload, schemas.DefaultLimits())
+		if err != nil || state.RunID != runID {
+			if err == nil {
+				err = l1.ErrJournalRowMismatch
+			}
+			return l1.IngressAdmissionState{}, false, err
+		}
+		if row.Target != nil {
+			state.RequestFile = *row.Target
+		}
+		return state, true, nil
+	}
+	return l1.IngressAdmissionState{}, false, nil
+}
+
 func (j *offlineJournal) WithWriteTx(
 	_ context.Context, fn func(l1.JournalTx) error,
 ) (l1.JournalAck, error) {
@@ -104,6 +128,18 @@ func (*offlineTx) PlanApprovalByRun(leaf.RunID) (l1.PlanApprovalState, bool, err
 
 func (*offlineTx) PortalSubmissionByTrace(string) (l1.PortalSubmissionState, bool, error) {
 	return l1.PortalSubmissionState{}, false, nil
+}
+
+func (*offlineTx) RunTreeReverifiedByRequestID(string) (l1.RunTreeReverifiedState, bool, error) {
+	return l1.RunTreeReverifiedState{}, false, nil
+}
+
+func (*offlineTx) PlanDecisionByRequestID(string) (l1.PlanDecision, bool, error) {
+	return l1.PlanDecision{}, false, nil
+}
+
+func (*offlineTx) PlanRevisions(leaf.RunID) ([]l1.PlanRevisionState, error) {
+	return nil, nil
 }
 
 func (tx *offlineTx) AppendInputs(inputs []l1.JournalInput) error {

@@ -734,6 +734,18 @@ func TestDependencyGateHandleRefusesForeignPeer(t *testing.T) {
 	}
 }
 
+func TestDependencyApprovalCancellationPropagatesContextError(t *testing.T) {
+	f := newRCFixture(t, func(c *schemas.Config) { rcAddRegistry(c) })
+	cancel, done := f.startAttempt(t)
+	f.waitPark(t)
+	cancel()
+	<-f.scriptDone
+	<-done
+	if _, err := f.scriptResult(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunCommand error = %v, want context.Canceled", err)
+	}
+}
+
 func TestDependencyApprovalJournalFailureDoesNotPrefetch(t *testing.T) {
 	f := newRCFixture(t, func(c *schemas.Config) { rcAddRegistry(c) })
 	cancel, done := f.startAttempt(t)

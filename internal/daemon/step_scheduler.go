@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -23,6 +24,12 @@ const (
 	RecordExecutionStepCommitFailed = "execution.step.commit_failed"
 	// RecordExecutionParkFailed is the warn log record of a park that was not written.
 	RecordExecutionParkFailed = "execution.park_failed"
+	// EventStepHandoverDeferred records a needs_handover step outcome left for the Phase 270 handover producer.
+	EventStepHandoverDeferred = "execution.step.handover_deferred"
+	// RecordStepHandoverDeferred is the log record of a needs_handover step outcome.
+	RecordStepHandoverDeferred = EventStepHandoverDeferred
+	fieldOutcomeStatus         = "status"
+	toolchainLogMaxBytes       = 64
 
 	parkReasonVerificationUnported    = "verification_unported"
 	resumeReasonStaleAttemptReclaimed = "stale_attempt_reclaimed"
@@ -69,6 +76,13 @@ type StepSchedulerConfig struct {
 	ValidatorTrees ValidationTreeFactory
 	CommandRunner  CommandRunner
 	Receipts       EffectReceiptReader
+	Revisions      l1.PlanRevisionReader
+	// Recovery resumes planning and renders derived plan views during startup recovery.
+	Recovery PlanningRecovery
+	// Reverified supplies the newest manual re-verify tree for a Verifying run.
+	Reverified l1.RunTreeReverifiedRunReader
+	// Dependencies parks a needs_dependency step outcome through the approval gate.
+	Dependencies *DependencyGate
 }
 
 // StepScheduler runs one execute-step attempt at a time and recovers durable runs.
@@ -96,7 +110,7 @@ type StepScheduler struct {
 func NewStepScheduler(cfg StepSchedulerConfig) (*StepScheduler, error) {
 	if cfg.Parks == nil || !cfg.valid(false) || cfg.State == nil || cfg.Progress == nil ||
 		cfg.Handoff == nil || cfg.Executor == nil ||
-		cfg.Portals == nil || cfg.ActivePortals == nil || cfg.Git == nil {
+		cfg.Portals == nil || cfg.ActivePortals == nil || cfg.Git == nil || cfg.Revisions == nil {
 		return nil, ErrInvalidStartup
 	}
 	cfg.ExecutionRuntime = cfg.withDefaultLogger()
@@ -205,15 +219,18 @@ func (s *StepScheduler) reconcileAll(ctx context.Context) error {
 	if err := s.cfg.Handoff.ReconcileApproved(ctx); err != nil {
 		return err
 	}
-	runs, err := s.cfg.State.ExecutingRuns(ctx)
+	runs, err := s.cfg.State.NonTerminalRuns(ctx)
 	if err != nil {
 		return err
 	}
-	for _, runID := range runs {
+	ordered := slices.Clone(runs)
+	slices.Sort(ordered)
+	ordered = slices.Compact(ordered)
+	for _, runID := range ordered {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := s.reconcileRun(ctx, runID); err != nil {
+		if err := s.reconcileRunState(ctx, runID); err != nil {
 			return err
 		}
 	}
@@ -548,6 +565,14 @@ type stepSelection struct {
 }
 
 func (s *StepScheduler) runStep(ctx context.Context, runID leaf.RunID) {
+	if state, stateErr := s.foldRunState(ctx, runID); stateErr == nil &&
+		state == leaf.RunStateVerifying {
+		if verifyErr := s.recoverVerifying(ctx, runID); verifyErr != nil {
+			s.logParkFailed(runID, verifyErr)
+		}
+		s.removePending(runID)
+		return
+	}
 	grant, valid, err := s.readGrant(ctx, runID)
 	if err != nil {
 		s.failRun(ctx, runID, grant, err)
@@ -759,6 +784,9 @@ func (s *StepScheduler) finishSelectedStep(
 	if selection.repair && s.startedAttemptChanged(ctx, runID, before) {
 		s.clearRepair(runID)
 	}
+	if s.handleStepOutcome(ctx, runID, grant, selection, outcome) {
+		return
+	}
 	if outcome.Quarantined || outcome.Held || outcome.Workspace == nil {
 		s.removePending(runID)
 		return
@@ -792,7 +820,7 @@ func (s *StepScheduler) finishSelectedStep(
 		s.failRun(ctx, runID, grant, appendErr)
 		return
 	}
-	done, err := s.planComplete(ctx, runID, commitOutcome.Progress)
+	done, err := s.planComplete(ctx, runID, grant.PlanDigest, commitOutcome.Progress)
 	if err != nil {
 		s.failRun(ctx, runID, grant, err)
 		return
@@ -803,6 +831,139 @@ func (s *StepScheduler) finishSelectedStep(
 		return
 	}
 	s.Notify(runID)
+}
+
+// handleStepOutcome consumes a Surface A step outcome that does not commit. It reports whether it handled the outcome.
+func (s *StepScheduler) handleStepOutcome(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	selection stepSelection, outcome StepOutcome,
+) bool {
+	switch outcome.Outcome.Status {
+	case schemas.StepOutcomeStatusNeedsDependency:
+		s.handleNeedsDependencyOutcome(ctx, runID, grant, selection, outcome)
+		return true
+	case schemas.StepOutcomeStatusNeedsHandover:
+		s.handleNeedsHandoverOutcome(ctx, runID, selection, outcome)
+		return true
+	case schemas.StepOutcomeStatusBlocked:
+		if outcome.Workspace == nil || outcome.Quarantined || outcome.Held {
+			return false
+		}
+		s.parkRun(ctx, runID, grant, AttemptReasonAttemptFailed)
+		return true
+	case "", schemas.StepOutcomeStatusOK:
+		return false
+	default:
+		if outcome.Workspace == nil || outcome.Quarantined || outcome.Held {
+			return false
+		}
+		s.parkRun(ctx, runID, grant, AttemptReasonAttemptFailed)
+		return true
+	}
+}
+
+func (s *StepScheduler) handleNeedsDependencyOutcome(
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant,
+	selection stepSelection, outcome StepOutcome,
+) {
+	if s.startDependencyApproval(ctx, runID, selection, outcome) {
+		s.removePending(runID)
+		return
+	}
+	if err := releaseAttemptWorkspace(outcome.Workspace); err != nil {
+		s.logParkFailed(runID, err)
+	}
+	toolchain := ""
+	if len(outcome.Outcome.RequestedDependencies) > 0 {
+		toolchain = boundedLogText(outcome.Outcome.RequestedDependencies[0], toolchainLogMaxBytes)
+	}
+	payload := needsDependencyParkedPayload{
+		RunID: runID, TraceID: string(runID), Reason: parkReasonNeedsDependency, Toolchain: toolchain,
+	}
+	if err := appendExecutionRow(ctx, s.cfg.Journal, s.cfg.Clock, s.cfg.NewID, runID,
+		EventNeedsDependencyParked, payload); err != nil {
+		s.logParkFailed(runID, err)
+	}
+	s.cfg.Logger.Warn(EventNeedsDependencyParked,
+		fieldRunID, string(runID), fieldStep, selection.step, fieldRound, selection.round,
+		fieldReasonCode, parkReasonNeedsDependency, fieldToolchain, toolchain)
+	s.parkRun(ctx, runID, grant, parkReasonNeedsDependency)
+}
+
+// startDependencyApproval registers a pending needs_dependency request with the dependency gate and notifies the
+// scheduler when the owner approves it. The retained workspace is released after the approval attempt ends.
+func (s *StepScheduler) startDependencyApproval(
+	ctx context.Context, runID leaf.RunID, selection stepSelection, outcome StepOutcome,
+) bool {
+	if s.cfg.Dependencies == nil || outcome.Workspace == nil || len(outcome.Outcome.RequestedDependencies) == 0 {
+		return false
+	}
+	execWS, ok := outcome.Workspace.(ExecutionWorkspace)
+	if !ok || execWS.WorkDir() == "" || execWS.DepsDir() == "" {
+		return false
+	}
+	toolchain, ok := parseDependencyToolchain(outcome.Outcome.RequestedDependencies[0])
+	if !ok {
+		return false
+	}
+	classification := outcome.Classification
+	if classification == "" {
+		classification = leaf.DataClassificationInternal
+	}
+	request := DependencyRequest{
+		RunID: runID, TraceID: string(runID), Step: selection.step, Toolchain: toolchain,
+		WorkDir: execWS.WorkDir(), DepsDir: execWS.DepsDir(),
+		Classification: classification, Taint: outcome.Taint,
+	}
+	decision, err := s.cfg.Dependencies.startApproval(ctx, request)
+	if err != nil {
+		return false
+	}
+	go func() {
+		approved, waitErr := s.cfg.Dependencies.waitApproval(ctx, runID, decision)
+		if releaseErr := releaseAttemptWorkspace(outcome.Workspace); releaseErr != nil {
+			s.logParkFailed(runID, releaseErr)
+		}
+		if waitErr == nil && approved {
+			s.Notify(runID)
+		}
+	}()
+	return true
+}
+
+func releaseAttemptWorkspace(ws AttemptWorkspace) error {
+	if ws == nil {
+		return nil
+	}
+	_, err := ws.Release(false)
+	return err
+}
+
+func (s *StepScheduler) handleNeedsHandoverOutcome(
+	ctx context.Context, runID leaf.RunID, selection stepSelection, outcome StepOutcome,
+) {
+	if err := releaseAttemptWorkspace(outcome.Workspace); err != nil {
+		s.logParkFailed(runID, err)
+	}
+	payload := executionStepDeferredPayload{
+		RunID: runID, Step: selection.step, Round: selection.round,
+		Status: string(schemas.StepOutcomeStatusNeedsHandover),
+	}
+	if err := appendExecutionRow(ctx, s.cfg.Journal, s.cfg.Clock, s.cfg.NewID, runID,
+		EventStepHandoverDeferred, payload); err != nil {
+		s.logParkFailed(runID, err)
+	}
+	s.cfg.Logger.Info(RecordStepHandoverDeferred,
+		fieldRunID, string(runID), fieldStep, selection.step, fieldRound, selection.round,
+		fieldOutcomeStatus, payload.Status)
+	s.removePending(runID)
+}
+
+type executionStepDeferredPayload struct {
+	RunID  leaf.RunID `json:"run_id"`
+	Step   int        `json:"step"`
+	Round  int        `json:"round"`
+	Status string     `json:"status"`
 }
 
 // settleCommitError returns the durable commit when the step committed despite the error.
@@ -869,7 +1030,7 @@ func parkFailureReason(err error) string {
 func (s *StepScheduler) parkIfPlanDone(
 	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, progress l1.StepProgress,
 ) (bool, error) {
-	done, err := s.planDone(ctx, runID, progress)
+	done, err := s.planDone(ctx, runID, grant, progress)
 	if err != nil || !done {
 		return false, err
 	}
@@ -894,6 +1055,9 @@ func (s *StepScheduler) finishPlan(
 		}
 		if handled {
 			s.removePending(runID)
+			if s.hasRepairMark(runID) {
+				s.Notify(runID)
+			}
 			return
 		}
 	}
@@ -901,12 +1065,12 @@ func (s *StepScheduler) finishPlan(
 }
 
 func (s *StepScheduler) planDone(
-	ctx context.Context, runID leaf.RunID, progress l1.StepProgress,
+	ctx context.Context, runID leaf.RunID, grant schemas.ApprovalGrant, progress l1.StepProgress,
 ) (bool, error) {
 	if s.pendingRepairWork(runID, progress) {
 		return false, nil
 	}
-	return s.planComplete(ctx, runID, progress)
+	return s.planComplete(ctx, runID, grant.PlanDigest, progress)
 }
 
 func (s *StepScheduler) pendingRepairWork(
@@ -925,21 +1089,26 @@ func (s *StepScheduler) pendingRepairWork(
 }
 
 func (s *StepScheduler) planComplete(
-	ctx context.Context, runID leaf.RunID, progress l1.StepProgress,
+	ctx context.Context, runID leaf.RunID, planDigest leaf.Digest, progress l1.StepProgress,
 ) (bool, error) {
 	directory, err := s.cfg.Runs(runID)
 	if err != nil {
 		return false, err
 	}
-	slot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
+	active, err := resolveActivePlan(ctx, s.cfg.Revisions, directory, runID)
 	if err != nil {
+		if planBindingError(err) {
+			return false, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
+		}
 		return false, err
 	}
-	raw, err := directory.ReadRunContent(ctx, slot)
-	if err != nil {
-		return false, err
+	if planDigest == "" {
+		return false, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
-	plan, err := schemas.DecodePlan(raw, schemas.DefaultLimits())
+	if active.digest != planDigest {
+		return false, &executionBindingError{reason: PlanReasonStaleDigest}
+	}
+	plan, err := schemas.DecodePlan(active.raw, schemas.DefaultLimits())
 	if err != nil {
 		return false, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
@@ -965,13 +1134,16 @@ func (s *StepScheduler) clearRepair(runID leaf.RunID) {
 
 // RequestRepair marks a run with a committed step for one repair round and wakes the worker.
 func (s *StepScheduler) RequestRepair(runID leaf.RunID) {
+	s.requestRepair(context.Background(), runID)
+}
+
+func (s *StepScheduler) requestRepair(ctx context.Context, runID leaf.RunID) {
 	if s == nil {
 		return
 	}
 	if _, err := leaf.ParseRunID(string(runID)); err != nil {
 		return
 	}
-	ctx := context.Background()
 	progress, err := s.cfg.Progress.RunStepProgress(ctx, runID)
 	if err != nil || progress.Committed <= 0 {
 		return
@@ -992,6 +1164,17 @@ func (s *StepScheduler) RequestRepair(runID leaf.RunID) {
 	s.queueLocked(runID)
 	s.mu.Unlock()
 	s.signalWake()
+}
+
+// NotifyVerifying queues one manually re-verified run for Pass-1 validation and signals the worker.
+func (s *StepScheduler) NotifyVerifying(runID leaf.RunID) {
+	if s == nil {
+		return
+	}
+	if _, err := leaf.ParseRunID(string(runID)); err != nil {
+		return
+	}
+	s.Notify(runID)
 }
 
 // Notify queues one run for execution and signals the worker.

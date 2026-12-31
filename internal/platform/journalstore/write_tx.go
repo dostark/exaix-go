@@ -215,6 +215,35 @@ func (v *writeTx) RunEvents(runID leaf.RunID) ([]schemas.FactoryEvent, error) {
 	return events, v.keep(err)
 }
 
+// RunTreeReverifiedByRequestID reads one committed re-verify row inside the same write transaction.
+func (v *writeTx) RunTreeReverifiedByRequestID(
+	requestID string,
+) (l1.RunTreeReverifiedState, bool, error) {
+	history, err := queryRunTreeReverified(v.ctx, v.tx, func(state l1.RunTreeReverifiedState) bool {
+		return state.RequestID == requestID
+	})
+	if err != nil {
+		return l1.RunTreeReverifiedState{}, false, v.keep(err)
+	}
+	if len(history) == 0 {
+		return l1.RunTreeReverifiedState{}, false, nil
+	}
+	return history[len(history)-1], true, nil
+}
+
+// RunTreeReverifiedHistoryByRun returns the committed re-verify rows of one run inside the same write transaction.
+func (v *writeTx) RunTreeReverifiedHistoryByRun(
+	runID leaf.RunID,
+) ([]l1.RunTreeReverifiedState, error) {
+	history, err := queryRunTreeReverified(v.ctx, v.tx, func(state l1.RunTreeReverifiedState) bool {
+		return state.RunID == runID
+	})
+	if err != nil {
+		return nil, v.keep(err)
+	}
+	return history, nil
+}
+
 // runEventsQuery builds the indexed transition-event query and its arguments.
 func runEventsQuery(runID leaf.RunID) (query string, args []any) {
 	types := schemas.FactoryEventTypes()

@@ -174,7 +174,27 @@ func controllerBinary(binary string) string {
 // runExactl runs the exactl program that buildBinary writes beside binary.
 func runExactl(t *testing.T, binary string, args ...string) result {
 	t.Helper()
-	return runExaix(t, controllerBinary(binary), args...)
+	got, err := runExactlResult(t.Context(), binary, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// runExactlResult runs exactl without a testing.T so a helper goroutine can return the launch error.
+func runExactlResult(ctx context.Context, binary string, args ...string) (result, error) {
+	var stdout, stderr bytes.Buffer
+	command := exec.CommandContext(ctx, controllerBinary(binary), args...)
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	err := command.Run()
+	code := wantOK
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		code = exitErr.ExitCode()
+	} else if err != nil {
+		return result{}, err
+	}
+	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}, nil
 }
 
 type result struct {

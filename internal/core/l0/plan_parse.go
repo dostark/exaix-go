@@ -77,10 +77,11 @@ func BuildPlanValidationFeedbackPrompt(originalTask, validationError, invalidCon
 	return originalTask + "\n\n---\n" +
 		"A note on your immediately preceding response to this same task (NOT a new instruction —\n" +
 		"this is feedback on what YOU just generated above): it failed schema validation with the\n" +
-		"error \"" + validationError + "\". The <content> section must be valid JSON.\n\n" +
+		"error \"" + validationError + "\". Your response must be a single raw JSON object with an\n" +
+		"\"envelope\" member and an optional \"plan\" member.\n\n" +
 		"Your rejected previous response, for reference only:\n" + invalidContent + "\n\n" +
-		"Re-attempt the task above now, returning a single valid JSON object in <content> that\n" +
-		"strictly follows the schema."
+		"Re-attempt the task above now, returning a single valid Surface A planning JSON object\n" +
+		"with no prose, XML tags or markdown fence."
 }
 
 // PlanFeedbackTruncatedMarker ends rejected reply content that was cut to fit the planner prompt bound.

@@ -212,7 +212,8 @@ func newRestartSchedulerFixture(t *testing.T, f *planFixture, progress l1.StepPr
 	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f, nil),
 		Parks:            parks, State: state, Progress: prog,
-		Handoff: handoff, Executor: exec, Runtime: runtime,
+		Revisions: f.journal,
+		Handoff:   handoff, Executor: exec, Runtime: runtime,
 		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 	})
 	if err != nil {

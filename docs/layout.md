@@ -10,11 +10,11 @@ The reserved trees are:
 | `internal/core/l1`     | May use the lower layers. It reads platform state only through interfaces that it declares. It imports no host package and reads no wall clock. |
 | `internal/attempt`     | Pure attempt qualification policy, validation and strict `execute-step` task, result and worker-report codecs. Imports only non-host standard library packages, `internal/leaf`, and `internal/core/l1`; no `internal/platform`, host packages, or wall clock. |
 | `internal/broker`      | Pure portal and egress authorization, plus the trusted Git export, step commit and local CAS merge contracts over injected ports. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and itself. Reads no wall clock. |
-| `internal/daemon`      | Foreground daemon lifecycle state machine, provider broker, attempt coordinator, approved-run handoff, serial step scheduler, step executor, park writer and effect authority. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1`, `internal/attempt` and `internal/broker`; no `internal/platform`, host packages, or wall clock. |
+| `internal/daemon`      | Foreground daemon lifecycle state machine, provider broker, attempt coordinator, plan decision and revision controller, startup recovery, approved-run handoff, serial step scheduler, step executor, park writer and effect authority. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1`, `internal/attempt` and `internal/broker`; no `internal/platform`, host packages, or wall clock. |
 | `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces, per-attempt workspaces with the execute-step work tree, rootless Podman command-container launch, and work-tree writing and walking. |
 | `internal/platform/prefetch` | Runs host dependency prefetch through `trustedbin`: validates dependency manifests, disables lifecycle scripts and writes only inside an `os.Root`-contained `/deps` cache. |
 | `internal/platform/trustedbin` | Resolves trusted binaries from fixed absolute system directories outside `PATH`. Rejects relative directories, path separators, symlink escapes and group- or world-writable files. |
-| `internal/platform/gitport` | Bounded hardened Git plumbing over explicit argument slices: version floor, repository configuration refusal, object-format detection, base ref resolution, base tree and blob export, the `.gitignore` check of new paths, commit and ref compare-and-swap. It never invokes a shell or runs inside `/work`. |
+| `internal/platform/gitport` | Bounded hardened Git plumbing over explicit argument slices: version floor, repository configuration refusal, object-format detection, base ref resolution, bounded names-and-counts diff summary, base tree and blob export, the `.gitignore` check of new paths, commit and ref compare-and-swap. It never invokes a shell or runs inside `/work`. |
 | `internal/platform/journalstore` | Owns the journal. It imports `internal/core/l1` and may import the SQLite driver. |
 | `internal/platform/configstore` | Owns durable configuration reads and may import the SQLite driver. |
 | `internal/platform/memorystore` | Owns the canonical Memory tree and the derived memory index. It may import the SQLite driver. |
@@ -54,7 +54,7 @@ organized by file, one file per domain.
 | `errors.go` | Error kinds that work with `errors.Is` and `errors.As`. |
 | `func_*.go`, `portal_knowledge_*.go`, `parsing.go` | Prompt and skill rendering, flow transforms, JSON repair, redaction, the code response parser, portal knowledge scoring and the request frontmatter parser. |
 | `cost.go`, `capabilities.go`, `request.go`, `retry.go`, `observability.go`, `prompt_budget.go` | Cost arithmetic, edition tier eligibility, request types, the retry delay, the milestone projection and the prompt section budgets. |
-| `run_state.go`, `decision.go`, `policy.go`, `effect.go`, `evidence.go`, `escalation.go`, `dispatch.go` | The [Factory rules](factory-model.md#factory-rules). |
+| `run_state.go`, `completion.go`, `decision.go`, `policy.go`, `effect.go`, `evidence.go`, `escalation.go`, `dispatch.go`, `drift_notice.go`, `fix_iteration.go` | The [Factory rules](factory-model.md#factory-rules), including non-code completion, drift notice bounds and the fixed repair iteration cap. |
 | `execution_tree.go`, `execution_scope.go`, `execution_ignore.go`, `git_config.go`, `execution_tools.go`, `run_command.go`, `run_command_manifests.go`, `execution_write.go`, `execution_aci.go`, `execution_react.go`, `execution_native.go` | The Git tree, OID and digest rules, step scope and sensitive-path rules, the selection of new paths for the tracked `.gitignore` check, repository config refusal, the ten file tools and the optional `run_command` offer gate with their write identity and guidance, the command allowlist, manifest escape checks, protected-path (F12) checks, the text ReAct parser and prompt rules, and the rules of native tool rounds. |
 
 - **Facts come in as arguments.** A function reads no clock, file, environment variable or random
@@ -184,7 +184,10 @@ already imports the root `internal/platform`; a root-package import of `l1` woul
 in `internal/platform/sqlitefile`, and in `cmd/exaix` test setup. They refuse it in the root `internal/platform`,
 `internal/core/l1` and command production code. It owns `Open`, `ChainRows`, `CheckSchema`, `EnsureSchema`,
 `AppendInputs`, `Append` and `WithWriteTx`. `l1` declares `JournalReader`, `JournalAppender`, `JournalTx`,
-`JournalWriter` and `AuditSink`, and the store implements them. A host passes a `*slog.Logger` in the options.
+`JournalWriter` and `AuditSink`, and the store implements them. It also implements the declared
+run-reader interfaces `RunStateScanner`, `PlanRevisionReader`, `PlanRecoveryReader` and
+`RunTreeReverifiedReader` used by plan control and startup recovery. A host passes a `*slog.Logger`
+in the options.
 
 `l1.ReleaseScopedAfterAudit` appends the permit inside the effect lease. It checks the
 receipt against the permit and operation reference before it calls the effect. If the
@@ -278,8 +281,9 @@ dependency prefetch and Git plumbing respectively; the
 
 `internal/schemas` holds the data types and bounded decoders for Exaix formats and the
 [Factory data model](factory-model.md#factory-data-types). It performs pure transformations,
-including validation, envelope hashing, canonical effect-intent encoding, the bounded held-change
-descriptor codec, and the projection of criteria into an implementer view.
+including validation, envelope hashing, strict bounded Surface A control-envelope codecs and
+conversions, canonical effect-intent encoding, the bounded held-change descriptor codec, and the
+projection of criteria into an implementer view.
 
 - **One package, one file per domain.** Organize the package by file, for example
   `config.go`, `request.go` and `plan.go`. Add no sub-package. The file-size rule in

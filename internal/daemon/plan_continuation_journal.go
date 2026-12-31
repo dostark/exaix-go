@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -76,19 +77,76 @@ func (c *PlanContinuation) parkRun(
 func (c *PlanContinuation) parkRunWith(
 	ctx context.Context, admitted AdmittedIngress, reason string, kind leaf.EscalationKind, extra ...any,
 ) error {
+	escalationID := c.newID()
+	decisionID := c.newID()
+	escalation := schemas.Escalation{
+		EscalationID: leaf.EscalationID(escalationID), RunID: admitted.RunID, Kind: kind,
+		RequiredDecision: schemas.RequiredDecision{Gate: leaf.DecisionGatePlan},
+		Context:          reason, Options: []string{}, NotDone: []string{},
+	}
+	return c.parkEscalationBytes(ctx, admitted, escalation, leaf.DecisionID(decisionID), reason, extra...)
+}
+
+// parkEscalationEnvelope converts one Surface A escalation envelope and parks the run through the
+// immutable escalation slot.
+func (c *PlanContinuation) parkEscalationEnvelope(
+	ctx context.Context, admitted AdmittedIngress, envelope schemas.EscalationEnvelope,
+) error {
+	escalationID := c.newID()
+	decisionID := c.newID()
+	result, err := envelope.ToEscalation(schemas.EscalationEnvelopeInput{
+		EscalationID: leaf.EscalationID(escalationID), RunID: admitted.RunID,
+		RequiredDecision: schemas.RequiredDecision{
+			Gate: leaf.DecisionGatePlan, DecisionID: schemas.Set(leaf.DecisionID(decisionID)),
+		},
+		Context: escalationEnvelopeContext(envelope), NotDone: []string{},
+	})
+	if err != nil || result.Escalation.Kind == "" {
+		return c.failRun(ctx, admitted, "plan_validation_failed")
+	}
+	reason := result.Escalation.Context
+	if reason == "" {
+		reason = string(result.Escalation.Kind)
+	}
+	return c.parkEscalationBytes(
+		ctx, admitted, result.Escalation, leaf.DecisionID(decisionID), reason,
+		fieldEscalationKind, string(result.Escalation.Kind))
+}
+
+func escalationEnvelopeContext(envelope schemas.EscalationEnvelope) string {
+	parts := make([]string, 0, len(envelope.Questions))
+	for _, question := range envelope.Questions {
+		parts = append(parts, question.Prompt)
+	}
+	text := strings.Join(parts, " | ")
+	if text == "" {
+		text = string(envelope.Reason)
+	}
+	runes := []rune(text)
+	if len(runes) > schemas.MaxControlEnvelopeTextChars {
+		runes = runes[:schemas.MaxControlEnvelopeTextChars]
+	}
+	return string(runes)
+}
+
+func (c *PlanContinuation) parkEscalationBytes(
+	ctx context.Context, admitted AdmittedIngress, escalation schemas.Escalation,
+	decisionID leaf.DecisionID, reason string, extra ...any,
+) error {
 	events, err := c.runEvents(ctx, admitted.RunID)
 	if err != nil {
 		return err
 	}
-	escalationID := c.newID()
-	decisionID := c.newID()
-	raw := encodeEscalation(admitted.RunID, escalationID, kind, reason)
+	raw, err := encodeEscalationRecord(escalation)
+	if err != nil {
+		return c.failRun(ctx, admitted, "park_failed")
+	}
 	runDir, err := c.cfg.Runs(admitted.RunID)
 	if err != nil {
 		return c.failRun(ctx, admitted, "park_failed")
 	}
 	result, err := runDir.ParkForEscalation(ctx, PlanReplyDigest(admitted.RunJSON), events, raw,
-		leaf.DecisionID(decisionID), c.policyRevision())
+		decisionID, c.policyRevision())
 	if err != nil {
 		return c.failRun(ctx, admitted, "park_failed")
 	}
@@ -119,9 +177,43 @@ func (c *PlanContinuation) parkRunWith(
 	}
 	attrs := make([]any, 0, parkedRecordAttrs+len(extra))
 	attrs = append(attrs, fieldRunID, string(admitted.RunID),
-		fieldEscalationID, escalationID, fieldEscalationKind, string(kind), fieldReasonCode, reason)
+		fieldEscalationID, string(escalation.EscalationID),
+		fieldEscalationKind, string(escalation.Kind), fieldReasonCode, reason)
 	c.cfg.Logger.Warn(RecordRunParked, append(attrs, extra...)...)
 	return nil
+}
+
+// encodeEscalationRecord encodes one persisted escalation with strict schema keys.
+func encodeEscalationRecord(escalation schemas.Escalation) ([]byte, error) {
+	required := map[string]any{"gate": string(escalation.RequiredDecision.Gate)}
+	if escalation.RequiredDecision.DecisionID.IsSet() {
+		required["decision_id"] = string(escalation.RequiredDecision.DecisionID.Value)
+	}
+	options := escalation.Options
+	if options == nil {
+		options = []string{}
+	}
+	notDone := escalation.NotDone
+	if notDone == nil {
+		notDone = []string{}
+	}
+	raw, err := json.Marshal(map[string]any{
+		"schema_version":    1,
+		"escalation_id":     string(escalation.EscalationID),
+		fieldRunID:          string(escalation.RunID),
+		fieldEscalationKind: string(escalation.Kind),
+		"required_decision": required,
+		"context":           escalation.Context,
+		"options":           options,
+		"not_done":          notDone,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err = schemas.DecodeEscalation(raw, schemas.DefaultLimits()); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 func (c *PlanContinuation) runEvents(
@@ -140,24 +232,6 @@ func (c *PlanContinuation) runEvents(
 }
 
 func (c *PlanContinuation) policyRevision() string { return policyRevisionOf(c.cfg.PolicyRevision) }
-
-func encodeEscalation(
-	runID leaf.RunID, escalationID string, kind leaf.EscalationKind, reason string,
-) []byte {
-	raw, _ := json.Marshal(map[string]any{
-		"schema_version":    1,
-		"escalation_id":     escalationID,
-		fieldRunID:          string(runID),
-		fieldEscalationKind: string(kind),
-		"required_decision": map[string]any{
-			"gate": string(leaf.DecisionGatePlan),
-		},
-		"context":  reason,
-		"options":  []string{},
-		"not_done": []string{},
-	})
-	return raw
-}
 
 func (c *PlanContinuation) journalRow(
 	admitted AdmittedIngress, action string, payload map[string]any,
@@ -187,7 +261,7 @@ func (c *PlanContinuation) runEnrichment(ctx context.Context, runID leaf.RunID) 
 }
 
 func (c *PlanContinuation) append(
-	ctx context.Context, action string, admitted AdmittedIngress, payload map[string]any,
+	ctx context.Context, action string, admitted AdmittedIngress, payload any,
 ) {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -203,7 +277,7 @@ func (c *PlanContinuation) append(
 }
 
 func (c *PlanContinuation) appendRequired(
-	ctx context.Context, action string, admitted AdmittedIngress, payload map[string]any,
+	ctx context.Context, action string, admitted AdmittedIngress, payload any,
 ) error {
 	encoded, err := json.Marshal(payload)
 	if err != nil {

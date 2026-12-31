@@ -250,6 +250,7 @@ func (h *attemptHandler) resolveDependencyUnavailable(
 	h.coordinator.logger.Warn(EventRunCommandDepUnavailable,
 		fieldRunID, string(h.run.req.RunID), fieldTraceIDValue, h.run.traceID,
 		fieldReasonCode, payload.Reason, fieldToolchain, payload.Toolchain)
+	h.noteRequestedDependency(toolchain)
 	approved, err := gate.AwaitApproval(ctx, DependencyRequest{
 		RunID: h.run.req.RunID, TraceID: h.run.traceID, Step: h.run.req.Step,
 		Toolchain: toolchain, WorkDir: setup.workspace.WorkDir(), DepsDir: setup.workspace.DepsDir(),
@@ -261,6 +262,7 @@ func (h *attemptHandler) resolveDependencyUnavailable(
 	if !approved {
 		return RunCommandResult{}, errDependencyNotPending
 	}
+	h.clearRequestedDependencies()
 	return h.runCommandContainer(ctx, setup, req)
 }
 
@@ -539,7 +541,8 @@ func approvedStepToolNames(actions []attempt.ExecutionAction) []string {
 
 // workerResult holds what one worker reported and the last provider refusal that it received.
 type workerResult struct {
-	report         *attempt.WorkerReport
-	reportRejected bool
-	refusal        leaf.ProviderReason
+	report                *attempt.WorkerReport
+	reportRejected        bool
+	refusal               leaf.ProviderReason
+	requestedDependencies []string
 }

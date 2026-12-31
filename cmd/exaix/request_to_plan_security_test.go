@@ -29,7 +29,7 @@ func TestDaemonStatusReportsRequestPlanningCapability(t *testing.T) {
 	}
 }
 
-func TestPortalFileWithoutBindingParks(t *testing.T) {
+func TestPortalFileWithoutBindingRefused(t *testing.T) {
 	t.Setenv("EXA_LLM_PROVIDER", string(leaf.ProviderMock))
 	d := startPlanDaemon(t)
 	defer d.stop()
@@ -37,12 +37,28 @@ func TestPortalFileWithoutBindingParks(t *testing.T) {
 	writeHostileRequest(t, d.root, "request-aaaaaaaa.md",
 		"---\ntrace_id: "+traceID+"\nagent_role: default\nportal: docs\n---\n\nDo it.\n")
 	waitJournalRows(t, d, 1, func(row daemonActivityRow) bool { return row.TraceID == traceID },
-		l1.JournalActionSecurityEvaluated)
+		daemon.EventRequestInvalid)
 	// Planning the next request proves that the single controller finished the refusal.
 	next := d.createRequest(t, "Implement the login page with tests.", leaf.DefaultAgentRole)
 	waitJournalRows(t, d, 1, func(row daemonActivityRow) bool { return row.TraceID == next.TraceID },
 		daemon.EventRequestPlanned)
-	assertPortalRequestParked(t, traceID, readDaemonActivityRows(t, d.journal))
+	refused := false
+	for _, row := range readDaemonActivityRows(t, d.journal) {
+		if row.TraceID != traceID {
+			continue
+		}
+		if row.ActionType == daemon.EventAttemptStarted || row.ActionType == l0.CompatibleCallStarted ||
+			row.ActionType == string(schemas.FactoryEventRunStateChanged) {
+			t.Fatalf("refused portal file started %s", row.ActionType)
+		}
+		if row.ActionType == daemon.EventRequestInvalid &&
+			strings.Contains(row.Payload, `"reason":"portal_binding_missing"`) {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Fatal("portal file without binding lacked a portal_binding_missing refusal")
+	}
 }
 
 // TestRestartParksUnplannedPortalRequest parks a bound portal request after the daemon that issued its grant stops.

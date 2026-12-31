@@ -196,7 +196,8 @@ func TestShowWorkspaceRunReportsStateBeforeGrant(t *testing.T) {
 		RunID: planRunIDValue, RequestID: planRequestID, State: leaf.RunStatePlanning,
 		PlanDigest: f.planDigest, RepositoryID: "workspace",
 	})
-	if got := f.journal.readNames(); !reflect.DeepEqual(got, []string{"events"}) || f.config.reads != 0 {
+	if got := f.journal.readNames(); !reflect.DeepEqual(got, []string{"events", "plan_revisions", "events"}) ||
+		f.config.reads != 0 {
 		t.Errorf("reads = %v, config reads = %d", got, f.config.reads)
 	}
 }
@@ -261,6 +262,22 @@ func TestShowRefusesForeignPeerAndBadRequest(t *testing.T) {
 	}
 	if f.controller.OwnerUID() != planOwnerUID {
 		t.Errorf("owner = %d", f.controller.OwnerUID())
+	}
+}
+
+// TestFixPlanControllerHandleRefusesUnknownOperation verifies an unknown operation never reaches approval.
+func TestFixPlanControllerHandleRefusesUnknownOperation(t *testing.T) {
+	f := newPlanFixture(t)
+	req := f.approveRequest()
+	req.Op = "plan.list"
+	resp := f.controller.Handle(t.Context(), req)
+	assertRefused(t, resp, daemon.PlanReasonBadRequest, "")
+	if got := decisionRowCount(f); got != 0 {
+		t.Fatalf("decision rows = %d, want none", got)
+	}
+	records := f.records(daemon.RecordPlanControlRefused)
+	if len(records) != 1 || records[0]["reason"] != daemon.PlanReasonBadRequest {
+		t.Fatalf("refusal log records = %v, want one bad_request record", records)
 	}
 }
 

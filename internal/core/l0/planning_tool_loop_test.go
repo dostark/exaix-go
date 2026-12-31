@@ -154,6 +154,17 @@ func loadPlanningLoopReferenceFixture(t *testing.T) planningLoopFixture {
 		t.Fatalf("unexpected fixture provenance: version=%d ref=%q scenarios=%d",
 			fixture.SchemaVersion, fixture.Reference, len(fixture.Scenarios))
 	}
+	for index := range fixture.Scenarios {
+		scenario := &fixture.Scenarios[index]
+		encoded, err := json.Marshal(scenario.ObservedRounds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		corrected := correctedRaw(t, "planning_loop.json", "scenarios", index, "observed_rounds", encoded)
+		if err = json.Unmarshal(corrected, &scenario.ObservedRounds); err != nil {
+			t.Fatalf("scenario %d observed_rounds correction: %v", index, err)
+		}
+	}
 	return fixture
 }
 

@@ -46,9 +46,11 @@ type executionResources struct {
 	ContextWindow     int64
 	BudgetPolicy      l0.PromptBudgetPolicy
 	Skills            daemon.SkillCatalogReader
+	Recovery          daemon.PlanningRecovery
 	Clock             func() time.Time
 	NewID             func() (string, error)
 	Logger            *slog.Logger
+	Dependencies      *daemon.DependencyGate
 }
 
 // daemonExecution is the assembled execution handoff and serial scheduler.
@@ -117,14 +119,20 @@ func openExecution(res executionResources) (daemonExecution, error) {
 	if err != nil {
 		return daemonExecution{}, err
 	}
+	var reverified l1.RunTreeReverifiedRunReader
+	if reader, ok := res.Journal.(l1.RunTreeReverifiedRunReader); ok {
+		reverified = reader
+	}
 	schedulerCfg := daemon.StepSchedulerConfig{
 		ExecutionRuntime: rt, Parks: parks, State: res.Journal, Progress: res.Journal,
+		Revisions: res.Journal, Recovery: res.Recovery, Reverified: reverified,
 		Handoff: handoff, Executor: executor, Runtime: res.Runtime,
 		Portals: res.Journal, ActivePortals: res.ActivePortals, Git: res.Git,
 		Config:         res.Config,
 		ValidatorTrees: daemonValidationTrees{depsRoot: res.RunDepsRoot, runtime: res.TreeRuntime},
 		CommandRunner:  res.CommandRunner,
 		Broker:         finalizer, Receipts: receipts,
+		Dependencies: res.Dependencies,
 	}
 	scheduler, err = daemon.NewStepScheduler(schedulerCfg)
 	if err != nil {

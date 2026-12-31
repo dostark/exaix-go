@@ -389,7 +389,8 @@ func (f *schedulerFixture) useWorld(t *testing.T, w *portalWorld) {
 	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f.f, nil),
 		Parks:            f.parks, State: f.state, Progress: f.progress,
-		Handoff: f.handoff, Executor: f.executor, Runtime: f.runtime,
+		Revisions: f.f.journal,
+		Handoff:   f.handoff, Executor: f.executor, Runtime: f.runtime,
 		Portals: w, ActivePortals: w, Git: w.checkGit(),
 	})
 	if err != nil {

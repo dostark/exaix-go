@@ -172,6 +172,8 @@ func (e *Endpoint) serveRequest(
 	switch {
 	case daemon.IsPlanControlOp(req.Op):
 		e.serveBounded(ctx, conn, handler, req, op, daemon.PlanControlDeadline)
+	case req.Op == daemon.ControlOpRunReverify:
+		e.serveBounded(ctx, conn, handler, req, op, daemon.ReverifyControlDeadline)
 	case daemon.IsPortalControlOp(req.Op) || req.Op == daemon.ControlOpRequestSubmit ||
 		req.Op == daemon.ControlOpRequestClarify:
 		e.serveBounded(ctx, conn, handler, req, op, daemon.PortalControlDeadline)
@@ -397,6 +399,8 @@ func controlRequestLimit(req daemon.ControlRequest) int {
 		return daemon.MaxClarifyFrameBytes
 	case daemon.IsPlanControlOp(req.Op):
 		return daemon.MaxPlanControlRequestBytes
+	case req.Op == daemon.ControlOpRunReverify:
+		return daemon.MaxReverifyControlRequestBytes
 	case isCompletionControlRequest(req) || daemon.IsPortalControlOp(req.Op):
 		return maxPortalRequestBytes
 	default:

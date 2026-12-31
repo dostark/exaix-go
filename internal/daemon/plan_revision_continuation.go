@@ -1,0 +1,103 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
+	"github.com/dostark/exaix-go/internal/leaf"
+)
+
+const planRevisionFeedbackHeading = "\n\n---\nOperator revision feedback (apply it to the next plan):\n"
+
+// ContinueRevision plans the next revision of one run after a committed plan.revised row.
+func (c *PlanContinuation) ContinueRevision(
+	ctx context.Context, runID leaf.RunID, revision int, feedback string,
+) error {
+	lock := c.runLock(runID)
+	lock.Lock()
+	defer lock.Unlock()
+	return c.continueRevision(ctx, runID, revision, feedback)
+}
+
+func (c *PlanContinuation) continueRevision(
+	ctx context.Context, runID leaf.RunID, revision int, feedback string,
+) error {
+	if _, err := l1.PlanSlotItemForRevision(revision); err != nil {
+		return err
+	}
+	if c.cfg.Revisions == nil {
+		return ErrInvalidStartup
+	}
+	states, err := c.cfg.Revisions.PlanRevisions(ctx, runID)
+	if err != nil {
+		return err
+	}
+	current, err := highestPlanRevision(runID, states)
+	if err != nil {
+		return err
+	}
+	events, err := c.runEvents(ctx, runID)
+	if err != nil {
+		return err
+	}
+	state, err := l0.FoldRunState(runID, events)
+	if err != nil {
+		return err
+	}
+	if current >= revision {
+		if state != leaf.RunStateAwaitingPlanApproval {
+			return fmt.Errorf("plan revision %d is recorded but run state is %q", revision, state)
+		}
+		return nil
+	}
+	if current+1 != revision {
+		return fmt.Errorf("plan revision %d does not follow revision %d", revision, current)
+	}
+	if state != leaf.RunStatePlanning {
+		return fmt.Errorf("plan revision requires planning state, got %q", state)
+	}
+	admitted, err := c.revisionAdmission(ctx, runID)
+	if err != nil {
+		return err
+	}
+	return c.continuePlanning(ctx, admitted, revision, feedback, false)
+}
+
+func highestPlanRevision(runID leaf.RunID, states []l1.PlanRevisionState) (int, error) {
+	highest := 0
+	for _, state := range states {
+		if state.RunID != runID || !planRevisionValid(state.PlanRevision) {
+			return 0, errors.New("stored plan revision is invalid")
+		}
+		if state.PlanRevision > highest {
+			highest = state.PlanRevision
+		}
+	}
+	return highest, nil
+}
+
+func (c *PlanContinuation) revisionAdmission(
+	ctx context.Context, runID leaf.RunID,
+) (AdmittedIngress, error) {
+	loaded, err := loadRecoveredAdmission(ctx, c.cfg.Journal, c.cfg.Runs, runID)
+	if err != nil {
+		return AdmittedIngress{}, err
+	}
+	return loaded.admitted, nil
+}
+
+func appendRevisionFeedback(
+	base, feedback string, limits l0.PlanFeedbackLimits,
+) (string, error) {
+	if feedback == "" {
+		return base, nil
+	}
+	prompt := base + planRevisionFeedbackHeading + feedback
+	if limits.MaxBytes > 0 && len(prompt) > limits.MaxBytes {
+		return "", l0.ErrPlanFeedbackTooLarge
+	}
+	return prompt, nil
+}

@@ -201,6 +201,12 @@ func (g *commitTestPortalGit) CommitTree(
 	return commit, nil
 }
 
+func (g *commitTestPortalGit) DiffSummary(
+	context.Context, PortalRef, l0.GitOID, l0.GitOID,
+) ([]l0.DriftNoticeEntry, error) {
+	return nil, errors.New("unused DiffSummary")
+}
+
 func (g *commitTestPortalGit) UpdateRef(
 	_ context.Context, _ PortalRef, name string, newOID, oldOID l0.GitOID,
 ) error {

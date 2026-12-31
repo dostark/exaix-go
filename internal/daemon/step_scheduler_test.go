@@ -29,15 +29,32 @@ const (
 	schedulerAttemptB = "bbbbbbbb-0000-4000-8000-000000000002"
 )
 
-func executingStateEvents(t *testing.T, runID leaf.RunID, digest leaf.Digest) []schemas.FactoryEvent {
+func executingStateEvents(
+	t *testing.T, f *planFixture, runID leaf.RunID, digest leaf.Digest,
+) []schemas.FactoryEvent {
 	t.Helper()
+	directory, err := l1.NewRunDirectory(string(runID), f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runRaw, err := directory.ReadRunContent(
+		t.Context(), l1.RunSlot{Kind: l1.RunSlotRun, Item: "definition"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runDigest := daemon.PlanReplyDigest(runRaw)
 	events := make([]schemas.FactoryEvent, 0, 3)
 	for _, state := range []leaf.RunState{
 		leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval, leaf.RunStateExecuting,
 	} {
-		event, err := l0.TransitionRunState(runID, digest, events, state)
-		if err != nil {
-			t.Fatal(err)
+		eventDigest := digest
+		if state == leaf.RunStatePlanning {
+			eventDigest = runDigest
+		}
+		event, transitionErr := l0.TransitionRunState(runID, eventDigest, events, state)
+		if transitionErr != nil {
+			t.Fatal(transitionErr)
 		}
 		events = append(events, event)
 	}
@@ -54,7 +71,7 @@ type schedulerState struct {
 	once    sync.Once
 }
 
-func (s *schedulerState) ExecutingRuns(ctx context.Context) ([]leaf.RunID, error) {
+func (s *schedulerState) NonTerminalRuns(ctx context.Context) ([]leaf.RunID, error) {
 	if s.entered != nil {
 		s.once.Do(func() { close(s.entered) })
 	}
@@ -82,6 +99,7 @@ func (s *schedulerState) RunEvents(_ context.Context, runID leaf.RunID) ([]schem
 type schedulerProgress struct {
 	mu       sync.Mutex
 	progress map[leaf.RunID]l1.StepProgress
+	fixCount func(leaf.RunID) int
 	err      error
 }
 
@@ -93,7 +111,10 @@ func (p *schedulerProgress) RunStepProgress(_ context.Context, runID leaf.RunID)
 	}
 	progress, ok := p.progress[runID]
 	if !ok {
-		return l1.StepProgress{PendingStep: 1, PendingRound: 1}, nil
+		progress = l1.StepProgress{PendingStep: 1, PendingRound: 1}
+	}
+	if p.fixCount != nil {
+		progress.FixIterations = p.fixCount(runID)
 	}
 	return progress, nil
 }
@@ -192,7 +213,8 @@ func newCommitDelegateScheduler(
 	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(rf.f, nil),
 		Parks:            rf.parks, State: state, Progress: rf.prog,
-		Handoff: handoff, Executor: executor, Runtime: rf.h.runtime,
+		Revisions: rf.f.journal,
+		Handoff:   handoff, Executor: executor, Runtime: rf.h.runtime,
 		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 	})
 	if err != nil {
@@ -276,13 +298,20 @@ type schedulerFixture struct {
 
 func newSchedulerFixture(t *testing.T, handoffErr error) *schedulerFixture {
 	t.Helper()
+	return newSchedulerFixtureWith(t, handoffErr, nil)
+}
+
+func newSchedulerFixtureWith(
+	t *testing.T, handoffErr error, configure func(*daemon.StepSchedulerConfig, *planFixture),
+) *schedulerFixture {
+	t.Helper()
 	f := corePlanFixture(t)
 	f.approved()
 	f.journal.events = append(f.journal.events, f.stateEvent(leaf.RunStateExecuting, f.planDigest))
 	state := &schedulerState{
 		runs: []leaf.RunID{planRunIDValue},
 		events: map[leaf.RunID][]schemas.FactoryEvent{
-			planRunIDValue: executingStateEvents(t, planRunIDValue, f.planDigest),
+			planRunIDValue: executingStateEvents(t, f, planRunIDValue, f.planDigest),
 		},
 	}
 	progress := &schedulerProgress{progress: map[leaf.RunID]l1.StepProgress{
@@ -293,12 +322,17 @@ func newSchedulerFixture(t *testing.T, handoffErr error) *schedulerFixture {
 	scanner := &handoffScanner{err: handoffErr}
 	handoff := newTestHandoff(t, f, scanner, slog.New(slog.NewJSONHandler(f.logs, nil)))
 	parks := newTestParkWriter(t, f)
-	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
+	cfg := daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f, nil),
 		Parks:            parks, State: state, Progress: progress,
-		Handoff: handoff, Executor: executor, Runtime: runtime,
+		Revisions: f.journal,
+		Handoff:   handoff, Executor: executor, Runtime: runtime,
 		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
-	})
+	}
+	if configure != nil {
+		configure(&cfg, f)
+	}
+	scheduler, err := daemon.NewStepScheduler(cfg)
 	if err != nil {
 		t.Fatalf("NewStepScheduler: %v", err)
 	}
@@ -396,6 +430,7 @@ func addSchedulerRun(t *testing.T, f *schedulerFixture, runID leaf.RunID) {
 	if _, err = directory.PublishRunContent(t.Context(), planSlot, f.f.planBytes); err != nil {
 		t.Fatal(err)
 	}
+	f.f.appendPlanRevisionForRun(runID, daemon.EventPlanParsed, 1, f.f.planDigest)
 	grantSlot, err := l1.NewRunSlot(l1.RunSlotGrant, f.f.grantSlots()[0])
 	if err != nil {
 		t.Fatal(err)
@@ -407,7 +442,7 @@ func addSchedulerRun(t *testing.T, f *schedulerFixture, runID leaf.RunID) {
 	if _, err = directory.PublishRunContent(t.Context(), grantSlot, grantRaw); err != nil {
 		t.Fatal(err)
 	}
-	f.state.events[runID] = executingStateEvents(t, runID, f.f.planDigest)
+	f.state.events[runID] = executingStateEvents(t, f.f, runID, f.f.planDigest)
 	f.progress.progress[runID] = l1.StepProgress{PendingStep: 1, PendingRound: 1}
 }
 
@@ -1171,7 +1206,8 @@ func setPlanStepsForScheduler(t *testing.T, f *schedulerFixture, steps int) {
 		Title: schemas.Set("Scheduler plan"), Description: "Multi step plan",
 		Steps: schemas.Set(planSteps),
 	}
-	f.f.replaceSlot(l1.RunSlotPlan, daemon.PlanSlotItem, f.f.encodePlan(plan))
+	swapApprovedPlan(t, f.f, plan)
+	f.f.dropSlot(l1.RunSlotPlan, daemon.PlanSlotItem)
 }
 
 func TestStartedRepairRoundResumesAfterRestart(t *testing.T) {
@@ -1610,7 +1646,8 @@ func newRealExecutorSchedulerFixture(t *testing.T) *realExecutorSchedulerFixture
 	scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f.f, nil),
 		Parks:            f.parks, State: state, Progress: f.prog,
-		Handoff: handoff, Executor: f.exec, Runtime: f.h.runtime,
+		Revisions: f.f.journal,
+		Handoff:   handoff, Executor: f.exec, Runtime: f.h.runtime,
 		Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 	})
 	if err != nil {
@@ -1909,7 +1946,8 @@ func TestStartupRemovesOrphanEffectSlotWithoutIntent(t *testing.T) {
 		scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 			ExecutionRuntime: testExecutionRuntime(f.f, nil),
 			Parks:            f.parks, State: state, Progress: f.prog,
-			Handoff: handoff, Executor: f.exec, Runtime: f.h.runtime,
+			Revisions: f.f.journal,
+			Handoff:   handoff, Executor: f.exec, Runtime: f.h.runtime,
 			Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 		})
 		if err != nil {
@@ -1955,7 +1993,8 @@ func TestStartupRemovesOrphanEffectSlotWithoutIntent(t *testing.T) {
 		scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 			ExecutionRuntime: testExecutionRuntime(f.f, nil),
 			Parks:            f.parks, State: state, Progress: f.prog,
-			Handoff: handoff, Executor: f.exec, Runtime: f.h.runtime,
+			Revisions: f.f.journal,
+			Handoff:   handoff, Executor: f.exec, Runtime: f.h.runtime,
 			Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 		})
 		if err != nil {
@@ -2086,7 +2125,8 @@ func TestStartupExecutingRunReconcilesEffect(t *testing.T) {
 			scheduler, err := daemon.NewStepScheduler(daemon.StepSchedulerConfig{
 				ExecutionRuntime: testExecutionRuntime(f.f, nil),
 				Parks:            f.parks, State: state, Progress: f.prog,
-				Handoff: handoff, Executor: f.exec, Runtime: f.h.runtime,
+				Revisions: f.f.journal,
+				Handoff:   handoff, Executor: f.exec, Runtime: f.h.runtime,
 				Portals: newExecutorPortals(), ActivePortals: newExecutorPortals(), Git: &executorGitResolver{},
 			})
 			if err != nil {

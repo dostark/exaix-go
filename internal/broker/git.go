@@ -37,6 +37,8 @@ type PortalGit interface {
 	ReadRef(ctx context.Context, ref PortalRef, name string) (l0.GitOID, bool, error)
 	TreeOIDOfCommit(ctx context.Context, ref PortalRef, commit l0.GitOID) (l0.GitOID, error)
 	IsAncestor(ctx context.Context, ref PortalRef, ancestor, descendant l0.GitOID) (bool, error)
+	// DiffSummary returns bounded repository-relative path names and line counts between two commits.
+	DiffSummary(ctx context.Context, ref PortalRef, baseA, baseB l0.GitOID) ([]l0.DriftNoticeEntry, error)
 	HashBlob(ctx context.Context, ref PortalRef, size int64, r io.Reader) (l0.GitOID, error)
 	WriteTree(ctx context.Context, ref PortalRef, entries []l0.GitTreeEntry) (l0.GitOID, error)
 	CommitTree(ctx context.Context, ref PortalRef, req GitCommitInput) (l0.GitOID, error)

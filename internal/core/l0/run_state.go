@@ -58,12 +58,15 @@ func isLegalRunTransition(from, to leaf.RunState) bool {
 		return stateIn(to, leaf.RunStateExecuting, leaf.RunStateCancelled,
 			leaf.RunStatePlanning, leaf.RunStateCompleted)
 	case leaf.RunStateExecuting:
-		return stateIn(to, leaf.RunStateVerifying, leaf.RunStateParked, leaf.RunStateFailed)
+		return stateIn(to, leaf.RunStateVerifying, leaf.RunStateParked, leaf.RunStateFailed,
+			leaf.RunStateHandover)
+	case leaf.RunStateHandover:
+		return stateIn(to, leaf.RunStateExecuting, leaf.RunStateParked)
 	case leaf.RunStateVerifying:
 		return stateIn(to, leaf.RunStateExecuting, leaf.RunStateAwaitingIntegrationApproval,
 			leaf.RunStateParked)
 	case leaf.RunStateAwaitingIntegrationApproval:
-		return stateIn(to, leaf.RunStateIntegrating, leaf.RunStateExecuting)
+		return stateIn(to, leaf.RunStateIntegrating, leaf.RunStateExecuting, leaf.RunStateVerifying)
 	case leaf.RunStateIntegrating:
 		return stateIn(to, leaf.RunStateIntegrated, leaf.RunStateExecuting)
 	case leaf.RunStateParked:

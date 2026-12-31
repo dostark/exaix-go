@@ -21,16 +21,17 @@ const portalSubmissionQuery = "SELECT payload FROM activity WHERE trace_id = ? A
 
 // PortalSubmission is the acknowledged identity of a portal request.
 type PortalSubmission struct {
-	Alias      string       `json:"alias"`
-	Portal     string       `json:"portal,omitempty"`
-	Generation uint64       `json:"generation"`
-	GrantID    leaf.GrantID `json:"grant_id"`
-	ExpiresAt  time.Time    `json:"expires_at"`
-	FileSHA256 leaf.Digest  `json:"file_sha256"`
-	Created    string       `json:"created,omitempty"`
-	PeerUID    *uint32      `json:"peer_uid,omitempty"`
-	RequestID  string       `json:"request_id"`
-	TraceID    string       `json:"trace_id"`
+	Alias            string       `json:"alias"`
+	Portal           string       `json:"portal,omitempty"`
+	Generation       uint64       `json:"generation"`
+	GrantID          leaf.GrantID `json:"grant_id"`
+	ExpiresAt        time.Time    `json:"expires_at"`
+	FileSHA256       leaf.Digest  `json:"file_sha256"`
+	Created          string       `json:"created,omitempty"`
+	PeerUID          *uint32      `json:"peer_uid,omitempty"`
+	RequestID        string       `json:"request_id"`
+	TraceID          string       `json:"trace_id"`
+	SubmittedBaseSHA string       `json:"submitted_base_sha,omitempty"`
 }
 
 // Binding returns the grant and request digest from the acknowledged submission.

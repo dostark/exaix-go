@@ -101,18 +101,21 @@ type BrokerPort interface {
 
 // StepOutcome carries the retained workspace of one finished core step attempt.
 type StepOutcome struct {
-	Base          l0.BaseExport
-	Candidate     l0.TreeManifest
-	ScopeDecision l0.ScopeDecision
-	Changes       []l0.TreeChange
-	Quarantined   bool
-	RefusalReason string
-	AttemptID     string
-	Round         int
-	Held          bool
-	Result        attempt.StepResult
-	Workspace     AttemptWorkspace
-	Proof         attempt.RemovalProof
+	Base           l0.BaseExport
+	Candidate      l0.TreeManifest
+	ScopeDecision  l0.ScopeDecision
+	Changes        []l0.TreeChange
+	Quarantined    bool
+	RefusalReason  string
+	AttemptID      string
+	Round          int
+	Held           bool
+	Result         attempt.StepResult
+	Outcome        schemas.StepOutcomeEnvelope
+	Workspace      AttemptWorkspace
+	Proof          attempt.RemovalProof
+	Classification leaf.DataClassification
+	Taint          DependencyTaint
 }
 
 // EffectIntentState is the durable effect-intent decision of one accepted step.
@@ -463,7 +466,8 @@ func (s *stepExecutor) exportAndExecute(
 		runID: runID, step: step, round: runCtx.round, grant: grant, stepPlan: runCtx.binding.step,
 		prepared: prepared, base: base, format: runCtx.format, response: response,
 		portalRef: runCtx.portalRef, runBase: runCtx.runBase,
-		approvedPaths: approvedPlanPaths(runCtx.binding.plan),
+		approvedPaths:  approvedPlanPaths(runCtx.binding.plan),
+		classification: runCtx.classification, taint: runCtx.taint,
 	})
 }
 
@@ -486,7 +490,7 @@ func (s *stepExecutor) loadBinding(
 	if err != nil {
 		return executionBinding{}, err
 	}
-	stepPlan, plan, err := loadPlanStep(ctx, directory, step, grant)
+	stepPlan, plan, err := loadPlanStep(ctx, s.cfg.Approvals, directory, runID, step, grant)
 	if err != nil {
 		return executionBinding{}, err
 	}
@@ -557,20 +561,17 @@ func loadRunAndAlias(
 }
 
 func loadPlanStep(
-	ctx context.Context, directory *l1.RunDirectory, step int, grant schemas.ApprovalGrant,
+	ctx context.Context, revisions l1.PlanRevisionReader, directory *l1.RunDirectory,
+	runID leaf.RunID, step int, grant schemas.ApprovalGrant,
 ) (schemas.PlanStep, schemas.Plan, error) {
-	planSlot, err := l1.NewRunSlot(l1.RunSlotPlan, PlanSlotItem)
-	if err != nil {
-		return schemas.PlanStep{}, schemas.Plan{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
-	}
-	planBytes, err := directory.ReadRunContent(ctx, planSlot)
+	active, err := resolveActivePlan(ctx, revisions, directory, runID)
 	if err != nil {
 		return schemas.PlanStep{}, schemas.Plan{}, bindingReadError(err)
 	}
-	if PlanReplyDigest(planBytes) != grant.PlanDigest {
+	if active.digest != grant.PlanDigest || PlanReplyDigest(active.raw) != grant.PlanDigest {
 		return schemas.PlanStep{}, schemas.Plan{}, &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
-	plan, err := schemas.DecodePlan(planBytes, schemas.DefaultLimits())
+	plan, err := schemas.DecodePlan(active.raw, schemas.DefaultLimits())
 	if err == nil {
 		err = l0.ValidateCoreExecutionPlan(plan)
 	}
@@ -593,7 +594,7 @@ func storedPlanRefusal(err error) error {
 }
 
 func bindingReadError(err error) error {
-	if bindingSlotError(err) {
+	if planBindingError(err) {
 		return &executionBindingError{reason: PlanReasonApprovalBindingMissing}
 	}
 	return err
@@ -604,15 +605,6 @@ func bindingReason(reason string) string {
 		return PlanReasonApprovalBindingMissing
 	}
 	return reason
-}
-
-func bindingSlotError(err error) bool {
-	runErr, ok := errors.AsType[*l1.RunDirectoryError](err)
-	if !ok {
-		return false
-	}
-	return runErr.Category == l1.RunErrorMissing || runErr.Category == l1.RunErrorCorrupt ||
-		runErr.Category == l1.RunErrorInvalidSlot
 }
 
 func (s *stepExecutor) loadGrant(
@@ -1079,18 +1071,20 @@ func executionMaxIterations(value float64) (int, error) {
 }
 
 type stepAttemptState struct {
-	runID         leaf.RunID
-	step          int
-	round         int
-	grant         schemas.ApprovalGrant
-	stepPlan      schemas.PlanStep
-	prepared      *PreparedAttempt
-	base          l0.BaseExport
-	format        l0.GitObjectFormat
-	response      AttemptRunResponse
-	portalRef     broker.PortalRef
-	runBase       l0.GitOID
-	approvedPaths []string
+	runID          leaf.RunID
+	step           int
+	round          int
+	grant          schemas.ApprovalGrant
+	stepPlan       schemas.PlanStep
+	prepared       *PreparedAttempt
+	base           l0.BaseExport
+	format         l0.GitObjectFormat
+	response       AttemptRunResponse
+	portalRef      broker.PortalRef
+	runBase        l0.GitOID
+	approvedPaths  []string
+	classification leaf.DataClassification
+	taint          DependencyTaint
 }
 
 func (s *stepExecutor) finishExecution(ctx context.Context, state stepAttemptState) (StepOutcome, error) {
@@ -1121,7 +1115,8 @@ func (s *stepExecutor) finishQuarantined(ctx context.Context, state stepAttemptS
 	}
 	return StepOutcome{
 		Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round, Held: true,
-		RefusalReason: reason, Workspace: state.prepared.Workspace(), Proof: state.prepared.Proof(),
+		Outcome: blockedStepOutcome(reason, state.response), RefusalReason: reason,
+		Workspace: state.prepared.Workspace(), Proof: state.prepared.Proof(),
 	}, nil
 }
 
@@ -1141,12 +1136,50 @@ func (s *stepExecutor) finishFailedAttempt(ctx context.Context, state stepAttemp
 	if reason == "" {
 		reason = AttemptReasonAttemptFailed
 	}
+	envelope := blockedStepOutcome(reason, state.response)
+	if envelope.Status == schemas.StepOutcomeStatusNeedsDependency {
+		return StepOutcome{
+			Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round,
+			Outcome: envelope, Workspace: state.prepared.Workspace(), Proof: state.prepared.Proof(),
+			Classification: state.classification, Taint: state.taint,
+		}, nil
+	}
+	if envelope.Status == schemas.StepOutcomeStatusNeedsHandover {
+		if err := state.prepared.releaseWorkspace(); err != nil {
+			return StepOutcome{}, err
+		}
+		return StepOutcome{
+			Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round,
+			Outcome: envelope,
+		}, nil
+	}
 	if err := s.failPrepared(
 		ctx, state.runID, state.step, state.round, state.grant, state.prepared, reason,
 	); err != nil {
 		return StepOutcome{}, err
 	}
-	return StepOutcome{Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round}, nil
+	return StepOutcome{
+		Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round,
+		Outcome: envelope,
+	}, nil
+}
+
+func blockedStepOutcome(reason string, response AttemptRunResponse) schemas.StepOutcomeEnvelope {
+	envelope, err := schemas.StepOutcomeFromAttempt(
+		schemas.StepAttemptResult{Outcome: "failed"},
+		schemas.StepTerminalResponse{
+			Category: response.Category, Reason: response.Reason,
+			RequestedDependencies: response.RequestedDependencies,
+		},
+	)
+	if err != nil {
+		envelope = schemas.StepOutcomeEnvelope{
+			SchemaVersion: 1, Status: schemas.StepOutcomeStatusBlocked,
+			Summary: reason, ArtifactPaths: []string{}, Discoveries: []string{},
+			RequestedDependencies: []string{},
+		}
+	}
+	return envelope
 }
 
 func (s *stepExecutor) completedStepResult(
@@ -1189,10 +1222,17 @@ func (s *stepExecutor) finishCompletedAttempt(ctx context.Context, state stepAtt
 	if err != nil {
 		return s.failAccepted(ctx, state, parkReasonExportFailed)
 	}
+	envelope, envelopeErr := schemas.StepOutcomeFromAttempt(
+		schemas.StepAttemptResult{Outcome: result.Outcome, Answer: result.Answer, Files: result.Files},
+		schemas.StepTerminalResponse{Category: state.response.Category, Reason: state.response.Reason},
+	)
+	if envelopeErr != nil {
+		return s.failAccepted(ctx, state, AttemptReasonStepResultMismatch)
+	}
 	outcome := StepOutcome{
 		Base: state.base, Candidate: candidate, ScopeDecision: decision, Changes: kept,
 		AttemptID: state.prepared.AttemptID(), Round: state.round, Result: result,
-		Workspace: state.prepared.Workspace(), Proof: state.prepared.Proof(),
+		Outcome: envelope, Workspace: state.prepared.Workspace(), Proof: state.prepared.Proof(),
 	}
 	if len(decision.Outside) > 0 {
 		held, released, err := s.quarantineHeld(
@@ -1307,6 +1347,7 @@ func (s *stepExecutor) failAccepted(
 	}
 	return StepOutcome{
 		Base: state.base, AttemptID: state.prepared.AttemptID(), Round: state.round,
+		Outcome: blockedStepOutcome(reason, state.response),
 	}, nil
 }
 
@@ -1376,7 +1417,7 @@ func (s *stepExecutor) CommitAcceptedStep(
 		}
 		return CommitStepOutcome{}, err
 	}
-	planStep, plan, err := loadPlanStep(ctx, directory, step, grant)
+	planStep, plan, err := loadPlanStep(ctx, s.cfg.Approvals, directory, runID, step, grant)
 	if err != nil {
 		if refused, ok := errors.AsType[*executionBindingError](err); ok {
 			return s.parkCommit(ctx, runID, grant, outcome, refused.reason)
@@ -1677,9 +1718,9 @@ func commitFailureReason(err error) string {
 	case errors.Is(err, broker.ErrReceiptVerifierMissing):
 		return "receipt_verifier_missing"
 	case errors.Is(err, context.Canceled):
-		return "canceled"
+		return PlanViewReasonCanceled
 	case errors.Is(err, context.DeadlineExceeded):
-		return "deadline_exceeded"
+		return PlanViewReasonDeadline
 	case errors.Is(err, broker.ErrCommitOutcomeUnknown):
 		return "commit_outcome_unknown"
 	default:

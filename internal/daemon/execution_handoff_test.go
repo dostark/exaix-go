@@ -224,13 +224,12 @@ func editGrant(t *testing.T, f *planFixture, edit func(*schemas.ApprovalGrant)) 
 	f.replaceSlot(l1.RunSlotGrant, item, raw)
 }
 
-// swapApprovedPlan replaces the plan of an approved run and binds the approval to the new digest. Approval
-// refuses such a plan, so this is the state of a run that another build approved.
+// swapApprovedPlan publishes a new plan revision of an approved run and binds the approval to its digest.
+// Approval refuses such a plan, so this is the state of a run that another build approved.
 func swapApprovedPlan(t *testing.T, f *planFixture, plan schemas.Plan) {
 	t.Helper()
-	raw := f.encodePlan(plan)
-	previous, digest := f.planDigest, daemon.PlanReplyDigest(raw)
-	f.replaceSlot(l1.RunSlotPlan, daemon.PlanSlotItem, raw)
+	previous := f.planDigest
+	digest := f.publishPlanRevision(f.nextPlanRevision(), plan)
 	editGrant(t, f, func(grant *schemas.ApprovalGrant) { grant.PlanDigest, grant.ContentDigest = digest, digest })
 	editApprovalRow(t, f, func(state *l1.PlanApprovalState) { state.PlanDigest = digest })
 	for index := range f.journal.events {

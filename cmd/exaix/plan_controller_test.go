@@ -24,16 +24,17 @@ const (
 	planControllerRunID   = leaf.RunID("11111111-2222-4333-8444-555555555555")
 	planControllerRequest = leaf.RequestID("request-11111111")
 	planControllerView    = "request-11111111_plan.md"
+	planControllerBaseSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 )
 
 // seedPlanRun stores what a planned portal run leaves behind and returns the stored plan digest.
 func seedPlanRun(t *testing.T, s *planningSetup, runs daemon.RunDirectoryFactory) leaf.Digest {
 	t.Helper()
 	run, err := schemas.EncodeRun(schemas.Run{
-		RunID: planControllerRunID, RequestID: planControllerRequest, Deliverable: leaf.DeliverablePlan,
+		RunID: planControllerRunID, RequestID: planControllerRequest, Deliverable: leaf.DeliverableCodeChange,
 		Requester:     schemas.RunRequesterClaim{Subject: "local-operator"},
 		Agent:         schemas.RunAgent{Blueprint: "coder", Model: "mock", Version: "1.0.0"},
-		Repository:    schemas.RunRepository{ID: "portal/app", BaseRef: "main", BaseSHA: strings.Repeat("0", 40)},
+		Repository:    schemas.RunRepository{ID: "portal/app", BaseRef: "main", BaseSHA: planControllerBaseSHA},
 		WorkingBranch: "feat/request-11111111", WorkflowVersion: "1.0.0",
 	})
 	if err != nil {
@@ -47,9 +48,11 @@ func seedPlanRun(t *testing.T, s *planningSetup, runs daemon.RunDirectoryFactory
 		t.Fatal(err)
 	}
 	publishPlanSlot(t, runs, l1.RunSlotRun, "definition", run)
+	publishPlanSlot(t, runs, l1.RunSlotRequest, "source",
+		[]byte("---\ntrace_id: "+string(planControllerRunID)+"\nagent_role: coder\n---\n\nDo it.\n"))
 	publishPlanSlot(t, runs, l1.RunSlotPlan, daemon.PlanSlotItem, plan)
 	digest := daemon.PlanReplyDigest(plan)
-	seedPlanJournal(t, s, digest)
+	seedPlanJournal(t, s, digest, daemon.PlanReplyDigest(run))
 	return digest
 }
 
@@ -75,12 +78,12 @@ func publishRunSlot(
 	}
 }
 
-func seedPlanJournal(t *testing.T, s *planningSetup, digest leaf.Digest) {
+func seedPlanJournal(t *testing.T, s *planningSetup, digest, runDigest leaf.Digest) {
 	t.Helper()
 	submission, err := json.Marshal(map[string]any{
 		"alias": "app", "generation": 1, "grant_id": "grant-portal-1", "expires_at": "2030-01-01T00:00:00Z",
 		"file_sha256": string(digest), "request_id": string(planControllerRequest),
-		"trace_id": string(planControllerRunID),
+		"trace_id": string(planControllerRunID), "submitted_base_sha": planControllerBaseSHA,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -93,17 +96,23 @@ func seedPlanJournal(t *testing.T, s *planningSetup, digest leaf.Digest) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedPlanStates(t, s.journal, planControllerRunID, digest)
+	seedPlanStatesWithRunDigest(t, s.journal, planControllerRunID, digest, runDigest)
 }
 
-// seedPlanStates appends the state events that leave a run in awaiting_plan_approval with this plan.
-func seedPlanStates(t *testing.T, journal *checkpointedJournal, runID leaf.RunID, digest leaf.Digest) {
+func seedPlanStatesWithRunDigest(
+	t *testing.T, journal *checkpointedJournal, runID leaf.RunID,
+	digest, runDigest leaf.Digest,
+) {
 	t.Helper()
 	_, err := journal.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
 		events := []schemas.FactoryEvent{}
 		entries := []l1.FactoryJournalEntry{}
 		for _, state := range []leaf.RunState{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval} {
-			event, transitionErr := l0.TransitionRunState(runID, digest, events, state)
+			eventDigest := digest
+			if state == leaf.RunStatePlanning {
+				eventDigest = runDigest
+			}
+			event, transitionErr := l0.TransitionRunState(runID, eventDigest, events, state)
 			if transitionErr != nil {
 				return transitionErr
 			}
@@ -112,7 +121,19 @@ func seedPlanStates(t *testing.T, journal *checkpointedJournal, runID leaf.RunID
 				ID: "state-" + string(runID) + "-" + string(state), Actor: "system", Timestamp: time.Now(),
 			}})
 		}
-		return tx.AppendFactoryEvents(runID, entries)
+		if appendErr := tx.AppendFactoryEvents(runID, entries); appendErr != nil {
+			return appendErr
+		}
+		revisionPayload, marshalErr := json.Marshal(l1.PlanRevisionState{
+			RunID: runID, PlanDigest: digest, PlanRevision: 1,
+		})
+		if marshalErr != nil {
+			return marshalErr
+		}
+		return tx.AppendInputs([]l1.JournalInput{{
+			ID: "plan-revision-" + string(runID), TraceID: string(runID), Actor: "system",
+			ActionType: daemon.EventPlanParsed, Payload: revisionPayload, Timestamp: time.Now(),
+		}})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -246,7 +267,7 @@ func TestApprovalHookReturnsHandoffError(t *testing.T) {
 	controller, err := newDaemonPlanController(
 		s.journal, runs, files, fixedPlanningConfig(daemon.PlanningConfigSnapshot{
 			Config: schemas.Config{Portals: []schemas.PortalPermissions{{Alias: "app"}}},
-		}), 0, logger, daemonExecution{handoff: handoff},
+		}), 0, logger, planControllerOptions{execution: daemonExecution{handoff: handoff}},
 	)
 	if err != nil {
 		t.Fatal(err)

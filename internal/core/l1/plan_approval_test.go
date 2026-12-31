@@ -121,6 +121,17 @@ func TestDecodePortalSubmissionStateStrict(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPortalSubmissionDecoded(t, got)
+	withBase := strings.TrimSuffix(raw, "}") + `,"submitted_base_sha":"` + planApprovalBaseRev + `"}`
+	based, err := l1.DecodePortalSubmissionState([]byte(withBase), schemas.DefaultLimits())
+	if err != nil || based.SubmittedBaseSHA != planApprovalBaseRev {
+		t.Fatalf("submitted base submission = %+v, %v", based, err)
+	}
+	for _, badBase := range []string{"abc", strings.Repeat("0", 40), strings.ToUpper(planApprovalBaseRev)} {
+		bad := strings.TrimSuffix(raw, "}") + `,"submitted_base_sha":"` + badBase + `"}`
+		if _, decodeErr := l1.DecodePortalSubmissionState([]byte(bad), schemas.DefaultLimits()); decodeErr == nil {
+			t.Errorf("submitted_base_sha %q was accepted", badBase)
+		}
+	}
 	portalOnly := strings.Replace(raw, `"alias":"docs"`, `"portal":"docs"`, 1)
 	normalized, err := l1.DecodePortalSubmissionState([]byte(portalOnly), schemas.DefaultLimits())
 	if err != nil || normalized.Alias != "docs" || normalized.Portal != "docs" {

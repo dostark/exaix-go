@@ -17,6 +17,8 @@ const (
 	AdmitReasonMissingTraceID = "missing_trace_id"
 	// AdmitReasonInvalidRequest refuses malformed identities or declarations.
 	AdmitReasonInvalidRequest = "frontmatter_invalid"
+	// AdmitReasonPortalBindingMissing refuses a portal run without a verified submitted base commit.
+	AdmitReasonPortalBindingMissing = "portal_binding_missing"
 	// AdmitReasonRequestEmpty refuses a request without a body.
 	AdmitReasonRequestEmpty = "request_empty"
 
@@ -27,6 +29,8 @@ const (
 	nullOID                = "0000000000000000000000000000000000000000"
 	agentRoleMax           = 128
 	portalAliasMax         = 64
+	sha1HexLength          = 40
+	sha256HexLength        = 64
 )
 
 var agentRolePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -44,6 +48,8 @@ type PortalTarget struct {
 	Alias         string
 	DefaultBranch string
 	Generation    uint64
+	// BaseSHA is the verified submitted base commit of the portal repository.
+	BaseSHA string
 }
 
 // LocalIngressFacts holds the verified local facts of one watched request file.
@@ -97,10 +103,14 @@ func BuildAdmittedRun(parsed ParsedRequestFile, facts LocalIngressFacts) (Admitt
 	if _, err := leaf.ParseRequestID(string(requestID)); err != nil {
 		return AdmittedRun{}, &AdmitError{Reason: AdmitReasonInvalidRequest}
 	}
+	deliverable, deliverableErr := admittedDeliverable(parsed.Frontmatter)
+	if deliverableErr != nil {
+		return AdmittedRun{}, deliverableErr
+	}
 	tenant := facts.TenantID
 	requester := schemas.RunRequesterClaim{Subject: facts.PrincipalID, Tenant: schemas.Set(tenant)}
 	factoryRequest := schemas.FactoryRequest{
-		RequestID: requestID, Deliverable: leaf.DeliverablePlan, Objective: objective,
+		RequestID: requestID, Deliverable: deliverable, Objective: objective,
 		Scope: admittedScope(parsed.Frontmatter.Scope),
 		Ingress: schemas.IngressProvenance{
 			Source: leaf.IngressLocal, SourceRef: facts.Filename, ExternalEventID: facts.Filename,
@@ -109,7 +119,7 @@ func BuildAdmittedRun(parsed ParsedRequestFile, facts LocalIngressFacts) (Admitt
 		Trust: leaf.ContentTrustUntrusted, Requester: requester,
 	}
 	run := schemas.Run{
-		RunID: runID, RequestID: requestID, Deliverable: leaf.DeliverablePlan,
+		RunID: runID, RequestID: requestID, Deliverable: deliverable,
 		Requester:     requester,
 		Agent:         schemas.RunAgent{Blueprint: role, Model: facts.Model, Version: defaultWorkflowVersion},
 		Repository:    admittedRepository(facts.Portal),
@@ -134,6 +144,17 @@ func BuildAdmittedRun(parsed ParsedRequestFile, facts LocalIngressFacts) (Admitt
 		IngressKey: ingressKey, RunID: runID, FactoryRequest: factoryRequest, Run: run,
 		RequestJSON: requestJSON, RunJSON: runJSON, FileSHA256: facts.FileSHA256,
 	}, nil
+}
+
+func admittedDeliverable(frontmatter RequestFrontmatter) (leaf.DeliverableKind, error) {
+	if frontmatter.Deliverable == nil {
+		return leaf.DeliverableCodeChange, nil
+	}
+	kind, err := leaf.ParseDeliverableKind(string(*frontmatter.Deliverable))
+	if err != nil {
+		return "", &AdmitError{Reason: AdmitReasonInvalidRequest}
+	}
+	return kind, nil
 }
 
 func admittedRole(frontmatter RequestFrontmatter, facts LocalIngressFacts) (string, error) {
@@ -163,10 +184,27 @@ func validateIngressFacts(facts LocalIngressFacts) error {
 	if facts.Model == "" {
 		return &AdmitError{Reason: AdmitReasonInvalidRequest}
 	}
-	if facts.Portal != nil && !validPortalAlias(facts.Portal.Alias) {
-		return &AdmitError{Reason: AdmitReasonInvalidRequest}
+	if facts.Portal != nil {
+		if !validPortalAlias(facts.Portal.Alias) {
+			return &AdmitError{Reason: AdmitReasonInvalidRequest}
+		}
+		if !validPortalBaseSHA(facts.Portal.BaseSHA) {
+			return &AdmitError{Reason: AdmitReasonPortalBindingMissing}
+		}
 	}
 	return nil
+}
+
+func validPortalBaseSHA(raw string) bool {
+	if len(raw) != sha1HexLength && len(raw) != sha256HexLength {
+		return false
+	}
+	format := GitObjectFormatSHA1
+	if len(raw) == sha256HexLength {
+		format = GitObjectFormatSHA256
+	}
+	oid, err := ParseGitOID(format, raw)
+	return err == nil && oid != ZeroGitOID(format)
 }
 
 func validPortalAlias(alias string) bool {
@@ -189,7 +227,7 @@ func admittedRepository(portal *PortalTarget) schemas.RunRepository {
 		baseRef = "main"
 	}
 	repositoryID := leaf.ResourceID(portalRepositoryPrefix + portal.Alias)
-	return schemas.RunRepository{ID: repositoryID, BaseRef: baseRef, BaseSHA: nullOID}
+	return schemas.RunRepository{ID: repositoryID, BaseRef: baseRef, BaseSHA: portal.BaseSHA}
 }
 
 // AdmittedRunID returns the lowercase UUID run ID of a watched request trace.

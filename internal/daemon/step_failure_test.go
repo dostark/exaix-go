@@ -29,13 +29,23 @@ type durableRun struct {
 	heldID      string
 }
 
-func (d *durableRun) ExecutingRuns(context.Context) ([]leaf.RunID, error) {
+func (d *durableRun) NonTerminalRuns(context.Context) ([]leaf.RunID, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.hidden || lastParkRunState(d.f) != leaf.RunStateExecuting {
+	if d.hidden || terminalDurableState(lastParkRunState(d.f)) {
 		return nil, nil
 	}
 	return []leaf.RunID{planRunIDValue}, nil
+}
+
+func terminalDurableState(state leaf.RunState) bool {
+	switch state {
+	case leaf.RunStateIntegrated, leaf.RunStateCompleted, leaf.RunStateCancelled,
+		leaf.RunStateEscalated, leaf.RunStateFailed:
+		return true
+	default:
+		return false
+	}
 }
 
 func (d *durableRun) RunEvents(ctx context.Context, runID leaf.RunID) ([]schemas.FactoryEvent, error) {
@@ -201,7 +211,8 @@ func (f *failureFixture) restart(t *testing.T) {
 	cfg := daemon.StepSchedulerConfig{
 		ExecutionRuntime: testExecutionRuntime(f.f, nil),
 		Parks:            f.parks, State: f.run, Progress: f.run,
-		Handoff: newTestHandoff(t, f.f, nil, nil), Executor: executor, Runtime: f.h.runtime,
+		Revisions: f.f.journal,
+		Handoff:   newTestHandoff(t, f.f, nil, nil), Executor: executor, Runtime: f.h.runtime,
 		Portals: f.portals, ActivePortals: f.portals, Git: &executorGitResolver{},
 	}
 	if f.world != nil {

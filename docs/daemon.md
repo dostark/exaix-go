@@ -50,8 +50,9 @@ malformed. This check runs even when no portal is configured.
 
 All daemon state lives under `<root>/<paths.runtime>` (default `.exa`):
 
-- `journal.db`: hash-chained SQLite activity journal. Existing files are verified before any
-  write; foreign SQLite databases are refused without modification.
+- `journal.db`: hash-chained SQLite activity journal. The daemon verifies the existing hash chain
+  before any write; a broken chain stops startup with `journal_failed`. Foreign SQLite databases
+  are refused without modification.
 - `daemon.lock`: non-blocking exclusive `flock` file (`0600`) enforcing one owner per
   workspace.
 - `daemon.sock`: local Unix domain socket (`0600`) for daemon and portal control.
@@ -253,73 +254,131 @@ object with one identifiable portal operation. Portal replies from the broker ca
 
 ## Plan control protocol
 
-Protocol version `1` accepts two plan operations on `daemon.sock`:
+Protocol version `1` accepts four plan operations on `daemon.sock`:
 
 | Operation | Request fields |
 | --- | --- |
 | `plan.show` | `run_id` |
 | `plan.approve` | `run_id`, `plan_digest` and `request_id` |
+| `plan.reject` | `run_id`, `plan_digest` and `request_id` |
+| `plan.revise` | `run_id`, `plan_digest`, `request_id` and `feedback` |
 
 Each line also has `v` and `op`. The decoder refuses a missing, unknown, duplicate or forbidden
-member with `bad_request`.
+member with `bad_request`. `feedback` must be non-empty printable UTF-8 of at most 2048 bytes with
+no control, format or line-separator characters. `plan.reject` refuses non-empty feedback.
 
 - The daemon takes the UID from `SO_PEERCRED`. A user other than the daemon owner gets
   `unauthorized` before the daemon reads the run. The request JSON carries no identity. A direct
   in-process request that omits the peer carries UID 0 and passes only when the daemon owner UID is
   0.
-- A request line with its newline has at most `1024` bytes. A reply has at most `4096` bytes. Each
-  exchange has a limit of 10 seconds. The handler does not watch for a client disconnect; it stops
-  at this limit, so an approval can still commit after the client stops waiting.
-- The operations are served only in state `ready`. An early request gets `not_ready` and a request
-  during teardown gets `stopping`, each with a `daemon.control.refused` row.
-- The daemon runs one approval at a time, so grant-slot cleanup cannot remove another in-flight
-  approval's slot.
+- The daemon caps a plan request line at `13312` bytes, which leaves room for 2048 feedback bytes
+  and JSON escaping. A plan reply has at most `4096` bytes. Each exchange has a limit of 10
+  seconds. The handler does not watch for a client disconnect; it stops at this limit, so a
+  decision can still commit after the client stops waiting.
+- The operations are served only in state `ready` and after startup recovery completes. An early
+  request gets `not_ready` and a request during teardown gets `stopping`, each with a
+  `daemon.control.refused` row.
+- The daemon runs one plan decision at a time, so grant-slot cleanup cannot remove another
+  in-flight approval's slot.
+
+Every decision operation resolves the active plan revision `plan/plan-v<n>` and requires the
+awaiting plan state, a latest state change naming the presented digest, and the daemon owner.
+`approve` also checks the portal binding, plan tools and write actions for a code-change run; a
+non-code run completes at `completed` with zero Git commits and can be a workspace run. `reject`
+and `revise` require the active revision digest; `revise` refuses at revision 3 with
+`revision_limit_reached`. All three use the same immediate journal write transaction, so concurrent
+clients commit exactly one decision and the loser gets `STATE_CONFLICT`.
 
 A success reply carries one `plan` object with the
 [result fields](request-planning.md#result-fields). A refusal carries `reason`, and a wrong run
 state also carries `message`. The reasons are `bad_request`, `not_found`, `unauthorized`,
-`STATE_CONFLICT`, `plan_digest_stale`, `unsupported_repository`, `approval_binding_missing`,
-`unsupported_execution_plan`, `unsupported_execution_tool`, `invalid_write_action`, `store_error`, `not_ready`, `stopping`
-and `busy`. [Plan refusals](request-planning.md#plan-refusals) explains each one.
+`STATE_CONFLICT`, `plan_digest_stale`, `revision_limit_reached`, `journal_busy`,
+`unsupported_repository`, `approval_binding_missing`, `unsupported_execution_plan`,
+`unsupported_execution_tool`, `invalid_write_action`, `store_error`, `not_ready`, `stopping` and
+`busy`. [Plan refusals](request-planning.md#plan-refusals) explains each one.
 
-`plan.approve` is idempotent by `request_id`. The daemon first looks for the committed approval of
-that ID. The lookup reads committed `plan.approved` rows newest first and strictly decodes each row
-until `replay_request_id` matches; a malformed row fails the lookup closed, and the lookup cost
-grows with the number of approval rows. The same run and plan digest return the stored result and
-write no new row, slot or view. The replay does not read or verify the grant slot. It calls the
-same idempotent approved-run handoff and returns the stored approval fields with the current folded
-run state, so a replay after the transition answers `executing`. Another run or digest gives
-`STATE_CONFLICT`. `plan show` folds the current state and validates the approval against the stored
-grant slot and the current configuration generation, policy revision and validation digest.
+`plan.approve`, `plan.reject` and `plan.revise` are idempotent by `request_id`. The daemon first
+looks for a committed decision of that ID across `plan.approved`, `plan.rejected` and
+`plan.revised`. The lookup reads those rows newest first and strictly decodes each row until
+`replay_request_id` matches; a malformed row fails the lookup closed, and the lookup cost grows
+with the number of decision rows. The same action, run, digest and revise feedback return the
+stored result and write no new row, slot, view or revision. Approval replay does not read or verify
+the grant slot. It calls the same idempotent approved-run handoff and returns the stored approval
+fields with the current folded run state, so a replay after the transition answers `executing`.
+Reject and revise replay return the stored result with the current folded state and do not repeat
+the revision continuation. Another action, run, digest or revise feedback gives `STATE_CONFLICT`.
+`plan show` folds the current state. For a portal run it validates the approval against the stored
+grant slot and the current configuration generation, policy revision and validation digest; for a
+workspace run it returns the state, plan digest and repository ID.
 
-After the approval transaction commits, the daemon runs the approved-run handoff independently of
-view publication. The handoff validates the committed approval row, the v2 grant slot, the plan
-digest, the run request IDs, the action tools and the write actions. A valid plan with a configured
-execution image and worker runtime gets one `AwaitingPlanApproval → Executing` transition and is
+A stale `--plan-digest` appends one `plan.digest_stale` row with `run_id`, `request_id`,
+`replay_request_id`, `operation`, `presented_plan_digest`, `current_plan_digest`,
+`current_plan_revision` and `refused_at`, changes no state, and returns `plan_digest_stale`. A
+retryable journal write contention returns `journal_busy`. A plan `revise` commits the planning
+state and `plan.revised` row, then a background continuation plans the next revision with the
+feedback; a continuation error logs `plan.revision.continuation_failed` with `run_id`,
+`plan_revision` and `reason`.
+
+After a code-change approval transaction commits, the daemon runs the approved-run handoff
+independently of view publication. The handoff validates the committed approval row, the v2 grant
+slot, the plan digest, the run request IDs, the action tools and the write actions, consumes the
+plan decision and appends one `AwaitingPlanApproval → Executing` transition with actor `system` in
+its own journal transaction. A valid plan with a configured execution image and worker runtime is
 queued in the serial scheduler. A replayed approval or startup reconciliation accepts an already
-`Executing` run as a no-op. A plan with another tool is refused with
-`unsupported_execution_tool`, and a plan with an unsafe write is refused with `invalid_write_action`.
-Both leave the run in `awaiting_plan_approval` with no attempt. A
-handoff refusal or failure logs `execution.handoff.failed` with `run_id` and `reason`, keeps the
-approval, and leaves the run recoverable. The approval itself adds no `factory.run.state_changed`
-row; the handoff appends the transition row in its own transaction. Startup also retries an
+`Executing` run as a no-op. A plan with another tool is refused with `unsupported_execution_tool`,
+and a plan with an unsafe write is refused with `invalid_write_action`. Both leave the run in
+`awaiting_plan_approval` with no attempt. A handoff refusal or failure logs
+`execution.handoff.failed` with `run_id` and `reason`, keeps the approval, and leaves the run
+recoverable. The approval itself adds no `factory.run.state_changed` row. Startup also retries an
 approved run that has no execution transition.
 
-A new approval adds these rows. A refused approval adds no approval row.
+A new decision adds these rows. A refused decision adds no decision row, except its stale digest
+audit row.
 
 | Row | Written when |
 | --- | --- |
 | `factory.grant.state_changed` | Twice in the approval transaction: `approved`, then `consumed` |
-| `plan.approved` | Once for the run, in the same transaction. The [Factory model](factory-model.md#plan-approval-records) gives the payload |
+| `plan.approved` | Once for the run, in the approval transaction. The [Factory model](factory-model.md#plan-approval-records) gives the payload |
+| `plan.rejected` | In the reject transaction with `run_id`, `request_id`, `replay_request_id`, `plan_digest`, `plan_revision`, `rejected_by`, `rejected_at` and optional bounded `reason` |
+| `plan.revised` | In the revise transaction with `run_id`, `request_id`, `replay_request_id`, `plan_digest`, `plan_revision`, `revised_by`, `revised_at` and `feedback` |
+| `plan.digest_stale` | After a stale digest refusal, with no state or decision change |
 | `plan.view.write_failed` | The approved view was not published. The payload has `run_id`, `request_id` and `reason` |
 
-The daemon writes three log records:
+The daemon writes these log records:
 `plan.approved` with `run_id`, `request_id`, `plan_digest`, `approved_by` and
-`approval_grant_id`; `plan.view.write_failed` with `run_id`, `request_id` and `reason`; and
-`plan.grant_slot_cleanup_failed` with `run_id`, `item` and `reason`. The last record reports a
-grant slot without a committed approval that was not removed. Such a slot grants nothing. A
-successful handoff writes `execution.run.started` with `run_id`, `request_id`, `plan_digest` and
-`step_count`; a refused handoff writes `execution.handoff.failed` with `run_id` and `reason`.
+`approval_grant_id`; `plan.rejected` and `plan.revised` with `run_id`, `request_id`,
+`plan_digest`, `plan_revision` and `rejected_by` or `revised_by`; `plan.view.write_failed` with
+`run_id`, `request_id` and `reason`; and `plan.grant_slot_cleanup_failed` with `run_id`, `item` and
+`reason`. The last record reports a grant slot without a committed approval that was not removed.
+Such a slot grants nothing. A successful handoff writes `execution.run.started` with `run_id`,
+`request_id`, `plan_digest` and `step_count`; a refused handoff writes `execution.handoff.failed`
+with `run_id` and `reason`. A non-code approval writes `run.completed_non_code` with `run_id`,
+`request_id`, `plan_digest` and `deliverable`.
+
+## Re-verify control protocol
+
+The control protocol accepts `run.reverify` on `daemon.sock` for the daemon owner peer. The request
+line has `v`, `op`, `run_id` and `request_id`, at most 1024 bytes, and the reply at most 4096 bytes.
+The operation is served only in state `ready` and after startup recovery completes. A non-owner
+gets `unauthorized`; an early request gets `not_ready` and a teardown request gets `stopping`.
+
+```json
+{"v":1,"op":"run.reverify","run_id":"<run-id>","request_id":"reverify-1"}
+```
+
+The handler requires a run in `awaiting_integration_approval`, a portal binding, a valid factory
+branch `refs/heads/factory/<run-id>` and a tree hash that differs from the latest bound tree. It
+reads `StepProgress` and the committed `run.tree_reverified` history, requires each boundary to
+chain from the committed tree, then commits one strict `run.tree_reverified` row and the
+`AwaitingIntegrationApproval → Verifying` transition in one transaction. It logs `run.tree_reverified`
+with `run_id`, `request_id`, `previous_tree_hash`, `new_tree_hash` and `reverified_by`, then wakes
+the scheduler to rerun Pass-1 validation against the new tree without a merge. A replay of the same
+`request_id` for the same run returns the stored row with the current folded state and writes
+nothing; another run gives `STATE_CONFLICT`. Refusals are `bad_request`, `unauthorized`,
+`STATE_CONFLICT`, `factory_branch_missing`, `tree_invalid`, `tree_unchanged`,
+`approval_binding_missing`, `unsupported_repository`, `store_error`, `not_ready`, `stopping` and
+`busy`. The [request planning guide](request-planning.md#manual-re-verify) lists the command
+output.
 
 ## Dependency control protocol
 
@@ -379,13 +438,24 @@ An execution error parks the run once. The `run.parked` record and the escalatio
 | `verification_unported` | The plan finished, but command execution or Pass-1 finalization is not configured, for example with `[tools.run_command] enabled = false` |
 | `needs_dependency` | A command reported a missing dependency. Approve it with `dependency.approve` on `daemon.sock` while the parked attempt waits in the same daemon process; the run resumes after the host prefetch. A daemon restart discards the pending approval state, and approval then refuses with `needs_dependency_not_pending` |
 | `tamper_rule` | An edit, deletion or new protected configuration path violated the immutable protected paths. The run makes no commit and the escalation kind is `tamper_detected` |
-| `validation_failed` | Pass-1 base-test validation could not run or exited non-zero. The record `execution.pass1_failed` gives bounded output |
+| `validation_failed` | Pass-1 base-test validation could not run or exited non-zero. The record `execution.pass1_failed` gives bounded output. Normal finalization retries up to three repair rounds from the journal fix count; a `verifying` or manual re-verify validation failure parks immediately |
+| `fix_limit` | The fourth Pass-1 validation failure in the fixed repair loop. The escalation kind is `fix_limit` and the cap is fixed at three |
+| `run_content_unrecoverable` | Startup recovery found missing, corrupt or swapped `request/source`, `request/ingress`, `run/definition` or plan content |
 | `base_moved` | The base ref moved before the local CAS merge. The merge did not overwrite it. The record `execution.cas_rejected` gives the expected and observed refs |
 | `attempt_failed` | Any other execution error |
 
 A copy to a path that Git ignores does not park the run. The step commits its other changes. When the
 plan also deletes the source of that copy, the commit has only the deletion. Before you approve such a
 plan, check that Git does not ignore the destination.
+
+A step attempt classifies its result into a bounded Surface A `StepOutcomeEnvelope` in the daemon.
+`ok` continues to the scope and commit checks. `needs_dependency` registers a dependency approval
+through the dependency gate, or releases the workspace and parks with `needs_dependency`. `blocked`
+parks `attempt_failed` for an unheld workspace. `needs_handover` appends
+`execution.step.handover_deferred` with `run_id`, `step`, `round` and `status: "needs_handover"`,
+logs the same record, removes the run from the pending set, and changes no run state. The
+`handover` run state has the legal moves `executing → handover`, `handover → executing` and
+`handover → parked`, but no command or scheduler path enters it.
 
 After a commit error the scheduler settles the Git effect before it parks. When the ref already
 moved, it records the one commit and continues with the next step. A stop leaves the run in
@@ -401,9 +471,31 @@ the branch with the `git.commit.created` rows of the run before you use it.
 Startup reconciliation does these steps in order:
 
 1. Retries committed approvals that never entered `executing` through the handoff.
-1. Scans runs whose folded state is `executing`.
-1. Reads the single grant slot. A missing, malformed or multiple grant parks the run with
-   `approval_binding_missing` and drops it from the pending set.
+1. Scans every non-terminal run once in run-ID order. Terminal states (`integrated`, `completed`,
+   `cancelled`, `escalated`, `failed`) are skipped. For each run, recovery validates the run
+   definition digest and then handles the folded state:
+   - `planning`: rebuilds admission from persisted `request/source`, `request/ingress` and
+     `run/definition`, verifies it against the `factory.ingress.admitted` row, and resumes initial
+     planning or the pending revision with the latest revision feedback. A matching orphan plan
+     slot is accepted; differing bytes park as `run_content_unrecoverable`.
+   - `awaiting_plan_approval`: resolves the active plan revision and re-renders the plan view
+     atomically with the committed revision timestamp. A view write failure logs bounded
+     `plan.view.write_failed` and keeps the state.
+   - `executing`: follows the steps below.
+   - `verifying`: reads the grant, validates the grant and run content, and re-runs Pass-1
+     validation against the bound candidate tree without a merge. Success moves to
+     `awaiting_integration_approval`; failure or tamper parks.
+   - `awaiting_integration_approval` and `integrating`: validate the grant, approval binding,
+     active plan, run content and portal binding and re-render the plan view without a merge or
+     other effect.
+   - `handover`: validates admission and plan content and leaves the run unchanged.
+   Missing, corrupt or swapped admission or plan content parks with `run_content_unrecoverable`.
+   A legal bridge state is written first when the current state has no direct `parked` edge
+   (`awaiting_plan_approval → planning`, `awaiting_integration_approval` or `integrating → executing`).
+   Recovery logs `run.recovered` with `run_id`, `state` and a bounded `reason`; a failed park logs
+   `execution.park_failed` and no success record.
+1. For an `executing` run, reads the single grant slot. A missing, malformed or multiple grant parks
+   the run with `approval_binding_missing` and drops it from the pending set.
 1. Reads durable `StepProgress` from the journal and run slots. A held or quarantined attempt is
    never queued, re-run, reclaimed or removed. For a latest state that is still `executing`, recovery
    completes one idempotent park with `out_of_scope_change` or the attempt reason.
@@ -424,14 +516,20 @@ Startup reconciliation does these steps in order:
    (`executing_run` or `stale_attempt_reclaimed`), logs the same record at info level with `run_id`,
    `step` and `reason`, and queues the run.
 
-A damaged run does not stop the start. A missing, corrupt or undecodable stored plan parks only that
-run with `approval_binding_missing`. An effect slot that is absent for a recorded intent, does not
+A damaged run does not stop the start. A missing, corrupt or undecodable stored plan in an
+`executing` path with an external approval parks that run with `approval_binding_missing`, while
+non-terminal admission or plan content damage in the recovery states parks with
+`run_content_unrecoverable`. An effect slot that is absent for a recorded intent, does not
 decode or names another run or effect parks the run with `effect_reconciliation_required`. A run with
 a damaged plan and a pending effect waits for its portal first, so that a commit is recorded. It then
 parks once: with `attempt_failed` when the branch moved, or with `effect_failed` when it did not. An
 approved run that is not `executing` cannot park and logs `execution.handoff.failed`. A run that
 cannot be parked logs `execution.park_failed` and stays `executing`. Contradictory journal rows, a
 failed journal read and a failed container removal still stop the start.
+
+Plan control operations and `run.reverify` return `not_ready` until reconciliation completes. The
+request controller does not start admission until reconciliation completes. Portal activation stays
+available while recovery runs.
 
 ### Runs that wait for a portal
 
@@ -530,6 +628,10 @@ These structured `slog` records report execution without host paths, content, to
 | `execution.held_change_failed` | warn | `run_id`, `step`, `attempt_id`, `reason` |
 | `execution.effect_slot_cleanup_failed` | warn | `run_id`, `item`, `reason` |
 | `execution.step.progress_failed` | warn | `run_id`, `step`, `reason` |
+| `execution.step.handover_deferred` | info | `run_id`, `step`, `round`, `status` (`needs_handover`) |
+| `run.recovered` | info | `run_id`, `state`, `reason` |
+| `run.tree_reverified` | info | `run_id`, `request_id`, `previous_tree_hash`, `new_tree_hash`, `reverified_by` |
+| `run.completed_non_code` | info | `run_id`, `request_id`, `plan_digest`, `deliverable` |
 | `run_command.offer_withheld` | info | `run_id`, `trace_id`, `step`, `reason` |
 | `run_command.dependency_unavailable` | warn | `run_id`, `trace_id`, `reason`, `toolchain` |
 | `run_command.needs_dependency_parked` | warn | `run_id`, `trace_id`, `reason`, `toolchain` |
@@ -548,6 +650,12 @@ These structured `slog` records report execution without host paths, content, to
 `invalid_kept_dir`, `invalid_manifest`, `invalid_changed_path`, `changed_paths_limit`,
 `descriptor_encode_failed`, `descriptor_publish_failed` and `held_change_missing`. The journal rows
 of execution, scope, HITL and effects are in the [Factory model](factory-model.md#core-step-execution).
+
+Planning log records are `t_claim.drift_injected` with `run_id`, `submitted_base_sha`,
+`current_base_sha`, `entries`, `additions` and `deletions`, and `plan.revision.continuation_failed`
+with `run_id`, `plan_revision` and `reason` (`canceled`, `deadline_exceeded` or
+`continuation_failed`). Plan decision logs and rows are in the
+[plan control protocol](#plan-control-protocol).
 
 `execution.prompt.truncated` and `execution.skills.dropped` do not stop the step. The names in
 `sections` are `system_prompt`, `request`, `plan`, `portal_context`, `tool_guidance` and
@@ -607,6 +715,7 @@ The daemon refuses a model reply before a tool runs. It logs each cause one time
 | `endpoint_unsafe` | Existing `daemon.sock` is not a socket owned by the effective UID, or bind/chmod failed. |
 | `endpoint_path_too_long` | Socket path exceeds the 107-byte Linux Unix socket limit. |
 | `journal_<kind>` | Journal open, schema check, or append failed (for example `journal_unsafe_mode`, `journal_not_journal`, `journal_write_failed`). |
+| `journal_failed` | The existing journal hash chain does not verify; the daemon stops before it appends a row. |
 | `watch_failed` | Request directory is unsafe, exceeds the 1024-entry bound, or disappeared during run. |
 | `unsupported_profile` | Host OS is not Linux. |
 | `git_version_unsupported` | No trusted `git` exists in the fixed system directories, or its reported version is below `2.30.0` or malformed. The daemon start is refused. |
@@ -614,7 +723,7 @@ The daemon refuses a model reply before a tool runs. It logs each cause one time
 | `unauthorized` | Peer UID from `SO_PEERCRED` does not match the daemon owner. |
 | `bad_request` | Malformed, unknown-field, wrong-version, or oversized control line. |
 | `stale_instance` | `stop` targeted a different `instance_id` than the running instance. |
-| `not_ready` | A portal, request or plan operation arrived before readiness. |
+| `not_ready` | A portal, request or plan operation arrived before readiness, or a plan or re-verify operation arrived before startup recovery completed. |
 | `unregistered_action` | The control line names an unknown portal operation. |
 | `stopping` | A portal, request or plan operation, or a second `stop`, arrived during teardown. |
 | `busy` | All 8 concurrent control connection slots are occupied. |
@@ -631,7 +740,9 @@ If `journal.db` rejects appends during teardown, the daemon emits a bounded
 If the daemon is killed abruptly (for example `SIGKILL`), the kernel releases `daemon.lock`
 automatically while `daemon.sock` may remain as a stale socket owned by your UID.
 
-1. Start the daemon again (`exaix daemon --config <path>`). It verifies ownership of
+1. Start the daemon again (`exaix daemon --config <path>`). It verifies the existing journal hash
+   chain before it appends any row. A broken chain stops the start with `daemon error:
+   journal_failed` (stop reason `journal_failed`) and adds no row. It then verifies ownership of
    the stale socket, replaces it, and appends a new `daemon.starting` / `daemon.ready` pair to
    the existing chain.
 1. Verify journal integrity:
@@ -655,8 +766,22 @@ automatically while `daemon.sock` may remain as a stale socket owned by your UID
 An interrupted run is visible in the journal as a `daemon.ready` row with no matching
 `daemon.stopped` row for that `instance_id`.
 
-Execution recovery starts after the restarted daemon becomes ready. An approved run without its
-`executing` transition is handed off again. An `executing` run first has its stale attempt container
+Execution recovery starts after the restarted daemon becomes ready. The daemon scans every
+non-terminal run once in run-ID order and logs `run.recovered` with `run_id`, `state` and a bounded
+`reason` on success. Until recovery completes, plan control and `run reverify` return `not_ready`,
+and request admission waits; portal activation remains available. An approved run without its
+`executing` transition is handed off again. A `planning` run resumes initial planning or its
+pending revision from `request/source`, `request/ingress` and `run/definition`; an orphan
+`plan-v<n>` slot with matching bytes commits and differing bytes park the run with
+`run_content_unrecoverable`. An `awaiting_plan_approval` run validates its active plan and
+re-renders the plan view atomically from the committed revision timestamp; a view write failure logs
+bounded `plan.view.write_failed` and keeps the state. A `verifying` run reruns Pass-1 validation
+without a merge and returns to `awaiting_integration_approval` or parks. Integration states validate
+their grant, approval, plan and portal binding and re-render the view without effects. A `handover`
+run validates its content and stays unchanged with reason `handover_deferred`. Missing, corrupt or
+swapped admission or plan content parks with `run_content_unrecoverable`.
+
+An `executing` run first has its stale attempt container
 removed, unless its [grant or effect slot is damaged](#runs-that-wait-for-a-portal). It then
 [waits](#runs-that-wait-for-a-portal) until the owner activates its portal. After the activation it reconciles any pending effect and continues from durable `StepProgress`. Recovery never
 queues a held or quarantined attempt. A held or quarantined attempt completes its one durable
@@ -668,22 +793,25 @@ No restart removes a kept workspace or descriptor. A run whose plan is complete 
 
 `SO_PEERCRED` authenticates the local peer by effective UID. Any other process running under
 the same user ID can read `status`, request `stop`, activate portals, issue portal grants,
-read granted portal files and show and approve plans. Isolated attempt workers must run under
-a separate identity or without access to the runtime directory.
+read granted portal files, show, approve, reject and revise plans, and call `run reverify`.
+Isolated attempt workers must run under a separate identity or without access to the runtime
+directory.
 
 ## Request planning
 
 The watcher admits each stable `Workspace/Requests/*.md` file once by ingress key and committed
-run events. Admission writes the canonical `request` and `run` objects under
-`<runtime>/runs/<run-id>/` and commits `Queued → Planning`. The continuation loads the Blueprint
-and skills, assembles the planning prompt, runs one `exaix agent plan` container under the
-configured `[planning] image`, stores the canonical plan as `plan/plan-v1`, commits
+run events. Admission writes `request/source`, `request/ingress`, `run/definition` and the optional
+quality or enrichment slots under `<runtime>/runs/<run-id>/` and commits `Queued → Planning`. The
+continuation loads the Blueprint and skills, assembles the planning prompt with any bounded queued
+drift notice, runs one `exaix agent plan` container under the configured `[planning] image`, parses
+the strict Surface A reply, stores the active plan revision `plan/plan-v<n>`, commits
 `Planning → AwaitingPlanApproval` and renders the plan view. The [plan control
-protocol](#plan-control-protocol) records an approval. The approved-run handoff then moves the run to
-`executing` when the execution image and worker runtime are configured. Validation
-retries, failure and parking paths are documented in [request-planning.md](request-planning.md). A restart reconciles
+protocol](#plan-control-protocol) records an approval, rejection or revision. A code-change approval
+hands off to `executing` when the execution image and worker runtime are configured; a non-code
+approval completes at `completed` with zero Git commits. Validation retries, failure, drift and
+parking paths are documented in [request-planning.md](request-planning.md). A restart reconciles
 existing files and journals `request.skipped` for a duplicate ingress. The daemon becomes ready
 without waiting for that backlog: one feeder queues the existing files as the controller takes
-them. A stop cancels the active planning attempt and waits for its cleanup and final journal row
-before it journals `daemon.stopped`; a controller that does not stop in time gives
-`drain_timeout` and the `daemon.request_controller.drain_timeout` log record.
+them after startup recovery completes. A stop cancels the active planning attempt and waits for its
+cleanup and final journal row before it journals `daemon.stopped`; a controller that does not stop
+in time gives `drain_timeout` and the `daemon.request_controller.drain_timeout` log record.

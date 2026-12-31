@@ -2,6 +2,7 @@ package l1_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/dostark/exaix-go/internal/core/l1"
@@ -12,6 +13,44 @@ const (
 	skillFixtureDir  = "../../schemas/testdata/authored/skills"
 	skillFixtureName = "technical-writing"
 )
+
+func TestResponseContractSkillRequiresSurfaceAPlanEnvelope(t *testing.T) {
+	source, err := platform.OpenSkillSource(skillFixtureDir, "tenant", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	planStageSkills := []string{
+		"response-contract",
+		"response-contract-code-analysis",
+		"response-contract-security-analysis",
+		"response-contract-qa",
+		"response-contract-performance",
+	}
+	for _, skill := range planStageSkills {
+		for _, name := range []string{platform.SkillFileName, platform.SkillSidecarFileName} {
+			raw, readErr := source.ReadSkillFile(t.Context(), skill, name)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			assertSurfaceAContractText(t, skill+" "+name, string(raw))
+		}
+	}
+}
+
+func assertSurfaceAContractText(t *testing.T, label, text string) {
+	t.Helper()
+	for _, want := range []string{`"envelope"`, `"plan"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s lacks %s", label, want)
+		}
+	}
+	for _, legacy := range []string{"<content>", "<thought>"} {
+		if strings.Contains(text, legacy) {
+			t.Errorf("%s still contains legacy %s", label, legacy)
+		}
+	}
+}
 
 func TestDecodeSkillFileAndSidecar(t *testing.T) {
 	source, err := platform.OpenSkillSource(skillFixtureDir, "tenant", 1)

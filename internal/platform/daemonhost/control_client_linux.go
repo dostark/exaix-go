@@ -135,6 +135,34 @@ func (c *Client) PlanApprove(
 	}, daemon.PlanControlDeadline)
 }
 
+// PlanReject asks the daemon to reject the plan with this digest. The request ID makes a retry safe.
+func (c *Client) PlanReject(
+	ctx context.Context, runID leaf.RunID, planDigest leaf.Digest, requestID string,
+) (daemon.ControlResponse, error) {
+	return c.exchangeRequest(ctx, daemon.ControlRequest{
+		Op: daemon.ControlOpPlanReject, RunID: runID, PlanDigest: planDigest, RequestID: requestID,
+	}, daemon.PlanControlDeadline)
+}
+
+// PlanRevise asks the daemon to revise the plan with this digest and feedback.
+func (c *Client) PlanRevise(
+	ctx context.Context, runID leaf.RunID, planDigest leaf.Digest, feedback, requestID string,
+) (daemon.ControlResponse, error) {
+	return c.exchangeRequest(ctx, daemon.ControlRequest{
+		Op: daemon.ControlOpPlanRevise, RunID: runID, PlanDigest: planDigest,
+		Feedback: feedback, RequestID: requestID,
+	}, daemon.PlanControlDeadline)
+}
+
+// RunReverify asks the daemon to re-verify the changed factory branch tree of one run.
+func (c *Client) RunReverify(
+	ctx context.Context, runID leaf.RunID, requestID string,
+) (daemon.ControlResponse, error) {
+	return c.exchangeRequest(ctx, daemon.ControlRequest{
+		Op: daemon.ControlOpRunReverify, RunID: runID, RequestID: requestID,
+	}, daemon.ReverifyControlDeadline)
+}
+
 // RunAttempt sends one attempt.run request and waits for the attempt deadline.
 func (c *Client) RunAttempt(ctx context.Context, req daemon.AttemptRunRequest) (daemon.ControlResponse, error) {
 	return c.exchangeRequest(ctx, daemon.ControlRequest{
@@ -194,6 +222,9 @@ func decodeControlReply(req daemon.ControlRequest, line []byte) (daemon.ControlR
 	if daemon.IsPlanControlOp(req.Op) {
 		return decodePlanReply(req, line)
 	}
+	if req.Op == daemon.ControlOpRunReverify {
+		return decodeReverifyReply(req, line)
+	}
 	var resp daemon.ControlResponse
 	if err := json.Unmarshal(line, &resp); err != nil || resp.Version != daemon.ControlProtocolVersion {
 		return daemon.ControlResponse{}, ErrControlUnavailable
@@ -208,11 +239,42 @@ func decodePlanReply(req daemon.ControlRequest, line []byte) (daemon.ControlResp
 		resp.Version != daemon.ControlProtocolVersion || !hasPlanShape(resp) {
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
-	if resp.OK && (resp.Plan.RunID != req.RunID ||
-		(req.Op == daemon.ControlOpPlanApprove && resp.Plan.PlanDigest != req.PlanDigest)) {
+	if resp.OK && (resp.Plan.RunID != req.RunID || (isPlanDecisionReply(req.Op) &&
+		resp.Plan.PlanDigest != req.PlanDigest)) {
 		return daemon.ControlResponse{}, ErrControlUnavailable
 	}
 	return resp, nil
+}
+
+func isPlanDecisionReply(op string) bool {
+	return op == daemon.ControlOpPlanApprove || op == daemon.ControlOpPlanReject ||
+		op == daemon.ControlOpPlanRevise
+}
+
+// decodeReverifyReply accepts only known members of a run.reverify reply and binds success to the request.
+func decodeReverifyReply(req daemon.ControlRequest, line []byte) (daemon.ControlResponse, error) {
+	var resp daemon.ControlResponse
+	if err := jsonv2.Unmarshal(line, &resp, jsonv2.RejectUnknownMembers(true)); err != nil ||
+		resp.Version != daemon.ControlProtocolVersion || !hasReverifyShape(resp) {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	if resp.OK && (resp.Reverify.RunID != req.RunID || resp.Reverify.RequestID != req.RequestID) {
+		return daemon.ControlResponse{}, ErrControlUnavailable
+	}
+	return resp, nil
+}
+
+// hasReverifyShape requires the reverify result on success and a reason on refusal,
+// with no member of another operation.
+func hasReverifyShape(resp daemon.ControlResponse) bool {
+	if resp.Status != nil || resp.Result != nil || resp.Attempt != nil || resp.Round != 0 ||
+		resp.Questions != nil || resp.Plan != nil || resp.TraceID != "" {
+		return false
+	}
+	if resp.OK {
+		return resp.Reverify != nil && resp.Reason == "" && resp.Message == ""
+	}
+	return resp.Reverify == nil && resp.Reason != ""
 }
 
 // hasPlanShape requires a plan on success and a reason on refusal, with no member of another operation.

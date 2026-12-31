@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -58,24 +59,34 @@ func assertSingleEnum(t *testing.T, tc enumCase) {
 
 func TestFactoryVocabularyIsAClosedSetWithAStableStringForm(t *testing.T) {
 	t.Parallel()
+	runStateMembers := []string{
+		string(RunStateQueued),
+		string(RunStatePlanning),
+		string(RunStateAwaitingPlanApproval),
+		string(RunStateExecuting),
+		string(RunStateHandover),
+		string(RunStateVerifying),
+		string(RunStateAwaitingIntegrationApproval),
+		string(RunStateIntegrating),
+		string(RunStateIntegrated),
+		string(RunStateParked),
+		string(RunStateEscalated),
+		string(RunStateFailed),
+		string(RunStateCancelled),
+		string(RunStateCompleted),
+	}
+	stated := make([]string, len(RunStates()))
+	for index, state := range RunStates() {
+		stated[index] = string(state)
+	}
+	if !slices.Equal(stated, runStateMembers) {
+		t.Fatalf("RunStates() = %v, want closed member list %v", stated, runStateMembers)
+	}
 	cases := []enumCase{
 		{
-			name:  "RunState",
-			parse: wrapParser(ParseRunState),
-			members: []string{
-				string(RunStateQueued),
-				string(RunStatePlanning),
-				string(RunStateAwaitingPlanApproval),
-				string(RunStateExecuting),
-				string(RunStateVerifying),
-				string(RunStateAwaitingIntegrationApproval),
-				string(RunStateIntegrating),
-				string(RunStateIntegrated),
-				string(RunStateParked),
-				string(RunStateEscalated),
-				string(RunStateFailed),
-				string(RunStateCancelled),
-			},
+			name:    "RunState",
+			parse:   wrapParser(ParseRunState),
+			members: runStateMembers,
 		},
 		{
 			name:  "IngressSourceKind",

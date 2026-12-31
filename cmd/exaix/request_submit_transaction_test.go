@@ -38,7 +38,7 @@ func TestPortalSubmitResumesPublication(t *testing.T) {
 	}
 	issuer := &countingGrantIssuer{fakeGrantIssuer: fake}
 	s := daemonRequestSubmitter{
-		broker: issuer, journal: journal.store, requestsDir: dir, uid: uid,
+		broker: issuer, git: submitTestGitResolver{}, journal: journal.store, requestsDir: dir, uid: uid,
 		clock: journal.clock, newID: newUUIDv4, logger: slog.New(slog.DiscardHandler),
 		publish: func(string, []byte) error { return errors.New("publication unavailable") },
 	}
@@ -106,4 +106,18 @@ type countingGrantIssuer struct {
 func (i *countingGrantIssuer) IssueGrant(ctx context.Context, uid uint32, alias string, ttl *int64) broker.Reply {
 	i.calls++
 	return i.fakeGrantIssuer.IssueGrant(ctx, uid, alias, ttl)
+}
+
+type submitTestGit struct{ broker.PortalGit }
+
+func (submitTestGit) ResolveBase(
+	context.Context, broker.PortalRef, string,
+) (l0.GitObjectFormat, l0.GitOID, error) {
+	return l0.GitObjectFormatSHA1, l0.GitOID("0123456789abcdef0123456789abcdef01234567"), nil
+}
+
+type submitTestGitResolver struct{}
+
+func (submitTestGitResolver) Git(broker.PortalRef) (broker.PortalGit, error) {
+	return submitTestGit{}, nil
 }

@@ -798,12 +798,18 @@ func TestDamagedRunDoesNotStopStartup(t *testing.T) {
 		})
 	}
 
-	t.Run("a run that cannot park", func(t *testing.T) {
+	t.Run("a run that cannot park stops the start", func(t *testing.T) {
 		f := newSchedulerFixture(t, nil)
 		f.f.dropSlot(l1.RunSlotRun, "definition")
 		f.f.dropSlot(l1.RunSlotPlan, daemon.PlanSlotItem)
-		if err := f.scheduler.Reconcile(t.Context()); err != nil {
-			t.Fatalf("Reconcile: %v", err)
+		f.f.store.failWrite = func(name string) error {
+			if strings.Contains(name, "/slots/"+l1.RunSlotEscalation+"/") {
+				return kindedError{kind: "store_failed"}
+			}
+			return nil
+		}
+		if err := f.scheduler.Reconcile(t.Context()); err == nil {
+			t.Fatal("Reconcile accepted a park failure")
 		}
 		if logs := f.f.records(daemon.RecordExecutionParkFailed); len(logs) != 1 {
 			t.Fatalf("park failure records = %v, want one", logs)
@@ -825,7 +831,7 @@ func TestDamagedRunDoesNotStopStartup(t *testing.T) {
 				AttemptID: schedulerAttemptA, AttemptStep: 1, AttemptRound: 1, PendingStep: 1, PendingRound: 1,
 			})
 			f.runtime.reclaimAttemptErr = errors.New("podman down")
-			f.f.dropSlot(l1.RunSlotRun, "definition")
+			f.f.dropSlot(l1.RunSlotPlan, daemon.PlanSlotItem)
 		},
 	} {
 		t.Run(name+" stops the start", func(t *testing.T) {

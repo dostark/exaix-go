@@ -1175,3 +1175,188 @@ func TestExportPopulatesGitIgnoreContent(t *testing.T) {
 func HardenedGitFlags(gitDir string) []string {
 	return append([]string{"--git-dir=" + gitDir}, hardenedGlobalFlags()...)
 }
+
+func TestDiffSummaryNamesAndCountsBothFormats(t *testing.T) {
+	t.Parallel()
+	for _, format := range []l0.GitObjectFormat{l0.GitObjectFormatSHA1, l0.GitObjectFormatSHA256} {
+		t.Run(string(format), func(t *testing.T) {
+			t.Parallel()
+			repo := newRealRepo(t, format)
+			writeRepoFile(t, repo, "a.txt", "one\ntwo\n", 0o644)
+			base := l0.GitOID(commitRepo(t, repo, "base"))
+			writeRepoFile(t, repo, "a.txt", "one\nchanged\nthree\n", 0o644)
+			writeRepoFile(t, repo, "dir/b.txt", "new\n", 0o644)
+			next := l0.GitOID(commitRepo(t, repo, "next"))
+			port := realPort(t, repo)
+			entries, err := port.DiffSummary(t.Context(), base, next)
+			if err != nil {
+				t.Fatalf("DiffSummary: %v", err)
+			}
+			want := []l0.DriftNoticeEntry{
+				{Path: "a.txt", Additions: 2, Deletions: 1},
+				{Path: "dir/b.txt", Additions: 1, Deletions: 0},
+			}
+			if !slices.Equal(entries, want) {
+				t.Fatalf("DiffSummary = %+v, want %+v", entries, want)
+			}
+			if _, err := l0.EvaluateDriftNotice(entries); err != nil {
+				t.Fatalf("EvaluateDriftNotice: %v", err)
+			}
+		})
+	}
+}
+
+//nolint:gocognit,gocyclo // The test checks exact arg slice, outputs and bounded refusals.
+func TestDiffSummaryUsesHardenedArgSliceAndBounds(t *testing.T) {
+	t.Parallel()
+	gitDir := "/trusted/repo/.git"
+	base := l0.GitOID(strings.Repeat("1", 40))
+	next := l0.GitOID(strings.Repeat("2", 40))
+	newFake := func() *fakeGitRunner {
+		return &fakeGitRunner{
+			runStream: func(_ context.Context, req oci.StreamRequest) (oci.RawProcessOutput, error) {
+				command := strings.Join(req.Args, " ")
+				if strings.Contains(command, "config --no-includes --list --null") {
+					return oci.RawProcessOutput{ExitCode: 0, Stdout: string(configOutput())}, nil
+				}
+				if strings.Contains(command, " diff --numstat -z") {
+					output := []byte("2\t1\tsrc/a.go\x00" + "-\t-\tassets/logo.png\x00")
+					if req.OnStdout != nil {
+						if err := req.OnStdout(output); err != nil {
+							return oci.RawProcessOutput{}, err
+						}
+					}
+					return oci.RawProcessOutput{ExitCode: 0}, nil
+				}
+				return oci.RawProcessOutput{ExitCode: 1}, nil
+			},
+			run: func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
+				command := strings.Join(req.Args, " ")
+				if strings.Contains(command, " rev-parse --show-object-format") {
+					return oci.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
+				}
+				return oci.RawProcessOutput{ExitCode: 1}, nil
+			},
+		}
+	}
+	fake := newFake()
+	port := &Port{gitDir: gitDir, runner: fake}
+	entries, err := port.DiffSummary(t.Context(), base, next)
+	if err != nil {
+		t.Fatalf("DiffSummary: %v", err)
+	}
+	want := []l0.DriftNoticeEntry{
+		{Path: "assets/logo.png", Additions: 0, Deletions: 0},
+		{Path: "src/a.go", Additions: 2, Deletions: 1},
+	}
+	if !slices.Equal(entries, want) {
+		t.Fatalf("DiffSummary = %+v, want %+v", entries, want)
+	}
+	var diffReq *oci.ProcessRequest
+	for index := range fake.streamCalls {
+		if strings.Contains(strings.Join(fake.streamCalls[index].Args, " "), " diff ") {
+			diffReq = &fake.streamCalls[index].ProcessRequest
+			break
+		}
+	}
+	if diffReq == nil {
+		t.Fatal("DiffSummary did not run git diff")
+	}
+	wantArgs := []string{
+		"--git-dir=" + gitDir, "--no-replace-objects", "--no-optional-locks",
+		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never",
+		"diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv",
+		string(base), string(next),
+	}
+	if !slices.Equal(diffReq.Args, wantArgs) {
+		t.Fatalf("git diff args = %q, want %q", diffReq.Args, wantArgs)
+	}
+	if len(diffReq.Args) == 0 || diffReq.Args[0] == "sh" || !slices.Contains(diffReq.Args, "-c") {
+		t.Fatal("DiffSummary did not use the hardened arg-slice runner")
+	}
+
+	for name, tc := range map[string]struct {
+		output string
+		oid    l0.GitOID
+	}{
+		"over entry cap": {
+			output: strings.Repeat("1\t0\tsrc/x.go\x00", l0.MaxDriftNoticeEntries+1),
+			oid:    next,
+		},
+		"invalid oid":      {output: "", oid: l0.GitOID("not-an-oid")},
+		"zero base":        {output: "", oid: next},
+		"malformed record": {output: "bad-record\x00", oid: next},
+		"negative count":   {output: "-1\t0\tsrc/a.go\x00", oid: next},
+		"invalid path":     {output: "1\t0\t../escape.go\x00", oid: next},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := newFake()
+			fake.runStream = func(_ context.Context, req oci.StreamRequest) (oci.RawProcessOutput, error) {
+				command := strings.Join(req.Args, " ")
+				switch {
+				case strings.Contains(command, "config --no-includes --list --null"):
+					return oci.RawProcessOutput{ExitCode: 0, Stdout: string(configOutput())}, nil
+				case strings.Contains(command, " diff --numstat -z"):
+					if req.OnStdout != nil {
+						if err := req.OnStdout([]byte(tc.output)); err != nil {
+							return oci.RawProcessOutput{}, err
+						}
+					}
+					return oci.RawProcessOutput{ExitCode: 0}, nil
+				default:
+					return oci.RawProcessOutput{ExitCode: 1}, nil
+				}
+			}
+			fake.run = func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
+				command := strings.Join(req.Args, " ")
+				if strings.Contains(command, " rev-parse --show-object-format") {
+					return oci.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
+				}
+				return oci.RawProcessOutput{ExitCode: 1}, nil
+			}
+			port := &Port{gitDir: gitDir, runner: fake}
+			input := tc.oid
+			if name == "zero base" {
+				input = l0.ZeroGitOID(l0.GitObjectFormatSHA1)
+			}
+			entries, err := port.DiffSummary(t.Context(), base, input)
+			if err == nil {
+				t.Fatalf("DiffSummary = %+v, want refusal", entries)
+			}
+		})
+	}
+}
+
+func TestDiffSummaryFailsClosedOnOutputLimit(t *testing.T) {
+	t.Parallel()
+	gitDir := "/trusted/repo/.git"
+	base := l0.GitOID(strings.Repeat("1", 40))
+	next := l0.GitOID(strings.Repeat("2", 40))
+	fake := &fakeGitRunner{
+		runStream: func(_ context.Context, req oci.StreamRequest) (oci.RawProcessOutput, error) {
+			if strings.Contains(strings.Join(req.Args, " "), "config --no-includes --list --null") {
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: string(configOutput())}, nil
+			}
+			return oci.RawProcessOutput{}, oci.ErrStreamOutputLimit
+		},
+		run: func(_ context.Context, req oci.ProcessRequest) (oci.RawProcessOutput, error) {
+			command := strings.Join(req.Args, " ")
+			if strings.Contains(command, " rev-parse --show-object-format") {
+				return oci.RawProcessOutput{ExitCode: 0, Stdout: "sha1\n"}, nil
+			}
+			return oci.RawProcessOutput{}, oci.ErrStreamOutputLimit
+		},
+	}
+	port := &Port{gitDir: gitDir, runner: fake}
+	if entries, err := port.DiffSummary(t.Context(), base, next); err == nil {
+		t.Fatalf("DiffSummary = %+v, want refusal on stream output limit", entries)
+	}
+}
+
+// Ensure the fake portal Git used by broker tests also satisfies the extended contract.
+func (g portPortalGit) DiffSummary(
+	ctx context.Context, _ broker.PortalRef, baseA, baseB l0.GitOID,
+) ([]l0.DriftNoticeEntry, error) {
+	return g.port.DiffSummary(ctx, baseA, baseB)
+}

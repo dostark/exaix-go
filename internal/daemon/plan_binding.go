@@ -14,14 +14,17 @@ const (
 	planGrantOperationPrefix  = "plan.approve:"
 	localTenantID             = leaf.TenantID("local")
 	unavailablePolicyRevision = "config-generation-unavailable"
+	workspaceApprovalAlias    = "workspace"
+	workspaceApprovalGen      = uint64(1)
 )
 
-// storedPlan is the run definition and the stored plan bytes of one run.
+// storedPlan is the run definition and the active plan revision of one run.
 type storedPlan struct {
 	directory *l1.RunDirectory
 	run       schemas.Run
 	planBytes []byte
 	digest    leaf.Digest
+	revision  int
 }
 
 // portalBinding is the portal submission of a run and the configuration that permits it.
@@ -44,18 +47,32 @@ func (c *PlanController) loadPlan(ctx context.Context, runID leaf.RunID) (stored
 	if err != nil {
 		return storedPlan{}, err
 	}
-	run, err := readRunDefinition(ctx, directory, runID)
+	run, err := readRunDefinition(ctx, directory, runID, storedRunEvents(ctx, c.cfg.Store))
 	if err != nil {
 		return storedPlan{}, err
 	}
-	planBytes, err := readPlanBytes(ctx, directory)
+	active, err := resolveActivePlan(ctx, c.cfg.Store, directory, runID)
 	if err != nil {
-		return storedPlan{}, err
+		return storedPlan{}, planLoadError(err)
 	}
-	return storedPlan{directory: directory, run: run, planBytes: planBytes, digest: PlanReplyDigest(planBytes)}, nil
+	return storedPlan{
+		directory: directory, run: run, planBytes: active.raw,
+		digest: active.digest, revision: active.revision,
+	}, nil
 }
 
-func readRunDefinition(ctx context.Context, directory *l1.RunDirectory, runID leaf.RunID) (schemas.Run, error) {
+// runEventsSource reads the persisted transition events of one run.
+type runEventsSource func(runID leaf.RunID) ([]schemas.FactoryEvent, error)
+
+func storedRunEvents(ctx context.Context, store l1.RunStateReader) runEventsSource {
+	return func(runID leaf.RunID) ([]schemas.FactoryEvent, error) {
+		return store.RunEvents(ctx, runID)
+	}
+}
+
+func readRunDefinition(
+	ctx context.Context, directory *l1.RunDirectory, runID leaf.RunID, events runEventsSource,
+) (schemas.Run, error) {
 	raw, err := readPlanningSlot(ctx, directory, l1.RunSlotRun, runDefinitionSlotItem)
 	if err != nil {
 		return schemas.Run{}, err
@@ -64,11 +81,14 @@ func readRunDefinition(ctx context.Context, directory *l1.RunDirectory, runID le
 	if err != nil || run.RunID != runID {
 		return schemas.Run{}, refusePlan(PlanReasonApprovalBindingMissing)
 	}
+	committed, err := events(runID)
+	if err != nil {
+		return schemas.Run{}, err
+	}
+	if !verifyRunDefinitionDigest(committed, runID, raw) {
+		return schemas.Run{}, refusePlan(PlanReasonApprovalBindingMissing)
+	}
 	return run, nil
-}
-
-func readPlanBytes(ctx context.Context, directory *l1.RunDirectory) ([]byte, error) {
-	return readPlanningSlot(ctx, directory, l1.RunSlotPlan, PlanSlotItem)
 }
 
 func readPlanningSlot(ctx context.Context, directory *l1.RunDirectory, kind, item string) ([]byte, error) {
@@ -142,7 +162,21 @@ func (c *PlanController) bindPortal(ctx context.Context, run schemas.Run, alias 
 func submissionMatches(submission l1.PortalSubmissionState, run schemas.Run, alias string) bool {
 	return submission.Alias == alias && (submission.Portal == "" || submission.Portal == alias) &&
 		submission.Generation > 0 && submission.TraceID == string(run.RunID) &&
-		submission.RequestID == string(run.RequestID)
+		submission.RequestID == string(run.RequestID) &&
+		submission.SubmittedBaseSHA != "" && submission.SubmittedBaseSHA == run.Repository.BaseSHA
+}
+
+func workspaceApprovalBinding(stored storedPlan, snapshot PlanningConfigSnapshot) portalBinding {
+	validation := PlanReplyDigest([]byte("workspace\x00" + string(stored.run.Repository.ID) + "\x00" +
+		string(stored.digest)))
+	return portalBinding{
+		submission: l1.PortalSubmissionState{
+			Alias: workspaceApprovalAlias, Generation: workspaceApprovalGen,
+			RequestID: string(stored.run.RequestID), TraceID: string(stored.run.RunID),
+			SubmittedBaseSHA: stored.run.Repository.BaseSHA,
+		},
+		generation: snapshot.Generation, validation: validation,
+	}
 }
 
 func policyRevisionOf(generation string) string {

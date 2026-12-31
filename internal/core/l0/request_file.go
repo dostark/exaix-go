@@ -38,6 +38,7 @@ const (
 	keyRequestSubject              = "subject"
 	keyRequestPortal               = "portal"
 	keyRequestTargetBranch         = "target_branch"
+	keyRequestDeliverable          = "deliverable"
 	keyRequestAnalyze              = "analyze"
 	keyRequestSkills               = "skills"
 	keyRequestTags                 = "tags"
@@ -71,6 +72,8 @@ const (
 	RequestFileErrorEffortInvalid = "effort_invalid"
 	// RequestFileErrorThinkingInvalid reports a rejected thinking declaration.
 	RequestFileErrorThinkingInvalid = "thinking_invalid"
+	// RequestFileErrorDeliverableInvalid reports a rejected deliverable declaration.
+	RequestFileErrorDeliverableInvalid = "deliverable_invalid"
 )
 
 // RequestCreateInput is the trusted input of one kept request file.
@@ -79,6 +82,7 @@ type RequestCreateInput struct {
 	AgentRole    string
 	Portal       string
 	TargetBranch string
+	Deliverable  *leaf.DeliverableKind
 	Analyze      leaf.AnalysisMode
 	Priority     string
 	Subject      string
@@ -199,23 +203,22 @@ func FormatRequestFile(in RequestCreateInput) (filename, content string, err err
 		{keyRequestStatus, RequestStatusPendingValue},
 		{keyRequestPriority, priority},
 	}
-	if in.AgentRole != "" {
-		fields = append(fields, [2]string{keyRequestAgentRole, in.AgentRole})
-	}
+	fields = appendOptionalRequestField(fields, keyRequestAgentRole, in.AgentRole)
 	fields = append(fields,
 		[2]string{keyRequestSource, in.Source},
 		[2]string{keyRequestCreatedBy, in.CreatedBy},
 		[2]string{keyRequestSubject, subject},
 	)
-	if in.Portal != "" {
-		fields = append(fields, [2]string{keyRequestPortal, in.Portal})
+	fields = appendOptionalRequestField(fields, keyRequestPortal, in.Portal)
+	fields = appendOptionalRequestField(fields, keyRequestTargetBranch, in.TargetBranch)
+	deliverableField, hasDeliverable, deliverableErr := requestDeliverableField(in.Deliverable)
+	if deliverableErr != nil {
+		return "", "", deliverableErr
 	}
-	if in.TargetBranch != "" {
-		fields = append(fields, [2]string{keyRequestTargetBranch, in.TargetBranch})
+	if hasDeliverable {
+		fields = append(fields, deliverableField)
 	}
-	if in.Analyze != "" {
-		fields = append(fields, [2]string{keyRequestAnalyze, string(in.Analyze)})
-	}
+	fields = appendOptionalRequestField(fields, keyRequestAnalyze, string(in.Analyze))
 	if encoded, err := json.Marshal(in.Skills); err == nil && len(in.Skills) > 0 {
 		fields = append(fields, [2]string{keyRequestSkills, string(encoded)})
 	}
@@ -230,6 +233,28 @@ func FormatRequestFile(in RequestCreateInput) (filename, content string, err err
 	lines = append(lines, "---")
 	content = strings.Join(lines, "\n") + requestCreateHeader + description + requestFileSuffix
 	return "request-" + traceID[:8] + ".md", content, nil
+}
+
+func appendOptionalRequestField(fields [][2]string, key, value string) [][2]string {
+	if value == "" {
+		return fields
+	}
+	return append(fields, [2]string{key, value})
+}
+
+func requestDeliverableField(
+	value *leaf.DeliverableKind,
+) (field [2]string, present bool, err error) {
+	if value == nil {
+		return [2]string{}, false, nil
+	}
+	kind, parseErr := leaf.ParseDeliverableKind(string(*value))
+	if parseErr != nil {
+		return [2]string{}, false, &RequestFileError{
+			Category: RequestFileErrorDeliverableInvalid, Field: keyRequestDeliverable,
+		}
+	}
+	return [2]string{keyRequestDeliverable, string(kind)}, true, nil
 }
 
 // formatRequestField keeps the frozen output when it decodes back to value. Otherwise it writes a YAML
@@ -306,6 +331,9 @@ func parseRequestFrontmatter(value schemas.Value) (RequestFrontmatter, []string,
 		out.Status = leaf.RequestStatusPending
 	}
 	warnings := stripMalformedLists(value, &out)
+	if err := parseDeliverable(value, &out); err != nil {
+		return RequestFrontmatter{}, nil, err
+	}
 	if err := parseEffort(value, &out); err != nil {
 		return RequestFrontmatter{}, nil, err
 	}
@@ -346,6 +374,22 @@ func stripMalformedLists(value schemas.Value, out *RequestFrontmatter) []string 
 		}
 	}
 	return warnings
+}
+
+func parseDeliverable(value schemas.Value, out *RequestFrontmatter) error {
+	field, present := value.Fields[keyRequestDeliverable]
+	if !present || field.Kind == schemas.KindNull {
+		return nil
+	}
+	if field.Kind != schemas.KindString {
+		return &RequestFileError{Category: RequestFileErrorDeliverableInvalid, Field: keyRequestDeliverable}
+	}
+	kind, err := leaf.ParseDeliverableKind(field.Text)
+	if err != nil {
+		return &RequestFileError{Category: RequestFileErrorDeliverableInvalid, Field: keyRequestDeliverable}
+	}
+	out.Deliverable = &kind
+	return nil
 }
 
 func parseEffort(value schemas.Value, out *RequestFrontmatter) error {
@@ -390,6 +434,11 @@ func requestFrontmatterFromValue(value schemas.Value) RequestFrontmatter {
 	out.Flow = optionalStringField(value, keyRequestFlow)
 	out.Portal = optionalStringField(value, keyRequestPortal)
 	out.TargetBranch = optionalStringField(value, keyRequestTargetBranch)
+	if field, ok := value.Fields[keyRequestDeliverable]; ok && field.Kind == schemas.KindString {
+		if kind, err := leaf.ParseDeliverableKind(field.Text); err == nil {
+			out.Deliverable = &kind
+		}
+	}
 	if field, ok := value.Fields[keyRequestAnalyze]; ok {
 		out.Analyze = analyzeMode(field)
 	}
