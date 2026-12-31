@@ -985,6 +985,8 @@ func runScenarioCompetingPlanApprove(t *testing.T) {
 	if got := len(f.grantSlots(t)); got != 1 {
 		t.Fatalf("grant slots = %d, want 1", got)
 	}
+	d.stop()
+	scenarioLogVerify(t, f.binary, f.journal)
 }
 
 func assertScenarioSecondDaemonRefused(t *testing.T, f planFixture) {
@@ -1002,6 +1004,8 @@ func assertScenarioSecondDaemonRefused(t *testing.T, f planFixture) {
 func raceScenarioPlanApprovals(t *testing.T, f planFixture, requestIDs []string) []result {
 	t.Helper()
 	results := make([]result, len(requestIDs))
+	errs := make([]error, len(requestIDs))
+	ctx := t.Context()
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for index, requestID := range requestIDs {
@@ -1009,13 +1013,18 @@ func raceScenarioPlanApprovals(t *testing.T, f planFixture, requestIDs []string)
 		go func(index int, requestID string) {
 			defer wg.Done()
 			<-start
-			results[index] = runExactl(t, f.binary, "plan", "approve", string(planControllerRunID),
+			results[index], errs[index] = runExactlResult(ctx, f.binary, "plan", "approve", string(planControllerRunID),
 				"--plan-digest", string(f.digest), "--request-id", requestID,
 				"--config", f.config, "-o", "json")
 		}(index, requestID)
 	}
 	close(start)
 	wg.Wait()
+	for index, err := range errs {
+		if err != nil {
+			t.Fatalf("exactl plan approve %s: %v", requestIDs[index], err)
+		}
+	}
 	return results
 }
 

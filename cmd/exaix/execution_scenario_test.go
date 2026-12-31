@@ -1573,7 +1573,12 @@ func scenarioActiveViewApproved(t *testing.T, f *execScenarioFixture) {
 
 func scenarioLogVerifyOK(t *testing.T, f *execScenarioFixture) {
 	t.Helper()
-	verify := runExactl(t, f.binary, "log", "verify", "--db", f.journal)
+	scenarioLogVerify(t, f.binary, f.journal)
+}
+
+func scenarioLogVerify(t *testing.T, binary, journal string) {
+	t.Helper()
+	verify := runExactl(t, binary, "log", "verify", "--db", journal)
 	if verify.code != exitOK || verify.stderr != "" || !strings.HasPrefix(verify.stdout, "OK: true\n") {
 		t.Fatalf("log verify = %+v", verify)
 	}
