@@ -54,10 +54,14 @@ not restate it.
 | Effect | An external change that the system dispatches. Its intent is persisted before dispatch. | [factory-model.md](factory-model.md#decision-effect-evidence-and-escalation-data) |
 | Reachability ledger | A journal-projected view of symbols added by a child step that await a production caller before verification closes. | [factory-model.md](factory-model.md#reachability-coverage) |
 | Factory request | `schemas.FactoryRequest` is the untrusted Go envelope of one inbound request. The Broker verifies its provenance before admission. | [factory-model.md](factory-model.md#specification-request-and-ingress-data) |
-| Deliverable kind | `leaf.DeliverableKind` is the closed result kind of a run: code change, specification, brief, plan or investigation. Only a code change permits implementer dispatch. | [factory-model.md](factory-model.md#run-criterion-and-policy-data) |
+| Deliverable kind | `leaf.DeliverableKind` is the closed result kind of a run: code change (the default), specification, brief, plan or investigation. Request frontmatter `deliverable` selects it once at admission. Only a code change permits implementer dispatch; a non-code approval completes at `completed` with zero Git commits. | [factory-model.md](factory-model.md#run-criterion-and-policy-data) |
 | Phase order | The deterministic topological order of one Specification's Phases, with ties by Phase ID. | [factory-model.md](factory-model.md#specification-request-and-ingress-data) |
 | Stale plan | A Phase whose pinned Specification digest differs from the verified head, so it needs a new plan decision. | [factory-model.md](factory-model.md#specification-request-and-ingress-data) |
 | Child decision binding | `schemas.ChildDecisionBinding` is the broker-minted scope of one plan-step child run, bound to the parent plan, request, specification, branch, allowed paths and policy revision. | [factory-model.md](factory-model.md#child-decision-binding) |
+| Plan revision | One immutable plan slot `plan/plan-v<n>` under a run, where `n` is 1 to 3. The active revision is the highest committed `plan.parsed` or `plan.created` row. | [factory-model.md](factory-model.md#planning-transitions-and-slots) |
+| Drift notice | A bounded untrusted list of repository-relative changed paths and line counts injected into the first planning turn when a portal base moved after submit. | [factory-model.md](factory-model.md#queued-drift-notice) |
+| Manual re-verify | `exactl run reverify` records a changed factory branch tree and asks the scheduler to rerun Pass-1 validation without a merge. | [request-planning.md](request-planning.md#manual-re-verify) |
+| Handover | A defined Factory run state with `executing ↔ handover` and `handover → parked` moves. No current command or scheduler path enters it; recovery validates and leaves it unchanged. | [factory-model.md](factory-model.md#run-criterion-and-policy-data) |
 | Retrospective run | An optional asynchronous run triggered by a gate or orchestrator on journaled friction. Its proposals enter standard approval streams. | [factory-model.md](factory-model.md#security-and-the-factory-lifecycle) |
 
 ## Product terms
@@ -88,5 +92,5 @@ not restate it.
 | Trace ID | The identifier that links every event of one unit of work. |
 | Request | One watched Markdown file with frontmatter and a body. Its trace ID and bytes form the ingress identity. |
 | Planning image | The trusted, digest-pinned OCI image that runs `exaix agent plan`. |
-| Plan object | The canonical write-once `plan/plan-v1` bytes under the run directory. |
-| Plan view | The rendered `Workspace/Plans/<request-id>_plan.md` projection of the plan object, never authoritative. |
+| Plan object | The canonical write-once plan revision bytes at `plan/plan-v<n>` (`n` is 1 to 3) under the run directory. |
+| Plan view | The rendered `Workspace/Plans/<request-id>_plan.md` projection of the active plan revision, never authoritative. |

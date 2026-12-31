@@ -107,6 +107,7 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 | Effect | `schemas.EffectIntent`, `schemas.EffectPrecondition`, `schemas.EffectTransition`, `leaf.EffectKind`, `leaf.EffectStatus` | `schemas.EffectStatusTransitions` |
 | Evidence | `schemas.Evidence`, `schemas.EvidenceResult`, `leaf.EvidenceCheckKind` | |
 | Escalation | `schemas.Escalation`, `schemas.RequiredDecision`, `leaf.EscalationKind` | |
+| Surface A control envelopes | `schemas.PlanEnvelope`, `schemas.EscalationEnvelope`, `schemas.StepOutcomeEnvelope` | `PlanEnvelope.ToPlan`, `EscalationEnvelope.ToEscalation`, `schemas.StepOutcomeFromAttempt` |
 | Policy | `schemas.Policy`, `schemas.PolicyConfig`, `schemas.PolicyRule`, `schemas.PolicyIntegration`, `leaf.PolicyOutcome` | |
 | Journal transition event | `schemas.FactoryEvent`, `schemas.FactoryEventType` | `schemas.FactoryEventTypes` |
 | Reachability row | `l0.ReachabilityRow`, `l0.VerifiedWiring`, `l0.ExpectedReachability` | `l0.FoldReachabilityLedger`, `l0.CheckVerificationClosure` |
@@ -115,8 +116,8 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 ## Run, criterion and policy data
 
 - **Run (`schemas.Run`):** Write-once content naming the requester as an untrusted claim; admission resolves subject and tenant from trusted bindings. Mutable fields (`state`, worker claim, terminal outcome) derive from journal events and are rejected as unknown keys on the content form.
-- **Deliverable (`leaf.DeliverableKind`):** Every persisted Run requires `deliverable` to be one of `code_change`, `specification`, `brief`, `plan` or `investigation`. Only `code_change` permits implementer dispatch.
-- **Run state (`leaf.RunState`):** A closed set that includes `completed` for an accepted non-code deliverable. `schemas.RunStateTransitions` owns the list of structurally valid moves. `schemas.TerminalRunStates` derives the terminal states from the absence of an outgoing move. The caller must check the authority for a guarded move before it records the event.
+- **Deliverable (`leaf.DeliverableKind`):** Every persisted Run requires `deliverable` to be one of `code_change`, `specification`, `brief`, `plan` or `investigation`. An optional request frontmatter `deliverable` key sets it at admission; omission defaults to `code_change`. An invalid or non-string value refuses the request with `deliverable_invalid`. The value is write-once at admission. Only `code_change` permits implementer dispatch. A non-code deliverable completes at `completed` through `CompleteNonCodeRun` on verified human plan approval, with empty holdout scope and zero Git commits. `exactl request create` preserves the key from its input frontmatter.
+- **Run state (`leaf.RunState`):** A closed set that includes `completed` for an accepted non-code deliverable and `handover` for a failover state. `schemas.RunStateTransitions` owns the list of structurally valid moves. `schemas.TerminalRunStates` derives the terminal states from the absence of an outgoing move. The caller must check the authority for a guarded move before it records the event. The `handover` moves are `executing → handover`, `handover → executing` and `handover → parked`. The manual re-verify move is `awaiting_integration_approval → verifying`. No command or scheduler path enters `handover`. Startup recovery validates a `handover` run and leaves it unchanged. `l0.PlanStatusOfRunState` maps `handover` to `approved`.
 - **Acceptance criterion (`schemas.AcceptanceCriterion`):** EARS behavior statement with mandatory `visibility` (omission is rejected so hidden criteria never leak). `schemas.ProjectImplementerView` exposes hidden criteria to the implementer as references only — omitting text, check kind, digest and fixtures.
 - **Policy (`schemas.PolicyConfig`):** Ordered `[policy]` rules and required integration checks. Operators cannot set a default allow outcome; unmatched requests default to `ask`, so an empty policy grants nothing.
 
@@ -140,6 +141,40 @@ Write-once data types and strict decoders live in `internal/schemas`. Closed sta
 
 The plan gate compares the decision with the exact holdout set from frozen validator inputs.
 `ProjectImplementerView` is the allowlisted run and criteria payload. The implementer handoff serializes that payload and permitted attachments. Keep validator holdout contents, source references and digests out of its metadata and attachments.
+
+### Surface A control envelopes
+
+`internal/schemas/control_envelope.go` holds the strict, bounded control envelopes. Each requires
+`schema_version: 1`, rejects unknown keys and invalid enums, and bounds its document to 32 KiB.
+`schemas.Plan`, `schemas.Escalation` and `attempt.StepResult` remain the persisted artifacts.
+
+- **Plan reply:** The planner emits one raw JSON object with a required `envelope` member and an
+  optional `plan` member. No prose, markdown fence, XML wrapper or unknown member is accepted.
+  `schemas.DecodePlanEnvelope` bounds summary text to 2000 characters, criteria and subtasks to 50
+  entries each, subtask globs to 50 entries, and identifiers and list items to 128 and 512
+  characters. `outcome` is `code_delivery` or `non_code_deliverable`. `PlanEnvelope.ToPlan` converts
+  to the persisted executable `schemas.Plan` and keeps the plan body unchanged. It fails closed when
+  the classification disagrees with the plan body. The planning path also fails closed when the
+  classification differs from the run deliverable. `PlanToEnvelope` reverses the conversion. A
+  non-code plan has no steps; a code-change plan has steps.
+- **Escalation reply:** Omit `plan` and set `envelope` to an escalation object with `reason`
+  (`ambiguity`, `drift` or `policy`) and up to 20 bounded questions (`id`, `prompt`, `kind`,
+  `options`; kinds `single_select`, `multi_select` and `free_text`; up to 20 options per question;
+  unique question IDs). `EscalationEnvelope.ToEscalation` maps the reason to
+  `interview_required`, `blocked` or `approval_required`, requires the plan gate, joins the prompt
+  text into the escalation context, and keeps the options.
+- **Step outcome:** `schemas.StepOutcomeEnvelope` is the daemon classification of one step attempt.
+  `schemas.StepOutcomeFromAttempt` builds it from the strict worker `attempt.StepResult` and the
+  terminal attempt response without changing the worker artifact. Its status is `ok`, `blocked`,
+  `needs_handover` or `needs_dependency`. A `needs_dependency` or `dependency_unavailable` terminal
+  reason yields `needs_dependency`. `needs_handover`, `quota_exceeded` and provider quota or
+  billing refusals yield `needs_handover`. A completed attempt with a completed result yields `ok`.
+  Every other attempt yields `blocked`. `summary`, `artifact_paths`, `discoveries` and
+  `requested_dependencies` are bounded and strict.
+
+The planning prompt and the `response-contract` skills require this Surface A reply. Validation
+retries repeat the task with bounded rejection feedback; after two retries the run fails with
+`plan_validation_failed`.
 
 ## Specification, request and ingress data
 
@@ -173,7 +208,9 @@ Retrieved text is **data**, never an instruction, regardless of trust level.
 | Rule | `l0` functions | Contract |
 | --- | --- | --- |
 | **Run state** | `FoldRunState`, `TransitionRunState` | Folds state from `queued` and emits `factory.run.state_changed` on structurally valid moves. Terminal states (`integrated`, `completed`, `cancelled`, `escalated`, `failed`) have no outgoing moves. |
-| **Plan gate** | `CompleteNonCodeRun`, `StartCodeExecution` | A verified human can accept a non-code deliverable from Planning or Awaiting Plan Approval. A code change starts from Awaiting Plan Approval after a scoped decision and current policy evaluation. |
+| **Plan gate** | `CompleteNonCodeRun`, `StartCodeExecution` | A verified human accepts a non-code deliverable from Planning or Awaiting Plan Approval with empty holdout scope. A code change starts from Awaiting Plan Approval after a scoped decision and current policy evaluation. Both consume the plan decision once and append the state change in one journal transaction. |
+| **Drift notice** | `EvaluateDriftNotice` | Validates bounded repository-relative path names and line counts for the queued `t_claim` notice. It sorts entries, rejects duplicate or non-portable paths, negative or over-limit counts, more than 64 entries and an encoded notice over 4096 bytes. |
+| **Fix loop** | `FixIterationAllowed` | Allows a repair iteration while the journaled fix count is below the fixed `MaxFixIterations` value `3`. A fourth failed Pass-1 validation parks with `fix_limit`. |
 | **Decision** | `ConsumeDecision` | Emits `factory.decision.consumed` for an approved decision matching run, gate and scope. Rejects missing decisions and double consumption. |
 | **Approval grant** | `FoldApprovalGrant`, `ConsumeApprovalGrant` | Rejects revoked, expired, consumed or scope-mismatched grants (operation, tenant, resource, policy revision or digest). |
 | **Policy** | `EvaluatePolicy`, `MatchResourcePattern` | Returns `denied`, `approval_required` or `approved` plus a security event (three stages below). |
@@ -202,9 +239,43 @@ The `internal/core/l1` package wraps `l0` rules and `schemas` decoders with scop
 
 `l1.RunDirectory` publishes immutable content under one run identity:
 
-- **Namespace:** objects live at `runs/<run>/objects/<digest>`; slot descriptors live at `runs/<run>/slots/<kind>/<item>` (`kind` is closed: `request`, `run`, `plan`, `summary`, `evidence`, `escalation`, `specification`, `grant`, `held-change`, `effect` or `skills`) and are written last so readers see either absent or complete verified content. A specification slot uses the full lowercase content digest as its item, so each revision stays readable. A grant slot item is `grant-<uuid>`. A `held-change` slot uses the attempt ID as its item and carries one canonical `HeldChangeDescriptor`. An `effect` slot uses the round-scoped effect ID as its item and carries canonical `EncodeEffectIntent` bytes. The `skills` slot has the one item `resolved` with the names, digests and critical flags of the skills that planning used. Only `grant`, `held-change` and `effect` slot descriptors can be listed and removed, and a removal keeps the object.
+- **Namespace:** objects live at `runs/<run>/objects/<digest>`; slot descriptors live at `runs/<run>/slots/<kind>/<item>` (`kind` is closed: `request`, `run`, `plan`, `summary`, `evidence`, `escalation`, `specification`, `grant`, `held-change`, `effect` or `skills`) and are written last so readers see either absent or complete verified content. A specification slot uses the full lowercase content digest as its item, so each revision stays readable. A grant slot item is `grant-<uuid>`. A `held-change` slot uses the attempt ID as its item and carries one canonical `HeldChangeDescriptor`. An `effect` slot uses the round-scoped effect ID as its item and carries canonical `EncodeEffectIntent` bytes. The `skills` slot has the one item `resolved` with the names, digests and critical flags of the skills that planning used. Request slots carry `ingress` (the admitted request envelope), `source` (the raw request bytes, at most 1 MiB), and optionally `quality` and `enriched`. Plan slots carry `plan-v1`, `plan-v2` or `plan-v3`. The run slot carries `definition`. Only `plan`, `grant`, `held-change` and `effect` slot descriptors can be listed. Plan slots are immutable and cannot be removed; only `grant`, `held-change` and `effect` descriptors can be removed, and a removal keeps the object.
 - `ParkForEscalation` publishes the decoded escalation at its run-scoped escalation ID before returning the park event. A retry with different bytes fails. The park and terminal rows keep the run content digest and carry the escalation content digest separately.
-- **Idempotency & integrity:** equal bytes return `unchanged`; differing bytes for an occupied slot return `conflict` (preserving both); missing/mismatched objects return `corrupt`; payloads over `MaxRunContentBytes` fail before write. Slot visibility is not journal release.
+- **Idempotency & integrity:** equal bytes return `unchanged`; differing bytes for an occupied slot return `conflict` (preserving both); missing/mismatched objects return `corrupt`; payloads over `MaxRunContentBytes` fail before write. Slot visibility is not journal release. A matching plan slot left by a crash before its revision commit is used as `unchanged`; a differing slot refuses as `run_content_unrecoverable`.
+
+### Crash recovery and derived views
+
+The daemon verifies the existing journal hash chain before it appends any row. A broken chain
+stops startup with `daemon error: journal_failed` (stop reason `journal_failed`) and adds no
+journal row. After the daemon writes `daemon.ready`, startup reconciliation processes every
+non-terminal run once in run-ID order; terminal states (`integrated`, `completed`, `cancelled`,
+`escalated`, `failed`) are skipped. Until reconciliation completes, plan control and
+`run.reverify` return `not_ready`, and request admission waits. Portal activation stays available.
+
+- `planning`: verifies the persisted admission and run definition, then resumes initial planning
+  or the pending revision from `request/source`, `request/ingress` and the feedback of the latest
+  `plan.revised` row. A matching orphan `plan-v<n>` slot commits; differing bytes fail as
+  `run_content_unrecoverable`.
+- `awaiting_plan_approval`: resolves the active plan revision and re-renders the derived plan view
+  atomically with the committed revision timestamp. A view write failure logs bounded
+  `plan.view.write_failed` and leaves the state unchanged.
+- `executing`: reuses stale-attempt reclaim, effect reconciliation and durable `StepProgress`.
+  A held or quarantined attempt gets its one durable park while the run is still `executing`.
+- `verifying`: re-runs Pass-1 validation against the bound candidate tree without a merge and
+  returns to `awaiting_integration_approval`, or parks `tamper_rule` or `validation_failed`.
+- `awaiting_integration_approval` and `integrating`: validate the grant, approval binding, active
+  plan, run content and portal binding, and re-render the plan view without a commit or merge.
+- `handover`: validates the admission and plan content and leaves the run unchanged with reason
+  `handover_deferred`.
+- Missing or corrupt required content (`request/source`, `request/ingress`, `run/definition`,
+  plan slot or a mismatched admission slot) parks the run with `run_content_unrecoverable`. The
+  park uses a legal bridge state where needed (`awaiting_plan_approval → planning`,
+  `awaiting_integration_approval` or `integrating → executing`) before the existing park path.
+
+Recovery logs `run.recovered` with `run_id`, `state` and one bounded reason:
+`planning_resumed`, `plan_validated`, `executing_resumed`, `executing_parked`,
+`integration_validated`, `handover_deferred`, `verification_passed`, `verification_failed`, or the
+park reason. A failed park logs `execution.park_failed` and no success record.
 
 ### Candidate and validator view
 
@@ -280,39 +351,108 @@ Request-level clarification is not one of the states of an admitted run:
 The planning half uses `Queued → Planning → AwaitingPlanApproval`, with `Planning → Failed` for
 unrecoverable errors and `Planning → Parked` for budget, classification, portal-binding or policy
 refusals. A park publishes an immutable escalation and resolves back to `Planning` when approved.
-The run directory stores `request/ingress`, `run/definition` and `plan/plan-v1` below one
+`exactl plan reject` moves `AwaitingPlanApproval → Cancelled`. `exactl plan revise` moves
+`AwaitingPlanApproval → Planning` and the daemon plans the next revision. The run directory stores
+`request/source`, `request/ingress`, `run/definition` and `plan/plan-v<n>` below one
 `runs/<run-id>/` prefix; the rendered `Workspace/Plans` view is not a run artifact.
 
-Admission also stores `request/quality` and, when enrichment runs, `request/enriched` before the
-admission transaction. `request/ingress` stays the authoritative operator text: enrichment is
-model output and never replaces it. The planner prompt keeps the original task first and places
-the enrichment after it under a heading that marks the text non-authoritative; the original wins
-on conflict. A missing or oversized enrichment leaves the prompt without an enrichment section.
+The daemon stores at most three plan revisions: the initial `plan-v1` and at most two accepted
+revisions, `plan-v2` and `plan-v3`. Plan slots are write-once. `plan.parsed` and `plan.created`
+carry strict `run_id`, `plan_digest` and `plan_revision` values. The active revision is the highest
+revision in those committed rows. Every reader resolves that revision through one shared resolver
+and verifies the slot bytes against the recorded digest; no reader hardcodes `plan-v1`. A missing
+slot refuses plan control with `not_found`, a corrupt slot with `approval_binding_missing`, and a
+reader with an expected digest refuses a mismatch as `plan_digest_stale` or
+`approval_binding_missing`. A plan slot with matching bytes left by a crash before its revision
+commit is accepted; differing bytes fail as `run_content_unrecoverable`.
+
+Admission also stores the raw request bytes as `request/source` (at most 1 MiB),
+`request/quality` and, when enrichment runs, `request/enriched` before the admission transaction.
+`request/ingress` stays the authoritative operator text: enrichment is model output and never
+replaces it. The planner prompt keeps the original task first and places the enrichment after it
+under a heading that marks the text non-authoritative; the original wins on conflict. A missing or
+oversized enrichment leaves the prompt without an enrichment section.
+
+### Queued drift notice
+
+A portal submission stamps the resolved base commit as `submitted_base_sha` on the strict
+`request.portal.bound` row. Admission requires a valid non-zero stamp and copies it to
+`Run.Repository.BaseSHA`; a missing or malformed stamp refuses the run with
+`portal_binding_missing`. Workspace runs keep the zero placeholder and skip the drift check.
+
+At Planner Turn 1 for a portal run, the daemon resolves the current base ref, compares it with
+`submitted_base_sha` through the hardened `gitport.DiffSummary`, and limits the result to 64
+repository-relative paths with additions and deletions. A non-empty result appends a strict
+`t_claim.drift` row with `run_id`, `submitted_base_sha`, `current_base_sha`, `entries`, `additions`
+and `deletions`, and logs `t_claim.drift_injected` with the same counts. It adds one plainly marked
+untrusted data block to the planning prompt that names paths and line counts only. It contains no
+raw diff, host path or credential. An invalid or over-cap notice or a failed diff check fails the
+run with `drift_check_failed`; a missing portal Git binding or unresolvable base fails with
+`portal_binding_missing`; a notice that overflows the prompt fails with `prompt_budget_exceeded`.
+The notice runs only on the first planning turn, not on a plan revision.
 
 ## Plan approval records
 
 `exactl plan approve` records one human approval of one stored plan. A run has at most one
-approval. After the approval transaction commits, the daemon runs the approved-run handoff
-independently of view publication. With a configured execution image and worker runtime, the
-handoff validates the committed approval, grant slot, plan digest, action tools and write actions,
-then moves the run from `awaiting_plan_approval` to `executing` once. A plan with another tool is
-refused with `unsupported_execution_tool`, and a plan with an unsafe write with
-`invalid_write_action`. Both leave the run in `awaiting_plan_approval` and start no attempt. Without an execution image or worker runtime, the
-run stays in `awaiting_plan_approval`.
+approval. A code-change plan requires a portal repository, at least one step and allowed action
+tools. A non-code deliverable can also be a workspace run; its approval requires no steps or
+action-tool validation, consumes the plan decision with empty holdout scope, and completes at
+`completed` in the same transaction with zero Git commits. The daemon logs
+`run.completed_non_code` with `run_id`, `request_id`, `plan_digest` and `deliverable`. After a
+code-change approval transaction commits, the daemon runs the approved-run handoff independently
+of view publication. With a configured execution image and worker runtime, the handoff validates
+the committed approval, grant slot, plan digest, action tools and write actions, consumes the
+decision and moves the run from `awaiting_plan_approval` to `executing` once. A plan with another
+tool is refused with `unsupported_execution_tool`, and a plan with an unsafe write with
+`invalid_write_action`. Both leave the run in `awaiting_plan_approval` and start no attempt.
+Without an execution image or worker runtime, the run stays in `awaiting_plan_approval`.
 
 The daemon first publishes the grant as the run slot `grant/grant-<uuid>`. One write transaction
-then repeats the checks of the replay ID, the earlier approval, the run state, the run definition,
-the plan, the portal submission, the configuration, the grant bytes and the plan tools. It appends
-the grant events `approved` and `consumed` and the `plan.approved` row. A failed transaction
-appends nothing. The approval itself appends no `factory.run.state_changed` row.
+then repeats the checks of the replay ID, the earlier approval, the run state, the active plan
+revision, the run definition, the portal submission, the configuration, the grant bytes and the
+plan tools. It appends the grant events `approved` and `consumed` and the `plan.approved` row. A
+failed transaction appends nothing. For a code-change run the approval appends no
+`factory.run.state_changed` row; the handoff does. A non-code approval appends `completed` in the
+same transaction as the decision consumption and no handoff runs.
 
-The replay path reads the committed `plan.approved` row by `replay_request_id` before any other
-check. The lookup scans `plan.approved` rows newest first and strictly decodes each row until the ID
-matches; a malformed row fails the lookup closed, and the scan cost grows with the number of
-approval rows. For the same run and plan digest it returns the stored result without reading the
-grant slot. It runs the same idempotent handoff and returns the stored approval fields with the
-current folded run state, so a replay after the transition answers `executing`. `plan show` folds
-the current state and validates the slot and current configuration.
+The replay path reads the committed decision by `replay_request_id` before any other check. The
+lookup scans `plan.approved`, `plan.rejected` and `plan.revised` rows newest first and strictly
+decodes each row until the ID matches; a malformed row fails the lookup closed, and the scan cost
+grows with the number of decision rows. For the same action, run and plan digest it returns the
+stored result without reading the grant slot. An approval replay runs the same idempotent handoff
+and returns the stored approval fields with the current folded run state, so a replay after the
+transition answers `executing`; a non-code replay returns `completed` and writes nothing. A reused
+request ID for another action, run or digest returns `STATE_CONFLICT`. For a portal run,
+`plan show` folds the current state and validates the slot and current configuration. For a
+workspace run, `plan show` returns the state, request ID, plan digest and repository ID only.
+
+### Plan reject and revise
+
+`exactl plan reject` and `exactl plan revise` share one atomic `RunTx` over the journal write
+transaction (`BEGIN IMMEDIATE`) with `plan approve`. Each requires the daemon owner UID, the
+`awaiting_plan_approval` state, and the active revision digest equal to `--plan-digest`; the latest
+state change must also name that digest. One decision wins a race; the other receives
+`STATE_CONFLICT`. A stale digest writes a strict `plan.digest_stale` audit row with `run_id`,
+`request_id`, `replay_request_id`, `operation`, `presented_plan_digest`, `current_plan_digest`,
+`current_plan_revision` and `refused_at`, changes no run state, and returns `plan_digest_stale`.
+
+- **Reject:** appends the `AwaitingPlanApproval → Cancelled` event and a strict `plan.rejected` row
+  with `run_id`, `request_id`, `replay_request_id`, `plan_digest`, `plan_revision`, `rejected_by`,
+  `rejected_at` and optional bounded `reason`, and logs `plan.rejected` with `run_id`,
+  `request_id`, `plan_digest`, `plan_revision` and `rejected_by`.
+- **Revise:** requires non-empty printable UTF-8 feedback of at most 2048 bytes with no control,
+  format or line-separator characters. It appends the `AwaitingPlanApproval → Planning` event and a
+  strict `plan.revised` row with `run_id`, `request_id`, `replay_request_id`, `plan_digest`,
+  `plan_revision`, `revised_by`, `revised_at` and `feedback`, and logs `plan.revised` with the same
+  bounded fields. After the commit, a background continuation plans the next revision from the
+  persisted `request/source`, `request/ingress`, `run/definition` and the feedback. A continuation
+  error logs `plan.revision.continuation_failed` with `run_id`, `plan_revision` and bounded
+  `reason`. At active revision 3, revise refuses with `revision_limit_reached` and writes nothing.
+
+A reused `request_id` with the same operation, run, digest and (for revise) feedback replays the
+stored result with the current folded state and writes no new row, slot, view or revision. A retry
+of a retryable journal contention returns `journal_busy` (`journalstore.StoreBusy`). Missing or
+corrupt recovered content returns `run_content_unrecoverable`.
 
 ### Approval grant version 2
 
@@ -443,21 +583,23 @@ against the ten file tools, and every write action against the path rules.
 
 In one journal write transaction the handoff re-reads the run events and folds the run state. An
 already `executing` run is an idempotent no-op. Otherwise the run must be `awaiting_plan_approval`
-with a latest state event bound to the same plan digest, and the handoff appends one
-`factory.run.state_changed` event to `executing` with actor `system`. After commit it logs
-`execution.run.started` with `run_id`, `request_id`, `plan_digest` and `step_count`, and notifies the
-scheduler. A refusal or error writes `execution.handoff.failed` with `run_id` and a bounded
-`reason`, does not change the approval, and leaves the run recoverable. A repeated approval request
-ID runs the same idempotent handoff and returns the stored approval fields with the current folded
-run state. Startup recovery calls the same handoff for committed approvals that have no
-`executing` transition.
+with a latest state event bound to the same plan digest, and `l0.StartCodeExecution` produces one
+`factory.decision.consumed` event and one `factory.run.state_changed` event to `executing` with
+actor `system`. After commit it logs `execution.run.started` with `run_id`, `request_id`,
+`plan_digest` and `step_count`, and notifies the scheduler. A refusal or error writes
+`execution.handoff.failed` with `run_id` and a bounded `reason`, does not change the approval, and
+leaves the run recoverable. A repeated approval request ID runs the same idempotent handoff and
+returns the stored approval fields with the current folded run state. Startup recovery calls the
+same handoff for committed approvals that have no `executing` transition.
 
 ### Serial scheduler and durable progress
 
 `StepScheduler` owns one worker goroutine. It admits one run at a time, keeps a pending set, a wake
 channel and a stop channel, and closes a `ready` barrier on every `Reconcile` return, including
 errors. The worker selects `ready`, the context and stop while waiting. `Reconcile` first retries
-approved runs without an execution transition, then scans runs whose folded state is `executing`.
+approved runs without an execution transition, then scans every non-terminal run once in run-ID
+order through the declared run-state scanner. Recovery of non-terminal states is described under
+[crash recovery](#crash-recovery-and-derived-views); the `executing` recovery steps follow here.
 A missing, malformed or multiple grant slot parks the run with `approval_binding_missing`. A
 held or quarantined attempt is discovered and parked once while the run is still `executing`, and
 is never queued, re-executed, reclaimed or removed. A pending attempt's stale container is reclaimed
@@ -477,6 +619,19 @@ scheduler first reads the progress again and reconciles a pending effect once. A
 therefore records one commit and is never dispatched twice. Unreadable progress or a failed
 reconciliation parks with `effect_reconciliation_required`. The
 [daemon guide](daemon.md#execution-lifecycle-and-recovery) lists the reasons.
+
+### Step outcome routing
+
+The step executor classifies each finished attempt into the bounded `StepOutcomeEnvelope` and sends
+it to the scheduler. `ok` continues to the scope and commit checks. `needs_dependency` registers a
+dependency approval through the dependency gate when the retained workspace and toolchain are
+available; otherwise it releases the workspace, journals `run_command.needs_dependency_parked`, and
+parks with `needs_dependency`. `blocked` parks `attempt_failed` for a workspace that is not held or
+quarantined. `needs_handover` is a non-transitional outcome: the scheduler appends
+`execution.step.handover_deferred` with `run_id`, `step`, `round` and `status: "needs_handover"`,
+logs the same record, and removes the pending run without a state change. Any unknown status fails
+closed to `attempt_failed` or the existing quarantine path. The worker result stays in
+`step_result.json`; the daemon envelope is never written back to the worker artifact.
 
 ### Portal binding and the waiting state
 
@@ -793,12 +948,12 @@ run is already `Parked`, appends any extra effect event then `result.RunEvent` a
 transition, and appends exactly one selected `factory.security.evaluated` row: the caller security
 event when non-nil, else `result.Security` when non-nil, else none. The selection never appends both.
 The escalation kind is `approval_required` for `approval_binding_missing`, `outcome_unknown` for
-`effect_reconciliation_required`, `tamper_detected` for `tamper_rule`, and `blocked` for every
-other park reason (`effect_failed`, `out_of_scope_change`, `verification_unported`,
-`validation_failed`, `base_moved`, `needs_dependency`, `export_failed`, `attempt_failed`,
-`attempt_timeout`, `attempt_cancelled`, `move_destination_ignored`, `invalid_write_action`,
-`prompt_budget_exceeded`, `execution_task_too_large`, `skill_load_failed`, the provider refusals and
-the bounded attempt quarantine reasons).
+`effect_reconciliation_required`, `tamper_detected` for `tamper_rule`, `fix_limit` for `fix_limit`,
+and `blocked` for every other park reason (`effect_failed`, `out_of_scope_change`,
+`verification_unported`, `validation_failed`, `base_moved`, `needs_dependency`, `export_failed`,
+`attempt_failed`, `attempt_timeout`, `attempt_cancelled`, `move_destination_ignored`,
+`invalid_write_action`, `prompt_budget_exceeded`, `execution_task_too_large`, `skill_load_failed`,
+`run_content_unrecoverable`, the provider refusals and the bounded attempt quarantine reasons).
 
 The security row count is exact per park reason:
 
@@ -835,7 +990,12 @@ the container UID, and reclaims both before removal. A cleanup or reclaim failur
 `execution.validation_cleanup_failed` and blocks the merge. The standalone validator container runs
 `go test ./...` with the validation tree and `/deps` read-only and has no `worker.sock`, `/staging`
 or `EXA_ATTEMPT_TOKEN`. A non-zero exit or run error logs `execution.pass1_failed` with bounded
-stdout and stderr, and parks `validation_failed`.
+stdout and stderr. During normal finalization, a failed validation uses the fixed F7 repair loop:
+the first three failures fold the committed `execution.step.failed` rows, append one such row with
+`run_id`, `step`, `round` and `reason`, and schedule one repair round. The fourth failure clears the
+repair request and parks the run with `fix_limit` and escalation kind `fix_limit`. The cap is fixed
+at three and has no configuration key. A validation failure during recovering `verifying`, or
+during a manual re-verify, parks immediately with `validation_failed`.
 
 A passing result calls `Broker.MergeLocal`. The merge verifies the committed effect-intent receipt
 through `IntentVerifier`. The receipt binds the full intent digest, the ordered preconditions,
@@ -849,6 +1009,25 @@ unknown update outcome logs `execution.cas_outcome_unknown` and parks `effect_re
 Success logs `execution.cas_merged` and marks the run `integrated`. [Attempt isolation](attempt-isolation.md#pass-1-validation)
 and [Portal broker](portal-broker.md#trusted-git-export-and-commit) own the container and Git rules.
 
+### Manual re-verify
+
+`exactl run reverify <run-id>` sends `run.reverify` with `run_id` and `request_id` to the daemon
+owner only. The handler reads the run definition and portal binding, reads
+`refs/heads/factory/<run-id>` and its tree hash through the portal Git port, and validates the
+committed `run.tree_reverified` chain from `StepProgress.Tree`. The run must be in
+`awaiting_integration_approval` and the branch tree must differ from the latest bound tree. In one
+journal write transaction it repeats the replay lookup, state check and previous-tree link check,
+appends the strict `run.tree_reverified` row, and transitions the run to `verifying`. The row has
+`run_id`, `request_id`, `base_sha`, `previous_tree_hash`, `new_tree_hash`, `reverified_by` and
+`reverified_at`, and the same record is logged with `run_id`, `request_id`, `previous_tree_hash`,
+`new_tree_hash` and `reverified_by`. The scheduler then reruns Pass-1 validation against the new
+tree without a merge: success returns the run to `awaiting_integration_approval`, while a tamper
+or validation failure parks it. Recovery from `verifying` follows the same path. Refusals are
+`STATE_CONFLICT` for the wrong state or a replayed ID for another run, `factory_branch_missing`,
+`tree_invalid`, `tree_unchanged`, `approval_binding_missing`, `unsupported_repository`,
+`unauthorized`, `bad_request`, `not_ready`, `stopping` and `store_error`. A replay of the same
+`request_id` for the same run returns the stored result with the current state and writes nothing.
+
 ### Execution journal rows
 
 Actor `system`, trace `run_id` unless noted. Each row carries only bounded canonical relative paths
@@ -860,7 +1039,9 @@ and no host path or content.
 | `execution.step.started` | `run_id`, `step`, `round`, `attempt_id`, `base_commit` |
 | `execution.step.failed` | `run_id`, `step`, `round`, `reason` |
 | `execution.step.quarantined` | `run_id`, `step`, `round`, `attempt_id`, `reason`, `paths` (sorted, capped at 20) |
+| `execution.step.handover_deferred` | `run_id`, `step`, `round`, `status` (`needs_handover`) |
 | `execution.step.finished` | `run_id`, `step`, `round`, `commit`, `tree`, `ignored_dropped` (count of ignored new paths that the commit omits) |
+| `run.tree_reverified` | `run_id`, `request_id`, `base_sha`, `previous_tree_hash`, `new_tree_hash`, `reverified_by`, `reverified_at` |
 | `execution.scheduler.resume` | `run_id`, `step`, `round`, `reason` |
 | `execution.portal.waiting` | `run_id`, `step`, `round`, `portal`, `portal_generation`, `reason` |
 | `execution.portal.rebound` | `run_id`, `portal`, `repository_id`, `previous_generation`, `previous_instance_id`, `portal_generation`, `instance_id`, `target_digest`, `policy_revision` |

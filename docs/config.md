@@ -32,14 +32,16 @@ SHA-256 generation. `l1.LoadConfigFile` keeps the redacted projection used by
 
 ## Workspace paths
 
-`[paths]` holds the workspace-relative directories. `paths.deps` names the directory that
-holds one retained dependency cache per run and defaults to `.exa-deps`. The value must be a
-clean relative path outside `paths.runtime` and `.exa`. Decode rejects an empty or `.` value, an
-absolute path, a path that is not clean, traversal segments, control characters, a backslash, a
-colon, any `.exa` or `daemon.sock` segment, and a value equal to, inside or an ancestor of
-`paths.runtime`. The daemon creates `<root>/<paths.deps>/<run-id>` with mode
-`0700` and mounts it read-only as `/deps` in command containers and Pass-1 validation
-containers. It keeps the cache for the run and does not remove it at validation release.
+`[paths]` holds the workspace-relative directories. `paths.runtime` defaults to `.exa` and holds
+the daemon journal, lock, socket and runtime state; see [the daemon guide](daemon.md#runtime-directory-and-files)
+for its ownership, mode and symlink rules. `paths.deps` names the directory that holds one retained
+dependency cache per run and defaults to `.exa-deps`. The value must be a clean relative path
+outside `paths.runtime` and `.exa`. Decode rejects an empty or `.` value, an absolute path, a path
+that is not clean, traversal segments, control characters, a backslash, a colon, any `.exa` or
+`daemon.sock` segment, and a value equal to, inside or an ancestor of `paths.runtime`. The daemon
+creates `<root>/<paths.deps>/<run-id>` with mode `0700`, refuses a symlink or non-directory, and
+mounts it read-only as `/deps` in command containers and Pass-1 validation containers. It keeps
+the cache for the run and does not remove it at validation release.
 [Attempt isolation](attempt-isolation.md#dependency-prefetch-and-retained-cache) owns the
 prefetch and cache rules.
 
@@ -518,7 +520,8 @@ work_disk_limit = "1g"
 
 [Attempt isolation](attempt-isolation.md#command-containers) lists the container flags, mounts,
 environment and command policy. [Factory model](factory-model.md#run-command-and-dependency-approval)
-lists the offer, approval and park rules.
+lists the offer, approval and park rules. The Pass-1 repair loop is fixed at three iterations and
+has no configuration key. A fourth failed validation parks the run with `fix_limit`.
 
 ### Guardrail timeout
 

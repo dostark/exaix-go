@@ -50,8 +50,11 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl attempt qualify --image <ref@sha256:...>` qualifies the local Linux OCI attempt backend (Podman preferred, Docker accepted) across all 7 containment and cleanup checks. [Attempt isolation](docs/attempt-isolation.md) lists supported profiles, checks, failure reasons and quarantine recovery.
 - `exactl attempt run --image <ref@sha256:...> [--role <name>] [--lang <go|ts>]` runs one isolated worker attempt through the running daemon. Worker runs need rootless Podman. [Attempt isolation](docs/attempt-isolation.md#running-an-attempt) lists the flags, the result categories, the worker channel, Blueprint and skill delivery, and recovery of a kept attempt directory.
 - `exactl attempt run --image <ref@sha256:...> --task complete --prompt-file <path>` gets one model completion through the daemon. The worker never holds the provider key. The [provider egress guide](docs/provider-egress.md) shows the setup, limits and refusal reasons. With `EXA_LLM_PROVIDER=mock`, the daemon answers from the built-in mock provider, with no key and no network. The [mock provider guide](docs/mock-provider.md) shows the strategies, recorded fixtures and call sites.
-- `exactl plan show <run-id> [--config <path>] [-o <format>]` prints the stored plan digest, the run state and the approval of one run through the running daemon. [Request planning](docs/request-planning.md#show-and-approve-a-plan) lists the fields and refusals.
-- `exactl plan approve <run-id> --plan-digest <digest> [--request-id <id>] [--config <path>] [-o <format>]` records the approval of that exact plan and publishes the approved view. After the approval commit, the daemon runs the approved-run handoff and starts a core step execution when the execution image and worker runtime are configured. [Request planning](docs/request-planning.md#show-and-approve-a-plan) lists the execution handoff and refusals. [Tooling](docs/tooling.md#plan-commands) lists the syntax and exit statuses.
+- `exactl plan show <run-id> [--config <path>] [-o <format>]` prints the active plan digest, the run state and the portal approval of one run through the running daemon. [Request planning](docs/request-planning.md#show-and-approve-a-plan) lists the fields and refusals.
+- `exactl plan approve <run-id> --plan-digest <digest> [--request-id <id>] [--config <path>] [-o <format>]` records the approval of that exact plan and publishes the approved view. A code-change approval starts the approved-run handoff when the execution image and worker runtime are configured. A non-code approval consumes the decision and completes the run at `completed` with zero Git commits. [Request planning](docs/request-planning.md#show-and-approve-a-plan) lists the execution handoff, completion and refusals. [Tooling](docs/tooling.md#plan-commands) lists the syntax and exit statuses.
+- `exactl plan reject <run-id> --plan-digest <digest> [--request-id <id>] [--config <path>] [-o <format>]` cancels a run that waits for that exact plan revision. [Tooling](docs/tooling.md#plan-commands) lists the flags and exit statuses.
+- `exactl plan revise <run-id> --plan-digest <digest> --feedback <text> [--request-id <id>] [--config <path>] [-o <format>]` returns a run to `planning` for the next stored plan revision, up to three revisions per run. A revision at the limit refuses with `revision_limit_reached`. [Request planning](docs/request-planning.md#reject-or-revise-a-plan) lists the revision contract and refusals.
+- `exactl run reverify <run-id> [--request-id <id>] [--config <path>] [-o <format>]` records a manual edit on the run factory branch, moves an `awaiting_integration_approval` run to `verifying`, and asks the scheduler to run Pass-1 validation on the new tree. [Request planning](docs/request-planning.md#manual-re-verify) lists the refusals and result fields.
 - `exaix agent probe` runs inside the attempt container.
 
 The [runtime architecture](docs/architecture.md) shows the processes, the channels between them and the trust boundary of each channel.
@@ -126,9 +129,22 @@ After the last step commits, the daemon checks the protected paths, runs Pass-1 
 in a standalone read-only container over an owner-only validation tree with protected base paths
 restored and the retained `/deps` cache mounted, and advances the base ref with a local
 compare-and-swap merge through the portal broker. An immutable protected-path edit parks at
-`tamper_rule` with no commit, a failed validation parks at `validation_failed`, and a moved base
-parks at `base_moved` without overwriting the ref. Without `run_command` wired, the run parks at
-`verification_unported`.
+`tamper_rule` with no commit, and a moved base parks at `base_moved` without overwriting the ref.
+A failed validation starts one repair round while the journaled fix count is below three. The
+fourth failure parks at `fix_limit` with escalation kind `fix_limit`. Without `run_command` wired,
+the run parks at `verification_unported`.
+
+A step attempt classifies its result into a bounded Surface A `StepOutcomeEnvelope` in the daemon.
+A `needs_dependency` outcome routes to the dependency gate, and a `needs_handover` outcome writes
+`execution.step.handover_deferred` without a run state transition. The worker artifact stays
+`step_result.json`. The run state vocabulary includes `handover`: `executing` can move to
+`handover`, and `handover` can move back to `executing` or to `parked`. No current command enters
+`handover`. [Factory model](docs/factory-model.md#surface-a-control-envelopes) gives the envelopes
+and routing rules.
+
+After a manual edit on `refs/heads/factory/<run-id>`, `exactl run reverify <run-id>` records
+`run.tree_reverified` and asks the scheduler to rerun Pass-1 validation against the new tree. The
+run returns to `awaiting_integration_approval` on success and parks on failure or tamper.
 
 - [Step execution settings](docs/config.md#core-step-execution-settings): `[react]`, file and search
   limits, the cost target, native tool calls and `[tools.run_command]`.
@@ -169,10 +185,20 @@ The gate details are in [docs/tooling.md](docs/tooling.md). Agent procedures are
 ## Request planning
 
 `exactl request create --file request.md --agent default` writes a request into
-`Workspace/Requests/`. The daemon admits it, runs one digest-pinned planning attempt, stores the
-canonical plan under the run directory and renders `Workspace/Plans/<request-id>_plan.md`. Use
-`--portal` to bind a portal request before publication. The full guide is
+`Workspace/Requests/`. The daemon admits it, runs one digest-pinned planning attempt, stores one
+plan revision under the run directory and renders `Workspace/Plans/<request-id>_plan.md`. Use
+`--portal` to bind a portal request before publication. The optional request frontmatter key
+`deliverable` selects `code_change` (the default), `specification`, `brief`, `plan` or
+`investigation`; `exactl request create` preserves it from the input frontmatter. The full guide is
 [docs/request-planning.md](docs/request-planning.md).
+
+Planning replies are one raw JSON object with a strict `envelope` and an optional `plan`. The
+daemon parses `PlanEnvelope` or `EscalationEnvelope` codecs, resolves the active plan revision
+`plan/plan-v<n>` (`n` is 1 to 3), and renders the plan view. A portal run whose base moved after
+submission gets a bounded untrusted drift notice on its first planning turn. A plan revision,
+rejection, stale digest, verification, recovery and re-verify record is described in the
+[Factory model](docs/factory-model.md#plan-reject-and-revise) and
+[request planning](docs/request-planning.md#surface-a-planning-reply).
 
 When the `[quality_gate]` holds a request for clarification, no run exists yet. Only the daemon
 owner can list and answer the open questions:
@@ -201,36 +227,82 @@ prints `request error: bad_request`. The [configuration guide](docs/config.md#re
 and outcomes, and the [Factory model](docs/factory-model.md#request-intake-before-admission)
 explains how a held request differs from a parked run.
 
-### Plan approval
+### Plan approval, rejection and revision
 
-`exactl plan show` prints the digest of a stored plan, and `exactl plan approve` approves exactly
-that digest. An approval records the decision and publishes the approved view. After the
-approval commits, the daemon runs the approved-run handoff. When the execution image and worker
-runtime are configured, the handoff validates the stored plan and moves the run from
-`awaiting_plan_approval` to `executing` once. A plan with another tool is refused with
-`unsupported_execution_tool`, and a plan with an unsafe write with `invalid_write_action`. Without an execution image, the run stays in
-`awaiting_plan_approval`. Only a run with a portal can be approved.
+`exactl plan show` prints the active plan digest, and `exactl plan approve`, `reject` and `revise`
+each act on one exact stored plan revision. All three resolve the highest committed plan revision
+and compare its digest with `--plan-digest`. A stale digest returns `plan_digest_stale`, writes a
+`plan.digest_stale` audit row, and changes no run state.
 
 ```bash
 exactl plan show 11111111-1111-4111-8111-111111111111
 exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> --request-id approve-1
+exactl plan reject 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> --request-id reject-1
+exactl plan revise 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> --feedback "split step two" --request-id revise-1
 ```
 
-Without `--request-id`, the command generates a UUIDv4 and does not print it. A lost reply cannot
-reuse that generated ID; run `plan show` to read the recorded approval. A repeat with the same
-request ID, run and digest returns the stored first result and writes no new row, slot or view.
-The replay does not read the grant slot. It runs the same idempotent handoff and returns the
-stored approval fields with the current folded run state, so a replay after the handoff
-answers `executing`; `plan show` reports the current folded state and checks the approval
-against the current configuration and validation settings.
+An approval records the decision and publishes the approved view. For a code-change deliverable,
+the daemon runs the approved-run handoff after the commit. When the execution image and worker
+runtime are configured, the handoff validates the stored plan, consumes the decision and moves the
+run from `awaiting_plan_approval` to `executing` once. A plan with another tool is refused with
+`unsupported_execution_tool`, and a plan with an unsafe write with `invalid_write_action`. Without
+an execution image, the run stays in `awaiting_plan_approval`. Code-change runs need a portal
+repository. A non-code deliverable can also be a workspace run: approval consumes the decision and
+moves it to `completed` with zero Git commits and logs `run.completed_non_code`.
+
+`reject` cancels an awaiting run. `revise` requires non-empty printable UTF-8 feedback of at most
+2048 bytes, returns the run to `planning` and schedules the next stored revision. A run stores at
+most three plan revisions, `plan/plan-v1` through `plan/plan-v3`; a revise at revision 3 refuses
+with `revision_limit_reached` without writing. A plan `request_id` is idempotent across approve,
+reject and revise; a repeat with the same action, run and digest returns the stored result, writes
+no new row, slot or view, and does not repeat a revision. A reused ID for another action, run or
+digest returns `STATE_CONFLICT`.
+
+Without `--request-id`, each command generates a UUIDv4 and does not print it. A lost reply cannot
+reuse that generated ID; run `plan show` to read the recorded decision. The approval replay does
+not read the grant slot. It runs the same idempotent handoff and returns the stored approval
+fields with the current folded run state, so a replay after the handoff answers `executing`;
+`plan show` reports the current folded state and checks a portal approval against the current
+configuration and validation settings.
 
 With the default paths, the approved view is `Workspace/Active/<request-id>_plan.md`, an earlier
 Active view moves to `Workspace/Archive/<request-id>_plan_archived_<timestamp>.md`, and the source
 leaves `Workspace/Plans/`. When `paths.plans` and `paths.active` name one directory, the approved
 view replaces the source under that name and the archive keeps a copy. Startup refuses unsafe
 overlaps among the Requests, Plans, Active and Archive roots. A view failure leaves the journal
-decision in place and never suppresses the approval handoff; a crash between archive and Active
+decision in place and never suppresses the code-change handoff; a crash between archive and Active
 removal, or a FUSE or double-mount directory identity, can leave the view stale or duplicated.
 The view is never authority.
-[Request planning](docs/request-planning.md#show-and-approve-a-plan) is the full guide, and
+[Request planning](docs/request-planning.md#show-and-approve-a-plan) is the full guide,
+[reject or revise](docs/request-planning.md#reject-or-revise-a-plan) lists the revision rules, and
 [tooling](docs/tooling.md#plan-commands) lists the command syntax.
+
+### Manual re-verify
+
+After a manual commit on `refs/heads/factory/<run-id>`, run:
+
+```bash
+exactl run reverify 11111111-1111-4111-8111-111111111111 --request-id reverify-1
+```
+
+The daemon owner can call this operation for a run in `awaiting_integration_approval`. It reads
+the factory branch head and tree hash, requires a changed tree, appends one strict
+`run.tree_reverified` row, and moves the run to `verifying` in one journal transaction. The
+scheduler reruns Pass-1 validation against the new tree without a merge. Success returns the run
+to `awaiting_integration_approval`; a tamper or validation failure parks it. The result reports
+`run_id`, `request_id`, `state`, `base_sha`, `previous_tree_hash`, `new_tree_hash`,
+`reverified_by` and `reverified_at`. A repeated `request_id` returns the stored row with the
+current state. An unchanged tree refuses with `tree_unchanged`. The full rules are in
+[request planning](docs/request-planning.md#manual-re-verify).
+
+### Crash recovery
+
+The daemon verifies the existing journal hash chain before it appends any row. A broken chain
+stops startup with `daemon error: journal_failed` and leaves the journal unchanged. After readiness,
+startup recovery scans every non-terminal run once in run-ID order: it resumes `planning` and
+pending revisions from the persisted `request/source`, validates and re-renders `awaiting_plan_approval`
+views, reconciles `executing` runs, reruns `verifying` validation, validates integration states and
+leaves a `handover` run unchanged with reason `handover_deferred`. Missing or corrupt content parks
+the run with `run_content_unrecoverable`. Plan control and `run reverify` return `not_ready` until
+recovery completes. [Daemon recovery](docs/daemon.md#recovery-after-interruption) gives the sequence
+and records.

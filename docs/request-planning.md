@@ -12,6 +12,13 @@ exactl request create --file request.md --agent default --portal docs --analyze 
 
 With `--analyze`, the request file records `analyze: heuristic` by default, or `analyze: llm` with `--engine llm`. Any other `--engine` value maps to `heuristic`, and `--engine` alone writes no key. The key sits after `target_branch` and before `skills`. The daemon analyzes the request when it admits the run, even when `[request_analysis] enabled = false`; a hand-written `analyze` key has the same effect. When both the real config and the request key select analysis, the key mode replaces the configured mode and one analysis runs. The CLI prints no analysis; inspect the `request.analyzed` row in the journal. The choice travels inside the request file bytes on both the non-portal and portal create paths, with no new control member.
 
+The optional request frontmatter key `deliverable` chooses `code_change` (the default),
+`specification`, `brief`, `plan` or `investigation`. A non-string or unknown value refuses the
+request with `deliverable_invalid`. The choice is write-once at admission and is copied into the
+Factory request and run. `exactl request create` preserves `deliverable` from the input
+frontmatter and has no CLI flag for it. Only `code_change` runs implementer steps and Git commits.
+A non-code run completes at `completed` after plan approval with zero Git commits.
+
 A new invocation mints a UUIDv4 trace. Reusing `--trace-id` makes the call idempotent: identical bytes return `unchanged`, different bytes return `request_conflict`, and an occupied name from another trace returns `request_filename_collision`. A new file is published without replacing an existing name.
 
 Without `--subject` or a frontmatter `subject`, the subject is the first non-empty line of the input, cut to 60 UTF-16 code units at a word boundary. A value that YAML would read as another type, such as one with a quote, `#` or `true`, is written as a double-quoted string. The JSON receipt reports the subject and agent role of the stored file.
@@ -62,29 +69,78 @@ Review the request.
 
 ## Runtime state
 
-A request admits one run through `Queued → Planning → AwaitingPlanApproval`. Validation retries may transition to `Failed`; budget, classification or policy refusals transition to `Parked` with an immutable escalation. A restart reconciles existing request files and journals `request.skipped` for a committed ingress.
+A request admits one run through `Queued → Planning → AwaitingPlanApproval`. Validation retries may transition to `Failed`; budget, classification or policy refusals transition to `Parked` with an immutable escalation. A plan can be rejected to `Cancelled` or revised back to `Planning`; a code-change approval moves to `Executing`, while a non-code approval moves to `Completed`. A restart reconciles existing non-terminal runs and journals `request.skipped` for a committed ingress. A restart also verifies the journal hash chain before it appends a row; a broken chain stops startup with `journal_failed` and no new row. See [crash recovery](#plan-revisions-and-crash-recovery).
 
 After a successful run, review the plan in `Workspace/Plans/`. The request-to-plan workflow
 ends at `AwaitingPlanApproval`. Moving the Markdown file cannot approve the run or start execution.
-To record an approval, [show and approve the plan](#show-and-approve-a-plan). After the approval
-commits, the daemon runs the approved-run handoff. With an execution image and worker runtime, the
-handoff moves the run from `awaiting_plan_approval` to `executing`.
+To record an approval, [show, approve, reject or revise the plan](#show-and-approve-a-plan).
+After a code-change approval commits, the daemon runs the approved-run handoff. With an execution
+image and worker runtime, the handoff moves the run from `awaiting_plan_approval` to `executing`.
+A non-code approval completes the run at `completed`.
 
 A watched file must carry a UUID `trace_id`. The daemon uses its lowercase form as the run ID and refuses any other value with `frontmatter_invalid`. A `flow` key of any type is refused with `flow_unsupported`.
 
-The daemon reads the request once, hashes it, and publishes write-once `request` and `run` objects under `<root>/<paths.runtime>/runs/<run-id>/`. Nothing creates `runs/runs`. The plan object is `plan/plan-v1`; the rendered `Workspace/Plans/<request-id>_plan.md` is derived from it.
+The daemon reads the request once, hashes it, and publishes write-once `request/source` (the raw
+request bytes, at most 1 MiB), `request/ingress` and `run/definition` objects under
+`<root>/<paths.runtime>/runs/<run-id>/`. Nothing creates `runs/runs`. Plan revisions are
+`plan/plan-v1` through `plan/plan-v3`; the active revision is the highest revision in committed
+`plan.parsed` and `plan.created` rows. The rendered `Workspace/Plans/<request-id>_plan.md` is
+derived from the active plan slot.
+
+### Surface A planning reply
+
+A planning reply is one raw JSON object with a required `envelope` object and an optional `plan`
+object. Do not wrap it in prose, a markdown fence, an XML tag or a `<thought>/<content>` wrapper.
+Unknown members are refused.
+
+- For a code-change or non-code plan, set `envelope` to a `PlanEnvelope` with
+  `schema_version: 1`, `outcome` `code_delivery` or `non_code_deliverable`, bounded `summary`,
+  `criteria` and `subtasks` (`id`, `tier`, `owned_globs`, `goal`). Include `plan` with the
+  executable plan body. `outcome` must match the run `deliverable`: `code_change` requires
+  `code_delivery`; every non-code deliverable requires `non_code_deliverable`. A `non_code_deliverable`
+  plan body has no steps. The daemon stores the converted `schemas.Plan` body unchanged.
+- To ask for a human decision instead, omit `plan` and set `envelope` to an
+  `EscalationEnvelope`: `schema_version: 1`, `reason` `ambiguity`, `drift` or `policy`, and up to
+  20 `questions` with `id`, `prompt`, `kind` (`single_select`, `multi_select` or `free_text`) and
+  `options`. It parks the run with escalation kind `interview_required`, `blocked` or
+  `approval_required`.
+
+The envelopes are strict and bounded: 32 KiB document maximum, 2000-character summary, 50
+criteria and subtasks, 50 globs per subtask and 512-character list items. Validation retries the
+task with bounded feedback; after two retries the run fails with `plan_validation_failed`.
+`schemas.Plan` stays the persisted executable plan, not the envelope. The
+[Factory model](factory-model.md#surface-a-control-envelopes) lists every limit and conversion.
+
+### Queued drift notice
+
+A portal submission records `submitted_base_sha` at submit time. When the base branch moves while
+the request waits in the queue, the daemon compares the submitted commit with the current base at
+the first planning turn through the hardened Git diff summary. A non-empty diff appends the strict
+`t_claim.drift` row and logs `t_claim.drift_injected` with `run_id`, `submitted_base_sha`,
+`current_base_sha`, `entries`, `additions` and `deletions`.
+
+The planner receives a clearly marked untrusted data block that lists repository-relative paths
+and line counts only. It has no raw diff, host path or credential. The notice is capped at 64 paths
+and 4096 encoded bytes. A notice over a cap or a failed diff check fails the run with
+`drift_check_failed`; a missing portal Git binding or unresolvable base fails with
+`portal_binding_missing`; a prompt that no longer fits fails with `prompt_budget_exceeded`. The
+check runs only on the initial planning turn, not on a revised plan, and is skipped for workspace
+runs.
 
 ## Show and approve a plan
 
-`exactl plan show` prints the stored plan digest and binding of one run. `exactl plan approve`
+`exactl plan show` prints the active plan digest and binding of one run. `exactl plan approve`
 records the approval of that exact plan and publishes the [approved view](#approved-plan-view).
-After the approval transaction commits, the daemon runs the approved-run handoff independently of
-view publication. When the execution image and worker runtime are configured, the handoff moves the
-run from `awaiting_plan_approval` to `executing` once and notifies the serial step scheduler. The
-handoff checks the tools and the write actions of the plan again. Without an execution image
-or worker runtime, the run stays in `awaiting_plan_approval`.
+A `code_change` approval starts the approved-run handoff independently of view publication. When
+the execution image and worker runtime are configured, the handoff consumes the plan decision,
+moves the run from `awaiting_plan_approval` to `executing` once and notifies the serial step
+scheduler. The handoff checks the tools and the write actions of the plan again. Without an
+execution image or worker runtime, the code-change run stays in `awaiting_plan_approval`. A
+non-code approval consumes the decision and moves the run to `completed` in the approval
+transaction with zero Git commits and logs `run.completed_non_code`. A non-code workspace run can
+be approved without a portal.
 
-The run ID is the `trace_id` of the request file in lowercase. Both commands need a running daemon
+The run ID is the `trace_id` of the request file in lowercase. The commands need a running daemon
 and the same user as the daemon.
 
 ```bash
@@ -92,39 +148,64 @@ exactl plan show 11111111-1111-4111-8111-111111111111
 exactl plan show 11111111-1111-4111-8111-111111111111 -o json
 exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> --request-id approve-1 -o json
 exactl plan approve 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> --request-id approve-1
+exactl plan reject 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> --request-id reject-1
+exactl plan revise 11111111-1111-4111-8111-111111111111 --plan-digest <plan-digest> --feedback "split step two" --request-id revise-1
 ```
 
 1. Read the plan in `Workspace/Plans/`. `plan show` prints no plan text.
 1. Pass the `plan_digest` that `plan show` prints as `--plan-digest`. The daemon approves only when
-   it matches the stored plan object `plan/plan-v1`.
+   it matches the active plan revision `plan/plan-v<n>`.
 
 The approval binds the stored plan, not the Markdown view. An edit of the view in `Workspace/Plans/`
 changes the approved view and does not change the approved plan.
 
+### Reject or revise a plan
+
+`exactl plan reject` cancels a run that waits in `awaiting_plan_approval`. `exactl plan revise`
+returns it to `planning` with operator feedback and schedules the next stored plan revision. Both
+require `--plan-digest` and accept an optional `--request-id`; `revise` also requires `--feedback`.
+Feedback is non-empty printable UTF-8 of at most 2048 bytes with no control, format or line
+separator characters.
+
+Both commands share one atomic journal transaction with `plan approve`. They accept only the
+active plan revision digest and an awaiting state whose latest state change names that digest. A
+digest from an older revision returns `plan_digest_stale`, writes a `plan.digest_stale` audit row,
+and changes no state. Competing decisions produce one committed decision and `STATE_CONFLICT` for
+the loser. A successful `reject` writes a `plan.rejected` row and returns `outcome: rejected`,
+`state: cancelled`. A successful `revise` writes a `plan.revised` row with the feedback and returns
+`outcome: revised`, `state: planning`; the next revision is rendered in `Workspace/Plans/` when it
+is planned. A run stores at most three revisions (`plan-v1` to `plan-v3`). A revise at revision 3
+returns `revision_limit_reached` without writing and without creating `plan-v4`.
+
 ### Request IDs and retries
 
-`--request-id` names one approval. Without it, `exactl` makes a UUIDv4 and does not print it, so a
-lost reply cannot reuse that generated ID.
+`--request-id` names one plan decision for `approve`, `reject` or `revise`. Without it, `exactl`
+makes a UUIDv4 and does not print it, so a lost reply cannot reuse that generated ID.
 
-- The same request ID, run and digest return the stored first result. The daemon writes no new
-  row, grant slot or view, and it runs the same idempotent handoff.
-- The replay returns the stored approval fields without reading or validating the grant slot. Its
-  `state` is the current folded run state after the handoff call, so a replay after the transition
-  answers `executing`. `plan show` reports the current state.
-- The replay lookup reads the committed `plan.approved` rows from newest to oldest and strictly
-  decodes each row until `replay_request_id` matches. A malformed row fails the lookup closed, and
-  the lookup cost grows with the number of approval rows.
-- Another request ID for an approved run, or the same request ID with another run or digest, gives
-  `STATE_CONFLICT`.
+- The same request ID, action, run and digest return the stored first result. For `revise` the
+  feedback must also match. The daemon writes no new row, slot, view or revision, and it does not
+  repeat the revision continuation. Approval replay runs the same idempotent handoff; reject and
+  revise replay returns the stored result with the current folded state.
+- The approval replay returns the stored approval fields without reading or validating the grant
+  slot. Its `state` is the current folded run state after the handoff call, so a replay after the
+  transition answers `executing`. A non-code approval replay answers `completed`. `plan show`
+  reports the current state.
+- The replay lookup reads the committed `plan.approved`, `plan.rejected` and `plan.revised` rows
+  from newest to oldest and strictly decodes each row until `replay_request_id` matches. A
+  malformed row fails the lookup closed, and the lookup cost grows with the number of decision
+  rows.
+- Another request ID for an approved run, or the same request ID with another action, run, digest
+  or revise feedback, gives `STATE_CONFLICT`.
 - When the reply is lost, for example with `unavailable`, run `plan show`. The approval fields
-  show that the daemon recorded the approval. A generated request ID cannot be sent again.
-- The plan handler does not watch for a client disconnect. It stops at its 10-second deadline, so an
-  approval can still commit after the client stops waiting. Retry with the same request ID or run
+  show that the daemon recorded the decision. A generated request ID cannot be sent again.
+- The plan handler does not watch for a client disconnect. It stops at its 10-second deadline, so a
+  decision can still commit after the client stops waiting. Retry with the same request ID or run
   `plan show` to read the stored result.
 
-After an approval, `plan show` compares the stored approval with the current configuration
-generation, policy revision and portal verification settings. When any of those values change, it
-gives `approval_binding_missing`.
+After an approval, `plan show` for a portal run compares the stored approval with the current
+configuration generation, policy revision and portal verification settings. When any of those
+values change, it gives `approval_binding_missing`. For a workspace run, `plan show` returns the
+state, plan digest and repository ID without the portal approval fields.
 
 ### Result fields
 
@@ -141,24 +222,34 @@ escapes, including short `\n`, `\r` and `\t`, writes each remaining terminal cha
 | `run_id` | always | Run ID |
 | `request_id` | always | Request ID of the run |
 | `state` | always | Run state |
-| `plan_digest` | always | SHA-256 of the stored plan |
-| `validation_digest` | portal run | [Validation binding digest](factory-model.md#validation-binding-digest) of the portal settings |
+| `plan_digest` | always | SHA-256 of the active stored plan revision |
+| `validation_digest` | portal `plan show` and any approval | [Validation binding digest](factory-model.md#validation-binding-digest) of the portal settings; a workspace approval has a workspace digest |
 | `repository_id` | always | `portal/<alias>` or `workspace` |
-| `portal_generation` | portal run | Portal generation of the recorded submission |
-| `base_revision` | portal run | Base commit in the run definition. The daemon does not resolve it, so a new run holds forty zeros |
+| `portal_generation` | portal `plan show` and any approval | Portal generation of the recorded submission; a workspace approval uses `1` |
+| `base_revision` | portal `plan show` and any approval | Base commit in the run definition; the submitted base commit for a portal run. A workspace approval uses the 40-zero placeholder |
 | `approval_grant_id` | after approval | [Approval grant](factory-model.md#approval-grant-version-2) ID |
 | `approved_by` | after approval | `uid:<uid>` of the daemon owner |
 | `approved_at` | after approval | Approval time in UTC |
-| `outcome` | after approval | `approved` |
-| `via` | after approval | `cli` |
+| `outcome` | approval result or portal `plan show` after approval | `approved`; a `reject` or `revise` result has `rejected` or `revised` instead |
+| `via` | approval result or portal `plan show` after approval | `cli` |
+
+`exactl plan reject` and `exactl plan revise` return `run_id`, `request_id`, `state`, `plan_digest`,
+`repository_id`, `outcome` (`rejected` or `revised`) and `via`. A `plan show` after approval returns
+the stored approval only for a portal run; after a reject or revise it returns no decision fields.
+A workspace `plan show` returns `run_id`, `request_id`, `state`, `plan_digest` and `repository_id`
+only.
 
 ### What approval accepts
 
-- The run is in `awaiting_plan_approval`, and its latest state change names the stored plan.
-- The request was submitted to a portal, with `--portal` or the `portal` frontmatter key. A run
-  without a portal has the repository `workspace` and cannot be approved.
-- The daemon configuration has that portal, and the journal holds the matching submission.
-- The plan has at least one step. Each action tool, after its aliases, is one of these names:
+- The run is in `awaiting_plan_approval`, and its latest state change names the stored plan digest.
+- The daemon resolves the active plan revision `plan/plan-v<n>` and compares it with
+  `--plan-digest`. The state and digest checks also apply to `reject` and `revise`.
+- A `code_change` run was submitted to a portal, with `--portal` or the `portal` frontmatter key,
+  and the daemon configuration has that portal with a matching submission row. A non-code run can
+  be approved on a workspace repository without a portal; a portal non-code run still checks the
+  matching submission.
+- A `code_change` plan has at least one step. Each action tool, after its aliases, is one of these
+  names:
 
 ```text
 read_file
@@ -182,6 +273,9 @@ only and is never a plan action; when enabled, it is offered separately to the s
   `move_file`, `copy_file`, `delete_file` and `patch_file`. A path is relative to the portal root and
   has no `.`, `..` or `.git` component. A missing path, two aliases for one parameter, a write to `.`
   or an `overwrite` that is not a boolean is refused with `invalid_write_action`.
+- A non-code deliverable (`specification`, `brief`, `plan` or `investigation`) skips the step, tool
+  and write-action checks. Approval consumes the one plan decision with empty holdout scope, writes
+  `completed`, makes zero Git commits and logs `run.completed_non_code`.
 
 ### What an approval permits
 
@@ -227,25 +321,28 @@ most 64 bytes. An invalid value is refused with exit `2`, `bad_request`, `invali
 
 ### Plan refusals
 
-A refusal prints one line on standard error and nothing on standard output. A refused approval
-appends no approval row and leaves the run state unchanged. The line is the reason. A wrong run
-state prints `Only plans with status='review' can be approved. Current status: <status>` instead,
-where the status is `pending`, `approved`, `completed` or `failed`, and exits `4`.
+A refusal prints one line on standard error and nothing on standard output. A refused decision
+appends no decision row and leaves the run state unchanged; a stale digest case appends only its
+audit row. The line is the reason. A wrong run state prints
+`Only plans with status='review' can be approved. Current status: <status>` instead, where the
+status is `pending`, `approved`, `completed` or `failed`, and exits `4`.
 
 | Reason | Exit | Meaning |
 | --- | --- | --- |
-| `bad_request` | 2 | The daemon refused the request frame |
-| `not_found` | 3 | No run definition or stored plan for the run ID |
+| `bad_request` | 2 | The daemon refused the request frame or feedback |
+| `not_found` | 3 | No run definition or stored plan revision for the run ID |
 | `unauthorized` | 4 | The caller is not the daemon owner |
-| `STATE_CONFLICT` | 4 | Wrong run state, an approval under another request ID, a reused request ID, or a binding or configuration change during the approval |
-| `plan_digest_stale` | 4 | `--plan-digest` differs from the stored plan |
-| `unsupported_repository` | 4 | Approval of a `workspace` run or a malformed repository ID |
+| `STATE_CONFLICT` | 4 | Wrong run state, another decision under a different request ID, a reused request ID with another action, run, digest or feedback, or a competing decision or binding change during the decision |
+| `plan_digest_stale` | 4 | `--plan-digest` differs from the active plan revision; the daemon appends a `plan.digest_stale` audit row |
+| `revision_limit_reached` | 4 | `revise` attempted at plan revision 3; no revision is written |
+| `journal_busy` | 4 | Retryable journal write contention |
+| `unsupported_repository` | 4 | Approval of a code-change `workspace` run or a malformed repository ID |
 | `approval_binding_missing` | 4 | The run, plan, submission, portal permission, grant or approval record is missing, malformed or different |
-| `unsupported_execution_plan` | 4 | The plan has no step |
-| `unsupported_execution_tool` | 4 | An action names a tool outside the list above |
-| `invalid_write_action` | 4 | A write action has a missing, unsafe or ambiguous path, or an `overwrite` that is not a boolean. Submit the request again to get a new plan |
+| `unsupported_execution_plan` | 4 | A code-change plan has no step |
+| `unsupported_execution_tool` | 4 | A code-change action names a tool outside the list above |
+| `invalid_write_action` | 4 | A code-change write action has a missing, unsafe or ambiguous path, or an `overwrite` that is not a boolean. Submit the request again to get a new plan |
 | `store_error` | 4 | The journal or the run directory failed |
-| `not_ready` | 4 | The daemon is not ready |
+| `not_ready` | 4 | The daemon is not ready, or startup recovery has not completed |
 | `stopping` | 4 | The daemon is stopping |
 | `busy` | 4 | All control connections are in use |
 | `not_running` | 5 | No daemon is running |
@@ -255,7 +352,9 @@ A command line that `exactl` refuses prints the usage line and exits `2`.
 
 ## Approved plan view
 
-`exactl plan approve` publishes the approved view after the journal commit. The view is a
+`exactl plan approve` publishes the approved view after the journal commit. A revised plan writes
+its rendering to `Workspace/Plans/` when the new revision commits, and startup recovery re-renders
+that view deterministically from the active slot and committed revision timestamp. The view is a
 projection. It is never authority.
 
 | View | Path |
@@ -422,6 +521,58 @@ approved_at: 2026-12-09T10:05:00.000Z
 # Implementation Plan
 ```
 
+## Manual re-verify
+
+When you commit a manual edit on `refs/heads/factory/<run-id>`, ask the daemon to validate the new
+tree before integration approval:
+
+```bash
+exactl run reverify 11111111-1111-4111-8111-111111111111 --request-id reverify-1
+exactl run reverify 11111111-1111-4111-8111-111111111111 --request-id reverify-1 -o json
+```
+
+The run must be in `awaiting_integration_approval`. The daemon reads the run definition and portal
+binding, reads the factory branch head and tree hash through the portal Git port, and checks the
+tree against the committed `run.tree_reverified` chain. The new tree must differ from the latest
+bound tree. In one journal transaction it appends `run.tree_reverified` with `run_id`,
+`request_id`, `base_sha`, `previous_tree_hash`, `new_tree_hash`, `reverified_by` and
+`reverified_at`, and transitions the run from `awaiting_integration_approval` to `verifying`. The
+scheduler reruns Pass-1 validation against the new tree without a merge. Success returns the run
+to `awaiting_integration_approval`; a validation failure or tamper parks the run. The daemon logs
+`run.tree_reverified` with `run_id`, `request_id`, `previous_tree_hash`, `new_tree_hash` and
+`reverified_by`.
+
+Without `--request-id`, the command generates a UUIDv4 and does not print it. A repeated request ID
+for the same run returns the stored row with the current folded state and writes nothing. A
+repeated ID for another run returns `STATE_CONFLICT`. The text output prints `run_id`,
+`request_id`, `state`, `base_sha`, `previous_tree_hash`, `new_tree_hash`, `reverified_by` and
+`reverified_at`; `-o json` prints the same fields as one JSON line. Refusals are `bad_request`,
+`unauthorized`, `STATE_CONFLICT`, `factory_branch_missing`, `tree_invalid`, `tree_unchanged`,
+`approval_binding_missing`, `unsupported_repository`, `store_error`, `not_ready`, `stopping`,
+`busy`, `not_running` and `unavailable`. A refused re-verify writes no row and changes no state.
+
+## Plan revisions and crash recovery
+
+A run stores at most three plan revisions in the write-once slots `plan/plan-v1`,
+`plan/plan-v2` and `plan/plan-v3` below `<root>/<paths.runtime>/runs/<run-id>/`. A revision becomes
+active only through its committed `plan.parsed` and `plan.created` rows. Every reader resolves the
+highest committed revision and verifies the slot bytes against its digest. A missing, corrupt or
+mismatched slot refuses the operation.
+
+The daemon verifies the journal hash chain before it appends any row. A broken chain stops startup
+with `daemon error: journal_failed` and adds no row. After `daemon.ready`, startup recovery scans
+every non-terminal run once in run-ID order. A `planning` run resumes initial planning or the
+pending revision from the stored `request/source`, `request/ingress`, `run/definition` and the
+latest revision feedback. A revision slot with matching orphan bytes is accepted; differing bytes
+park the run with `run_content_unrecoverable`. An `awaiting_plan_approval` run validates its active
+plan and re-renders the plan view with the committed revision timestamp. A view write failure logs
+bounded `plan.view.write_failed` and keeps the state. `executing`, `verifying`, integration and
+`handover` runs recover as described in the [daemon guide](daemon.md#recovery-after-interruption).
+
+A missing or corrupt required slot parks the run with `run_content_unrecoverable`. Plan control
+and `run reverify` return `not_ready` until recovery completes. Request admission starts after
+recovery, while portal activation remains available during recovery.
+
 ## Planning image and classification
 
 Set a digest-pinned `[planning] image`. Without it `request_planning` is `unavailable` and detected files are skipped with `planning_unavailable`; an unpinned image stops the daemon with `plan_image_invalid`.
@@ -433,7 +584,7 @@ image = "registry.example/planner@sha256:111111111111111111111111111111111111111
 
 A local request is planned with `internal` classification. A bound portal request lists names through the broker and is planned as `restricted`; an `internal`-only destination refuses it with `classification_exceeds_destination`.
 
-The daemon parks a request with a missing or stale portal binding before it starts a planning attempt, and before each validation retry. A grant lives five minutes from submit and does not survive a daemon restart, so a portal request that waits in a backlog or across a restart parks with `portal_binding_stale`. A parked run is not resumed in this release: submit the request again with a new `--trace-id`. The planning flow ends at `awaiting_plan_approval`; `exactl plan approve` records approval through `plan.approve`, and the approved-run handoff moves the run to `executing` when the execution image and worker runtime are configured.
+The daemon parks a request with a missing or stale portal binding before it starts a planning attempt, and before each validation retry. A grant lives five minutes from submit and does not survive a daemon restart, so a portal request that waits in a backlog or across a restart parks with `portal_binding_stale`. A parked run is not resumed automatically: submit the request again with a new `--trace-id`. Startup recovery resumes non-terminal `planning` runs and pending revisions; see [plan revisions and crash recovery](#plan-revisions-and-crash-recovery). The planning flow ends at `awaiting_plan_approval`; `exactl plan approve`, `reject` or `revise` records the decision through the plan control protocol. A code-change approval hands off to `executing` when the execution image and worker runtime are configured; a non-code approval completes at `completed`.
 
 A request pins skills with `skills:` as a YAML list, one name, a comma-separated string or a JSON-array string. Pins come before the Blueprint `default_skills`, and each name appears once. A skill is critical when its optional `exaix.yaml` sidecar sets `critical: true`. Critical skills are rendered first, in full, and the budget never drops them. A sidecar that does not decode fails the load.
 
@@ -894,9 +1045,10 @@ example, a target value `a\u202eb\u2066c` with U+202E RIGHT-TO-LEFT OVERRIDE and
 LEFT-TO-RIGHT ISOLATE prints as `a b c`. The table omits the payload; `-o json` preserves the
 original valid strings for both the target and payload.
 
-Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `prompt_budget_exceeded`, `skill_load_failed`, `portal_binding_stale`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.
+Common refusal reasons: `flow_unsupported`, `request_empty`, `request_too_large`, `frontmatter_invalid`, `deliverable_invalid`, `missing_trace_id`, `portal_binding_missing`, `symlink_refused`, `duplicate_ingress`, `planning_unavailable`, `plan_image_invalid`, `plan_validation_failed`, `drift_check_failed`, `run_content_unrecoverable`, `revision_limit_reached`, `journal_busy`, `prompt_budget_exceeded`, `skill_load_failed`, `portal_binding_stale`, `backend_unqualified`, `budget_exceeded`, `classification_exceeds_destination`.
 
-A plan reply is invalid when its fenced TOML action blocks together have more than 10,000 structure
-marks. The marks are the `.`, `,`, `=`, `[` and `{` characters outside strings and comments. An action
-with a description and two parameters in a `[params]` table has five. The daemon asks again with `invalid TOML action block`,
-as for each invalid reply, and the run fails with `plan_validation_failed` after two retries.
+A plan reply is invalid when it is not one raw JSON object with a strict `envelope` and optional
+`plan` member, or when the envelope, conversion, body, deliverable classification or retry prompt
+fails its bound. The daemon asks again with bounded rejection feedback, records
+`plan.validation.retry`, and after two retries records `plan.validation.failed` and fails the run
+with `plan_validation_failed`.
