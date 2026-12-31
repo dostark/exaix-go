@@ -12,7 +12,8 @@
       "category": "pattern",
       "tags": ["config", "storage"],
       "confidence": "high",
-      "status": "approved"
+      "status": "approved",
+      "trust": "operator-verified"
     }
   ],
   "patterns": [],

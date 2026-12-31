@@ -20,12 +20,12 @@ const (
 		e.tags, e.trust, e.trace_id, e.run_id, e.principal, e.source, e.created_at, e.expires_at,
 		-bm25(memory_fts, ?, ?, ?) AS score
 		FROM main.memory_fts JOIN main.memory_entries e ON e.rowid = memory_fts.rowid
-		WHERE memory_fts MATCH ? AND e.status = 'active'
+		WHERE memory_fts MATCH ? AND e.status IN ('active', 'stale')
 		AND (e.expires_at = '' OR e.expires_at > ?)`
 	tagSearchSQL = `SELECT e.id, e.kind, e.portal, e.title, e.body,
 		e.tags, e.trust, e.trace_id, e.run_id, e.principal, e.source, e.created_at, e.expires_at
 		FROM main.memory_entries e
-		WHERE e.status = 'active' AND (e.expires_at = '' OR e.expires_at > ?)`
+		WHERE e.status IN ('active', 'stale') AND (e.expires_at = '' OR e.expires_at > ?)`
 	tagFilterSQL = " AND instr(? || lower(e.tags) || ?, ?) > 0"
 
 	textSearchArgCapacity = 7
@@ -37,8 +37,8 @@ func (s *Store) Search(ctx context.Context, q l0.MemoryQuery) ([]schemas.MemoryH
 	return s.search(ctx, q, false)
 }
 
-// SearchMemory returns planning-safe hits: global and portal-scoped entries without run-derived
-// entries or entries whose cited run directory is absent.
+// SearchMemory returns planning-safe hits: global and portal-scoped entries without run-derived,
+// untrusted, or missing-run entries.
 func (s *Store) SearchMemory(ctx context.Context, q l0.MemoryQuery) ([]schemas.MemoryHit, error) {
 	limit := normalizedLimit(q.Limit)
 	searchQuery := q
@@ -49,7 +49,7 @@ func (s *Store) SearchMemory(ctx context.Context, q l0.MemoryQuery) ([]schemas.M
 	}
 	filtered := make([]schemas.MemoryHit, 0, len(hits))
 	for _, hit := range hits {
-		if hit.Trust == schemas.MemoryTrustRunDerived {
+		if hit.Trust == schemas.MemoryTrustRunDerived || hit.Trust == schemas.MemoryTrustUntrusted {
 			continue
 		}
 		if hit.Provenance.RunID != "" && !s.runExists(hit.Provenance.RunID) {

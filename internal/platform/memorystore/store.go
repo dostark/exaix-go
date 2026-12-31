@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -41,7 +42,7 @@ const (
 )
 
 const (
-	memorySchemaVersion = 1
+	memorySchemaVersion = 2
 	entriesTableBody    = `memory_entries (
 		rowid INTEGER PRIMARY KEY,
 		id TEXT NOT NULL UNIQUE,
@@ -59,7 +60,9 @@ const (
 		expires_at TEXT NOT NULL,
 		status TEXT NOT NULL,
 		deleted_at TEXT NOT NULL,
-		delete_reason TEXT NOT NULL
+		delete_reason TEXT NOT NULL,
+		code_hash TEXT NOT NULL,
+		supersedes TEXT NOT NULL
 	)`
 	ftsTableBody = `memory_fts USING fts5(
 		title, body, tags,
@@ -74,8 +77,18 @@ const (
 type Store struct {
 	db      *sql.DB
 	root    *os.Root
+	dbPath  string
 	runsDir string
 	now     func() time.Time
+	logger  *slog.Logger
+}
+
+// SetLogger configures the structured logger used by memorystore operations.
+func (s *Store) SetLogger(logger *slog.Logger) {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	s.logger = logger
 }
 
 // Open admits the Memory tree and opens or creates the derived index database.
@@ -92,35 +105,89 @@ func OpenWithRuns(ctx context.Context, memoryRoot, dbPath, runsDir string) (*Sto
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	absolute, err := admitDBPath(dbPath)
+	absolute, db, err := openAndPrepareDB(ctx, dbPath)
 	if err != nil {
-		_ = closeRoot(root)
-		return nil, err
-	}
-	db, err := sql.Open(driverName, writeDSN(absolute))
-	if err != nil {
-		_ = closeRoot(root)
-		return nil, err
-	}
-	if err = db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		_ = closeRoot(root)
-		return nil, err
-	}
-	if err = prepareSchema(ctx, db); err != nil {
-		_ = db.Close()
 		_ = closeRoot(root)
 		return nil, err
 	}
 	if strings.TrimSpace(runsDir) == "" {
 		runsDir = filepath.Join(filepath.Dir(absolute), planningRunsDir)
 	}
-	store := &Store{db: db, root: root, runsDir: runsDir, now: time.Now}
+	store := &Store{
+		db:      db,
+		root:    root,
+		dbPath:  absolute,
+		runsDir: runsDir,
+		now:     time.Now,
+		logger:  slog.New(slog.DiscardHandler),
+	}
 	if err = store.reconcileDeleted(ctx); err != nil {
 		_ = store.Close()
 		return nil, err
 	}
 	return store, nil
+}
+
+func openAndPrepareDB(ctx context.Context, dbPath string) (string, *sql.DB, error) {
+	absolute, err := admitDBPath(dbPath)
+	if err != nil {
+		return "", nil, err
+	}
+	db, err := openSQLitePrepared(ctx, absolute)
+	if err == nil {
+		return absolute, db, nil
+	}
+	if !isCorruptDBError(err) {
+		return "", nil, err
+	}
+	if wipeErr := wipeCorruptDB(dbPath); wipeErr != nil {
+		return "", nil, wipeErr
+	}
+	db, err = openSQLitePrepared(ctx, absolute)
+	if err != nil {
+		return "", nil, err
+	}
+	return absolute, db, nil
+}
+
+func openSQLitePrepared(ctx context.Context, absolute string) (*sql.DB, error) {
+	db, err := sql.Open(driverName, writeDSN(absolute))
+	if err != nil {
+		return nil, err
+	}
+	if err = db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err = prepareSchema(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func isCorruptDBError(err error) bool {
+	if err == nil || errors.Is(err, ErrSchemaRefused) || errors.Is(err, ErrPathRefused) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not a database") ||
+		strings.Contains(msg, "disk image is malformed") ||
+		strings.Contains(msg, "sqlite_corrupt") ||
+		strings.Contains(msg, "sqlite_notadb")
+}
+
+func wipeCorruptDB(dbPath string) error {
+	absolute, err := admitDBPath(dbPath)
+	if err != nil {
+		return err
+	}
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		if rmErr := os.Remove(absolute + suffix); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+			return rmErr
+		}
+	}
+	return nil
 }
 
 // Close releases the index database and the Memory tree handle.
@@ -244,7 +311,7 @@ func admitSchema(ctx context.Context, db *sql.DB) error {
 			columns: []string{
 				"rowid", "id", "kind", "portal", "title", "body", "tags", "trust",
 				"trace_id", "run_id", "principal", "source", "created_at", "expires_at",
-				"status", "deleted_at", "delete_reason",
+				"status", "deleted_at", "delete_reason", "code_hash", "supersedes",
 			},
 		},
 		{name: "memory_fts", virtual: true, columns: []string{"title", "body", "tags"}},

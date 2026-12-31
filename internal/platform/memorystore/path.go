@@ -199,6 +199,57 @@ func filterSubdirs(root *os.Root, rel string, entries []fs.DirEntry) ([]string, 
 	return names, nil
 }
 
+func listMarkdownFiles(root *os.Root, rel string) ([]string, error) {
+	if root == nil {
+		return []string{}, nil
+	}
+	if err := checkComponents(root, rel, true); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return []string{}, nil
+		}
+		return nil, err
+	}
+	dir, err := root.Open(rel)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return []string{}, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	entries, err := dir.ReadDir(maxMemoryDirItems + 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) > maxMemoryDirItems {
+		return nil, ErrFileTooLarge
+	}
+	return filterMarkdownFiles(root, rel, entries)
+}
+
+func filterMarkdownFiles(root *os.Root, rel string, entries []fs.DirEntry) ([]string, error) {
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".md") {
+			continue
+		}
+		info, err := root.Lstat(rel + "/" + name)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%w: symlink entry", ErrPathRefused)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%w: not a regular file", ErrPathRefused)
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
 func fileTimestamp(root *os.Root, rel string) string {
 	if root == nil {
 		return ""

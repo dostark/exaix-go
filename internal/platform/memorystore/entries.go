@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -26,19 +27,23 @@ const (
 )
 
 type memoryEntry struct {
-	ID        string
-	Kind      leaf.MemoryType
-	Portal    string
-	Title     string
-	Body      string
-	Tags      []string
-	Trust     schemas.MemoryTrust
-	TraceID   string
-	RunID     string
-	Principal string
-	Source    string
-	CreatedAt string
-	ExpiresAt string
+	ID         string
+	Kind       leaf.MemoryType
+	Portal     string
+	Title      string
+	Body       string
+	Tags       []string
+	Trust      schemas.MemoryTrust
+	TraceID    string
+	RunID      string
+	Principal  string
+	Source     string
+	CreatedAt  string
+	ExpiresAt  string
+	Status     string
+	CodeHash   string
+	Supersedes string
+	IsOKF      bool
 }
 
 type entryMeta struct {
@@ -146,11 +151,103 @@ func collectEntries(root *os.Root) ([]memoryEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]memoryEntry, 0, len(projectEntries)+len(executionEntries)+len(globalEntries))
+	okfEntries, err := collectOKFEntries(root)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]memoryEntry, 0, len(projectEntries)+len(executionEntries)+len(globalEntries)+len(okfEntries))
 	entries = append(entries, projectEntries...)
 	entries = append(entries, executionEntries...)
 	entries = append(entries, globalEntries...)
+	entries = append(entries, okfEntries...)
 	return entries, nil
+}
+
+func collectOKFEntries(root *os.Root) ([]memoryEntry, error) {
+	portals, err := listSubdirs(root, "OKF")
+	if err != nil {
+		return nil, err
+	}
+	parsed := make([]l1.OKFEntry, 0)
+	timestamps := make([]string, 0)
+	for _, portal := range portals {
+		portalParsed, portalTimestamps, portalErr := collectPortalOKFEntries(root, portal)
+		if portalErr != nil {
+			return nil, portalErr
+		}
+		parsed = append(parsed, portalParsed...)
+		timestamps = append(timestamps, portalTimestamps...)
+	}
+	resolved := l1.ResolveOKFSupersedeChain(parsed)
+	entries := make([]memoryEntry, 0, len(resolved))
+	for i, okf := range resolved {
+		entries = append(entries, okfMemoryEntry(okf, timestamps[i]))
+	}
+	return entries, nil
+}
+
+func collectPortalOKFEntries(root *os.Root, portal string) ([]l1.OKFEntry, []string, error) {
+	base := "OKF/" + portal
+	files, err := listMarkdownFiles(root, base)
+	if err != nil {
+		return nil, nil, err
+	}
+	parsed := make([]l1.OKFEntry, 0, len(files))
+	timestamps := make([]string, 0, len(files))
+	for _, name := range files {
+		rel := base + "/" + name
+		data, readErr := safeRead(root, rel, maxMemoryFileBytes)
+		if readErr != nil {
+			return nil, nil, readErr
+		}
+		okf, parseErr := l1.ParseOKFEntry(data)
+		if parseErr != nil {
+			return nil, nil, parseErr
+		}
+		if okf.Portal == "" {
+			okf.Portal = portal
+		}
+		parsed = append(parsed, okf)
+		timestamps = append(timestamps, fileTimestamp(root, rel))
+	}
+	return parsed, timestamps, nil
+}
+
+func okfMemoryEntry(okf l1.OKFEntry, fallbackTimestamp string) memoryEntry {
+	traceID := okf.TraceID
+	if traceID == "" {
+		traceID = syntheticTraceID(okf.ID)
+	}
+	principal := okf.Principal
+	if principal == "" {
+		principal = sourceOperator
+	}
+	source := okf.Source
+	if source == "" {
+		source = sourceOperator
+	}
+	createdAt := okf.CreatedAt
+	if createdAt == "" {
+		createdAt = fallbackTimestamp
+	}
+	return memoryEntry{
+		ID:         okf.ID,
+		Kind:       leaf.MemoryTypeLearning,
+		Portal:     okf.Portal,
+		Title:      okf.Title,
+		Body:       okf.Body,
+		Tags:       append([]string{}, okf.Tags...),
+		Trust:      okf.TrustLevel,
+		TraceID:    traceID,
+		Principal:  principal,
+		Source:     source,
+		CreatedAt:  createdAt,
+		ExpiresAt:  computeExpires(okf.TrustLevel, createdAt, ""),
+		Status:     string(okf.Status),
+		CodeHash:   okf.CodeHash,
+		Supersedes: okf.Supersedes,
+		IsOKF:      true,
+	}
 }
 
 func collectProjectEntries(root *os.Root) ([]memoryEntry, error) {
