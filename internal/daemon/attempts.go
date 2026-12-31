@@ -512,6 +512,31 @@ func (p *PreparedAttempt) setProof(proof attempt.RemovalProof) {
 	p.mu.Unlock()
 }
 
+func (p *PreparedAttempt) completeHarness() {
+	if p == nil || p.coordinator == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.consumed || p.released {
+		p.mu.Unlock()
+		return
+	}
+	p.consumed = true
+	p.token = ""
+	attemptID := ""
+	if p.run != nil {
+		attemptID = p.run.attemptID
+	}
+	if attemptID != "" {
+		if proof, err := attempt.NewRemovalProof(attempt.AttemptOutcome{CleanedUp: true}, attemptID); err == nil {
+			p.proof = proof
+		}
+	}
+	coordinator := p.coordinator
+	p.mu.Unlock()
+	<-coordinator.slots
+}
+
 func (p *PreparedAttempt) setReport(report *attempt.WorkerReport) {
 	if report == nil {
 		return

@@ -10,6 +10,7 @@ import (
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/platform/egress"
 	platformharness "github.com/dostark/exaix-go/internal/platform/harness"
+	"github.com/dostark/exaix-go/internal/schemas"
 )
 
 // eventExecutionUnavailable warns that approved steps do not run on the selected provider.
@@ -44,6 +45,8 @@ type executionResources struct {
 	Parks             *daemon.ParkWriter
 	CommandRunner     daemon.CommandRunner
 	HarnessDriver     daemon.HarnessDriver
+	HarnessManifest   *schemas.HarnessManifest
+	HarnessFallbacks  []schemas.HarnessManifest
 	Sender            *egress.Sender
 	ProviderSelection l0.ProviderSelection
 	Image             string
@@ -118,6 +121,8 @@ func openExecution(res executionResources) (daemonExecution, error) {
 		Attempts: res.Attempts, Blueprints: res.Blueprints,
 		Config: res.Config, CommandRunner: res.CommandRunner,
 		HarnessDriver:     resolveHarnessDriver(res, logger),
+		HarnessManifest:   res.HarnessManifest,
+		HarnessFallbacks:  res.HarnessFallbacks,
 		ProviderSelection: res.ProviderSelection, Image: res.Image,
 		ContextWindow: res.ContextWindow, BudgetPolicy: res.BudgetPolicy, Skills: res.Skills,
 	})

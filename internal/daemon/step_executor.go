@@ -529,15 +529,18 @@ func (s *stepExecutor) executeHarnessStep(ctx context.Context, in harnessStepInp
 	failoverCount := 0
 	handoverSeq := 0
 	var tried []string
+	var allStripped []string
 
 	for {
 		req := s.buildHarnessRequest(in, current, prompt, taint, baseManifest)
 		res, err := s.cfg.HarnessDriver.Execute(ctx, req)
+		allStripped = append(allStripped, res.StrippedPaths...)
 		if outcome, done, outErr := s.evaluateHarnessAttempt(ctx, in, res, err); done {
 			return outcome, outErr
 		}
 		quota := harness.DetectQuotaWall(current.QuotaSignals, res)
 		if !quota.Matched {
+			res.Candidate = harness.RestoreStrippedEntries(in.base.Manifest, res.Candidate, allStripped)
 			return s.finishHarnessOutcome(ctx, in, res)
 		}
 		baseManifest = harness.PruneStrippedFromManifest(baseManifest, res.StrippedPaths)
@@ -835,7 +838,7 @@ func (s *stepExecutor) transitionRunState(
 
 func (s *stepExecutor) parkHarnessLeakAbort(ctx context.Context, in harnessStepInput) (StepOutcome, error) {
 	// Fail-closed leak park: never retry or hand over on SSE secret abort, and release the workspace.
-	releaseErr := in.prepared.releaseWorkspace()
+	releaseErr := in.prepared.Release()
 	if parkErr := s.park(ctx, in.runID, parkReasonSSESecretAborted, in.grant); parkErr != nil {
 		return StepOutcome{}, parkErr
 	}
@@ -873,6 +876,7 @@ func (s *stepExecutor) failHarnessError(
 func (s *stepExecutor) finishHarnessOutcome(
 	ctx context.Context, in harnessStepInput, res harness.ExecuteResult,
 ) (StepOutcome, error) {
+	in.prepared.completeHarness()
 	state := s.harnessAttemptState(in)
 	if l0.CheckCandidateMarkers(in.base.Manifest, res.Candidate) != nil {
 		return s.failAccepted(ctx, state, parkReasonUnsupportedTreeEntry)

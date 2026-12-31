@@ -1,8 +1,10 @@
 package harness
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
@@ -59,6 +61,40 @@ func PruneStrippedFromManifest(base l0.TreeManifest, stripped []string) l0.TreeM
 	return l0.TreeManifest{
 		ObjectFormat: base.ObjectFormat,
 		Entries:      kept,
+	}
+}
+
+// RestoreStrippedEntries restores stripped base entries into candidate when the harness did not
+// recreate them, so post-exit scope diffing and Git commits preserve repo config files untouched.
+func RestoreStrippedEntries(base, candidate l0.TreeManifest, stripped []string) l0.TreeManifest {
+	if len(stripped) == 0 || len(base.Entries) == 0 {
+		return candidate
+	}
+	present := make(map[string]struct{}, len(candidate.Entries))
+	for _, entry := range candidate.Entries {
+		present[entry.Path] = struct{}{}
+	}
+	merged := slices.Clone(candidate.Entries)
+	added := false
+	for _, entry := range base.Entries {
+		if !isStrippedPath(entry.Path, stripped) {
+			continue
+		}
+		if _, exists := present[entry.Path]; exists {
+			continue
+		}
+		merged = append(merged, entry)
+		added = true
+	}
+	if !added {
+		return candidate
+	}
+	slices.SortFunc(merged, func(a, b l0.TreeEntry) int {
+		return cmp.Compare(a.Path, b.Path)
+	})
+	return l0.TreeManifest{
+		ObjectFormat: candidate.ObjectFormat,
+		Entries:      merged,
 	}
 }
 

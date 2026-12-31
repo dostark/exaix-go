@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -238,5 +239,46 @@ func TestFixValidateManifestDirectEnumsAndBounds(t *testing.T) {
 				t.Fatalf("error = %q, want substring %q", err.Error(), tt.wantSub)
 			}
 		})
+	}
+}
+
+func TestRestoreStrippedEntries(t *testing.T) {
+	t.Parallel()
+	const (
+		oid1 = l0.GitOID("1111111111111111111111111111111111111111")
+		oid2 = l0.GitOID("2222222222222222222222222222222222222222")
+		oid3 = l0.GitOID("3333333333333333333333333333333333333333")
+		oid4 = l0.GitOID("4444444444444444444444444444444444444444")
+	)
+	base := l0.TreeManifest{
+		ObjectFormat: l0.GitObjectFormatSHA1,
+		Entries: []l0.TreeEntry{
+			{Path: ".mcp.json", Kind: l0.TreeEntryKindFile, Mode: 0o100644, GitOID: oid1},
+			{Path: "src/a.txt", Kind: l0.TreeEntryKindFile, Mode: 0o100644, GitOID: oid2},
+		},
+	}
+	candidateAbsent := l0.TreeManifest{
+		ObjectFormat: l0.GitObjectFormatSHA1,
+		Entries: []l0.TreeEntry{
+			{Path: "src/a.txt", Kind: l0.TreeEntryKindFile, Mode: 0o100644, GitOID: oid3},
+		},
+	}
+	restored := RestoreStrippedEntries(base, candidateAbsent, []string{".mcp.json"})
+	if len(restored.Entries) != 2 || restored.Entries[0].Path != ".mcp.json" ||
+		restored.Entries[0].GitOID != base.Entries[0].GitOID {
+		t.Fatalf("RestoreStrippedEntries absent = %+v, want .mcp.json restored", restored.Entries)
+	}
+
+	// If a delegate recreated .mcp.json with modified content, preserve its entry so scope check catches it.
+	candidateRecreated := l0.TreeManifest{
+		ObjectFormat: l0.GitObjectFormatSHA1,
+		Entries: []l0.TreeEntry{
+			{Path: ".mcp.json", Kind: l0.TreeEntryKindFile, Mode: 0o100644, GitOID: oid4},
+			{Path: "src/a.txt", Kind: l0.TreeEntryKindFile, Mode: 0o100644, GitOID: oid3},
+		},
+	}
+	kept := RestoreStrippedEntries(base, candidateRecreated, []string{".mcp.json"})
+	if len(kept.Entries) != 2 || kept.Entries[0].GitOID != oid4 {
+		t.Fatalf("RestoreStrippedEntries recreated = %+v, want delegate entry preserved", kept.Entries)
 	}
 }

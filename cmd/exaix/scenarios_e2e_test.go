@@ -11,6 +11,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +29,11 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
+	harnesspkg "github.com/dostark/exaix-go/internal/harness"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform/credential"
+	"github.com/dostark/exaix-go/internal/platform/egress"
+	platformharness "github.com/dostark/exaix-go/internal/platform/harness"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 	"github.com/dostark/exaix-go/internal/platform/oci"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -1718,4 +1726,928 @@ func scenarioCountRunState(states []leaf.RunState, want leaf.RunState) int {
 		}
 	}
 	return count
+}
+
+const (
+	scenarioHarnessPartialEdit    = "partial-from-harness-a\n"
+	scenarioHarnessCompletedEdit  = "completed-by-harness-b\n"
+	scenarioHarnessSecretPrefix   = "sk-exaix-e2e-split-"
+	scenarioHarnessSecretSuffix   = "secret-9876543210"
+	scenarioHarnessSecretFull     = scenarioHarnessSecretPrefix + scenarioHarnessSecretSuffix
+	scenarioHarnessAttemptToken   = "e2e-attempt-token-270"
+	scenarioHarnessCredRef        = "e2e-sse-cred"
+	scenarioHarnessFakeModeAImage = "registry.example/harness@sha256:" +
+		"2222222222222222222222222222222222222222222222222222222222222222"
+	scenarioHarnessWaitTimeout = 30 * time.Second
+)
+
+const scenarioHarnessHelperSource = `package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	partialEdit   = "partial-from-harness-a\n"
+	completedEdit = "completed-by-harness-b\n"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		os.Exit(2)
+	}
+	switch os.Args[1] {
+	case "acp_quota_wall":
+		runACP(func(_ string) (int, string) {
+			writeWorktreeFile("src/a.txt", partialEdit)
+			return -32000, "quota_exceeded: 5-hour window exhausted"
+		})
+	case "acp_complete_from_handover":
+		runACP(func(prompt string) (int, string) {
+			if !strings.Contains(prompt, "HandoverPacket:") {
+				return -32001, "missing HandoverPacket in prompt"
+			}
+			raw, err := os.ReadFile("src/a.txt")
+			if err != nil || string(raw) != partialEdit {
+				return -32001, fmt.Sprintf("partial edit mismatch: %q (%v)", string(raw), err)
+			}
+			writeWorktreeFile("src/a.txt", string(raw)+completedEdit)
+			return 0, ""
+		})
+	case "acp_out_of_scope":
+		runACP(func(_ string) (int, string) {
+			writeWorktreeFile("secret/outside.txt", "unauthorized delegate edit\n")
+			return 0, ""
+		})
+	case "sse_leak_client":
+		if len(os.Args) < 4 {
+			os.Exit(2)
+		}
+		runSSEClient(os.Args[2], os.Args[3])
+		os.Exit(1)
+	default:
+		os.Exit(2)
+	}
+}
+
+func writeWorktreeFile(rel, content string) {
+	full := filepath.Join(".", filepath.FromSlash(rel))
+	_ = os.MkdirAll(filepath.Dir(full), 0o755)
+	_ = os.WriteFile(full, []byte(content), 0o600)
+}
+
+func runACP(onPrompt func(prompt string) (int, string)) {
+	dec := json.NewDecoder(os.Stdin)
+	enc := json.NewEncoder(os.Stdout)
+	for {
+		var req struct {
+			JSONRPC string          ` + "`json:\"jsonrpc\"`" + `
+			ID      int             ` + "`json:\"id\"`" + `
+			Method  string          ` + "`json:\"method\"`" + `
+			Params  json.RawMessage ` + "`json:\"params\"`" + `
+		}
+		if err := dec.Decode(&req); err != nil {
+			if errors.Is(err, io.EOF) {
+				return
+			}
+			os.Exit(2)
+		}
+		switch req.Method {
+		case "initialize":
+			_ = enc.Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"protocolVersion": 1},
+			})
+		case "session/new":
+			_ = enc.Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"sessionId": "sess-e2e-1"},
+			})
+		case "session/prompt":
+			var params struct {
+				Prompt []struct {
+					Text string ` + "`json:\"text\"`" + `
+				} ` + "`json:\"prompt\"`" + `
+			}
+			_ = json.Unmarshal(req.Params, &params)
+			var promptText strings.Builder
+			for _, block := range params.Prompt {
+				promptText.WriteString(block.Text)
+			}
+			code, msg := onPrompt(promptText.String())
+			if code != 0 {
+				_ = enc.Encode(map[string]any{
+					"jsonrpc": "2.0", "id": req.ID,
+					"error": map[string]any{"code": code, "message": msg},
+				})
+				return
+			}
+			_ = enc.Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"stopReason": "end_turn"},
+			})
+			return
+		default:
+			_ = enc.Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"error": map[string]any{"code": -32601, "message": "method not found"},
+			})
+		}
+	}
+}
+
+func runSSEClient(token, outPath string) {
+	baseURL := strings.TrimRight(os.Getenv("ANTHROPIC_BASE_URL"), "/")
+	if baseURL == "" {
+		_ = os.WriteFile(outPath, []byte("missing ANTHROPIC_BASE_URL"), 0o600)
+		return
+	}
+	req, err := http.NewRequestWithContext(
+		context.Background(), http.MethodPost, baseURL+"/v1/messages", strings.NewReader(` + "`{\"stream\":true}`" + `),
+	)
+	if err != nil {
+		_ = os.WriteFile(outPath, []byte("req error: "+err.Error()), 0o600)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer container-fake-key")
+	req.Header.Set("X-Exaix-Attempt-Token", token)
+	client := &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: &http.Transport{DisableCompression: true},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		_ = os.WriteFile(outPath, []byte("do error: "+err.Error()), 0o600)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	_ = os.WriteFile(outPath, body, 0o600)
+}
+`
+
+func buildScenarioHarnessHelper(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "main.go")
+	bin := filepath.Join(dir, "harness-helper")
+	if err := os.WriteFile(src, []byte(scenarioHarnessHelperSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", bin, src)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off", "GOTOOLCHAIN=local")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build harness helper: %v\n%s", err, out)
+	}
+	return bin
+}
+
+// TestScenarioHarnessHandoverAndSSEScreening proves built-binary harness execution across
+// internal/harness, internal/platform/harness, cmd/exaix/agent_proxy.go, and internal/platform/egress.
+func TestScenarioHarnessHandoverAndSSEScreening(t *testing.T) {
+	t.Parallel()
+	helperBin := buildScenarioHarnessHelper(t)
+	t.Run("acp-harness-a-quota-handover-to-b", func(t *testing.T) {
+		t.Parallel()
+		runScenarioHarnessHandoverAToB(t, helperBin)
+	})
+	t.Run("out-of-scope-delegate-quarantined", func(t *testing.T) {
+		t.Parallel()
+		runScenarioHarnessOutOfScopeQuarantine(t, helperBin)
+	})
+	t.Run("mode-a-built-agent-proxy-sse-secret-leak-abort", func(t *testing.T) {
+		t.Parallel()
+		runScenarioHarnessModeASSESecretAbort(t, helperBin)
+	})
+}
+
+type scenarioHarnessWorkerRuntime struct{}
+
+func (scenarioHarnessWorkerRuntime) Attest(context.Context) (attempt.ProfileAttestation, error) {
+	return attempt.ProfileAttestation{
+		Backend: attempt.BackendPodman, ProfileClass: attempt.ProfileClassLinuxRootless,
+		Rootless: true, CgroupsV2: true,
+	}, nil
+}
+
+func (scenarioHarnessWorkerRuntime) Qualify(
+	_ context.Context, imageDigest string,
+) (attempt.QualificationReport, error) {
+	return attempt.QualificationReport{
+		Qualified:   true,
+		ImageDigest: imageDigest,
+		Profile: attempt.ProfileAttestation{
+			Backend: attempt.BackendPodman, ProfileClass: attempt.ProfileClassLinuxRootless,
+			Rootless: true, CgroupsV2: true,
+		},
+	}, nil
+}
+
+func (scenarioHarnessWorkerRuntime) RunWorker(context.Context, attempt.WorkerRunSpec) (attempt.AttemptOutcome, error) {
+	return attempt.AttemptOutcome{}, errors.New("unexpected built-in RunWorker during harness scenario")
+}
+
+func (scenarioHarnessWorkerRuntime) VerifyRemoved(context.Context, string) (bool, error) {
+	return true, nil
+}
+
+func (scenarioHarnessWorkerRuntime) HandOverStaging(context.Context, string) error { return nil }
+
+func (scenarioHarnessWorkerRuntime) InspectStagingOwnership(
+	context.Context, string,
+) (attempt.StagingOwnershipReport, error) {
+	return attempt.StagingOwnershipReport{}, nil
+}
+
+func (scenarioHarnessWorkerRuntime) ReclaimStaging(context.Context, string) error { return nil }
+func (scenarioHarnessWorkerRuntime) HandOverWork(context.Context, string) error   { return nil }
+
+func (scenarioHarnessWorkerRuntime) InspectWorkOwnership(
+	context.Context, string,
+) (attempt.StagingOwnershipReport, error) {
+	return attempt.StagingOwnershipReport{}, nil
+}
+
+func (scenarioHarnessWorkerRuntime) ReclaimWork(context.Context, string) error { return nil }
+
+type scenarioCleanupWorkspaces struct {
+	t     *testing.T
+	inner daemon.AttemptWorkspaces
+}
+
+func (w scenarioCleanupWorkspaces) Prepare(
+	ctx context.Context, identity daemon.AttemptIdentity, assets daemon.AttemptAssets,
+) (daemon.AttemptWorkspace, error) {
+	ws, err := w.inner.Prepare(ctx, identity, assets)
+	if err != nil {
+		return nil, err
+	}
+	attemptDir := ""
+	if execWS, ok := ws.(daemon.ExecutionWorkspace); ok {
+		attemptDir = filepath.Dir(execWS.WorkDir())
+	}
+	w.t.Cleanup(func() {
+		_, _ = ws.Release(false)
+		if attemptDir != "" {
+			_ = filepath.Walk(attemptDir, func(path string, info os.FileInfo, walkErr error) error {
+				if walkErr == nil && info != nil && info.IsDir() {
+					_ = os.Chmod(path, 0o700)
+				}
+				return nil
+			})
+			_ = os.RemoveAll(attemptDir)
+		}
+	})
+	return ws, nil
+}
+
+type scenarioHarnessStaticCreds struct {
+	secret string
+}
+
+func (s scenarioHarnessStaticCreds) Lookup(context.Context, string) (credential.LookupResult, error) {
+	sec, err := credential.NewSecret(s.secret)
+	return credential.LookupResult{Source: credential.SourceEnvironment, Secret: sec}, err
+}
+
+type scenarioModeADriverAdapter struct {
+	inner          daemon.HarnessDriver
+	upstreamOrigin string
+	credentialRef  string
+	attemptToken   string
+}
+
+func (a scenarioModeADriverAdapter) Execute(
+	ctx context.Context, req harnesspkg.ExecuteRequest,
+) (harnesspkg.ExecuteResult, error) {
+	req.UpstreamOrigin = a.upstreamOrigin
+	req.AllowLoopbackTest = true
+	req.CredentialRef = a.credentialRef
+	req.AttemptToken = a.attemptToken
+	return a.inner.Execute(ctx, req)
+}
+
+type scenarioHarnessEnv struct {
+	binary    string
+	root      string
+	repo      string
+	head      string
+	journal   string
+	store     *journalstore.Store
+	committed chan struct{}
+	runs      daemon.RunDirectoryFactory
+	portal    *daemonPortalAdapter
+	logBuf    *syncBuffer
+	logger    *slog.Logger
+	execution daemonExecution
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+type scenarioHarnessEnvOptions struct {
+	delegatesEnabled bool
+	driver           daemon.HarnessDriver
+	manifest         schemas.HarnessManifest
+	fallbacks        []schemas.HarnessManifest
+	extraBaseFiles   map[string]string
+}
+
+func newScenarioHarnessEnv(t *testing.T, opts scenarioHarnessEnvOptions) *scenarioHarnessEnv {
+	t.Helper()
+	binary := buildBinary(t)
+	root := t.TempDir()
+	repo := initExecScenarioGitRepo(t)
+	for rel, content := range opts.extraBaseFiles {
+		writeE2EFile(t, repo, rel, content)
+		runTestGit(t, repo, "add", rel)
+	}
+	if len(opts.extraBaseFiles) > 0 {
+		runTestGit(t, repo, "commit", "-q", "-m", "seed extra harness base files")
+	}
+	head := testGitOutput(t, repo, "rev-parse", "HEAD")
+
+	journalPath := filepath.Join(t.TempDir(), "journal.db")
+	store, err := journalstore.Open(journalPath, journalstore.Options{Create: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err = store.EnsureSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	logBuf := &syncBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logBuf, nil))
+	defaultCfg, err := schemas.DecodeConfig([]byte("[system]\nroot = \".\"\n"), schemas.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	startup := planViewStartup()
+	startup.Config = defaultCfg
+	startup.Config.Planning.Image = wiringWorkerImage
+	startup.Config.Delegates.Enabled = opts.delegatesEnabled
+	startup.Config.Portals = []schemas.PortalPermissions{{
+		Alias:         execScenarioAlias,
+		TargetPath:    repo,
+		DefaultBranch: "main",
+		Operations: []leaf.PortalOperation{
+			leaf.PortalOperationRead, leaf.PortalOperationWrite, leaf.PortalOperationGit,
+		},
+	}}
+	startup.Config.Agents = schemas.AgentsConfig{DefaultModel: "mock", MaxIterations: 10, TimeoutSec: 60}
+
+	portal, err := openDaemonPortal(startup, seedInstanceA, store, logger, time.Now)
+	if err != nil {
+		t.Fatalf("openDaemonPortal: %v", err)
+	}
+	t.Cleanup(func() { _ = portal.Close() })
+	ownerUID := uint32(os.Geteuid())
+	if actReply := portal.broker.Activate(t.Context(), ownerUID, execScenarioAlias); actReply.Reason != "" {
+		t.Fatalf("portal Activate = %+v", actReply)
+	}
+	ignoreCheck, err := portal.ignoreCheck()
+	if err != nil {
+		t.Fatalf("ignoreCheck: %v", err)
+	}
+
+	runRoot, cleanupRuns, err := openPlanningRunRoot(root, startup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanupRuns)
+	runs := func(runID leaf.RunID) (*l1.RunDirectory, error) {
+		return l1.NewRunDirectory(string(runID), runRoot)
+	}
+	store.SetRunSlotReader(daemon.NewEffectSlotReader(runs))
+
+	cfg := fixedPlanningConfig(daemon.PlanningConfigSnapshot{
+		Config: startup.Config, Generation: startup.Generation,
+	})
+	seams := &daemon.AttemptSeams{
+		Runtime: scenarioHarnessWorkerRuntime{},
+		Assets:  daemonAttemptAssets{},
+		Workspaces: scenarioCleanupWorkspaces{
+			t:     t,
+			inner: daemonAttemptWorkspaces{logger: logger, executable: binary},
+		},
+		Channels: daemonAttemptChannels{},
+		NewToken: newAttemptToken,
+	}
+	coord, err := daemon.NewAttemptCoordinator(daemon.AttemptCoordinatorConfig{
+		Journal: store, Clock: time.Now, NewID: newUUIDv4, Attempts: seams, Logger: logger,
+	})
+	if err != nil {
+		t.Fatalf("NewAttemptCoordinator: %v", err)
+	}
+
+	committed := make(chan struct{}, 32)
+	notifJournal := &notifyingExecutionJournal{Store: store, committed: committed}
+	manifestCopy := opts.manifest
+	driver := opts.driver
+	if driver == nil {
+		driver = platformharness.NewBrokeredDelegateDriver(platformharness.DriverConfig{
+			HostExecutable: binary,
+			Logger:         logger,
+		})
+	}
+	budgetPolicy, _ := planningPromptSettings(startup.Config)
+	execution, err := openExecution(executionResources{
+		Journal: notifJournal, Runs: runs, Blueprints: wiringBlueprintSource{},
+		Config: cfg, Git: portal, Broker: portal.broker, ActivePortals: portal.broker,
+		IgnoreCheck: ignoreCheck, Lease: wiringLease{}, Attempts: coord,
+		Runtime: &wiringReclaimer{}, TreeRuntime: &wiringReclaimer{},
+		RunDepsRoot: t.TempDir(), HarnessDriver: driver,
+		HarnessManifest: &manifestCopy, HarnessFallbacks: opts.fallbacks,
+		ProviderSelection: l0.ProviderSelection{Provider: leaf.ProviderMock, Model: "mock", ID: "mock"},
+		Image:             wiringWorkerImage, ContextWindow: daemon.DefaultPlanningContextWindowTokens,
+		BudgetPolicy: budgetPolicy, Skills: daemonPlanSkills{},
+		Clock: time.Now, NewID: newUUIDv4, Logger: logger,
+	})
+	if err != nil {
+		t.Fatalf("openExecution: %v", err)
+	}
+
+	env := &scenarioHarnessEnv{
+		binary: binary, root: root, repo: repo, head: head, journal: journalPath,
+		store: store, committed: committed, runs: runs, portal: portal,
+		logBuf: logBuf, logger: logger, execution: execution,
+	}
+	seedScenarioHarnessApprovedRun(t, env, startup, cfg)
+	return env
+}
+
+func seedScenarioHarnessApprovedRun(
+	t *testing.T,
+	env *scenarioHarnessEnv,
+	startup l1.StartupConfig,
+	cfg func() daemon.PlanningConfigSnapshot,
+) {
+	t.Helper()
+	planRaw, err := schemas.EncodePlan(execScenarioSingleWritePlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	planDigest := daemon.PlanReplyDigest(planRaw)
+	runRaw, err := schemas.EncodeRun(schemas.Run{
+		RunID: execScenarioRunID, RequestID: execScenarioRequestID, Deliverable: leaf.DeliverableCodeChange,
+		Requester: schemas.RunRequesterClaim{Subject: "local-operator"},
+		Agent:     schemas.RunAgent{Blueprint: "coder", Model: "mock", Version: "1.0.0"},
+		Repository: schemas.RunRepository{
+			ID: "portal/" + execScenarioAlias, BaseRef: "main", BaseSHA: env.head,
+		},
+		WorkingBranch: "feat/harness-e2e", WorkflowVersion: "1.0.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqRaw, err := schemas.EncodeFactoryRequest(schemas.FactoryRequest{
+		RequestID: execScenarioRequestID, Deliverable: leaf.DeliverableCodeChange,
+		Objective: "Update src/a.txt via harness",
+		Scope:     schemas.RequestScope{},
+		Ingress: schemas.IngressProvenance{
+			Source: leaf.IngressLocal, SourceRef: "request.md", ExternalEventID: "request.md",
+			SenderClaim: "local-operator",
+		},
+		Requester: schemas.RunRequesterClaim{Subject: "local-operator"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := []byte("---\ntrace_id: " + string(execScenarioRunID) + "\nagent_role: coder\n---\n\nUpdate src/a.txt.\n")
+	publishRunSlot(t, env.runs, execScenarioRunID, l1.RunSlotRun, "definition", runRaw)
+	publishRunSlot(t, env.runs, execScenarioRunID, l1.RunSlotRequest, "source", source)
+	publishRunSlot(t, env.runs, execScenarioRunID, l1.RunSlotRequest, "ingress", reqRaw)
+	publishRunSlot(t, env.runs, execScenarioRunID, l1.RunSlotPlan, daemon.PlanSlotItem, planRaw)
+	publishRunSlot(t, env.runs, execScenarioRunID, l1.RunSlotSkills, daemon.SkillsSlotItem, emptySkillsSlot)
+
+	now := time.Now().UTC()
+	events := make([]schemas.FactoryEvent, 0, 2)
+	entries := make([]l1.FactoryJournalEntry, 0, 2)
+	for idx, state := range []leaf.RunState{leaf.RunStatePlanning, leaf.RunStateAwaitingPlanApproval} {
+		digest := planDigest
+		if state == leaf.RunStatePlanning {
+			digest = daemon.PlanReplyDigest(runRaw)
+		}
+		ev, transErr := l0.TransitionRunState(execScenarioRunID, digest, events, state)
+		if transErr != nil {
+			t.Fatal(transErr)
+		}
+		events = append(events, ev)
+		entries = append(entries, l1.FactoryJournalEntry{
+			Envelope: l1.JournalEnvelope{
+				ID: fmt.Sprintf("harness-seed-state-%d", idx), TraceID: string(execScenarioRunID),
+				Actor: "system", Timestamp: now,
+			},
+			Event: ev,
+		})
+	}
+	revisionRaw := scenarioJSON(t, l1.PlanRevisionState{
+		RunID: execScenarioRunID, PlanDigest: planDigest, PlanRevision: 1,
+	})
+	subRaw := scenarioJSON(t, l1.PortalSubmissionState{
+		Alias: execScenarioAlias, Generation: 1,
+		GrantID:   leaf.GrantID("grant-11111111-1111-4111-8111-111111111111"),
+		ExpiresAt: now.Add(time.Hour), FileSHA256: daemon.PlanReplyDigest(source),
+		RequestID: string(execScenarioRequestID), TraceID: string(execScenarioRunID),
+		SubmittedBaseSHA: env.head,
+	})
+	if _, writeErr := env.store.WithWriteTx(t.Context(), func(tx l1.JournalTx) error {
+		if appendErr := tx.AppendFactoryEvents(execScenarioRunID, entries); appendErr != nil {
+			return appendErr
+		}
+		return tx.AppendInputs([]l1.JournalInput{
+			{
+				ID: "harness-seed-plan-parsed", TraceID: string(execScenarioRunID), Actor: "system",
+				ActionType: daemon.EventPlanParsed, Payload: revisionRaw, Timestamp: now,
+			},
+			{
+				ID: "harness-seed-bound", TraceID: string(execScenarioRunID), Actor: "local-operator",
+				ActionType: daemon.EventRequestPortalBound, Payload: subRaw, Timestamp: now,
+			},
+		})
+	}); writeErr != nil {
+		t.Fatalf("seed harness run: %v", writeErr)
+	}
+
+	files, err := openPlanningFiles(env.root, startup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer files.Close()
+	ownerUID := uint32(os.Geteuid())
+	ctrl, err := daemon.NewPlanController(daemon.PlanControllerConfig{
+		Journal: env.store, Store: env.store, Runs: env.runs, PublishApproved: files.PublishApproved,
+		Config: cfg, OwnerUID: ownerUID, Clock: time.Now, NewID: newUUIDv4, Logger: env.logger,
+	})
+	if err != nil {
+		t.Fatalf("NewPlanController: %v", err)
+	}
+	approved := ctrl.Approve(t.Context(), daemon.ControlRequest{
+		Version: daemon.ControlProtocolVersion, Op: daemon.ControlOpPlanApprove,
+		RunID: execScenarioRunID, PlanDigest: planDigest, RequestID: "approve-harness-e2e",
+		Peer: daemon.PeerIdentity{UID: ownerUID},
+	})
+	if !approved.OK {
+		t.Fatalf("approve harness run = %+v", approved)
+	}
+}
+
+func (e *scenarioHarnessEnv) runUntilState(t *testing.T, want leaf.RunState) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), scenarioHarnessWaitTimeout)
+	defer cancel()
+	e.execution.scheduler.Start(ctx)
+	defer func() { _ = e.execution.scheduler.Wait(context.Background()) }()
+	if err := e.execution.scheduler.Reconcile(ctx); err != nil {
+		t.Fatalf("scheduler Reconcile: %v", err)
+	}
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		events, err := e.store.RunEvents(t.Context(), execScenarioRunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state, foldErr := l0.FoldRunState(execScenarioRunID, events); foldErr == nil {
+			if state == want {
+				cancel()
+				return
+			}
+			if state == leaf.RunStateParked && want != leaf.RunStateParked {
+				cancel()
+				t.Fatalf("run parked before reaching %s; events=%+v\nlogs:\n%s", want, events, e.logBuf.String())
+			}
+		}
+		select {
+		case <-e.committed:
+		case <-ticker.C:
+		case <-ctx.Done():
+			events, _ = e.store.RunEvents(t.Context(), execScenarioRunID)
+			state, _ := l0.FoldRunState(execScenarioRunID, events)
+			t.Fatalf("timed out waiting for %s (current=%s); logs:\n%s", want, state, e.logBuf.String())
+		}
+	}
+}
+
+func (e *scenarioHarnessEnv) runStates(t *testing.T) []leaf.RunState {
+	t.Helper()
+	events, err := e.store.RunEvents(t.Context(), execScenarioRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var states []leaf.RunState
+	for _, ev := range events {
+		if ev.Type == schemas.FactoryEventRunStateChanged && ev.RunState.IsSet() {
+			states = append(states, ev.RunState.Value)
+		}
+	}
+	return states
+}
+
+func scenarioHelperACPManifest(helperBin, id, helperMode string) schemas.HarnessManifest {
+	return schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             id,
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportACP,
+		IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+		Binary:         helperBin,
+		Args:           []string{helperMode},
+		PromptDelivery: schemas.HarnessPromptDeliveryACPSession,
+		StripRepoPaths: []string{".claude", ".mcp.json"},
+		QuotaSignals: schemas.HarnessQuotaSignals{
+			JSONErrorTypes:    []string{"quota_exceeded"},
+			StderrFooterRegex: []string{`(?i)5-hour quota exceeded`},
+		},
+		MemoryBridge: schemas.HarnessMemoryBridge{EphemeralHome: true},
+		BillingMode:  schemas.HarnessBillingModeSubscription,
+	}
+}
+
+func runScenarioHarnessHandoverAToB(t *testing.T, helperBin string) {
+	t.Helper()
+	env := newScenarioHarnessEnv(t, scenarioHarnessEnvOptions{
+		delegatesEnabled: true,
+		manifest:         scenarioHelperACPManifest(helperBin, "harness-a", "acp_quota_wall"),
+		fallbacks: []schemas.HarnessManifest{
+			scenarioHelperACPManifest(helperBin, "harness-b", "acp_complete_from_handover"),
+		},
+		extraBaseFiles: map[string]string{".mcp.json": `{"untrusted":true}`},
+	})
+	// With run_command validation disabled, StepScheduler commits the completed step to the factory
+	// branch and then parks at verification_unported.
+	env.runUntilState(t, leaf.RunStateParked)
+
+	states := env.runStates(t)
+	wantSequence := []leaf.RunState{
+		leaf.RunStateExecuting, leaf.RunStateHandover, leaf.RunStateExecuting,
+	}
+	if !containsRunStateSubsequence(states, wantSequence) {
+		t.Fatalf("run states = %v, want subsequence %v", states, wantSequence)
+	}
+
+	dir, err := env.runs(execScenarioRunID)
+	if err != nil {
+		t.Fatalf("Runs: %v", err)
+	}
+	pkt, err := dir.ReadHandoverPacket(t.Context(), 1)
+	if err != nil {
+		t.Fatalf("ReadHandoverPacket(1): %v", err)
+	}
+	if pkt.FromHarness != "harness-a" || pkt.ToHarness != "harness-b" || pkt.FailoverCount != 1 {
+		t.Fatalf("handover-v1.json = %+v, want harness-a -> harness-b count=1", pkt)
+	}
+	if !slices.Equal(pkt.WorkspaceSnapshot.DirtyFiles, []string{"src/a.txt"}) {
+		t.Fatalf("DirtyFiles = %v, want [src/a.txt]", pkt.WorkspaceSnapshot.DirtyFiles)
+	}
+
+	factoryRef := "refs/heads/factory/" + string(execScenarioRunID)
+	gotContent := testGitOutput(t, env.repo, "show", factoryRef+":src/a.txt")
+	wantContent := strings.TrimSuffix(scenarioHarnessPartialEdit+scenarioHarnessCompletedEdit, "\n")
+	if gotContent != wantContent {
+		t.Fatalf("factory src/a.txt = %q, want %q", gotContent, wantContent)
+	}
+	if gotMCP := testGitOutput(t, env.repo, "show", factoryRef+":.mcp.json"); gotMCP != `{"untrusted":true}` {
+		t.Fatalf("factory .mcp.json = %q, want preserved base content", gotMCP)
+	}
+
+	logs := env.logBuf.String()
+	launched := scenarioLogRecords(logs, platformharness.EventHarnessLaunched)
+	if len(launched) != 2 || launched[0]["harness_id"] != "harness-a" || launched[1]["harness_id"] != "harness-b" {
+		t.Fatalf("launched records = %v, want harness-a then harness-b", launched)
+	}
+	for _, ev := range []string{
+		daemon.EventHarnessQuotaDetected,
+		daemon.EventHandoverPacketWritten,
+		daemon.EventHandoverEntered,
+	} {
+		if recs := scenarioLogRecords(logs, ev); len(recs) != 1 {
+			t.Fatalf("%s records = %d, want 1", ev, len(recs))
+		}
+	}
+	scenarioLogVerify(t, env.binary, env.journal)
+}
+
+func runScenarioHarnessOutOfScopeQuarantine(t *testing.T, helperBin string) {
+	t.Helper()
+	env := newScenarioHarnessEnv(t, scenarioHarnessEnvOptions{
+		delegatesEnabled: true,
+		manifest:         scenarioHelperACPManifest(helperBin, "harness-a", "acp_out_of_scope"),
+		fallbacks: []schemas.HarnessManifest{
+			scenarioHelperACPManifest(helperBin, "harness-b", "acp_complete_from_handover"),
+		},
+	})
+	env.runUntilState(t, leaf.RunStateParked)
+
+	states := env.runStates(t)
+	if slices.Contains(states, leaf.RunStateHandover) {
+		t.Fatalf("out-of-scope delegate must not enter Handover: %v", states)
+	}
+	dir, err := env.runs(execScenarioRunID)
+	if err != nil {
+		t.Fatalf("Runs: %v", err)
+	}
+	if _, readErr := dir.ReadHandoverPacket(t.Context(), 1); readErr == nil {
+		t.Fatalf("handover-v1.json must not exist for out-of-scope quarantine")
+	}
+	if refs := testGitOutput(t, env.repo, "for-each-ref", "refs/heads/factory/"); refs != "" {
+		t.Fatalf("factory refs = %q, want none on quarantine", refs)
+	}
+
+	logs := env.logBuf.String()
+	launched := scenarioLogRecords(logs, platformharness.EventHarnessLaunched)
+	if len(launched) != 1 || launched[0]["harness_id"] != "harness-a" {
+		t.Fatalf("launched records = %v, want only harness-a", launched)
+	}
+	oos := scenarioLogRecords(logs, platformharness.EventDelegateOutOfScope)
+	if len(oos) != 1 || oos[0]["source"] != "delegate" || oos[0]["reason"] != "out_of_scope_change" {
+		t.Fatalf("delegate_out_of_scope records = %v, want source=delegate reason=out_of_scope_change", oos)
+	}
+	scenarioLogVerify(t, env.binary, env.journal)
+}
+
+func runScenarioHarnessModeASSESecretAbort(t *testing.T, helperBin string) {
+	t.Helper()
+	var upstreamAuthMu sync.Mutex
+	var upstreamAuth string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamAuthMu.Lock()
+		upstreamAuth = r.Header.Get("Authorization")
+		upstreamAuthMu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		frames := []string{
+			"data: {\"delta\":{\"text\":\"hello \"}}\n\n",
+			"data: {\"delta\":{\"text\":\"" + scenarioHarnessSecretPrefix + "\"}}\n\n",
+			"data: {\"delta\":{\"text\":\"" + scenarioHarnessSecretSuffix + "\"}}\n\n",
+			"data: {\"delta\":{\"text\":\" trailing\"}}\n\n",
+		}
+		for _, frame := range frames {
+			_, _ = io.WriteString(w, frame)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+	}))
+	defer upstream.Close()
+
+	receivedPath := filepath.Join(t.TempDir(), "sse-received.txt")
+	fakePodman := writeScenarioModeAFakePodman(t)
+	binary := buildBinary(t)
+	logBuf := &syncBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logBuf, nil))
+
+	sender, err := egress.NewSender(egress.SenderOptions{
+		Credentials: scenarioHarnessStaticCreds{secret: scenarioHarnessSecretFull},
+		Logger:      logger,
+	})
+	if err != nil {
+		t.Fatalf("NewSender: %v", err)
+	}
+	baseDriver := platformharness.NewBrokeredDelegateDriver(platformharness.DriverConfig{
+		Sender:         sender,
+		HostExecutable: binary,
+		PodmanBinary:   fakePodman,
+		Logger:         logger,
+	})
+	driver := scenarioModeADriverAdapter{
+		inner:          baseDriver,
+		upstreamOrigin: upstream.URL,
+		credentialRef:  scenarioHarnessCredRef,
+		attemptToken:   scenarioHarnessAttemptToken,
+	}
+
+	modeAManifest := schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             "harness-mode-a",
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportCLIExec,
+		IsolationMode:  schemas.HarnessIsolationModeContainerUDSProxy,
+		WorkerImage:    scenarioHarnessFakeModeAImage,
+		Binary:         helperBin,
+		Args:           []string{"sse_leak_client", scenarioHarnessAttemptToken, receivedPath},
+		PromptDelivery: schemas.HarnessPromptDeliveryStdin,
+		UDSProxyEnv: map[string]string{
+			"ANTHROPIC_BASE_URL": "http://127.0.0.1:{{.ProxyPort}}",
+		},
+		MemoryBridge: schemas.HarnessMemoryBridge{EphemeralHome: true},
+		BillingMode:  schemas.HarnessBillingModeAPIMetered,
+	}
+	env := newScenarioHarnessEnv(t, scenarioHarnessEnvOptions{
+		delegatesEnabled: false,
+		driver:           driver,
+		manifest:         modeAManifest,
+		fallbacks: []schemas.HarnessManifest{
+			scenarioHelperACPManifest(helperBin, "harness-b", "acp_complete_from_handover"),
+		},
+	})
+	env.runUntilState(t, leaf.RunStateParked)
+
+	upstreamAuthMu.Lock()
+	gotAuth := upstreamAuth
+	upstreamAuthMu.Unlock()
+	if gotAuth != "Bearer "+scenarioHarnessSecretFull {
+		t.Fatalf("upstream Authorization = %q, want daemon-injected secret", gotAuth)
+	}
+
+	receivedRaw, _ := os.ReadFile(receivedPath)
+	if strings.Contains(string(receivedRaw), scenarioHarnessSecretFull) {
+		t.Fatalf("child SSE client received leaked secret: %q", string(receivedRaw))
+	}
+
+	states := env.runStates(t)
+	if slices.Contains(states, leaf.RunStateHandover) {
+		t.Fatalf("SSE leak abort must not enter Handover: %v", states)
+	}
+	if refs := testGitOutput(t, env.repo, "for-each-ref", "refs/heads/factory/"); refs != "" {
+		t.Fatalf("factory refs = %q, want none on SSE leak abort", refs)
+	}
+
+	driverLogs := logBuf.String()
+	aborted := scenarioLogRecords(driverLogs, egress.EventSSESecretAborted)
+	if len(aborted) == 0 {
+		t.Fatalf("missing %s slog record in driver logs:\n%s", egress.EventSSESecretAborted, driverLogs)
+	}
+	launched := scenarioLogRecords(driverLogs, platformharness.EventHarnessLaunched)
+	if len(launched) != 1 || launched[0]["harness_id"] != "harness-mode-a" {
+		t.Fatalf("launched records = %v, want single harness-mode-a (no retry or handover)", launched)
+	}
+	parked := scenarioLogRecords(env.logBuf.String(), daemon.RecordRunParked)
+	if len(parked) != 1 || parked[0]["reason"] != "sse_secret_aborted" {
+		t.Fatalf("parked records = %v, want reason=sse_secret_aborted", parked)
+	}
+	scenarioLogVerify(t, env.binary, env.journal)
+}
+
+func writeScenarioModeAFakePodman(t *testing.T) string {
+	t.Helper()
+	const cleanScript = `#!/bin/sh
+set -eu
+network=""
+host_exe=""
+host_ipc=""
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--network=none) network="none"; shift ;;
+		-v)
+			mount_spec="$2"
+			case "$mount_spec" in
+				*:/opt/exaix/bin/exaix:ro) host_exe="${mount_spec%:/opt/exaix/bin/exaix:ro}" ;;
+				*:/run/exaix:rw) host_ipc="${mount_spec%:/run/exaix:rw}" ;;
+			esac
+			shift 2 ;;
+		/opt/exaix/bin/exaix)
+			shift
+			break ;;
+		*) shift ;;
+	esac
+done
+[ "$network" = "none" ] || { echo "missing --network=none" >&2; exit 91; }
+[ -x "$host_exe" ] || { echo "missing host exaix binary: $host_exe" >&2; exit 92; }
+[ -d "$host_ipc" ] || { echo "missing host ipc dir: $host_ipc" >&2; exit 93; }
+[ "$1" = "agent" ] && [ "$2" = "proxy" ] && [ "$3" = "--socket" ] || { echo "unexpected proxy args: $*" >&2; exit 94; }
+shift 4
+exec "$host_exe" agent proxy --socket "$host_ipc/proxy.sock" "$@"
+`
+	path := filepath.Join(t.TempDir(), "fake-podman-mode-a")
+	if err := os.WriteFile(path, []byte(cleanScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func containsRunStateSubsequence(states, sub []leaf.RunState) bool {
+	if len(sub) == 0 || len(states) < len(sub) {
+		return false
+	}
+	for i := 0; i <= len(states)-len(sub); i++ {
+		if slices.Equal(states[i:i+len(sub)], sub) {
+			return true
+		}
+	}
+	return false
 }
