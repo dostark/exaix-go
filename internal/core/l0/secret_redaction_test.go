@@ -74,6 +74,20 @@ func TestRedactSecrets(t *testing.T) {
 			wantMinCount:   1,
 		},
 		{
+			name:           "json quoted authorization bearer header",
+			input:          `{"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig"}`,
+			mustNotContain: []string{"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"},
+			mustContain:    []string{`"Authorization": "Bearer ` + RedactedSecretPlaceholder + `"`},
+			wantMinCount:   1,
+		},
+		{
+			name:           "aws secret access key assignment",
+			input:          "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+			mustNotContain: []string{"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"},
+			mustContain:    []string{"AWS_SECRET_ACCESS_KEY=" + RedactedSecretPlaceholder},
+			wantMinCount:   1,
+		},
+		{
 			name:           "generic secret assignments",
 			input:          "api_key=\"supersecretvalue99\"\nclient_secret: anothersecret12345",
 			mustNotContain: []string{"supersecretvalue99", "anothersecret12345"},

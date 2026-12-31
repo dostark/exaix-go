@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -369,7 +370,7 @@ func TestMemoryImportRejectsOversizedAndOverCapInput(t *testing.T) {
 		_, explicit := setupImportWorkspace(t)
 		dir := t.TempDir()
 		for i := range maxMemoryImportDirItems + 1 {
-			p := filepath.Join(dir, "f"+formatInt(i)+".md")
+			p := filepath.Join(dir, "f"+strconv.Itoa(i)+".md")
 			if err := os.WriteFile(p, []byte("# Note\nBody\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -443,11 +444,167 @@ func TestMemoryImportDirectoryAndUsageValidation(t *testing.T) {
 	})
 }
 
-func formatInt(n int) string {
-	return strings.TrimSpace(string([]byte{
-		byte('0' + (n/1000)%10),
-		byte('0' + (n/100)%10),
-		byte('0' + (n/10)%10),
-		byte('0' + n%10),
-	}))
+func TestFixMemoryImportRefusesOverwriteOfPromotedOKFEntry(t *testing.T) {
+	t.Parallel()
+	root, explicit := setupImportWorkspace(t)
+	srcPath := filepath.Join(t.TempDir(), "policy.md")
+	if err := os.WriteFile(srcPath, []byte("# Policy\nUniquePromotedSentinel rule.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runMemoryImportInProcess([]string{
+		"--from", "markdown", srcPath, "--portal", "promote-portal", "--config", explicit, "-o", "json",
+	}, slog.New(slog.DiscardHandler))
+	if code != exitOK {
+		t.Fatalf("initial import failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	resp := decodeImportOutput(t, stdout)
+	writtenPath := filepath.Join(root, "Memory", "OKF", "promote-portal", resp.Files[0])
+
+	raw, err := os.ReadFile(writtenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := l1.ParseOKFEntry(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.Status = l1.OKFStatusActive
+	entry.TrustLevel = schemas.MemoryTrustOperatorVerified
+	promotedBytes, err := l1.FormatOKFEntry(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if writeErr := os.WriteFile(writtenPath, promotedBytes, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+
+	assertPromotedEntrySearchable(t, root, "promote-portal", entry.ID, true)
+
+	reCode, _, reStderr := runMemoryImportInProcess([]string{
+		"--from", "markdown", srcPath, "--portal", "promote-portal", "--config", explicit,
+	}, slog.New(slog.DiscardHandler))
+	if reCode != exitFailure || !strings.Contains(reStderr, memoryCategoryPath) {
+		t.Fatalf("re-import of promoted entry: code=%d stderr=%q, want failure with %q",
+			reCode, reStderr, memoryCategoryPath)
+	}
+
+	afterRaw, err := os.ReadFile(writtenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterEntry, err := l1.ParseOKFEntry(afterRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterEntry.Status != l1.OKFStatusActive || afterEntry.TrustLevel != schemas.MemoryTrustOperatorVerified {
+		t.Fatalf("promoted entry was downgraded: status=%q trust=%q", afterEntry.Status, afterEntry.TrustLevel)
+	}
+	assertPromotedEntrySearchable(t, root, "promote-portal", entry.ID, false)
+}
+
+func assertPromotedEntrySearchable(t *testing.T, root, portal, wantID string, rebuild bool) {
+	t.Helper()
+	store, err := memorystore.Open(t.Context(), filepath.Join(root, "Memory"), filepath.Join(root, ".exa", "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if rebuild {
+		if _, rebuildErr := store.RebuildIndex(t.Context()); rebuildErr != nil {
+			t.Fatal(rebuildErr)
+		}
+	}
+	hits, err := store.SearchMemory(t.Context(), l0.MemoryQuery{Text: "UniquePromotedSentinel", Portal: portal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].ID != wantID {
+		t.Fatalf("SearchMemory hits = %+v, want 1 hit with ID %q", hits, wantID)
+	}
+}
+
+func TestFixMemoryImportRejectsEncodedOKFOverLimit(t *testing.T) {
+	t.Parallel()
+	root, explicit := setupImportWorkspace(t)
+	nearLimitPath := filepath.Join(t.TempDir(), "near-limit.md")
+	data := bytes.Repeat([]byte("a"), maxMemoryImportFileBytes-64)
+	if err := os.WriteFile(nearLimitPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, stderr := runMemoryImportInProcess([]string{
+		"--from", "markdown", nearLimitPath, "--portal", "limit-portal", "--config", explicit,
+	}, slog.New(slog.DiscardHandler))
+	if code != exitFailure || !strings.Contains(stderr, memoryCategoryLarge) {
+		t.Fatalf("near-limit file: code=%d stderr=%q, want failure with %q", code, stderr, memoryCategoryLarge)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Memory", "OKF")); !os.IsNotExist(err) {
+		t.Fatalf("Memory/OKF should remain clean when encoded OKF exceeds maxMemoryImportFileBytes")
+	}
+}
+
+func TestFixMemoryImportRejectsCumulativeDirTreeOverCap(t *testing.T) {
+	t.Parallel()
+	_, explicit := setupImportWorkspace(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "seed.md"), []byte("# Seed\nBody.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		subdirCount = 4
+		filesPerDir = 300
+	)
+	for d := range subdirCount {
+		sub := filepath.Join(dir, "sub-"+strconv.Itoa(d))
+		if err := os.Mkdir(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for f := range filesPerDir {
+			p := filepath.Join(sub, "item-"+strconv.Itoa(f)+".txt")
+			if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	code, _, stderr := runMemoryImportInProcess([]string{
+		"--from", "markdown", dir, "--portal", "cap-portal", "--config", explicit,
+	}, slog.New(slog.DiscardHandler))
+	if code != exitFailure || !strings.Contains(stderr, memoryCategoryLarge) {
+		t.Fatalf("cumulative over-cap tree: code=%d stderr=%q, want failure with %q",
+			code, stderr, memoryCategoryLarge)
+	}
+}
+
+func TestFixMemoryImportRejectsSymlinkedPortalDest(t *testing.T) {
+	t.Parallel()
+	root, explicit := setupImportWorkspace(t)
+	outside := t.TempDir()
+	okfParent := filepath.Join(root, "Memory", "OKF")
+	if err := os.MkdirAll(okfParent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(okfParent, "sym-portal")); err != nil {
+		t.Fatal(err)
+	}
+	srcPath := filepath.Join(t.TempDir(), "note.md")
+	if err := os.WriteFile(srcPath, []byte("# Note\nSafe body.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, stderr := runMemoryImportInProcess([]string{
+		"--from", "markdown", srcPath, "--portal", "sym-portal", "--config", explicit,
+	}, slog.New(slog.DiscardHandler))
+	if code != exitFailure || !strings.Contains(stderr, memoryCategoryPath) {
+		t.Fatalf("symlinked portal dest: code=%d stderr=%q, want failure with %q",
+			code, stderr, memoryCategoryPath)
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("symlinked portal dest wrote files outside workspace: %+v", entries)
+	}
 }

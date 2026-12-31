@@ -273,7 +273,7 @@ func collectImportSources(sourcePath string) ([]importedSourceDoc, error) {
 		return []importedSourceDoc{doc}, nil
 	}
 	if info.IsDir() {
-		return collectImportDirectory(absPath)
+		return collectImportDirectory(absPath, info)
 	}
 	return nil, fmt.Errorf("%w: non-regular import path", memorystore.ErrPathRefused)
 }
@@ -292,57 +292,75 @@ func readSingleImportFile(absPath string) (importedSourceDoc, error) {
 	return importedSourceDoc{relName: base, raw: data}, nil
 }
 
-func collectImportDirectory(absDir string) ([]importedSourceDoc, error) {
+type importWalkState struct {
+	root    *os.Root
+	visited int
+	docs    []importedSourceDoc
+}
+
+func collectImportDirectory(absDir string, expectedInfo fs.FileInfo) ([]importedSourceDoc, error) {
 	dirRoot, err := os.OpenRoot(absDir)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", memorystore.ErrPathRefused, err)
 	}
 	defer func() { _ = dirRoot.Close() }()
-	docs := make([]importedSourceDoc, 0)
-	if err := walkImportDir(dirRoot, ".", 0, &docs); err != nil {
+	opened, err := dirRoot.Stat(".")
+	if err != nil || !opened.IsDir() || !os.SameFile(expectedInfo, opened) {
+		return nil, fmt.Errorf("%w: directory changed during open", memorystore.ErrPathRefused)
+	}
+	state := &importWalkState{
+		root: dirRoot,
+		docs: make([]importedSourceDoc, 0),
+	}
+	if err := walkImportDir(state, ".", opened, 0); err != nil {
 		return nil, err
 	}
-	if len(docs) == 0 {
+	if len(state.docs) == 0 {
 		return nil, fmt.Errorf("%w: no markdown files found", l1.ErrOKFInvalid)
 	}
-	return docs, nil
+	return state.docs, nil
 }
 
-func walkImportDir(root *os.Root, relDir string, depth int, docs *[]importedSourceDoc) error {
+func walkImportDir(state *importWalkState, relDir string, expectedInfo fs.FileInfo, depth int) error {
 	if depth > maxMemoryImportDepth {
 		return fmt.Errorf("%w: import directory depth exceeded", memorystore.ErrFileTooLarge)
 	}
-	dir, err := root.Open(relDir)
+	dir, err := state.root.Open(relDir)
 	if err != nil {
 		return fmt.Errorf("%w: %w", memorystore.ErrPathRefused, err)
 	}
-	entries, err := dir.ReadDir(maxMemoryImportDirItems + 1)
+	opened, statErr := dir.Stat()
+	if statErr != nil || !opened.IsDir() || !os.SameFile(expectedInfo, opened) {
+		_ = dir.Close()
+		return fmt.Errorf("%w: directory changed during open", memorystore.ErrPathRefused)
+	}
+	remaining := maxMemoryImportDirItems - state.visited
+	entries, err := dir.ReadDir(remaining + 1)
 	_ = dir.Close()
-	if err != nil {
+	if err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("%w: %w", memorystore.ErrPathRefused, err)
 	}
-	if len(entries) > maxMemoryImportDirItems {
+	if len(entries) > remaining {
 		return memorystore.ErrFileTooLarge
 	}
+	state.visited += len(entries)
 	slices.SortFunc(entries, func(a, b fs.DirEntry) int {
 		return strings.Compare(a.Name(), b.Name())
 	})
 	for _, entry := range entries {
-		if err := handleImportDirEntry(root, relDir, entry.Name(), depth, docs); err != nil {
+		if err := handleImportDirEntry(state, relDir, entry.Name(), depth); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func handleImportDirEntry(
-	root *os.Root, relDir, name string, depth int, docs *[]importedSourceDoc,
-) error {
+func handleImportDirEntry(state *importWalkState, relDir, name string, depth int) error {
 	rel := name
 	if relDir != "." {
 		rel = relDir + "/" + name
 	}
-	info, err := root.Lstat(rel)
+	info, err := state.root.Lstat(rel)
 	if err != nil {
 		return fmt.Errorf("%w: %w", memorystore.ErrPathRefused, err)
 	}
@@ -350,7 +368,7 @@ func handleImportDirEntry(
 		return fmt.Errorf("%w: symlink entry %q", memorystore.ErrPathRefused, rel)
 	}
 	if info.IsDir() {
-		return walkImportDir(root, rel, depth+1, docs)
+		return walkImportDir(state, rel, info, depth+1)
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%w: non-regular entry %q", memorystore.ErrPathRefused, rel)
@@ -358,14 +376,14 @@ func handleImportDirEntry(
 	if !isImportableMarkdownName(name) {
 		return nil
 	}
-	if len(*docs) >= maxMemoryImportDirItems {
+	if len(state.docs) >= maxMemoryImportDirItems {
 		return memorystore.ErrFileTooLarge
 	}
-	data, readErr := readBoundedImportFile(root, rel)
+	data, readErr := readBoundedImportFile(state.root, rel)
 	if readErr != nil {
 		return readErr
 	}
-	*docs = append(*docs, importedSourceDoc{relName: rel, raw: data})
+	state.docs = append(state.docs, importedSourceDoc{relName: rel, raw: data})
 	return nil
 }
 
@@ -388,16 +406,44 @@ func readBoundedImportFile(root *os.Root, rel string) ([]byte, error) {
 	return nil, fmt.Errorf("%w: %w", memorystore.ErrPathRefused, err)
 }
 
+type preparedOKFFile struct {
+	name string
+	data []byte
+}
+
 func writeImportedOKFEntries(
 	workspaceRoot string, startup l1.StartupConfig, opts memoryImportOptions,
 	docs []importedSourceDoc, now time.Time,
 ) (files []string, totalRedacted int, err error) {
-	createdAt := now.UTC().Format(okfTimestampLayout)
-	type preparedFile struct {
-		name string
-		data []byte
+	prepared, totalRedacted, err := prepareImportedOKFFiles(docs, opts, now)
+	if err != nil {
+		return nil, 0, err
 	}
-	prepared := make([]preparedFile, 0, len(docs))
+	portalRoot, err := openOKFPortalRoot(workspaceRoot, startup, opts.portal)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = portalRoot.Close() }()
+
+	if err := ensureOKFTargetsAbsent(portalRoot, prepared); err != nil {
+		return nil, 0, err
+	}
+	files = make([]string, 0, len(prepared))
+	for _, item := range prepared {
+		if writeErr := writeRootFileExclusive(portalRoot, item.name, item.data); writeErr != nil {
+			return nil, 0, writeErr
+		}
+		files = append(files, item.name)
+	}
+	slices.Sort(files)
+	return files, totalRedacted, nil
+}
+
+func prepareImportedOKFFiles(
+	docs []importedSourceDoc, opts memoryImportOptions, now time.Time,
+) (prepared []preparedOKFFile, totalRedacted int, err error) {
+	createdAt := now.UTC().Format(okfTimestampLayout)
+	prepared = make([]preparedOKFFile, 0, len(docs))
 	for _, doc := range docs {
 		entry, redactedCount, buildErr := buildPendingOKFEntry(doc, opts.from, opts.portal, createdAt)
 		if buildErr != nil {
@@ -407,27 +453,49 @@ func writeImportedOKFEntries(
 		if encErr != nil {
 			return nil, 0, encErr
 		}
-		prepared = append(prepared, preparedFile{name: entry.ID + ".md", data: encoded})
+		if len(encoded) > maxMemoryImportFileBytes {
+			return nil, 0, memorystore.ErrFileTooLarge
+		}
+		prepared = append(prepared, preparedOKFFile{name: entry.ID + ".md", data: encoded})
 		totalRedacted += redactedCount
 	}
+	return prepared, totalRedacted, nil
+}
 
-	portalRoot, err := openOKFPortalRoot(workspaceRoot, startup, opts.portal)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer func() { _ = portalRoot.Close() }()
-
-	files = make([]string, 0, len(prepared))
+func ensureOKFTargetsAbsent(portalRoot *os.Root, prepared []preparedOKFFile) error {
 	for _, item := range prepared {
-		if writeErr := platform.WriteRootFileAtomic(
-			portalRoot, "", item.name, memoryImportTempPrefix, memoryImportFileMode, item.data, true,
-		); writeErr != nil {
-			return nil, 0, writeErr
+		_, statErr := portalRoot.Lstat(item.name)
+		if statErr == nil {
+			return fmt.Errorf("%w: target %q already exists", memorystore.ErrPathRefused, item.name)
 		}
-		files = append(files, item.name)
+		if !errors.Is(statErr, fs.ErrNotExist) {
+			return fmt.Errorf("%w: %w", memorystore.ErrPathRefused, statErr)
+		}
 	}
-	slices.Sort(files)
-	return files, totalRedacted, nil
+	return nil
+}
+
+func writeRootFileExclusive(root *os.Root, target string, data []byte) error {
+	temp, err := platform.WriteRootTempFile(root, "", memoryImportTempPrefix, memoryImportFileMode, data)
+	if err != nil {
+		return err
+	}
+	linkErr := root.Link(temp, target)
+	removeErr := root.Remove(temp)
+	if linkErr != nil {
+		if errors.Is(linkErr, fs.ErrExist) {
+			return fmt.Errorf("%w: target %q already exists", memorystore.ErrPathRefused, target)
+		}
+		return linkErr
+	}
+	if removeErr != nil {
+		return removeErr
+	}
+	dirHandle, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	return errors.Join(dirHandle.Sync(), dirHandle.Close())
 }
 
 func buildPendingOKFEntry(

@@ -27,9 +27,11 @@ var (
 	secretAWSAccessKey  = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
 	secretSlackToken    = regexp.MustCompile(`\bxox[baprs]-[0-9A-Za-z-]{10,}\b`)
 
-	secretAuthBearer = regexp.MustCompile(`(?i)(authorization\s*:\s*bearer\s+)([^\s"'` + "`" + `,;]{12,})()`)
-	secretGenericKV  = regexp.MustCompile(
-		`(?i)((?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|` +
+	secretAuthBearer = regexp.MustCompile(
+		`(?i)(["']?authorization["']?\s*:\s*["']?bearer\s+)([^\s"'` + "`" + `,;]{12,})(["']?)`,
+	)
+	secretGenericKV = regexp.MustCompile(
+		`(?i)((?:api[_-]?key|secret[_-]?access[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|` +
 			`private[_-]?key|password|passwd|client[_-]?secret)\s*[:=]\s*["']?)` +
 			`([^\s"'` + "`" + `,;]{8,})(["']?)`,
 	)
