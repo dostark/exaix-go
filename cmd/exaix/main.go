@@ -58,6 +58,7 @@ const (
 		"       " + configBlockListSyntax + "\n" +
 		"       " + memorySearchSyntax + "\n" +
 		"       " + memoryRebuildSyntax + "\n" +
+		"       " + memoryImportSyntax + "\n" +
 		"       " + memoryProjectSyntax + "\n" +
 		"       " + memoryExecutionSyntax + "\n" +
 		"       " + memoryGlobalSyntax + "\n" +
@@ -165,6 +166,7 @@ func controllerRoutes() []cliRoute {
 		{[]string{configWord, configBlockWord}, runConfigBlock},
 		{[]string{memoryWord, memorySearchWord}, runMemorySearch},
 		{[]string{memoryWord, memoryRebuildWord}, runMemoryRebuild},
+		{[]string{memoryWord, memoryImportWord}, runMemoryImport},
 		{[]string{memoryWord, memoryProjectWord}, runMemoryProject},
 		{[]string{memoryWord, memoryExecutionWord}, runMemoryExecution},
 		{[]string{memoryWord, memoryGlobalWord}, runMemoryGlobal},

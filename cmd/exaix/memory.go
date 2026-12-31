@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -125,6 +126,10 @@ func runMemoryRebuild(args []string, out, stderr io.Writer) int {
 	return writeConfigJSON(out, memoryRebuildOutput{
 		ID: memoryRebuildID, Action: memoryRebuildAction, Status: memoryRebuildStatus,
 	})
+}
+
+func runMemoryImport(args []string, out, stderr io.Writer) int {
+	return runMemoryImportWithLogger(args, out, stderr, slog.New(slog.DiscardHandler))
 }
 
 func openMemoryStore(
