@@ -428,35 +428,21 @@ func (d *BrokeredDelegateDriver) inspectPostExitScope(
 	base l0.TreeManifest,
 	res *harnesspkg.ExecuteResult,
 ) error {
-	candidate, err := walkWorkDir(ctx, req.WorkDir, format)
+	snap, err := SnapshotWorktree(ctx, SnapshotRequest{
+		WorkDir:      req.WorkDir,
+		ObjectFormat: format,
+		BaseManifest: base,
+		StepPlan:     req.StepPlan,
+		IgnoreCheck:  req.IgnoreCheck,
+	})
 	if err != nil {
-		return fmt.Errorf("walk candidate worktree: %w", err)
+		return err
 	}
-	res.Candidate = candidate
+	res.Candidate = snap.Candidate
+	res.Changes = snap.Changes
+	res.ScopeDecision = snap.ScopeDecision
 
-	changes, err := l0.DiffTrees(base, candidate)
-	if err != nil {
-		return fmt.Errorf("diff worktree: %w", err)
-	}
-	ignoreCheck := req.IgnoreCheck
-	if ignoreCheck == nil {
-		ignoreCheck = func(_ context.Context, _ []l0.TreeEntry, _ []l0.IgnoreQuery) (map[string]struct{}, error) {
-			return map[string]struct{}{}, nil
-		}
-	}
-	kept, dropped, err := l0.FilterIgnoredNew(ctx, base, candidate, changes, ignoreCheck)
-	if err != nil {
-		return fmt.Errorf("filter ignored worktree changes: %w", err)
-	}
-	scope, err := l0.StepScopeOf(req.StepPlan)
-	if err != nil {
-		return fmt.Errorf("step scope: %w", err)
-	}
-	decision := l0.CheckStepScope(scope, kept).WithIgnored(scope, dropped)
-	res.Changes = kept
-	res.ScopeDecision = decision
-
-	if len(decision.Outside) > 0 {
+	if len(snap.ScopeDecision.Outside) > 0 {
 		res.Quarantined = true
 		res.RefusalReason = refusalOutOfScopeChange
 		res.Source = sourceDelegate
@@ -466,7 +452,7 @@ func (d *BrokeredDelegateDriver) inspectPostExitScope(
 			fieldHarnessID, manifest.ID,
 			fieldSource, sourceDelegate,
 			fieldReason, refusalOutOfScopeChange,
-			fieldPathCount, len(decision.Outside),
+			fieldPathCount, len(snap.ScopeDecision.Outside),
 		)
 	}
 	return nil

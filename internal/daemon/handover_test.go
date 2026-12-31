@@ -1,0 +1,385 @@
+package daemon_test
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/daemon"
+	harnesspkg "github.com/dostark/exaix-go/internal/harness"
+	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/schemas"
+)
+
+type scriptedHarnessDriver struct {
+	calls    []harnesspkg.ExecuteRequest
+	workDirs []string
+	fn       func(call int, req harnesspkg.ExecuteRequest) (harnesspkg.ExecuteResult, error)
+}
+
+func (d *scriptedHarnessDriver) Execute(
+	_ context.Context, req harnesspkg.ExecuteRequest,
+) (harnesspkg.ExecuteResult, error) {
+	idx := len(d.calls)
+	d.calls = append(d.calls, req)
+	d.workDirs = append(d.workDirs, req.WorkDir)
+	return d.fn(idx, req)
+}
+
+func testQuotaHarnessManifest(id string) schemas.HarnessManifest {
+	return schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             id,
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportACP,
+		IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+		Binary:         id + "-bin",
+		PromptDelivery: schemas.HarnessPromptDeliveryACPSession,
+		QuotaSignals: schemas.HarnessQuotaSignals{
+			JSONErrorTypes:    []string{"quota_exceeded"},
+			StderrFooterRegex: []string{`(?i)5-hour quota exceeded`},
+		},
+		MemoryBridge: schemas.HarnessMemoryBridge{EphemeralHome: true},
+		BillingMode:  schemas.HarnessBillingModeSubscription,
+	}
+}
+
+func runStateSequence(f *executorFixture) []leaf.RunState {
+	events := f.f.journal.eventsOf(schemas.FactoryEventRunStateChanged)
+	out := make([]leaf.RunState, 0, len(events))
+	for _, ev := range events {
+		out = append(out, ev.RunState.Value)
+	}
+	return out
+}
+
+func TestStepExecutorHarnessHandoverAToBPreservesWorktree(t *testing.T) {
+	f := newExecutorFixture(t, func(opts *executorOptions) {
+		opts.config = func(cfg *schemas.Config) {
+			cfg.Delegates.Enabled = true
+		}
+	})
+	setValidHarnessBaseExport(f)
+
+	manifestA := testQuotaHarnessManifest("harness-a")
+	manifestB := testQuotaHarnessManifest("harness-b")
+
+	const partialFile = "partial.txt"
+	const partialContent = "work-from-harness-a\n"
+
+	worktreeFiles := map[string]map[string]string{}
+	var harnessBSawPartial bool
+	driver := &scriptedHarnessDriver{
+		fn: func(call int, req harnesspkg.ExecuteRequest) (harnesspkg.ExecuteResult, error) {
+			if worktreeFiles[req.WorkDir] == nil {
+				worktreeFiles[req.WorkDir] = map[string]string{}
+			}
+			switch call {
+			case 0:
+				// Harness A writes a partial edit into the worktree then hits a structured ACP quota wall.
+				worktreeFiles[req.WorkDir][partialFile] = partialContent
+				return harnesspkg.ExecuteResult{
+					AttemptID:       req.AttemptID,
+					HarnessID:       req.Manifest.ID,
+					Transport:       req.Manifest.Transport,
+					ACPErrorCode:    -32000,
+					ACPErrorMessage: "quota_exceeded: 5-hour window exhausted",
+					Changes:         []l0.TreeChange{{Path: partialFile, Op: l0.TreeChangeCreate}},
+					Candidate:       l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
+				}, nil
+			case 1:
+				// Harness B runs on the exact same worktree and must see Harness A's partial edit.
+				if worktreeFiles[req.WorkDir][partialFile] == partialContent {
+					harnessBSawPartial = true
+				}
+				return harnesspkg.ExecuteResult{
+					AttemptID: req.AttemptID,
+					HarnessID: req.Manifest.ID,
+					Transport: req.Manifest.Transport,
+					ExitCode:  0,
+					Changes:   []l0.TreeChange{{Path: partialFile, Op: l0.TreeChangeCreate}},
+					Candidate: l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
+				}, nil
+			default:
+				t.Fatalf("unexpected harness call %d", call)
+				return harnesspkg.ExecuteResult{}, nil
+			}
+		},
+	}
+
+	f.cfg.HarnessDriver = driver
+	f.cfg.HarnessManifest = &manifestA
+	f.cfg.HarnessFallbacks = []schemas.HarnessManifest{manifestB}
+	exec, err := daemon.NewStepExecutor(f.cfg)
+	if err != nil {
+		t.Fatalf("NewStepExecutor: %v", err)
+	}
+
+	statesBefore := len(runStateSequence(f))
+	outcome, err := exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if outcome.Quarantined {
+		t.Fatalf("expected clean completion after handover, got %+v", outcome)
+	}
+	assertHandoverAToBOutcome(t, f, driver, statesBefore, harnessBSawPartial, partialFile)
+}
+
+func assertHandoverAToBOutcome(
+	t *testing.T,
+	f *executorFixture,
+	driver *scriptedHarnessDriver,
+	statesBefore int,
+	harnessBSawPartial bool,
+	partialFile string,
+) {
+	t.Helper()
+	if len(driver.calls) != 2 {
+		t.Fatalf("driver calls = %d, want 2 (A -> B)", len(driver.calls))
+	}
+	if driver.calls[0].Manifest.ID != "harness-a" || driver.calls[1].Manifest.ID != "harness-b" {
+		t.Fatalf("harnesses = [%s, %s], want [harness-a, harness-b]",
+			driver.calls[0].Manifest.ID, driver.calls[1].Manifest.ID)
+	}
+	if driver.workDirs[0] != driver.workDirs[1] {
+		t.Fatalf("workDirs differ across handover: %q vs %q", driver.workDirs[0], driver.workDirs[1])
+	}
+	if !harnessBSawPartial {
+		t.Fatalf("expected Harness B to observe Harness A's partial worktree edit")
+	}
+
+	statesAfter := runStateSequence(f)[statesBefore:]
+	wantStates := []leaf.RunState{leaf.RunStateHandover, leaf.RunStateExecuting}
+	if !slices.Equal(statesAfter, wantStates) {
+		t.Fatalf("run state transitions = %v, want %v", statesAfter, wantStates)
+	}
+
+	dir, err := f.cfg.Runs(planRunIDValue)
+	if err != nil {
+		t.Fatalf("Runs: %v", err)
+	}
+	pkt, err := dir.ReadHandoverPacket(t.Context(), 1)
+	if err != nil {
+		t.Fatalf("ReadHandoverPacket(1): %v", err)
+	}
+	if pkt.FromHarness != "harness-a" || pkt.ToHarness != "harness-b" || pkt.FailoverCount != 1 {
+		t.Fatalf("persisted packet = %+v", pkt)
+	}
+	if !slices.Equal(pkt.WorkspaceSnapshot.DirtyFiles, []string{partialFile}) {
+		t.Fatalf("DirtyFiles = %v, want [%s]", pkt.WorkspaceSnapshot.DirtyFiles, partialFile)
+	}
+	assertHandoverAuditRecords(t, f)
+}
+
+func assertHandoverAuditRecords(t *testing.T, f *executorFixture) {
+	t.Helper()
+	for _, ev := range []string{
+		daemon.EventHarnessQuotaDetected,
+		daemon.EventHandoverPacketWritten,
+		daemon.EventHandoverEntered,
+	} {
+		if recs := f.f.records(ev); len(recs) != 1 {
+			t.Fatalf("%s records = %d, want 1", ev, len(recs))
+		}
+	}
+}
+
+func TestStepExecutorHarnessHandoverExhaustedHopsParks(t *testing.T) {
+	f := newExecutorFixture(t, func(opts *executorOptions) {
+		opts.config = func(cfg *schemas.Config) {
+			cfg.Delegates.Enabled = true
+		}
+	})
+	setValidHarnessBaseExport(f)
+
+	manifestA := testQuotaHarnessManifest("harness-a")
+	manifestB := testQuotaHarnessManifest("harness-b")
+	manifestC := testQuotaHarnessManifest("harness-c")
+	manifestD := testQuotaHarnessManifest("harness-d")
+
+	driver := &scriptedHarnessDriver{
+		fn: func(_ int, req harnesspkg.ExecuteRequest) (harnesspkg.ExecuteResult, error) {
+			return harnesspkg.ExecuteResult{
+				AttemptID:       req.AttemptID,
+				HarnessID:       req.Manifest.ID,
+				Transport:       req.Manifest.Transport,
+				ACPErrorCode:    -32000,
+				ACPErrorMessage: "quota_exceeded",
+				Candidate:       l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
+			}, nil
+		},
+	}
+
+	f.cfg.HarnessDriver = driver
+	f.cfg.HarnessManifest = &manifestA
+	f.cfg.HarnessFallbacks = []schemas.HarnessManifest{manifestB, manifestC, manifestD}
+	exec, err := daemon.NewStepExecutor(f.cfg)
+	if err != nil {
+		t.Fatalf("NewStepExecutor: %v", err)
+	}
+
+	statesBefore := len(runStateSequence(f))
+	outcome, err := exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	// Primary (A) + 2 failover hops (B, C) = 3 total executions; D must never run.
+	if len(driver.calls) != 3 {
+		t.Fatalf("driver calls = %d, want 3 (A, B, C)", len(driver.calls))
+	}
+	if outcome.RefusalReason != harnesspkg.FailoverReasonHopsExhausted {
+		t.Fatalf("RefusalReason = %q, want %q", outcome.RefusalReason, harnesspkg.FailoverReasonHopsExhausted)
+	}
+
+	statesAfter := runStateSequence(f)[statesBefore:]
+	wantStates := []leaf.RunState{
+		leaf.RunStateHandover, leaf.RunStateExecuting,
+		leaf.RunStateHandover, leaf.RunStateExecuting,
+		leaf.RunStateHandover, leaf.RunStateParked,
+	}
+	if !slices.Equal(statesAfter, wantStates) {
+		t.Fatalf("run state transitions = %v, want %v", statesAfter, wantStates)
+	}
+	records := f.f.records(daemon.RecordRunParked)
+	if len(records) != 1 || records[0]["reason"] != harnesspkg.FailoverReasonHopsExhausted {
+		t.Fatalf("park records = %v, want one %q", records, harnesspkg.FailoverReasonHopsExhausted)
+	}
+}
+
+func TestStepExecutorHarnessSSELeakNeverTriggersHandover(t *testing.T) {
+	f := newExecutorFixture(t)
+	setValidHarnessBaseExport(f)
+
+	manifestA := testQuotaHarnessManifest("harness-a")
+	manifestB := testQuotaHarnessManifest("harness-b")
+
+	driver := &scriptedHarnessDriver{
+		fn: func(_ int, req harnesspkg.ExecuteRequest) (harnesspkg.ExecuteResult, error) {
+			return harnesspkg.ExecuteResult{
+				AttemptID:       req.AttemptID,
+				HarnessID:       req.Manifest.ID,
+				Transport:       req.Manifest.Transport,
+				ACPErrorCode:    -32000,
+				ACPErrorMessage: "quota_exceeded",
+				LeakAborted:     true,
+				LeakReason:      "delta_split_secret",
+			}, nil
+		},
+	}
+
+	f.cfg.HarnessDriver = driver
+	f.cfg.HarnessManifest = &manifestA
+	f.cfg.HarnessFallbacks = []schemas.HarnessManifest{manifestB}
+	exec, err := daemon.NewStepExecutor(f.cfg)
+	if err != nil {
+		t.Fatalf("NewStepExecutor: %v", err)
+	}
+
+	statesBefore := len(runStateSequence(f))
+	outcome, err := exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if len(driver.calls) != 1 {
+		t.Fatalf("driver calls = %d, want 1 (no handover on SSE leak)", len(driver.calls))
+	}
+	if outcome.RefusalReason != "sse_secret_aborted" {
+		t.Fatalf("RefusalReason = %q, want sse_secret_aborted", outcome.RefusalReason)
+	}
+	statesAfter := runStateSequence(f)[statesBefore:]
+	wantStates := []leaf.RunState{leaf.RunStateParked}
+	if !slices.Equal(statesAfter, wantStates) {
+		t.Fatalf("run state transitions = %v, want %v", statesAfter, wantStates)
+	}
+	if recs := f.f.records(daemon.EventHandoverEntered); len(recs) != 0 {
+		t.Fatalf("EventHandoverEntered must not fire on SSE leak abort, got %d", len(recs))
+	}
+}
+
+func TestStepExecutorHarnessStdoutHTTP429DoesNotHandover(t *testing.T) {
+	f := newExecutorFixture(t)
+	setValidHarnessBaseExport(f)
+
+	manifestA := testQuotaHarnessManifest("harness-a")
+	manifestB := testQuotaHarnessManifest("harness-b")
+
+	driver := &scriptedHarnessDriver{
+		fn: func(_ int, req harnesspkg.ExecuteRequest) (harnesspkg.ExecuteResult, error) {
+			return harnesspkg.ExecuteResult{
+				AttemptID: req.AttemptID,
+				HarnessID: req.Manifest.ID,
+				Transport: req.Manifest.Transport,
+				ExitCode:  1,
+				Stdout:    "FAIL TestRateLimit: HTTP 429 rate limit exceeded\nquota_exceeded\n",
+				Stderr:    "exit status 1",
+				Candidate: l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
+			}, nil
+		},
+	}
+
+	f.cfg.HarnessDriver = driver
+	f.cfg.HarnessManifest = &manifestA
+	f.cfg.HarnessFallbacks = []schemas.HarnessManifest{manifestB}
+	exec, err := daemon.NewStepExecutor(f.cfg)
+	if err != nil {
+		t.Fatalf("NewStepExecutor: %v", err)
+	}
+
+	statesBefore := len(runStateSequence(f))
+	_, err = exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if len(driver.calls) != 1 {
+		t.Fatalf("driver calls = %d, want 1 (stdout HTTP 429 must not trigger handover)", len(driver.calls))
+	}
+	statesAfter := runStateSequence(f)[statesBefore:]
+	if slices.Contains(statesAfter, leaf.RunStateHandover) {
+		t.Fatalf("stdout HTTP 429 must not enter Handover state: %v", statesAfter)
+	}
+}
+
+func TestStepExecutorHarnessHandoverNoFallbackParks(t *testing.T) {
+	f := newExecutorFixture(t)
+	setValidHarnessBaseExport(f)
+
+	manifestA := testQuotaHarnessManifest("harness-a")
+	driver := &scriptedHarnessDriver{
+		fn: func(_ int, req harnesspkg.ExecuteRequest) (harnesspkg.ExecuteResult, error) {
+			return harnesspkg.ExecuteResult{
+				AttemptID: req.AttemptID,
+				HarnessID: req.Manifest.ID,
+				Transport: req.Manifest.Transport,
+				ExitCode:  1,
+				Stderr:    "fatal: 5-hour quota exceeded",
+				Candidate: l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
+			}, nil
+		},
+	}
+
+	f.cfg.HarnessDriver = driver
+	f.cfg.HarnessManifest = &manifestA
+	exec, err := daemon.NewStepExecutor(f.cfg)
+	if err != nil {
+		t.Fatalf("NewStepExecutor: %v", err)
+	}
+
+	statesBefore := len(runStateSequence(f))
+	outcome, err := exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if len(driver.calls) != 1 {
+		t.Fatalf("driver calls = %d, want 1", len(driver.calls))
+	}
+	if outcome.RefusalReason != harnesspkg.FailoverReasonNoFallback {
+		t.Fatalf("RefusalReason = %q, want %q", outcome.RefusalReason, harnesspkg.FailoverReasonNoFallback)
+	}
+	statesAfter := runStateSequence(f)[statesBefore:]
+	wantStates := []leaf.RunState{leaf.RunStateHandover, leaf.RunStateParked}
+	if !slices.Equal(statesAfter, wantStates) {
+		t.Fatalf("run state transitions = %v, want %v", statesAfter, wantStates)
+	}
+}

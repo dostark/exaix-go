@@ -38,6 +38,12 @@ const (
 	RecordExecutionSkillsDropped = "execution.skills.dropped"
 	// RecordExecutionSkillsRefused is the warn log record of the cause of a skill_load_failed park.
 	RecordExecutionSkillsRefused = "execution.skills.refused"
+	// EventHarnessQuotaDetected is the structured slog record emitted when a harness hits a quota wall.
+	EventHarnessQuotaDetected = "harness.quota_detected"
+	// EventHandoverPacketWritten is the structured slog record emitted after persisting handover-vN.json.
+	EventHandoverPacketWritten = "harness.handover_packet_written"
+	// EventHandoverEntered is the structured slog record emitted when a run transitions to Handover.
+	EventHandoverEntered = "harness.handover_entered"
 )
 
 const (
@@ -68,6 +74,19 @@ const (
 	parkReasonSSESecretAborted = "sse_secret_aborted" //nolint:gosec // Structured park reason code.
 	// Park reason for a Mode B attempt refused because [delegates] enabled=false.
 	parkReasonDelegatesDisabled = "delegates_disabled"
+
+	fieldHarnessID     = "harness_id"
+	fieldFromHarness   = "from_harness"
+	fieldToHarness     = "to_harness"
+	fieldHandoverSeq   = "handover_seq"
+	fieldFailoverCount = "failover_count"
+	fieldSignalSource  = "signal_source"
+	fieldSignal        = "signal"
+	fieldDigest        = "digest"
+	fieldBytes         = "bytes"
+
+	defaultHandoverTier = "default"
+	defaultHandoverGoal = "execute step"
 )
 
 // The causes of the refusal record. Each cause has its own operator action.
@@ -199,6 +218,7 @@ type StepExecutorConfig struct {
 	CommandRunner     CommandRunner
 	HarnessDriver     HarnessDriver
 	HarnessManifest   *schemas.HarnessManifest
+	HarnessFallbacks  []schemas.HarnessManifest
 	ProviderSelection l0.ProviderSelection
 	Image             string
 	ContextWindow     int64
@@ -507,29 +527,242 @@ func (s *stepExecutor) executeHarnessStep(ctx context.Context, in harnessStepInp
 		in.runCtx.classification == leaf.DataClassificationRestricted {
 		taint = schemas.HandoverTaintLocalOnly
 	}
-	req := harness.ExecuteRequest{
-		AttemptID:        in.prepared.AttemptID(),
-		Manifest:         *s.cfg.HarnessManifest,
-		WorkDir:          in.execWS.WorkDir(),
-		IPCDir:           in.prepared.Workspace().IPCDir(),
-		Prompt:           in.spec.Prompt,
-		Timeout:          time.Duration(in.runCtx.timeoutMS) * time.Millisecond,
-		Delegates:        in.runCtx.snapshot.Config.Delegates,
-		ObjectFormat:     in.runCtx.format,
-		BaseManifest:     in.base.Manifest,
-		HasBaseManifest:  true,
-		StepPlan:         in.runCtx.binding.step,
-		IgnoreCheck:      s.cfg.IgnoreCheck,
-		SensitivityTaint: taint,
+	current := *s.cfg.HarnessManifest
+	prompt := in.spec.Prompt
+	failoverCount := 0
+	handoverSeq := 0
+	var tried []string
+
+	for {
+		req := harness.ExecuteRequest{
+			AttemptID:        in.prepared.AttemptID(),
+			Manifest:         current,
+			WorkDir:          in.execWS.WorkDir(),
+			IPCDir:           in.prepared.Workspace().IPCDir(),
+			Prompt:           prompt,
+			Timeout:          time.Duration(in.runCtx.timeoutMS) * time.Millisecond,
+			Delegates:        in.runCtx.snapshot.Config.Delegates,
+			ObjectFormat:     in.runCtx.format,
+			BaseManifest:     in.base.Manifest,
+			HasBaseManifest:  true,
+			StepPlan:         in.runCtx.binding.step,
+			IgnoreCheck:      s.cfg.IgnoreCheck,
+			SensitivityTaint: taint,
+		}
+		res, err := s.cfg.HarnessDriver.Execute(ctx, req)
+		if res.LeakAborted {
+			return s.parkHarnessLeakAbort(ctx, in)
+		}
+		if err != nil {
+			return s.failHarnessError(ctx, in, err)
+		}
+		quota := harness.DetectQuotaWall(current.QuotaSignals, res)
+		if !quota.Matched {
+			return s.finishHarnessOutcome(ctx, in, res)
+		}
+
+		handoverSeq++
+		next, done, hoErr := s.handleHarnessQuotaHandover(ctx, harnessQuotaContext{
+			stepIn:        in,
+			current:       current,
+			res:           res,
+			quota:         quota,
+			taint:         taint,
+			handoverSeq:   handoverSeq,
+			failoverCount: failoverCount,
+			tried:         tried,
+		})
+		if hoErr != nil || done {
+			return next.outcome, hoErr
+		}
+		current = *next.NextHarness
+		failoverCount = next.NextCount
+		tried = next.TriedHarnesses
+		prompt = in.spec.Prompt + "\n\nHandoverPacket:\n" + string(next.packetRaw)
 	}
-	res, err := s.cfg.HarnessDriver.Execute(ctx, req)
-	if res.LeakAborted {
-		return s.parkHarnessLeakAbort(ctx, in)
+}
+
+type harnessQuotaContext struct {
+	stepIn        harnessStepInput
+	current       schemas.HarnessManifest
+	res           harness.ExecuteResult
+	quota         harness.QuotaDetectionResult
+	taint         schemas.HandoverTaint
+	handoverSeq   int
+	failoverCount int
+	tried         []string
+}
+
+type harnessHandoverStep struct {
+	harness.FailoverDecision
+	packetRaw []byte
+	outcome   StepOutcome
+}
+
+type handoverPersistInput struct {
+	stepIn        harnessStepInput
+	fromHarness   string
+	toHarness     string
+	taint         schemas.HandoverTaint
+	handoverSeq   int
+	failoverCount int
+	tried         []string
+	changes       []l0.TreeChange
+}
+
+func (s *stepExecutor) handleHarnessQuotaHandover(
+	ctx context.Context, hc harnessQuotaContext,
+) (harnessHandoverStep, bool, error) {
+	in := hc.stepIn
+	s.cfg.Logger.Warn(
+		EventHarnessQuotaDetected,
+		fieldRunID, string(in.runID),
+		fieldStep, in.step,
+		fieldAttemptID, in.prepared.AttemptID(),
+		fieldHarnessID, hc.current.ID,
+		fieldSignalSource, string(hc.quota.Source),
+		fieldSignal, hc.quota.Signal,
+		fieldFailoverCount, hc.failoverCount,
+	)
+
+	decision := harness.DecideFailover(hc.current.ID, hc.failoverCount, hc.tried, s.cfg.HarnessFallbacks)
+	toHarness := ""
+	packetFailoverCount := hc.failoverCount
+	if decision.Allowed && decision.NextHarness != nil {
+		toHarness = decision.NextHarness.ID
+		packetFailoverCount = decision.NextCount
 	}
+
+	rawPacket, digest, err := s.persistHandoverPacket(ctx, handoverPersistInput{
+		stepIn:        in,
+		fromHarness:   hc.current.ID,
+		toHarness:     toHarness,
+		taint:         hc.taint,
+		handoverSeq:   hc.handoverSeq,
+		failoverCount: packetFailoverCount,
+		tried:         decision.TriedHarnesses,
+		changes:       hc.res.Changes,
+	})
 	if err != nil {
-		return s.failHarnessError(ctx, in, err)
+		return harnessHandoverStep{}, true, err
 	}
-	return s.finishHarnessOutcome(ctx, in, res)
+
+	if err := s.transitionRunState(ctx, in.runID, digest, leaf.RunStateHandover); err != nil {
+		return harnessHandoverStep{}, true, err
+	}
+	s.cfg.Logger.Info(
+		EventHandoverEntered,
+		fieldRunID, string(in.runID),
+		fieldStep, in.step,
+		fieldHandoverSeq, hc.handoverSeq,
+		fieldFromHarness, hc.current.ID,
+		fieldToHarness, toHarness,
+		fieldFailoverCount, packetFailoverCount,
+	)
+
+	if !decision.Allowed || decision.NextHarness == nil {
+		releaseErr := in.prepared.releaseWorkspace()
+		if parkErr := s.park(ctx, in.runID, decision.Reason, in.grant); parkErr != nil {
+			return harnessHandoverStep{}, true, parkErr
+		}
+		if releaseErr != nil {
+			return harnessHandoverStep{}, true, releaseErr
+		}
+		return harnessHandoverStep{
+			outcome: StepOutcome{
+				Base:          in.base,
+				AttemptID:     in.prepared.AttemptID(),
+				Round:         in.runCtx.round,
+				RefusalReason: decision.Reason,
+			},
+		}, true, nil
+	}
+
+	if err := s.transitionRunState(ctx, in.runID, digest, leaf.RunStateExecuting); err != nil {
+		return harnessHandoverStep{}, true, err
+	}
+	return harnessHandoverStep{FailoverDecision: decision, packetRaw: rawPacket}, false, nil
+}
+
+func (s *stepExecutor) persistHandoverPacket(
+	ctx context.Context, pi handoverPersistInput,
+) ([]byte, leaf.Digest, error) {
+	in := pi.stepIn
+	tier := strings.TrimSpace(in.runCtx.binding.run.Agent.Blueprint)
+	if tier == "" {
+		tier = defaultHandoverTier
+	}
+	goal := strings.TrimSpace(in.runCtx.binding.objective)
+	if goal == "" {
+		goal = strings.TrimSpace(in.runCtx.binding.step.Description)
+	}
+	if goal == "" {
+		goal = defaultHandoverGoal
+	}
+	_, raw, err := harness.BuildHandoverPacket(harness.HandoverPacketInput{
+		RunID:            string(in.runID),
+		TraceID:          string(in.runID),
+		HandoverSeq:      pi.handoverSeq,
+		FailoverCount:    pi.failoverCount,
+		TriedHarnesses:   pi.tried,
+		Trigger:          schemas.HandoverTriggerQuotaExceeded,
+		FromHarness:      pi.fromHarness,
+		ToHarness:        pi.toHarness,
+		Tier:             tier,
+		SensitivityTaint: pi.taint,
+		Goal:             goal,
+		FrozenPlanDigest: string(in.grant.PlanDigest),
+		Changes:          pi.changes,
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	directory, err := s.cfg.Runs(in.runID)
+	if err != nil {
+		return nil, "", err
+	}
+	digest, err := directory.WriteHandoverPacket(ctx, pi.handoverSeq, raw)
+	if err != nil {
+		return nil, "", err
+	}
+	s.cfg.Logger.Info(
+		EventHandoverPacketWritten,
+		fieldRunID, string(in.runID),
+		fieldStep, in.step,
+		fieldHandoverSeq, pi.handoverSeq,
+		fieldFromHarness, pi.fromHarness,
+		fieldToHarness, pi.toHarness,
+		fieldFailoverCount, pi.failoverCount,
+		fieldDigest, string(digest),
+		fieldBytes, len(raw),
+	)
+	return raw, digest, nil
+}
+
+func (s *stepExecutor) transitionRunState(
+	ctx context.Context, runID leaf.RunID, digest leaf.Digest, target leaf.RunState,
+) error {
+	_, err := s.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		events, readErr := tx.RunEvents(runID)
+		if readErr != nil {
+			return readErr
+		}
+		event, transErr := l0.TransitionRunState(runID, digest, events, target)
+		if transErr != nil {
+			return transErr
+		}
+		id, idErr := s.cfg.NewID()
+		if idErr != nil {
+			return idErr
+		}
+		return tx.AppendFactoryEvents(runID, []l1.FactoryJournalEntry{{
+			Envelope: l1.JournalEnvelope{
+				ID: id, TraceID: string(runID), Actor: handoffActor, Timestamp: s.cfg.Clock(),
+			},
+			Event: event,
+		}})
+	})
+	return err
 }
 
 func (s *stepExecutor) parkHarnessLeakAbort(ctx context.Context, in harnessStepInput) (StepOutcome, error) {
