@@ -148,44 +148,19 @@ func (d *BrokeredDelegateDriver) Execute(
 func prepareBaseManifest(
 	ctx context.Context, req harnesspkg.ExecuteRequest, manifest schemas.HarnessManifest, format l0.GitObjectFormat,
 ) ([]string, l0.TreeManifest, error) {
-	stripped, err := StripRepoPaths(req.WorkDir, harnesspkg.EffectiveStripRepoPaths(manifest))
+	effectiveStrip := harnesspkg.EffectiveStripRepoPaths(manifest)
+	stripped, err := StripRepoPaths(req.WorkDir, effectiveStrip)
 	if err != nil {
 		return nil, l0.TreeManifest{}, fmt.Errorf("strip repo paths: %w", err)
 	}
 	if req.HasBaseManifest {
-		return stripped, pruneStrippedFromManifest(req.BaseManifest, stripped), nil
+		return stripped, harnesspkg.PruneStrippedFromManifest(req.BaseManifest, effectiveStrip), nil
 	}
 	baseManifest, err := walkWorkDir(ctx, req.WorkDir, format)
 	if err != nil {
 		return nil, l0.TreeManifest{}, fmt.Errorf("walk base worktree: %w", err)
 	}
 	return stripped, baseManifest, nil
-}
-
-func pruneStrippedFromManifest(base l0.TreeManifest, stripped []string) l0.TreeManifest {
-	if len(stripped) == 0 || len(base.Entries) == 0 {
-		return base
-	}
-	kept := make([]l0.TreeEntry, 0, len(base.Entries))
-	for _, entry := range base.Entries {
-		if isStrippedPath(entry.Path, stripped) {
-			continue
-		}
-		kept = append(kept, entry)
-	}
-	return l0.TreeManifest{
-		ObjectFormat: base.ObjectFormat,
-		Entries:      kept,
-	}
-}
-
-func isStrippedPath(path string, stripped []string) bool {
-	for _, s := range stripped {
-		if path == s || strings.HasPrefix(path, s+"/") {
-			return true
-		}
-	}
-	return false
 }
 
 func (d *BrokeredDelegateDriver) runIsolationMode(

@@ -879,6 +879,86 @@ func TestFixPreStripBaseManifestNoFalseOutOfScope(t *testing.T) {
 	}
 }
 
+func TestFixBrokeredDelegateDriverTwoHopHandoverNoFalseDelete(t *testing.T) {
+	workDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workDir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, ".claude", "settings.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-walk workDir BEFORE Hop 1 strips .claude, matching StepExecutor passing BaseManifest across hops.
+	baseManifest, err := walkWorkDir(t.Context(), workDir, l0.GitObjectFormatSHA1)
+	if err != nil {
+		t.Fatalf("walkWorkDir: %v", err)
+	}
+
+	bin, args := testSelfBinaryArgs()
+	driver := NewBrokeredDelegateDriver(DriverConfig{})
+	manifest := schemas.HarnessManifest{
+		SchemaVersion:  schemas.HarnessManifestSchemaVersion,
+		ID:             "two-hop-check",
+		Kind:           schemas.HarnessKindCLIDelegate,
+		Transport:      schemas.HarnessTransportCLIExec,
+		IsolationMode:  schemas.HarnessIsolationModeHostDelegateOptIn,
+		Binary:         bin,
+		Args:           args,
+		PromptDelivery: schemas.HarnessPromptDeliveryStdin,
+		MemoryBridge:   schemas.HarnessMemoryBridge{EphemeralHome: true},
+		BillingMode:    schemas.HarnessBillingModeSubscription,
+	}
+
+	// Hop 1 strips .claude from WorkDir and performs an in-scope edit.
+	res1, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+		AttemptID:       "attempt-two-hop-1",
+		Manifest:        manifest,
+		WorkDir:         workDir,
+		Prompt:          "hop 1 edit",
+		Timeout:         15 * time.Second,
+		Delegates:       schemas.DelegatesConfig{Enabled: true},
+		ObjectFormat:    l0.GitObjectFormatSHA1,
+		BaseManifest:    baseManifest,
+		HasBaseManifest: true,
+		StepPlan:        testStepPlanForFile("src/a.txt"),
+		AuthEnv: map[string]string{
+			testHelperEnvMode:   "cli_exec",
+			testHelperWritePath: "src/a.txt",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute hop 1: %v", err)
+	}
+	if res1.Quarantined || len(res1.ScopeDecision.Outside) != 0 {
+		t.Fatalf("hop 1 unexpectedly quarantined: quarantined=%v outside=%+v",
+			res1.Quarantined, res1.ScopeDecision.Outside)
+	}
+
+	// Hop 2 runs on the same WorkDir (where .claude is already gone) with the same unpruned BaseManifest.
+	res2, err := driver.Execute(t.Context(), harnesspkg.ExecuteRequest{
+		AttemptID:       "attempt-two-hop-2",
+		Manifest:        manifest,
+		WorkDir:         workDir,
+		Prompt:          "hop 2 edit",
+		Timeout:         15 * time.Second,
+		Delegates:       schemas.DelegatesConfig{Enabled: true},
+		ObjectFormat:    l0.GitObjectFormatSHA1,
+		BaseManifest:    baseManifest,
+		HasBaseManifest: true,
+		StepPlan:        testStepPlanForFile("src/a.txt"),
+		AuthEnv: map[string]string{
+			testHelperEnvMode:   "cli_exec",
+			testHelperWritePath: "src/a.txt",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute hop 2: %v", err)
+	}
+	if res2.Quarantined || len(res2.ScopeDecision.Outside) != 0 {
+		t.Fatalf("hop 2 falsely flagged already-stripped path as out-of-scope delete: quarantined=%v outside=%+v",
+			res2.Quarantined, res2.ScopeDecision.Outside)
+	}
+}
+
 func TestFixPrepareBaseManifestStripDoesNotAbsorbDirtyOutOfScope(t *testing.T) {
 	workDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workDir, ".mcp.json"), []byte("{}"), 0o600); err != nil {

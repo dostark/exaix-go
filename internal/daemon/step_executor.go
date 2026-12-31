@@ -524,13 +524,14 @@ type harnessStepInput struct {
 func (s *stepExecutor) executeHarnessStep(ctx context.Context, in harnessStepInput) (StepOutcome, error) {
 	taint := harnessTaint(in.runCtx)
 	current := *s.cfg.HarnessManifest
+	baseManifest := in.base.Manifest
 	prompt := in.spec.Prompt
 	failoverCount := 0
 	handoverSeq := 0
 	var tried []string
 
 	for {
-		req := s.buildHarnessRequest(in, current, prompt, taint)
+		req := s.buildHarnessRequest(in, current, prompt, taint, baseManifest)
 		res, err := s.cfg.HarnessDriver.Execute(ctx, req)
 		if outcome, done, outErr := s.evaluateHarnessAttempt(ctx, in, res, err); done {
 			return outcome, outErr
@@ -539,6 +540,7 @@ func (s *stepExecutor) executeHarnessStep(ctx context.Context, in harnessStepInp
 		if !quota.Matched {
 			return s.finishHarnessOutcome(ctx, in, res)
 		}
+		baseManifest = harness.PruneStrippedFromManifest(baseManifest, res.StrippedPaths)
 
 		nextSeq, seqErr := s.advanceHandoverSeq(ctx, in.runID, handoverSeq)
 		if seqErr != nil {
@@ -576,7 +578,11 @@ func harnessTaint(runCtx executionContext) schemas.HandoverTaint {
 }
 
 func (s *stepExecutor) buildHarnessRequest(
-	in harnessStepInput, manifest schemas.HarnessManifest, prompt string, taint schemas.HandoverTaint,
+	in harnessStepInput,
+	manifest schemas.HarnessManifest,
+	prompt string,
+	taint schemas.HandoverTaint,
+	baseManifest l0.TreeManifest,
 ) harness.ExecuteRequest {
 	return harness.ExecuteRequest{
 		AttemptID:        in.prepared.AttemptID(),
@@ -587,7 +593,7 @@ func (s *stepExecutor) buildHarnessRequest(
 		Timeout:          time.Duration(in.runCtx.timeoutMS) * time.Millisecond,
 		Delegates:        in.runCtx.snapshot.Config.Delegates,
 		ObjectFormat:     in.runCtx.format,
-		BaseManifest:     in.base.Manifest,
+		BaseManifest:     baseManifest,
 		HasBaseManifest:  true,
 		StepPlan:         in.runCtx.binding.step,
 		IgnoreCheck:      s.cfg.IgnoreCheck,

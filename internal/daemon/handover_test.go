@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/dostark/exaix-go/internal/broker"
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/daemon"
 	harnesspkg "github.com/dostark/exaix-go/internal/harness"
@@ -584,5 +585,89 @@ func testHandoverErrorReleasesWorkspace(t *testing.T) {
 	ws := f.h.workspaces.last(t)
 	if !slices.Equal(ws.released, []bool{false}) {
 		t.Fatalf("workspace releases = %v, want [false]", ws.released)
+	}
+}
+
+func TestFixStepExecutorHandoverHeterogeneousStripPrunesBaseManifest(t *testing.T) {
+	f := newExecutorFixture(t, func(opts *executorOptions) {
+		opts.config = func(cfg *schemas.Config) {
+			cfg.Delegates.Enabled = true
+		}
+	})
+	f.broker.exportFn = func(
+		_ context.Context, _ broker.PortalRef, base l0.GitOID, _ broker.BaseTreeSink,
+	) (l0.BaseExport, error) {
+		return l0.BaseExport{
+			Commit:       base,
+			TreeOID:      executorBaseTree,
+			ObjectFormat: l0.GitObjectFormatSHA1,
+			Manifest: l0.TreeManifest{
+				ObjectFormat: l0.GitObjectFormatSHA1,
+				Entries: []l0.TreeEntry{
+					{
+						Path:   ".custom-a/config.json",
+						Kind:   l0.TreeEntryKindFile,
+						Mode:   0o100644,
+						GitOID: "1111111111111111111111111111111111111111",
+					},
+					{
+						Path:   "README.md",
+						Kind:   l0.TreeEntryKindFile,
+						Mode:   0o100644,
+						GitOID: "2222222222222222222222222222222222222222",
+					},
+				},
+			},
+		}, nil
+	}
+
+	manifestA := testQuotaHarnessManifest("harness-a")
+	manifestA.StripRepoPaths = []string{".custom-a"}
+	manifestB := testQuotaHarnessManifest("harness-b")
+
+	driver := &scriptedHarnessDriver{
+		fn: func(call int, req harnesspkg.ExecuteRequest) (harnesspkg.ExecuteResult, error) {
+			if call == 0 {
+				return harnesspkg.ExecuteResult{
+					AttemptID:       req.AttemptID,
+					HarnessID:       req.Manifest.ID,
+					Transport:       req.Manifest.Transport,
+					ACPErrorCode:    -32000,
+					ACPErrorMessage: "quota_exceeded",
+					StrippedPaths:   []string{".custom-a"},
+					Candidate:       l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
+				}, nil
+			}
+			return harnesspkg.ExecuteResult{
+				AttemptID: req.AttemptID,
+				HarnessID: req.Manifest.ID,
+				Transport: req.Manifest.Transport,
+				ExitCode:  0,
+				Candidate: l0.TreeManifest{ObjectFormat: l0.GitObjectFormatSHA1},
+			}, nil
+		},
+	}
+
+	f.cfg.HarnessDriver = driver
+	f.cfg.HarnessManifest = &manifestA
+	f.cfg.HarnessFallbacks = []schemas.HarnessManifest{manifestB}
+	exec, err := daemon.NewStepExecutor(f.cfg)
+	if err != nil {
+		t.Fatalf("NewStepExecutor: %v", err)
+	}
+
+	outcome, err := exec.ExecuteStep(t.Context(), planRunIDValue, 1, f.grant)
+	if err != nil {
+		t.Fatalf("ExecuteStep: %v", err)
+	}
+	if outcome.Quarantined {
+		t.Fatalf("expected clean completion after heterogeneous handover, got %+v", outcome)
+	}
+	if len(driver.calls) != 2 {
+		t.Fatalf("driver calls = %d, want 2", len(driver.calls))
+	}
+	hop2Entries := driver.calls[1].BaseManifest.Entries
+	if len(hop2Entries) != 1 || hop2Entries[0].Path != "README.md" {
+		t.Fatalf("hop 2 BaseManifest entries = %+v, want only [README.md] after pruning .custom-a", hop2Entries)
 	}
 }

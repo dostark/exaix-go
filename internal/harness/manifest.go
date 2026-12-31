@@ -3,7 +3,9 @@ package harness
 import (
 	"fmt"
 	"regexp"
+	"strings"
 
+	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
 
@@ -39,6 +41,34 @@ func EffectiveStripRepoPaths(m schemas.HarnessManifest) []string {
 		}
 	}
 	return out
+}
+
+// PruneStrippedFromManifest returns a copy of base without entries matching any path in stripped
+// or any descendant beneath a stripped directory path.
+func PruneStrippedFromManifest(base l0.TreeManifest, stripped []string) l0.TreeManifest {
+	if len(stripped) == 0 || len(base.Entries) == 0 {
+		return base
+	}
+	kept := make([]l0.TreeEntry, 0, len(base.Entries))
+	for _, entry := range base.Entries {
+		if isStrippedPath(entry.Path, stripped) {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	return l0.TreeManifest{
+		ObjectFormat: base.ObjectFormat,
+		Entries:      kept,
+	}
+}
+
+func isStrippedPath(path string, stripped []string) bool {
+	for _, s := range stripped {
+		if path == s || strings.HasPrefix(path, s+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // LoadManifest decodes a YAML HarnessManifest and runs pure semantic validation.
