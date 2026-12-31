@@ -174,6 +174,7 @@ func runDaemonOwned(
 	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
 	}
+	portal.setPortalsMetaDir(workspacePath(root, startup.Config.Paths.Portals))
 	defer func() { _ = portal.Close() }()
 
 	if err = replayPortalGrantAlerts(store, portal.broker); err != nil {

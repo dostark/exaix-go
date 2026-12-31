@@ -70,7 +70,7 @@ func openDaemonPortalWithGitTrustedDirs(
 	}
 	portalRoots := &daemonPortalRoots{
 		roots: platform.NewScopedRoots(), tenant: string(policy.Tenant()),
-		gitRunner: gitRunner, active: map[portalGitKey]string{},
+		gitRunner: gitRunner, logger: logger, clock: clock, active: map[portalGitKey]string{},
 	}
 	verifier, ok := journal.(broker.IntentVerifier)
 	if !ok {
@@ -107,6 +107,13 @@ func (a *daemonPortalAdapter) Close() error {
 	return a.portalRoots.Close()
 }
 
+func (a *daemonPortalAdapter) setPortalsMetaDir(dir string) {
+	if a == nil || a.portalRoots == nil {
+		return
+	}
+	a.portalRoots.portalsMetaDir = dir
+}
+
 func (a *daemonPortalAdapter) Git(ref broker.PortalRef) (broker.PortalGit, error) {
 	if a == nil || a.portalRoots == nil {
 		return nil, broker.ErrPortalGitNotActive
@@ -121,13 +128,16 @@ type portalGitOp struct {
 }
 
 type daemonPortalRoots struct {
-	roots     *platform.ScopedRoots
-	tenant    string
-	gitRunner *oci.ProcessRunner
-	mu        sync.Mutex
-	active    map[portalGitKey]string
-	ops       map[portalGitKey]map[*portalGitOp]struct{}
-	endOpHook func()
+	roots          *platform.ScopedRoots
+	tenant         string
+	gitRunner      *oci.ProcessRunner
+	portalsMetaDir string
+	logger         *slog.Logger
+	clock          func() time.Time
+	mu             sync.Mutex
+	active         map[portalGitKey]string
+	ops            map[portalGitKey]map[*portalGitOp]struct{}
+	endOpHook      func()
 }
 
 const portalRootPrefix = "portal/"
@@ -141,6 +151,18 @@ func (r *daemonPortalRoots) Activate(
 		Operations: []platform.Operation{platform.OperationRead, platform.OperationList},
 	}, target); err != nil {
 		return err
+	}
+	if r.portalsMetaDir != "" {
+		now := time.Now
+		if r.clock != nil {
+			now = r.clock
+		}
+		if _, err := platform.RefreshKnowledgeCard(
+			alias, target, r.portalsMetaDir, now(), r.logger,
+		); err != nil {
+			_ = r.roots.Revoke(r.tenant, resource)
+			return err
+		}
 	}
 	r.mu.Lock()
 	if r.active == nil {

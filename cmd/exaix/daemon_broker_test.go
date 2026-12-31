@@ -3,9 +3,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +21,7 @@ import (
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/daemon"
 	"github.com/dostark/exaix-go/internal/leaf"
+	"github.com/dostark/exaix-go/internal/platform"
 	"github.com/dostark/exaix-go/internal/platform/gitport"
 	"github.com/dostark/exaix-go/internal/platform/journalstore"
 	"github.com/dostark/exaix-go/internal/schemas"
@@ -538,5 +542,61 @@ func TestOpenDaemonPortalUsesStoreIntentVerifier(t *testing.T) {
 	}
 	if got := journal.verifiedCalls(); got != len(receipts) {
 		t.Fatalf("verifier calls = %d, want %d through the journal seam", got, len(receipts))
+	}
+}
+
+func TestDaemonPortalRootsActivateRefreshesKnowledgeCard(t *testing.T) {
+	portalDir := t.TempDir()
+	goModPath := filepath.Join(portalDir, "go.mod")
+	if err := os.WriteFile(goModPath, []byte("module example.com/activated\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(portalDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(portalDir, 0o700)
+		_ = os.Chmod(filepath.Join(portalDir, "go.mod"), 0o600)
+	})
+
+	portalsMeta := filepath.Join(t.TempDir(), "Portals")
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	scoped := platform.NewScopedRoots()
+	t.Cleanup(func() { _ = scoped.Close() })
+
+	roots := &daemonPortalRoots{
+		roots:          scoped,
+		tenant:         "solo",
+		portalsMetaDir: portalsMeta,
+		logger:         logger,
+		clock:          func() time.Time { return time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC) },
+		active:         map[portalGitKey]string{},
+	}
+	if err := roots.Activate("docs", 1, "repo-1", portalDir); err != nil {
+		t.Fatalf("Activate: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(portalsMeta, "docs", schemas.KnowledgeCardFileName))
+	if err != nil {
+		t.Fatalf("read knowledge.json: %v", err)
+	}
+	var card schemas.KnowledgeCard
+	if err := json.Unmarshal(raw, &card); err != nil {
+		t.Fatalf("unmarshal knowledge.json: %v", err)
+	}
+	if card.Portal != "docs" || card.Commands.Test != "go test ./..." {
+		t.Fatalf("unexpected card: %+v", card)
+	}
+	if !strings.Contains(logBuf.String(), platform.EventKnowledgeCardRefreshed) {
+		t.Fatalf("expected %q in log output, got %q", platform.EventKnowledgeCardRefreshed, logBuf.String())
+	}
+
+	logBuf.Reset()
+	if err := roots.Activate("docs", 2, "repo-1", portalDir); err != nil {
+		t.Fatalf("second Activate: %v", err)
+	}
+	if logBuf.Len() != 0 {
+		t.Fatalf("second Activate with unchanged configFilesHash emitted unexpected refresh log: %s", logBuf.String())
 	}
 }
