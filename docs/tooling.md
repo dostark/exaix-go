@@ -848,7 +848,10 @@ Secret Service. On a host or configuration without the key the daemon reports
 bearer tokens authenticate the local API. Each option may appear once and takes a
 separate value or an `=` value. The commands open the journal writable and ensure its
 schema: a journal that predates the registered-client table gains it additively in
-place, and a newer or tampered client-table definition is refused.
+place, and a newer or tampered client-table definition is refused. A client ID must
+not begin with `-`: such an ID is invalid, `create` refuses it with the usage line
+and exit 2 and stores no client, so every created client ID can be passed to
+`revoke` as its positional argument.
 
 ```text
 exactl client create --db <path> --client-id <id> --principal <subject> --tenant <id> --role <requester|reviewer|admin|client_guest_approver>
@@ -1001,17 +1004,22 @@ fallback: the surface serves TLS 1.2 or newer only.
 
 The protected route requires an `Authorization: Bearer <token>` header,
 `X-Exaix-Timestamp` with Unix seconds inside the ±5 minute window around the
-daemon clock, and `X-Exaix-Event-Id` as the external event ID. The JSON body is at
-most 1 MiB and holds exactly `text` and an optional `sender_claim`; unknown keys,
-trailing data and empty text are refused with `400 bad_request`, and a body over
-1 MiB gets `413 payload_too_large`. An unknown, revoked or refused token gets one
-identical `401 unauthorized` body. A `reviewer` or `client_guest_approver` token
-gets `403 forbidden`. A missing, malformed or out-of-window timestamp gets `403
-forbidden` and one `localapi.replay_rejected` log record. Both a per-source-IP
-bucket before authentication and a per-client bucket after it enforce
-`requests_per_minute`; an exhausted bucket gets `429 rate_limited` with a
-`Retry-After` header. The admitted and duplicate responses are `200
-{"status":"accepted","duplicate":false}` and `200
+daemon clock, and `X-Exaix-Event-Id` as the external event ID. A missing or
+invalid `X-Exaix-Event-Id` gets `400 bad_request` and nothing is admitted. The
+JSON body is at most 1 MiB and holds exactly `text` and an optional
+`sender_claim`; unknown keys, trailing data and empty text are refused with `400
+bad_request`, and a body over 1 MiB gets `413 payload_too_large`. An unknown,
+revoked or refused token gets one identical `401 unauthorized` body. A
+`reviewer` or `client_guest_approver` token gets `403 forbidden`. A missing,
+malformed or out-of-window timestamp gets `403 forbidden` and one
+`localapi.replay_rejected` log record. When admission is refused for a
+deterministic reason, the route answers `403 forbidden`. When admission has an
+infrastructure failure, the route answers `502
+{"status":"ingress_unavailable"}`; the sender can retry the same event after
+the failure clears. Both a per-source-IP bucket before authentication and a
+per-client bucket after it enforce `requests_per_minute`; an exhausted bucket
+gets `429 rate_limited` with a `Retry-After` header. The admitted and duplicate
+responses are `200 {"status":"accepted","duplicate":false}` and `200
 {"status":"duplicate","duplicate":true}`.
 
 Manual live check, with a public certificate for the listen host. Put the
