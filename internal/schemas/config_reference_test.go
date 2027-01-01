@@ -36,7 +36,7 @@ func goOnlyLeafPaths() []string {
 }
 
 // goOnlyTopLevelSections lists the top-level blocks that the reference decoder does not have.
-func goOnlyTopLevelSections() []string { return []string{"policy", "react", "security"} }
+func goOnlyTopLevelSections() []string { return []string{"policy", "react", "security", "localapi"} }
 
 // approvedDivergences lists the reference paths where Go deliberately differs from the pinned decoder. Each
 // entry names its reason. Commit daf49c0 raised the default model size profiles to current model tiers.

@@ -9,6 +9,16 @@ const (
 	keyOperatorChatID = "operator_chat_id"
 	keyPhonePrincipal = "principal_id"
 	keyPhoneTenant    = "tenant_id"
+	keyLocalAPI       = "localapi"
+	keyLocalAPIListen = "listen"
+	keyCertPath       = "cert_path"
+	keyKeyPath        = "key_path"
+	keyRequestsPerMin = "requests_per_minute"
+)
+
+const (
+	defaultLocalAPIListen            = "127.0.0.1:8443"
+	defaultLocalAPIRequestsPerMinute = 60
 )
 
 // IngressEnvelope is the normalized external message that enters the ingress gateway.
@@ -42,6 +52,48 @@ type PhoneBridgeConfig struct {
 
 func defaultPhoneBridgeConfig() PhoneBridgeConfig {
 	return PhoneBridgeConfig{Enabled: false}
+}
+
+// LocalAPIConfig holds the [localapi] section: the opt-in inbound-only Team
+// TLS surface. The surface stays disabled by default and binds no port in
+// Solo. CertPath and KeyPath name the operator TLS pair that startup loads;
+// RequestsPerMinute bounds the protected route rate buckets.
+type LocalAPIConfig struct {
+	Enabled           bool
+	Listen            string
+	CertPath          string
+	KeyPath           string
+	RequestsPerMinute int
+}
+
+func defaultLocalAPIConfig() LocalAPIConfig {
+	return LocalAPIConfig{
+		Enabled:           false,
+		Listen:            defaultLocalAPIListen,
+		RequestsPerMinute: defaultLocalAPIRequestsPerMinute,
+	}
+}
+
+func decodeLocalAPIConfig(
+	val Value, fallback LocalAPIConfig, base Path, issues []Issue,
+) (LocalAPIConfig, []Issue) {
+	keys := []string{keyEnabled, keyLocalAPIListen, keyCertPath, keyKeyPath, keyRequestsPerMin}
+	kept, kIssues := decodeObjectKeys(val, keys, UnknownKeysStrict, base)
+	issues = append(issues, kIssues...)
+	if val.Kind != KindMap {
+		return fallback, issues
+	}
+	out := fallback
+	out.Enabled, issues = optionalBool(kept, keyEnabled, out.Enabled, base, issues)
+	out.Listen, issues = optionalStringDefault(
+		kept, keyLocalAPIListen, out.Listen, base, issues)
+	out.CertPath, issues = optionalStringDefault(
+		kept, keyCertPath, out.CertPath, base, issues)
+	out.KeyPath, issues = optionalStringDefault(
+		kept, keyKeyPath, out.KeyPath, base, issues)
+	out.RequestsPerMinute, issues = optionalIntDefault(
+		kept, keyRequestsPerMin, out.RequestsPerMinute, minInt(1), base, issues)
+	return out, issues
 }
 
 func decodePhoneBridgeConfig(

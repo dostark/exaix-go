@@ -130,6 +130,10 @@ The layer checker verifies the test file and package name for that edge.
 Test files exclude `dupl`, `funlen`, `goconst`, `godoclint`, `gosec` and `mnd`, because
 fixtures repeat intentionally and tests use named numeric inputs. Files under `tools/`
 and `cmd/` are command-line programs and may print, so they are exempt from `forbidigo`.
+In `internal/platform/localapi` non-test files only, `forbidigo` bans outbound HTTP
+clients (`http.Client`, `http.DefaultClient`, `http.Get`, `http.Post` and
+`http.DefaultTransport`), so the inbound-only TLS surface cannot grow an outbound call;
+localapi test files stay usable.
 Generated, example and third-party directories are excluded when they appear.
 
 The formatters are `gofmt`, `gofumpt` with its extra rules, and `goimports`. `goimports`

@@ -22,7 +22,8 @@ The reserved trees are:
 | `internal/platform/configstore` | Owns durable configuration reads and may import the SQLite driver. |
 | `internal/platform/memorystore` | Owns the canonical Memory tree (including git-tracked `Memory/OKF/<portal>/*.md`) and the disposable SQLite FTS5 index (`.exa/memory.db`) with corrupt-DB wipe-and-rebuild recovery (`memory.fts.rebuilt`). It may import the SQLite driver. |
 | `internal/platform/sqlitefile` | Shares SQLite paths, read-only connections and schema table inspection. It may import the SQLite driver. |
-| `internal/platform/egress` | Sends approved provider requests and serves the per-attempt Unix-socket HTTP/SSE `ProxyServer` with `ScreenSSEStream` fail-closed secret screening for Mode A harnesses. It is the only runtime package that may import `net/http`. |
+| `internal/platform/egress` | Sends approved provider requests and serves the per-attempt Unix-socket HTTP/SSE `ProxyServer` with `ScreenSSEStream` fail-closed secret screening for Mode A harnesses. It may import `net/http` for outbound calls. |
+| `internal/platform/localapi` | Serves the opt-in inbound-only Team TLS surface: unauthenticated health probes and the bearer-protected ingress event route with replay, size and rate guards. It may import `net/http` for the server side only; outbound HTTP clients are banned in its non-test files. |
 | `internal/platform/credential` | Reads provider keys from the startup environment and the Linux Secret Service. It is the only package that may import `github.com/godbus/dbus/v5`. |
 | `internal/platform/tokenizer` | Counts `o200k_base` input tokens with an embedded vocabulary. It is the only package that may import `github.com/tiktoken-go/tokenizer`. |
 
@@ -419,7 +420,7 @@ and `walk`).
 
 Runtime HTTP, keychain and tokenizer boundaries:
 
-- `http-egress` rejects a non-test import of `net/http` or `net/http/*` outside `internal/platform/egress` and `tools/`.
+- `http-egress` rejects a non-test import of `net/http` or `net/http/*` outside `internal/platform/egress`, `internal/platform/localapi` and `tools/`. In `internal/platform/localapi` non-test files, `forbidigo` also bans `http.Client`, `http.DefaultClient`, `http.Get`, `http.Post` and `http.DefaultTransport`, so the package stays inbound-only; its test files stay usable.
 - `dbus-keychain` rejects an import of `github.com/godbus/dbus/v5` outside the Linux `internal/platform/credential`
   adapter.
 - `tokenizer-module` rejects an import of `github.com/tiktoken-go/tokenizer` or its packages outside

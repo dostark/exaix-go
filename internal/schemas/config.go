@@ -145,6 +145,7 @@ type Config struct {
 	React               ReactConfig
 	Delegates           DelegatesConfig
 	PhoneBridge         PhoneBridgeConfig
+	LocalAPI            LocalAPIConfig
 }
 
 // DelegatesConfig holds the [delegates] section for opt-in Mode B host delegation.
@@ -221,7 +222,7 @@ func configKnownKeys() []string {
 		keyProviderStrategy, keyPolicySection, keyRouting, keyModelRegistry, keySessionDelegate, keyCliDelegate,
 		keyGuardrail, keyHitl, "providers", "mock", keyUI, keyCostTracking, keyHealth,
 		"portal_knowledge", keyDogfood, "tokenizer", "execution", keyPlanning, keyReact, keyDelegates,
-		keyPhoneBridge,
+		keyPhoneBridge, keyLocalAPI,
 	}
 }
 
@@ -301,6 +302,7 @@ func defaultConfig() Config {
 		React:            defaultReactConfig(),
 		Delegates:        defaultDelegatesConfig(),
 		PhoneBridge:      defaultPhoneBridgeConfig(),
+		LocalAPI:         defaultLocalAPIConfig(),
 	}
 }
 
@@ -359,6 +361,9 @@ func decodeGateConfig(kept map[string]Value, out *Config, base Path, issues []Is
 	out.Delegates, issues = decodeConfigBlock(kept, keyDelegates, out.Delegates, base, issues, decodeDelegatesConfig)
 	out.PhoneBridge, issues = decodeConfigBlock(
 		kept, keyPhoneBridge, out.PhoneBridge, base, issues, decodePhoneBridgeConfig,
+	)
+	out.LocalAPI, issues = decodeConfigBlock(
+		kept, keyLocalAPI, out.LocalAPI, base, issues, decodeLocalAPIConfig,
 	)
 	return issues
 }

@@ -206,10 +206,20 @@ func runDaemonOwned(
 	sigCtx, cleanupDaemon := daemonSignalContext(configSource, logger)
 	defer cleanupDaemon()
 
-	if err := startDaemonPhoneBridge(
+	err = startDaemonPhoneBridge(
 		sigCtx, startup.Config.PhoneBridge, planning.controller, planning.parks,
-		configSource.Current, ownerUID, logger); err != nil {
+		configSource.Current, ownerUID, logger)
+	if err != nil {
 		return failDaemonStart(stderr, logger, instanceID, err.Error())
+	}
+
+	localAPIServer, err := startDaemonLocalAPI(
+		sigCtx, startup.Config.LocalAPI, root, store, planning.controller, logger)
+	if err != nil {
+		return failDaemonStart(stderr, logger, instanceID, err.Error())
+	}
+	if localAPIServer != nil {
+		defer func() { _ = localAPIServer.Shutdown(context.Background()) }()
 	}
 
 	var handlePlan func(context.Context, daemon.ControlRequest) daemon.ControlResponse

@@ -306,12 +306,13 @@ linters:
             - $all
             - "!**/*_test.go"
             - "!**/internal/platform/egress/**"
+            - "!**/internal/platform/localapi/**"
             - "!**/tools/**"
           deny:
             - pkg: net/http$
-              desc: "Runtime net/http imports are allowed only in internal/platform/egress."
+              desc: "Runtime net/http imports are allowed only in internal/platform/egress and internal/platform/localapi."
             - pkg: net/http/
-              desc: "Runtime net/http imports are allowed only in internal/platform/egress."
+              desc: "Runtime net/http imports are allowed only in internal/platform/egress and internal/platform/localapi."
         default:
           list-mode: strict
           files:
@@ -383,6 +384,8 @@ linters:
           msg: Use event/channel barriers or injected clocks instead of time.Sleep.
         - pattern: ^time\.(Now|Since|Until|After|AfterFunc|Tick|NewTimer|NewTicker)$
           msg: Layer 1 takes the clock from the platform.
+        - pattern: ^http\.(Client|DefaultClient|Get|Post|DefaultTransport)$
+          msg: localapi is inbound-only and must not make outbound HTTP calls.
     funlen:
       lines: 100
       statements: -1
@@ -507,6 +510,14 @@ linters:
         linters:
           - forbidigo
         text: Layer 1 takes the clock
+      - path-except: ^internal/platform/localapi/
+        linters:
+          - forbidigo
+        text: localapi is inbound-only
+      - path: ^internal/platform/localapi/.*_test\.go$
+        linters:
+          - forbidigo
+        text: localapi is inbound-only
 
 formatters:
   enable:
