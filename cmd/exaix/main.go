@@ -64,6 +64,9 @@ const (
 		"       " + memoryGlobalSyntax + "\n" +
 		"       " + memoryDeleteSyntax + "\n" +
 		"       " + costReportSyntax + "\n" +
+		"       " + clientCreateSyntax + "\n" +
+		"       " + clientListSyntax + "\n" +
+		"       " + clientRevokeSyntax + "\n" +
 		"       exactl factory fold <snapshot.json>\n" +
 		"       exactl log verify --db <path> [--checkpoint <file>]\n" +
 		"       exactl log checkpoint export --db <path> --out <file>\n" +
@@ -172,6 +175,9 @@ func controllerRoutes() []cliRoute {
 		{[]string{memoryWord, memoryGlobalWord}, runMemoryGlobal},
 		{[]string{memoryWord, memoryDeleteWord}, runMemoryDelete},
 		{[]string{costCommandWord, costReportWord}, runCostReport},
+		{[]string{clientWord, clientCreateWord}, runClientCreate},
+		{[]string{clientWord, clientListWord}, runClientList},
+		{[]string{clientWord, clientRevokeWord}, runClientRevoke},
 		{[]string{configWord, "check-file"}, runConfigFileCheck},
 		{[]string{"factory", "fold"}, runFactoryFold},
 		{[]string{logCommandWord, logListWord}, runLogList},

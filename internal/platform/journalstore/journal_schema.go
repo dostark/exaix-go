@@ -36,7 +36,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 }
 
 // EnsureSchema creates activity and its indexes when the table is absent, and creates a missing index of
-// an existing table. Both need Create. An existing table is checked, never migrated.
+// an existing table. Both need Create. An existing activity table is checked, never migrated. The
+// registered_clients table migrates additively on this writable store, independent of Create.
 func (s *Store) EnsureSchema(ctx context.Context) error {
 	exists, err := activityExists(ctx, s.db)
 	if err != nil {
@@ -55,6 +56,9 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 		if createErr := s.createSchema(ctx); createErr != nil {
 			return createErr
 		}
+	}
+	if clientsErr := s.ensureClientsSchema(ctx); clientsErr != nil {
+		return clientsErr
 	}
 	return checkSchema(ctx, s.db)
 }
