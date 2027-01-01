@@ -851,7 +851,9 @@ schema: a journal that predates the registered-client table gains it additively 
 place, and a newer or tampered client-table definition is refused. A client ID must
 not begin with `-`: such an ID is invalid, `create` refuses it with the usage line
 and exit 2 and stores no client, so every created client ID can be passed to
-`revoke` as its positional argument.
+`revoke` as its positional argument. The same leading-dash rule applies to the
+principal and tenant values: a principal or tenant that begins with `-` is
+refused at create, and a stored row with such a value fails closed.
 
 ```text
 exactl client create --db <path> --client-id <id> --principal <subject> --tenant <id> --role <requester|reviewer|admin|client_guest_approver>
@@ -971,7 +973,8 @@ above and the token in place, then check each result before you rely on the brid
 
 The local API is off while `[localapi]` is absent or `enabled = false`, and an off
 surface binds no port. Relative `cert_path` and `key_path` values resolve against
-the workspace root.
+the workspace root. The `[localapi]` settings are read at daemon startup; a
+change takes effect only on a daemon restart.
 
 ```toml
 [localapi]
@@ -1008,8 +1011,9 @@ daemon clock, and `X-Exaix-Event-Id` as the external event ID. A missing or
 invalid `X-Exaix-Event-Id` gets `400 bad_request` and nothing is admitted. The
 JSON body is at most 1 MiB and holds exactly `text` and an optional
 `sender_claim`; unknown keys, trailing data and empty text are refused with `400
-bad_request`, and a body over 1 MiB gets `413 payload_too_large`. An unknown,
-revoked or refused token gets one identical `401 unauthorized` body. A
+bad_request`, and a body over 1 MiB gets `413 payload_too_large`. A missing
+`Authorization` header, an unknown, revoked or refused token gets one identical
+`401 unauthorized` body. A
 `reviewer` or `client_guest_approver` token gets `403 forbidden`. A missing,
 malformed or out-of-window timestamp gets `403 forbidden` and one
 `localapi.replay_rejected` log record. When admission is refused for a
