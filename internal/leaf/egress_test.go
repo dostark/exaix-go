@@ -53,6 +53,14 @@ func testUnknownClassificationFailsClosed(t *testing.T, known []DataClassificati
 	}
 }
 
+func testPhoneBridgeEgressPurpose(t *testing.T) {
+	t.Helper()
+	phonePurpose, err := ParseEgressPurpose("phone_bridge")
+	if err != nil || phonePurpose != EgressPurposePhoneBridge || !phonePurpose.Valid() {
+		t.Fatalf("ParseEgressPurpose(phone_bridge) = %q, %v", phonePurpose, err)
+	}
+}
+
 func testEgressPurposeAndModeMapping(t *testing.T) {
 	t.Helper()
 
@@ -60,6 +68,7 @@ func testEgressPurposeAndModeMapping(t *testing.T) {
 	if err != nil || purpose != EgressPurposeGeneration || !purpose.Valid() {
 		t.Fatalf("ParseEgressPurpose(generation) = %q, %v", purpose, err)
 	}
+	testPhoneBridgeEgressPurpose(t)
 	for _, raw := range []string{"", "stream", "embedding", "mcp", "GENERATION"} {
 		if _, err := ParseEgressPurpose(raw); err == nil {
 			t.Errorf("ParseEgressPurpose(%q) unexpectedly succeeded", raw)

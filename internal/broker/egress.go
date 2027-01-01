@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -131,7 +132,10 @@ type EgressDestinationRequest struct {
 	Classification   leaf.DataClassification
 	Ordinal          int
 	Body             []byte
-	BodySHA256       leaf.Digest
+	// Query is the canonicalizable URL query of an empty-body GET call. Exactly
+	// one of Body and Query carries the digest input of a destination call.
+	Query      string
+	BodySHA256 leaf.Digest
 }
 
 // EgressDestinationBinding is an immutable approved non-provider destination origin.
@@ -167,13 +171,27 @@ func (b EgressDestinationBinding) Purpose() leaf.EgressPurpose { return b.purpos
 // Classification returns the trusted payload classification bound to the destination.
 func (b EgressDestinationBinding) Classification() leaf.DataClassification { return b.classification }
 
+// AttemptID returns the bound attempt identifier.
+func (b EgressDestinationBinding) AttemptID() string { return b.attemptID }
+
+// TraceID returns the bound correlation trace identifier.
+func (b EgressDestinationBinding) TraceID() string { return b.traceID }
+
+// ConfigGeneration returns the daemon configuration digest active at authorization.
+func (b EgressDestinationBinding) ConfigGeneration() string { return b.configGeneration }
+
+// Ordinal returns the 1-based physical send ordinal within the logical call.
+func (b EgressDestinationBinding) Ordinal() int { return b.ordinal }
+
+// BodySHA256 returns the digest over the bound body, or over the canonical
+// query for an empty-body GET call.
+func (b EgressDestinationBinding) BodySHA256() leaf.Digest { return b.bodySHA256 }
+
 // AuthorizeDestinationEgress evaluates destination, network, purpose, classification, and size rules.
 func AuthorizeDestinationEgress(
 	cfg schemas.SecurityEgressConfig, allowNet []string, req EgressDestinationRequest,
 ) (EgressDestinationBinding, EgressDecision) {
-	bodyCopy, digest, ok := validateEgressScope(
-		req.AttemptID, req.TraceID, req.ConfigGeneration, req.Ordinal, req.Body, req.BodySHA256,
-	)
+	bodyCopy, digest, ok := validateDestinationScope(req)
 	if !ok {
 		return EgressDestinationBinding{}, EgressDecision{Reason: leaf.ProviderScopeDenied}
 	}
@@ -296,6 +314,46 @@ func validateEgressScope(
 		return nil, "", false
 	}
 	return bodyCopy, digest, true
+}
+
+// validateDestinationScope binds one destination call. A POST binds its body
+// digest; an empty-body GET binds the digest of its canonical query instead.
+// Exactly one of Body and Query may carry the digest input.
+func validateDestinationScope(req EgressDestinationRequest) ([]byte, leaf.Digest, bool) {
+	if req.AttemptID == "" || req.TraceID == "" || req.ConfigGeneration == "" || req.Ordinal < 1 {
+		return nil, "", false
+	}
+	hasBody := len(req.Body) > 0
+	hasQuery := req.Query != ""
+	if hasBody == hasQuery {
+		return nil, "", false
+	}
+	if hasQuery {
+		canonical, err := canonicalDestinationQuery(req.Query)
+		if err != nil {
+			return nil, "", false
+		}
+		digest := computeBodyDigest([]byte(canonical))
+		if req.BodySHA256 != "" && req.BodySHA256 != digest {
+			return nil, "", false
+		}
+		return nil, digest, true
+	}
+	bodyCopy := bytes.Clone(req.Body)
+	digest := computeBodyDigest(bodyCopy)
+	if req.BodySHA256 != "" && req.BodySHA256 != digest {
+		return nil, "", false
+	}
+	return bodyCopy, digest, true
+}
+
+// canonicalDestinationQuery returns the sorted-key encoding of a URL query.
+func canonicalDestinationQuery(query string) (string, error) {
+	values, err := url.ParseQuery(query)
+	if err != nil {
+		return "", err
+	}
+	return values.Encode(), nil
 }
 
 func evaluateDestinationPolicy(

@@ -22,6 +22,10 @@ const (
 	EnvOpenAIAPIKey = "OPENAI_API_KEY" //nolint:gosec // Fixed credential identifier.
 	// EnvOpenRouterAPIKey is the default OpenRouter provider credential variable and keychain name.
 	EnvOpenRouterAPIKey = "OPENROUTER_API_KEY" //nolint:gosec // Fixed credential identifier.
+	// EnvTelegramBotToken is the Solo phone-bridge bot credential variable. It
+	// resolves only through the resolver extra-names path, never as a fixed
+	// provider credential name.
+	EnvTelegramBotToken = "EXAIX_TELEGRAM_BOT_TOKEN" //nolint:gosec // Fixed credential identifier.
 
 	redactedText     = "[REDACTED]"
 	redactedJSONText = `"[REDACTED]"`

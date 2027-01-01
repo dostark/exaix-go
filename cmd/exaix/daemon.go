@@ -122,7 +122,7 @@ func defaultDaemonStartupSeam() daemonStartupSeam {
 	}
 }
 
-//nolint:funlen // The startup sequence keeps each ownership boundary explicit.
+//nolint:funlen,gocognit,gocyclo // The startup sequence keeps each ownership boundary explicit.
 func runDaemonOwned(
 	root, instanceID string, startup l1.StartupConfig, configPath string,
 	logger *slog.Logger, stderr io.Writer, seam daemonStartupSeam,
@@ -205,6 +205,12 @@ func runDaemonOwned(
 
 	sigCtx, cleanupDaemon := daemonSignalContext(configSource, logger)
 	defer cleanupDaemon()
+
+	if err := startDaemonPhoneBridge(
+		sigCtx, startup.Config.PhoneBridge, planning.controller, planning.parks,
+		configSource.Current, ownerUID, logger); err != nil {
+		return failDaemonStart(stderr, logger, instanceID, err.Error())
+	}
 
 	var handlePlan func(context.Context, daemon.ControlRequest) daemon.ControlResponse
 	if planning.planControl != nil {

@@ -96,17 +96,20 @@ func ClassificationForSecurityMode(mode SecurityMode) (DataClassification, bool)
 // EgressPurpose identifies the declared reason for an outbound request.
 type EgressPurpose string
 
-// EgressPurposeGeneration is the only declared egress purpose.
+// EgressPurposeGeneration authorizes provider generation sends.
 const EgressPurposeGeneration EgressPurpose = "generation"
+
+// EgressPurposePhoneBridge authorizes the Solo phone-bridge destination sends.
+const EgressPurposePhoneBridge EgressPurpose = "phone_bridge"
 
 // ParseEgressPurpose validates an EgressPurpose string.
 func ParseEgressPurpose(raw string) (EgressPurpose, error) {
-	return parseEnum("egress purpose", raw, EgressPurposeGeneration)
+	return parseEnum("egress purpose", raw, EgressPurposeGeneration, EgressPurposePhoneBridge)
 }
 
 // Valid reports whether p is a declared egress purpose.
 func (p EgressPurpose) Valid() bool {
-	return p == EgressPurposeGeneration
+	return p == EgressPurposeGeneration || p == EgressPurposePhoneBridge
 }
 
 // EgressOrigin holds a canonicalized outbound origin and its authority components.

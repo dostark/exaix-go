@@ -1831,3 +1831,50 @@ func TestReconcileRejectsTamperedEffectSlotDigest(t *testing.T) {
 		t.Fatalf("run state = %q, want parked", lastParkRunState(state.fixture.f))
 	}
 }
+
+type recordingParkNotifier struct {
+	runs []leaf.RunID
+	err  error
+}
+
+func (n *recordingParkNotifier) NotifyParked(_ context.Context, runID leaf.RunID) error {
+	n.runs = append(n.runs, runID)
+	return n.err
+}
+
+func TestParkStepRunNotifiesOnceOnParkedNow(t *testing.T) {
+	f := parkFixture(t)
+	writer := newTestParkWriter(t, f)
+	notifier := &recordingParkNotifier{}
+	writer.SetParkNotifier(notifier)
+	if err := writer.ParkStepRun(
+		t.Context(), planRunIDValue, "effect_failed", schemas.ApprovalGrant{}, nil,
+	); err != nil {
+		t.Fatalf("ParkStepRun: %v", err)
+	}
+	if len(notifier.runs) != 1 || notifier.runs[0] != planRunIDValue {
+		t.Fatalf("notified runs = %v, want one notification for the parked run", notifier.runs)
+	}
+	if err := writer.ParkStepRun(
+		t.Context(), planRunIDValue, "effect_failed", schemas.ApprovalGrant{}, nil,
+	); err != nil {
+		t.Fatalf("repeated ParkStepRun: %v", err)
+	}
+	if len(notifier.runs) != 1 {
+		t.Fatalf("notified runs = %v, want no second ping for an already-parked run", notifier.runs)
+	}
+}
+
+func TestParkStepRunNotifierFailureNeverFailsPark(t *testing.T) {
+	f := parkFixture(t)
+	writer := newTestParkWriter(t, f)
+	writer.SetParkNotifier(&recordingParkNotifier{err: errors.New("ping down")})
+	if err := writer.ParkStepRun(
+		t.Context(), planRunIDValue, "effect_failed", schemas.ApprovalGrant{}, nil,
+	); err != nil {
+		t.Fatalf("ParkStepRun with a failing notifier: %v", err)
+	}
+	if lastParkRunState(f) != leaf.RunStateParked {
+		t.Fatalf("run state = %q, want parked despite the ping failure", lastParkRunState(f))
+	}
+}

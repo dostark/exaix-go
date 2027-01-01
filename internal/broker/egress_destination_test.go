@@ -1,6 +1,8 @@
 package broker
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -99,6 +101,38 @@ func TestAuthorizeDestinationEgressRefusals(t *testing.T) {
 				t.Fatalf("decision = %+v, binding=%+v, want %s", decision, binding, tc.wantReason)
 			}
 		})
+	}
+}
+
+func TestAuthorizeDestinationEgressBindsCanonicalQueryDigest(t *testing.T) {
+	t.Parallel()
+	cfg, allowNet, req := destinationEgressFixture(t)
+	req.Body = nil
+	req.Query = "timeout=25&offset=7"
+	binding, decision := AuthorizeDestinationEgress(cfg, allowNet, req)
+	sum := sha256.Sum256([]byte("offset=7&timeout=25"))
+	want := leaf.Digest(hex.EncodeToString(sum[:]))
+	if !decision.Allowed || !binding.Valid() || binding.BodySHA256() != want {
+		t.Fatalf("decision = %+v, digest = %q, want canonical query digest %q",
+			decision, binding.BodySHA256(), want)
+	}
+}
+
+func TestAuthorizeDestinationEgressRefusesEmptyBodyAndQuery(t *testing.T) {
+	t.Parallel()
+	cfg, allowNet, req := destinationEgressFixture(t)
+	req.Body = nil
+	binding, decision := AuthorizeDestinationEgress(cfg, allowNet, req)
+	if decision.Allowed || binding.Valid() || decision.Reason != leaf.ProviderScopeDenied {
+		t.Fatalf("decision = %+v, binding valid = %v, want scope denied", decision, binding.Valid())
+	}
+	cfg, allowNet, req = destinationEgressFixture(t)
+	req.BodySHA256 = leaf.Digest(strings.Repeat("a", 64))
+	req.Body = nil
+	req.Query = "timeout=25"
+	_, decision = AuthorizeDestinationEgress(cfg, allowNet, req)
+	if decision.Allowed || decision.Reason != leaf.ProviderScopeDenied {
+		t.Fatalf("mismatched query digest decision = %+v, want scope denied", decision)
 	}
 }
 

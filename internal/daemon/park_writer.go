@@ -5,12 +5,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"sync"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
 	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
+
+// RecordPhoneBridgePingFailed is the log record of one failed park ping.
+const RecordPhoneBridgePingFailed = "phone_bridge.ping_failed"
 
 const (
 	parkReasonApprovalBindingMissing = PlanReasonApprovalBindingMissing
@@ -31,9 +35,18 @@ type ParkWriterConfig struct {
 	Config func() PlanningConfigSnapshot
 }
 
+// ParkNotifier receives one notification for a run that parked just now.
+// A notification failure is logged by the caller and never fails the park.
+type ParkNotifier interface {
+	NotifyParked(ctx context.Context, runID leaf.RunID) error
+}
+
 // ParkWriter writes one durable Parked transition with its escalation and selected security row.
 type ParkWriter struct {
 	cfg ParkWriterConfig
+
+	mu       sync.Mutex
+	notifier ParkNotifier
 }
 
 // NewParkWriter requires every dependency and returns ErrInvalidStartup without one.
@@ -105,8 +118,36 @@ func (w *ParkWriter) parkStepRun(
 		w.cfg.Logger.Warn(RecordRunParked,
 			fieldRunID, string(runID), fieldEscalationID, escalation.id,
 			fieldEscalationKind, string(escalation.kind), fieldReasonCode, reason)
+		w.notifyParked(ctx, runID)
 	}
 	return nil
+}
+
+// SetParkNotifier installs the optional park notifier. Production wiring
+// calls it once before the daemon loop starts; a nil notifier disables the
+// hook.
+func (w *ParkWriter) SetParkNotifier(notifier ParkNotifier) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.notifier = notifier
+}
+
+// notifyParked invokes the installed notifier after a fresh park. A failure
+// logs one bounded record and never replaces the durable park outcome.
+func (w *ParkWriter) notifyParked(ctx context.Context, runID leaf.RunID) {
+	w.mu.Lock()
+	notifier := w.notifier
+	w.mu.Unlock()
+	if notifier == nil {
+		return
+	}
+	if err := notifier.NotifyParked(ctx, runID); err != nil {
+		w.cfg.Logger.Warn(RecordPhoneBridgePingFailed,
+			fieldRunID, string(runID), fieldReasonCode, "notifier_failed")
+	}
 }
 
 type parkTarget struct {

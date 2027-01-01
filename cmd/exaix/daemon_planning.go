@@ -36,6 +36,7 @@ type daemonPlanning struct {
 	coordinator       *daemon.AttemptCoordinator
 	attempts          *daemon.AttemptSeams
 	submitter         *daemonRequestSubmitter
+	parks             *daemon.ParkWriter
 	requests          daemonRequestFiles
 	runs              daemon.RunDirectoryFactory
 	planControl       *daemon.PlanController
@@ -215,6 +216,7 @@ func openDaemonPlanningWith(
 	if err != nil {
 		return failed(err)
 	}
+	e.parks = parks
 	commandRuntime, commandReady := openDaemonCommandRuntime(logger)
 	var dependencyGate *daemon.DependencyGate
 	if commandReady && commandRuntime.runner != nil && commandRuntime.prefetcher != nil &&
