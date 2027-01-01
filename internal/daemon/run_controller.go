@@ -282,7 +282,7 @@ func (c *RunController) admitFile(ctx context.Context, name string, raw []byte) 
 	var screened *screenedIntake
 	if c.cfg.Gate != nil {
 		var proceed bool
-		if screened, proceed, _ = c.reuseOrScreen(ctx, admitted, parsed, name); !proceed {
+		if screened, proceed, _ = c.reuseOrScreen(ctx, admitted, parsed, name, false); !proceed {
 			return
 		}
 	}
@@ -315,9 +315,10 @@ func (c *RunController) submittedPortalBase(
 
 // reuseOrScreen returns the stored slots of an attempt whose admission rolled back, or screens the request.
 // A nil error with proceed false reports a gate stop: the intake gate did not admit the request. A non-nil
-// error reports an infrastructure failure the caller may retry.
+// error reports an infrastructure failure the caller may retry. An external screen that the gate cannot
+// assess returns errExternalAssessmentUnavailable and the caller keeps the event retryable.
 func (c *RunController) reuseOrScreen(
-	ctx context.Context, admitted l0.AdmittedRun, parsed l0.ParsedRequestFile, name string,
+	ctx context.Context, admitted l0.AdmittedRun, parsed l0.ParsedRequestFile, name string, external bool,
 ) (*screenedIntake, bool, error) {
 	run, err := c.cfg.Runs(admitted.RunID)
 	if err != nil {
@@ -335,9 +336,11 @@ func (c *RunController) reuseOrScreen(
 	screened, proceed, err := c.screenIntake(ctx, IntakeRequest{
 		RequestID: admitted.FactoryRequest.RequestID, TraceID: string(admitted.RunID),
 		Body: parsed.Body, FileSHA256: admitted.FileSHA256,
-	}, name, parsed.Warnings)
+	}, name, parsed.Warnings, external)
 	if err != nil {
-		c.logRefused(admitted.RunID, reasonStateUnavailable)
+		if !errors.Is(err, errExternalAssessmentUnavailable) {
+			c.logRefused(admitted.RunID, reasonStateUnavailable)
+		}
 		return nil, false, err
 	}
 	return screened, proceed, nil

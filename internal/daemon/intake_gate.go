@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +47,9 @@ const (
 )
 
 var errIntakeStateChanged = errors.New("request clarification state changed during assessment")
+
+// errExternalAssessmentUnavailable reports an external screen the gate could not assess.
+var errExternalAssessmentUnavailable = errors.New("external intake assessment unavailable")
 
 // IntakeRequest carries the body and the journal identity of one revision.
 type IntakeRequest struct {
@@ -324,8 +328,10 @@ type screenedIntake struct {
 }
 
 // screenIntake evaluates outside the writer transaction. The second read prevents a stale hold.
+// An external screen that the gate cannot assess commits no row and returns
+// errExternalAssessmentUnavailable, so the caller retries the same event.
 func (c *RunController) screenIntake(
-	ctx context.Context, in IntakeRequest, name string, warnings []string,
+	ctx context.Context, in IntakeRequest, name string, warnings []string, external bool,
 ) (*screenedIntake, bool, error) {
 	state, err := c.intakeSnapshot(ctx, in, name)
 	if err != nil || state.admitted || state.skipReason(in.FileSHA256) != "" {
@@ -335,6 +341,15 @@ func (c *RunController) screenIntake(
 	result, err := c.cfg.Gate.Evaluate(ctx, in)
 	if err != nil {
 		return nil, false, err
+	}
+	if external && (result.Unavailable || result.FailureCause != "") {
+		c.cfg.Logger.Warn(EventRequestQualityGateFailed, fieldRequestID, string(in.RequestID),
+			fieldFileSHA256, string(in.FileSHA256), "round", in.Round,
+			fieldReasonCode, reasonAssessmentUnavailable, fieldCause, result.FailureCause)
+		if result.FailureCause != "" {
+			return nil, false, fmt.Errorf("%w: %s", errExternalAssessmentUnavailable, result.FailureCause)
+		}
+		return nil, false, errExternalAssessmentUnavailable
 	}
 	result.Assessment.Metadata.AssessedAt = c.cfg.Clock().UTC().Format(time.RFC3339Nano)
 	current, err := c.commitAssessment(ctx, in, name, state, result, warnings)

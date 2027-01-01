@@ -94,7 +94,10 @@ func (c *RunController) AdmitExternalIngress(
 	if c.cfg.Gate != nil {
 		var proceed bool
 		var screenErr error
-		if screened, proceed, screenErr = c.reuseOrScreen(ctx, admitted, parsed, req.AdapterID); screenErr != nil {
+		// An unavailable external screen propagates as a non-permanent error.
+		// Only a deterministic proceed=false stop carries the permanent sentinel.
+		screened, proceed, screenErr = c.reuseOrScreen(ctx, admitted, parsed, req.AdapterID, true)
+		if screenErr != nil {
 			return ExternalIngressResult{}, fmt.Errorf("screen external intake: %w", screenErr)
 		} else if !proceed {
 			return ExternalIngressResult{}, errExternalIntakeRefused

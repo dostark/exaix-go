@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,10 +21,17 @@ func newExternalController(
 	t *testing.T, journal daemon.RunJournal, spy *continuationSpy,
 ) (*daemon.RunController, *memoryRunStore) {
 	t.Helper()
+	return newExternalGateController(t, journal, spy, nil)
+}
+
+func newExternalGateController(
+	t *testing.T, journal daemon.RunJournal, spy *continuationSpy, gate *daemon.IntakeGate,
+) (*daemon.RunController, *memoryRunStore) {
+	t.Helper()
 	store := &memoryRunStore{files: map[string][]byte{}}
 	nextID := 0
 	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
-		Files: requestFiles{raw: controllerRequest}, Journal: journal,
+		Files: requestFiles{raw: controllerRequest}, Journal: journal, Gate: gate,
 		Runs: func(runID leaf.RunID) (*l1.RunDirectory, error) {
 			return l1.NewRunDirectory(string(runID), store)
 		},
@@ -125,26 +133,7 @@ func TestRunControllerAdmitExternalIngressDuplicateSkipsGateAndPublish(t *testin
 		Enabled: true, Mode: leaf.QualityGateLLM, AutoEnrich: true, MaxClarificationRounds: 2,
 		Thresholds: schemas.QualityGateThresholds{Minimum: 20, Enrichment: 50, Proceed: 70},
 	}, provider)
-	store := &memoryRunStore{files: map[string][]byte{}}
-	nextID := 0
-	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
-		Files: requestFiles{raw: controllerRequest}, Journal: journal, Gate: gate,
-		Runs: func(runID leaf.RunID) (*l1.RunDirectory, error) {
-			return l1.NewRunDirectory(string(runID), store)
-		},
-		Continue: spy.ContinueAdmitted, TenantID: "solo-local", PrincipalID: "user-1",
-		AdapterID: "workspace-request-watcher", Model: "mock/model", Blueprint: "coder",
-		WorkflowVer: "1.0.0", QueueSize: 4,
-		NewID: func() (string, error) {
-			nextID++
-			return fmt.Sprintf("00000000-0000-4000-8000-%012d", nextID), nil
-		},
-		Clock:  func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
-		Logger: slog.New(slog.DiscardHandler),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	controller, store := newExternalGateController(t, journal, spy, gate)
 
 	result, err := controller.AdmitExternalIngress(t.Context(), externalRequest())
 	if err != nil {
@@ -173,6 +162,120 @@ func TestRunControllerAdmitExternalIngressDuplicateSkipsGateAndPublish(t *testin
 	if got := len(store.files); got != filesAfterFirst {
 		t.Fatalf("run store files after duplicate = %d, want %d (no second run published)", got, filesAfterFirst)
 	}
+}
+
+func requireNoScreeningRows(t *testing.T, journal *admissionJournal) {
+	t.Helper()
+	forbidden := []string{
+		daemon.EventRequestQualityAssessed, daemon.EventRequestQualityGateFailed,
+		daemon.EventRequestQualityEnriched, l1.ActionRequestClarificationRequested,
+		l1.ActionRequestClarificationAnswered, l1.ActionRequestClarificationExhausted,
+		l1.ActionRequestQualityRejected,
+	}
+	if slices.ContainsFunc(journal.inputs, func(row l1.JournalInput) bool {
+		return slices.Contains(forbidden, row.ActionType)
+	}) {
+		t.Fatalf("unavailable external screen committed rows %v, want none", gateActions(journal.inputs))
+	}
+}
+
+func TestAdmitExternalIngressGateUnavailableIsRetryableAndRecovers(t *testing.T) {
+	journal := newRecordingJournal()
+	spy := &continuationSpy{admitted: make(chan daemon.AdmittedIngress, 4)}
+	provider := &gateProvider{err: errors.New("provider down")}
+	gate := daemon.NewIntakeGate(schemas.QualityGateConfig{
+		Enabled: true, Mode: leaf.QualityGateLLM, AutoEnrich: true, MaxClarificationRounds: 2,
+		Thresholds: schemas.QualityGateThresholds{Minimum: 20, Enrichment: 50, Proceed: 70},
+	}, provider)
+	controller, _ := newExternalGateController(t, journal, spy, gate)
+	req := externalRequest()
+
+	if _, err := controller.AdmitExternalIngress(t.Context(), req); err == nil {
+		t.Fatal("gate-unavailable admission error = nil, want retryable infrastructure error")
+	} else if daemon.IsPermanentExternalAdmissionError(err) {
+		t.Fatalf("gate-unavailable admission error = %v, want non-permanent", err)
+	}
+	requireNoScreeningRows(t, journal)
+	requireContinuation(t, spy, false)
+
+	provider.mu.Lock()
+	provider.err = nil
+	provider.content = validAssessmentResponse
+	provider.mu.Unlock()
+	result, err := controller.AdmitExternalIngress(t.Context(), req)
+	if err != nil {
+		t.Fatalf("recovered admission error = %v, want admitted", err)
+	}
+	if result.Duplicate {
+		t.Fatalf("recovered admission = %+v, want admitted exactly once", result)
+	}
+	assertExternalProvenance(t, result)
+	requireContinuation(t, spy, true)
+
+	again, err := controller.AdmitExternalIngress(t.Context(), req)
+	if err != nil {
+		t.Fatalf("redelivery error = %v, want durable duplicate drop", err)
+	}
+	if !again.Duplicate {
+		t.Fatalf("redelivery = %+v, want duplicate", again)
+	}
+	requireContinuation(t, spy, false)
+	if calls := len(provider.recordedCalls()); calls != 2 {
+		t.Fatalf("gate provider calls = %d, want 2 (failed screen plus recovered screen)", calls)
+	}
+}
+
+func TestAdmitExternalIngressHybridFailureCauseIsRetryable(t *testing.T) {
+	t.Run("failure cause is retryable", func(t *testing.T) {
+		journal := newRecordingJournal()
+		spy := &continuationSpy{admitted: make(chan daemon.AdmittedIngress, 2)}
+		provider := &gateProvider{err: errors.New("provider down")}
+		gate := daemon.NewIntakeGate(schemas.QualityGateConfig{
+			Enabled: true, Mode: leaf.QualityGateHybrid, AutoEnrich: true, MaxClarificationRounds: 2,
+			Thresholds: schemas.QualityGateThresholds{Minimum: 20, Enrichment: 50, Proceed: 70},
+		}, provider)
+		controller, _ := newExternalGateController(t, journal, spy, gate)
+		req := externalRequest()
+		req.Text = "Fix the thing please soon."
+
+		if _, err := controller.AdmitExternalIngress(t.Context(), req); err == nil {
+			t.Fatal("hybrid failure-cause admission error = nil, want retryable infrastructure error")
+		} else if daemon.IsPermanentExternalAdmissionError(err) {
+			t.Fatalf("hybrid failure-cause admission error = %v, want non-permanent", err)
+		}
+		requireNoScreeningRows(t, journal)
+		requireContinuation(t, spy, false)
+		if calls := len(provider.recordedCalls()); calls != 1 {
+			t.Fatalf("gate provider calls = %d, want 1 hybrid fallback attempt", calls)
+		}
+	})
+	t.Run("deterministic clarify stays permanent", func(t *testing.T) {
+		journal := newRecordingJournal()
+		spy := &continuationSpy{admitted: make(chan daemon.AdmittedIngress, 2)}
+		provider := &gateProvider{err: errors.New("provider down")}
+		gate := daemon.NewIntakeGate(schemas.QualityGateConfig{
+			Enabled: true, Mode: leaf.QualityGateHybrid, AutoEnrich: true, MaxClarificationRounds: 2,
+			Thresholds: schemas.QualityGateThresholds{Minimum: 20, Enrichment: 50, Proceed: 70},
+		}, provider)
+		controller, _ := newExternalGateController(t, journal, spy, gate)
+		req := externalRequest()
+		req.Text = "Why?"
+
+		if _, err := controller.AdmitExternalIngress(t.Context(), req); err == nil {
+			t.Fatal("deterministic clarify admission error = nil, want permanent refusal")
+		} else if !daemon.IsPermanentExternalAdmissionError(err) {
+			t.Fatalf("deterministic clarify admission error = %v, want permanent", err)
+		}
+		if !slices.ContainsFunc(journal.inputs, func(row l1.JournalInput) bool {
+			return row.ActionType == l1.ActionRequestClarificationRequested
+		}) {
+			t.Fatalf("deterministic clarify rows = %v, want clarification-requested row", gateActions(journal.inputs))
+		}
+		requireContinuation(t, spy, false)
+		if calls := len(provider.recordedCalls()); calls != 0 {
+			t.Fatalf("gate provider calls = %d, want 0 (heuristic short-circuit)", calls)
+		}
+	})
 }
 
 func assertExternalProvenance(t *testing.T, result daemon.ExternalIngressResult) {

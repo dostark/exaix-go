@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -69,12 +70,16 @@ func (f *fakeAuthenticator) AuthenticateRegisteredClient(
 type fakeAdmission struct {
 	seen  map[string]bool
 	calls []ingress.AdmissionRequest
+	err   error
 }
 
 func (f *fakeAdmission) AdmitIngress(
 	_ context.Context, req ingress.AdmissionRequest,
 ) (ingress.AdmissionResult, error) {
 	f.calls = append(f.calls, req)
+	if f.err != nil {
+		return ingress.AdmissionResult{}, f.err
+	}
 	key := string(req.TenantID) + "|" + req.AdapterID + "|" + req.ExternalEventID
 	if f.seen[key] {
 		return ingress.AdmissionResult{Duplicate: true, IngressKey: "fixture-key"}, nil
@@ -413,6 +418,98 @@ func TestLocalAPIRevokedUnknownAndErrorTokensShare401(t *testing.T) {
 	requireStatusBody(t, noAuth, http.StatusUnauthorized)
 	if len(ts.admission.calls) != 0 {
 		t.Fatalf("admission calls = %d, want 0 for denied tokens", len(ts.admission.calls))
+	}
+}
+
+func TestLocalAPIGatewayErrorsMapToStatuses(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		arrange    func(ts *testServer)
+		body       string
+		wantStatus int
+		wantField  string
+		wantCalls  int
+	}{
+		{
+			name: "infra admission failure is 502",
+			arrange: func(ts *testServer) {
+				ts.admission.err = errors.New("fixture admission down")
+			},
+			body: testValidBody, wantStatus: http.StatusBadGateway,
+			wantField: "ingress_unavailable", wantCalls: 1,
+		},
+		{
+			name: "permanent refusal is 403",
+			arrange: func(ts *testServer) {
+				ts.admission.err = fmt.Errorf("fixture refusal: %w", ingress.ErrAdmissionPermanentRefusal)
+			},
+			body: testValidBody, wantStatus: http.StatusForbidden,
+			wantField: "forbidden", wantCalls: 1,
+		},
+		{
+			name:       "invalid envelope is 400",
+			body:       `{"text":"please review this","sender_claim":"bad\u0001claim"}`,
+			wantStatus: http.StatusBadRequest, wantField: "bad_request", wantCalls: 0,
+		},
+		{
+			name: "unknown principal is 401",
+			arrange: func(ts *testServer) {
+				revoked := testClient("client-requester", journalstore.ClientRoleRequester)
+				revokedAt := testNow()
+				revoked.RevokedAt = &revokedAt
+				ts.auth.byToken[testTokenRequester] = fakeAuthResult{client: revoked, ok: true}
+			},
+			body: testValidBody, wantStatus: http.StatusUnauthorized,
+			wantField: "unauthorized", wantCalls: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ts := newTestServer(t, nil)
+			if tc.arrange != nil {
+				tc.arrange(ts)
+			}
+			rec := ts.postEvent(t, testTokenRequester, "evt-gateway-error", tc.body, testSourceIP)
+			body := requireStatusBody(t, rec, tc.wantStatus)
+			if body["status"] != tc.wantField {
+				t.Fatalf("status field = %v, want %q; body=%s", body["status"], tc.wantField, rec.Body.String())
+			}
+			if len(ts.admission.calls) != tc.wantCalls {
+				t.Fatalf("admission calls = %d, want %d", len(ts.admission.calls), tc.wantCalls)
+			}
+			if len(ts.admission.seen) != 0 {
+				t.Fatalf("admitted keys = %v, want none", ts.admission.seen)
+			}
+		})
+	}
+}
+
+func TestLocalAPIRejectsMissingAndInvalidEventID(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		eventID string
+	}{
+		{name: "missing", eventID: ""},
+		{name: "oversize", eventID: strings.Repeat("e", maxEventIDBytes+1)},
+		{name: "control character", eventID: "evt-\x01bad"},
+		{name: "surrounding space", eventID: " evt-space"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ts := newTestServer(t, nil)
+			rec := ts.postEvent(t, testTokenRequester, tc.eventID, testValidBody, testSourceIP)
+			body := requireStatusBody(t, rec, http.StatusBadRequest)
+			if body["status"] != "bad_request" {
+				t.Fatalf("status field = %v, want bad_request; body=%s", body["status"], rec.Body.String())
+			}
+			if len(ts.admission.calls) != 0 {
+				t.Fatalf("admission calls = %d, want 0 for invalid event ID", len(ts.admission.calls))
+			}
+		})
 	}
 }
 
