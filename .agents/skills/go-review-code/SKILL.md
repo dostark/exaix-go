@@ -261,6 +261,9 @@ the package:
 8. **Panic boundary.** A `recover` exists only at a top-level command boundary, logs the
    reason and returns a non-zero status. A library `recover` that hides a defect is
    🟡 Major.
+9. **Synchronous hook latency.** A notifier, hook or callback invoked synchronously on the
+   caller's path adds up to its deadline to that caller. Flag a synchronous hook with no
+   stated worst-case caller delay, or with an unbounded deadline (🔒 per item 5).
 
 ### Phase 7 — Performance & Dependency Hygiene
 

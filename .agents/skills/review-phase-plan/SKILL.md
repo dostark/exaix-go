@@ -69,6 +69,16 @@ Check only load-bearing structural viability:
   passed to its consuming step).
 - Existing failure-path trace: for every new outcome or control branch added to an existing
   function, trace the existing failure or refusal path it bypasses.
+- Readiness probe semantics: for every health, readiness or status surface, the plan states
+  the probe source per dependency (probed live at call time or checked statically at
+  construction) and the behaviour when a dependency fails after startup, or records an
+  explicit accepted static limitation. A missing statement is an Implementation Note; the
+  static choice alone never blocks.
+- Synchronous lifecycle hooks: for every notifier, hook or callback invoked synchronously
+  from a lifecycle or critical path (park, commit, admission, shutdown), the plan states
+  the worst-case delay to its caller (its named deadline), the failure effect on the caller
+  outcome, and the synchronous-versus-async justification. A missing statement is an
+  Implementation Note.
 - Planned-symbol reachability: reconcile every new exported symbol or interface method named
   in Actions, Architecture Notes or Planned Tests against a production caller or a
   Reachability Ledger row.

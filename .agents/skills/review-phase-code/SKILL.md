@@ -214,6 +214,15 @@ materially imply. Go-specific adversarial cases:
   through an injected config or fake lookup. Run it with the default configuration, across a
   restart and with a failing dependency. A test that gates an event or changes a default that
   production does not is not evidence for the production sequence.
+- Status surface: for a health or readiness endpoint, name the probe source per dependency
+  (live at call time or static at construction) and probe the stated semantics: a dependency
+  that fails after startup must produce the stated response. A static constructor-only check
+  that reports ready after such a failure is a gap against any outcome claiming readiness
+  reflects dependency health.
+- Synchronous hook: for a notifier or hook invoked inline on a lifecycle path (for example
+  a park notifier), state the worst-case delay to its caller from its named deadline and
+  probe the wedged-endpoint case. A failure-only test (the hook returning an error) does
+  not cover the delay a hanging hook adds to the caller.
 
 A done step does not prove an outcome. If an outcome can fail while every criterion passes, it
 needs its own trace and probe. A tracked limitation stays a gap when it prevents a required
