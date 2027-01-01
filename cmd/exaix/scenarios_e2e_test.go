@@ -6,13 +6,22 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -2925,4 +2934,550 @@ func runScenarioSkillTier0Rejection(t *testing.T) {
 		t.Fatalf("skills.resolved payload = %+v, want clean-skill=%s", payload, wantDigest)
 	}
 	env.stopAndVerify(t)
+}
+
+// TestScenarioIngressPhoneBridgeAndLocalAPI drives the built exaix and exactl binaries through the
+// Phase 290 cutover legs: Solo binds zero HTTP ports, the fixture phone bridge admits an operator
+// message and pings a parked run opaquely, Team localapi serves TLS webhook auth and revocation,
+// and a communication run recovers after a daemon restart. Every leg uses loopback fixture seams;
+// no live network or real credential is required.
+func TestScenarioIngressPhoneBridgeAndLocalAPI(t *testing.T) {
+	t.Parallel()
+	t.Run("solo-zero-http", func(t *testing.T) {
+		t.Parallel()
+		runScenarioIngressSoloZeroHTTP(t)
+	})
+	t.Run("phone-bridge-admission-and-park-ping", func(t *testing.T) {
+		t.Parallel()
+		runScenarioIngressPhoneBridgeParkPing(t)
+	})
+	t.Run("team-localapi-webhook", func(t *testing.T) {
+		t.Parallel()
+		runScenarioIngressTeamLocalAPI(t)
+	})
+	t.Run("communication-run-restart-recovery", func(t *testing.T) {
+		t.Parallel()
+		runScenarioIngressRestartRecovery(t)
+	})
+}
+
+const (
+	scenarioIngressPhoneFixtureTag  = "exaix_phonebridgefixture"
+	scenarioIngressTelegramToken    = "123456789:scenario-fixture-token"
+	scenarioIngressOperatorChatID   = "42"
+	scenarioIngressOperatorUserID   = 42
+	scenarioIngressWaitTimeout      = 30 * time.Second
+	scenarioIngressPollInterval     = 100 * time.Millisecond
+	scenarioIngressMaxFixtureBody   = 1 << 20
+	scenarioIngressRevokeRetryCount = 50
+	e2eIngressParkPingUpdateID      = 7101
+	e2eIngressRestartUpdateID       = 7201
+)
+
+func runScenarioIngressSoloZeroHTTP(t *testing.T) {
+	t.Helper()
+	listen := scenarioIngressFreeListen(t)
+	config := e2eMockConfig + fmt.Sprintf("[localapi]\nenabled = false\nlisten = %q\n", listen)
+	env := newE2EEnv(t, config)
+	env.startDaemon(t)
+	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(t.Context(), "tcp", listen)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatalf("solo daemon binds the disabled localapi port %s", listen)
+	}
+	env.stopAndVerify(t)
+}
+
+func runScenarioIngressTeamLocalAPI(t *testing.T) {
+	t.Helper()
+	listen := scenarioIngressFreeListen(t)
+	config := e2eMockConfig + fmt.Sprintf("[localapi]\nenabled = true\nlisten = %q\n"+
+		"cert_path = \"tls.crt\"\nkey_path = \"tls.key\"\nrequests_per_minute = 60\n", listen)
+	env := newE2EEnv(t, config)
+	certPEM := writeScenarioIngressTLS(t, env.root)
+	if err := os.MkdirAll(filepath.Dir(env.journal), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	created := env.mustRun(t, "client", "create", "--db", env.journal,
+		"--client-id", "team-1", "--principal", "team-principal", "--tenant", "team-tenant",
+		"--role", "requester")
+	token := clientToken(t, created.stdout)
+
+	env.startDaemon(t)
+	client := scenarioIngressTLSClient(t, certPEM)
+	base := "https://" + listen
+	scenarioIngressWaitStatus(t, client, base+"/healthz", `"status":"ok"`)
+	scenarioIngressWaitStatus(t, client, base+"/readyz", `"status":"ready"`)
+
+	postEvent := func(eventID string) (int, string) {
+		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodPost,
+			base+"/v1/ingress/events", strings.NewReader(`{"text":"add a greeting command"}`))
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Exaix-Timestamp", strconv.FormatInt(time.Now().Unix(), 10))
+		req.Header.Set("X-Exaix-Event-Id", eventID)
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			t.Fatalf("POST ingress event %s: %v", eventID, doErr)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, readErr := io.ReadAll(resp.Body)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return resp.StatusCode, string(raw)
+	}
+	code, body := postEvent("evt-team-1")
+	if code != http.StatusOK || !strings.Contains(body, `"status":"accepted"`) ||
+		!strings.Contains(body, `"duplicate":false`) {
+		t.Fatalf("first webhook = %d %s, want accepted", code, body)
+	}
+	code, body = postEvent("evt-team-1")
+	if code != http.StatusOK || !strings.Contains(body, `"duplicate":true`) {
+		t.Fatalf("duplicate webhook = %d %s, want idempotent duplicate", code, body)
+	}
+	if admitted := env.listEvents(t, daemon.EventFactoryIngressAdmitted); len(admitted) != 1 {
+		t.Fatalf("factory.ingress.admitted rows = %d, want 1", len(admitted))
+	}
+	scenarioIngressRevokeClient(t, env)
+	code, _ = postEvent("evt-team-2")
+	if code != http.StatusUnauthorized {
+		t.Fatalf("revoked-token webhook = %d, want 401", code)
+	}
+	env.stopAndVerify(t)
+}
+
+func scenarioIngressRevokeClient(t *testing.T, env e2eEnv) {
+	t.Helper()
+	for range scenarioIngressRevokeRetryCount {
+		got := env.run(t, "client", "revoke", "--db", env.journal, "team-1")
+		if got.code == wantOK {
+			return
+		}
+		select {
+		case <-t.Context().Done():
+			t.Fatalf("revoke: %v", t.Context().Err())
+		case <-time.After(scenarioIngressPollInterval):
+		}
+	}
+	t.Fatal("exactl client revoke never succeeded against the running daemon journal")
+}
+
+func scenarioIngressWaitStatus(t *testing.T, client *http.Client, url, want string) {
+	t.Helper()
+	deadline := time.Now().Add(scenarioIngressWaitTimeout)
+	for time.Now().Before(deadline) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, doErr := client.Do(req)
+		if doErr == nil {
+			raw, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK && strings.Contains(string(raw), want) {
+				return
+			}
+		}
+		select {
+		case <-t.Context().Done():
+			t.Fatalf("wait %s: %v", url, t.Context().Err())
+		case <-time.After(scenarioIngressPollInterval):
+		}
+	}
+	t.Fatalf("timed out waiting for %s to answer %s", url, want)
+}
+
+func runScenarioIngressRestartRecovery(t *testing.T) {
+	t.Helper()
+	fixture := newTelegramFixture(t, e2eIngressRestartUpdateID,
+		"# Plan the greeting command\n\nAdd a command that prints a welcome line.")
+	config := scenarioIngressWithPhoneBridge(t, e2eMockConfig, fixture.url())
+	env := newE2EEnv(t, config, credential.EnvTelegramBotToken+"="+scenarioIngressTelegramToken)
+	env.binary = buildTaggedPrograms(t, scenarioIngressPhoneFixtureTag, cgoDisabled)
+	env.startDaemon(t)
+	env.waitEvent(t, daemon.EventFactoryIngressAdmitted)
+	env.waitEvent(t, "request.planned")
+	runID := scenarioIngressPlanRunID(t, env.findPlan(t))
+	configPath := filepath.Join(env.root, "exa.config.toml")
+	before := decodePlanOutput(t, env.mustRun(t, "plan", "show", runID,
+		"--config", configPath, "-o", "json").stdout)
+	if before.State != leaf.RunStateAwaitingPlanApproval || before.PlanDigest == "" {
+		t.Fatalf("plan before restart = %+v, want awaiting approval", before)
+	}
+	env.mustRun(t, "daemon", "stop")
+	env.startDaemon(t)
+	after := decodePlanOutput(t, env.mustRun(t, "plan", "show", runID,
+		"--config", configPath, "-o", "json").stdout)
+	if after.State != leaf.RunStateAwaitingPlanApproval || after.PlanDigest != before.PlanDigest {
+		t.Fatalf("plan after restart = %+v, want the recovered awaiting plan %s", after, before.PlanDigest)
+	}
+	if admitted := env.listEvents(t, daemon.EventFactoryIngressAdmitted); len(admitted) != 1 {
+		t.Fatalf("factory.ingress.admitted rows after restart = %d, want 1", len(admitted))
+	}
+	scenarioIngressRequireTokenAbsentFromDaemonLog(t, env.root)
+	env.stopAndVerify(t)
+}
+
+func runScenarioIngressPhoneBridgeParkPing(t *testing.T) {
+	t.Helper()
+	fixture := newTelegramFixture(t, e2eIngressParkPingUpdateID, "Update src/a.txt with the greeting.")
+	f := newExecFullScenarioFixture(t, execFullScenarioOptions{
+		format:   l0.GitObjectFormatSHA1,
+		planJSON: scenarioOneStepPlanJSON(t),
+		plans:    2,
+		replies:  []string{nativeWriteReply(t), scenarioChatReply(nativeScenarioFinal)},
+		config:   "[execution]\nnative_tools_enabled = true\n",
+	})
+	binary := buildTaggedPrograms(t, fakeOCITag+","+scenarioIngressPhoneFixtureTag, cgoDisabled)
+	binDir := filepath.Dir(binary)
+	for name, content := range map[string]string{
+		fakePodmanName:           fakePodmanScript,
+		"run-execute-step-agent": fakeExecuteStepAgent,
+	} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(content), fakeOCIDirMode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.binary = binary
+	f.binDir = binDir
+	f.body = scenarioIngressWithPhoneBridge(t, f.body, fixture.url())
+	f.env = append(f.env, credential.EnvTelegramBotToken+"="+scenarioIngressTelegramToken)
+	writeE2EFile(t, f.root, "Blueprints/Agents/default.md", e2eDefaultBlueprint)
+	d := f.start(t)
+	commRunID := scenarioIngressWaitAdmission(t, f)
+	scenarioIngressWaitPlanned(t, f, commRunID)
+
+	f.activatePortal(t)
+	digest := f.planRun(t, execScenarioRunID, execScenarioAlias)
+	approved := f.approveRun(t, execScenarioRunID, "approve-ingress-park-ping", digest)
+	if approved.State == leaf.RunStateCancelled {
+		t.Fatalf("approved exec run = %+v, want execution to start", approved)
+	}
+	f.waitCommittedAndParked(t)
+	sent := scenarioIngressWaitSent(t, fixture, 1)
+	wantText := "Run " + string(execScenarioRunID) + " parked \u2014 review locally"
+	if sent[0].ChatID != scenarioIngressOperatorChatID || sent[0].Text != wantText {
+		t.Fatalf("park ping = %+v, want chat %s text %q", sent[0], scenarioIngressOperatorChatID, wantText)
+	}
+	if commRunID == "" || commRunID == string(execScenarioRunID) {
+		t.Fatalf("communication run id = %q, want the admitted phone run", commRunID)
+	}
+	if bodies := f.server.recorded(); len(bodies) != 4 {
+		t.Fatalf("provider calls = %d, want communication plan, exec plan and two turns", len(bodies))
+	}
+	d.stop()
+	if strings.Contains(d.logs.String(), scenarioIngressTelegramToken) {
+		t.Fatalf("daemon logs carry the fixture bot token:\n%s", d.logs.String())
+	}
+	scenarioIngressRequireTokenInFixturePaths(t, fixture)
+	scenarioLogVerifyOK(t, f)
+}
+
+func scenarioIngressWaitAdmission(t *testing.T, f *execScenarioFixture) string {
+	t.Helper()
+	deadline := time.Now().Add(scenarioIngressWaitTimeout)
+	for time.Now().Before(deadline) {
+		for _, row := range readDaemonActivityRows(t, f.journal) {
+			if row.ActionType == daemon.EventFactoryIngressAdmitted &&
+				row.TraceID != "" && row.TraceID != string(execScenarioRunID) {
+				return row.TraceID
+			}
+		}
+		select {
+		case <-t.Context().Done():
+			t.Fatalf("wait admission: %v", t.Context().Err())
+		case <-time.After(scenarioIngressPollInterval):
+		}
+	}
+	t.Fatal("timed out waiting for the communication admission")
+	return ""
+}
+
+func scenarioIngressWaitPlanned(t *testing.T, f *execScenarioFixture, runID string) {
+	t.Helper()
+	deadline := time.Now().Add(scenarioIngressWaitTimeout)
+	for time.Now().Before(deadline) {
+		for _, row := range readDaemonActivityRows(t, f.journal) {
+			if row.ActionType == daemon.EventRequestPlanned && row.TraceID == runID {
+				return
+			}
+		}
+		select {
+		case <-t.Context().Done():
+			t.Fatalf("wait planned: %v", t.Context().Err())
+		case <-time.After(scenarioIngressPollInterval):
+		}
+	}
+	t.Fatalf("timed out waiting for communication run %s to plan; rows = %+v",
+		runID, readDaemonActivityRows(t, f.journal))
+}
+
+func scenarioIngressPlanRunID(t *testing.T, plan string) string {
+	t.Helper()
+	for line := range strings.SplitSeq(plan, "\n") {
+		if runID, ok := strings.CutPrefix(line, "trace_id: "); ok {
+			return strings.TrimSpace(runID)
+		}
+	}
+	t.Fatalf("plan has no trace_id:\n%s", plan)
+	return ""
+}
+
+func scenarioIngressRequireTokenAbsentFromDaemonLog(t *testing.T, root string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(root, ".exa", "daemon.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), scenarioIngressTelegramToken) {
+		t.Fatal("daemon.log carries the fixture bot token")
+	}
+}
+
+func scenarioIngressRequireTokenInFixturePaths(t *testing.T, fixture *telegramFixtureServer) {
+	t.Helper()
+	want := "/bot" + scenarioIngressTelegramToken + "/getUpdates"
+	if slices.Contains(fixture.requestPaths(), want) {
+		return
+	}
+	t.Fatalf("fixture paths = %v, want the token-bearing %s", fixture.requestPaths(), want)
+}
+
+func scenarioIngressWithPhoneBridge(t *testing.T, config, origin string) string {
+	t.Helper()
+	host := strings.TrimPrefix(origin, "http://")
+	updated := config
+	switch {
+	case strings.Contains(updated, "allow_net = ["):
+		updated = strings.Replace(updated, "allow_net = [",
+			fmt.Sprintf("allow_net = [%q, ", host), 1)
+	case strings.Contains(updated, "root = \".\""):
+		updated = strings.Replace(updated, "root = \".\"\n",
+			fmt.Sprintf("root = \".\"\nallow_net = [%q]\n", host), 1)
+	default:
+		t.Fatalf("config has no [system] anchor for allow_net:\n%s", config)
+	}
+	return updated + fmt.Sprintf(`[phone_bridge]
+enabled = true
+operator_chat_id = %q
+principal_id = "operator-1"
+tenant_id = "solo-local"
+[[security.egress.destinations]]
+id = "telegram-phone-bridge"
+origin = %q
+purposes = ["phone_bridge"]
+max_classification = "internal"
+`, scenarioIngressOperatorChatID, origin)
+}
+
+func scenarioIngressFreeListen(t *testing.T) string {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return addr
+}
+
+func writeScenarioIngressTLS(t *testing.T, root string) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "localhost"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     []string{"localhost"},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("create certificate: %v", err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatalf("marshal key: %v", err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
+	if err := os.WriteFile(filepath.Join(root, "tls.crt"), certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	if err := os.WriteFile(filepath.Join(root, "tls.key"), keyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return certPEM
+}
+
+func scenarioIngressTLSClient(t *testing.T, certPEM []byte) *http.Client {
+	t.Helper()
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(certPEM) {
+		t.Fatal("fixture certificate does not parse into a pool")
+	}
+	return &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{
+			RootCAs:    pool,
+			MinVersion: tls.VersionTLS12,
+		}},
+	}
+}
+
+type telegramFixtureUser struct {
+	ID       int64  `json:"id"`
+	IsBot    bool   `json:"is_bot"`
+	Username string `json:"username"`
+}
+
+type telegramFixtureChat struct {
+	ID   int64  `json:"id"`
+	Type string `json:"type"`
+}
+
+type telegramFixtureMessage struct {
+	MessageID int64               `json:"message_id"`
+	From      telegramFixtureUser `json:"from"`
+	Chat      telegramFixtureChat `json:"chat"`
+	Text      string              `json:"text"`
+}
+
+type telegramFixtureUpdate struct {
+	UpdateID int64                  `json:"update_id"`
+	Message  telegramFixtureMessage `json:"message"`
+}
+
+type telegramSentMessage struct {
+	ChatID string `json:"chat_id"`
+	Text   string `json:"text"`
+}
+
+type telegramFixtureServer struct {
+	server  *httptest.Server
+	mu      sync.Mutex
+	updates []telegramFixtureUpdate
+	sent    []telegramSentMessage
+	paths   []string
+}
+
+func newTelegramFixture(t *testing.T, updateID int64, text string) *telegramFixtureServer {
+	t.Helper()
+	fixture := &telegramFixtureServer{updates: []telegramFixtureUpdate{{
+		UpdateID: updateID,
+		Message: telegramFixtureMessage{
+			MessageID: 9,
+			From: telegramFixtureUser{
+				ID:       scenarioIngressOperatorUserID,
+				IsBot:    false,
+				Username: "alice",
+			},
+			Chat: telegramFixtureChat{ID: scenarioIngressOperatorUserID, Type: "private"},
+			Text: text,
+		},
+	}}}
+	fixture.server = httptest.NewServer(http.HandlerFunc(fixture.handle))
+	t.Cleanup(fixture.server.Close)
+	return fixture
+}
+
+func (f *telegramFixtureServer) url() string { return f.server.URL }
+
+func (f *telegramFixtureServer) requestPaths() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.paths)
+}
+
+func (f *telegramFixtureServer) sentMessages() []telegramSentMessage {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sent)
+}
+
+func (f *telegramFixtureServer) handle(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.paths = append(f.paths, r.URL.Path)
+	f.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/getUpdates"):
+		f.serveUpdates(w, r)
+	case strings.HasSuffix(r.URL.Path, "/sendMessage"):
+		f.serveSendMessage(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (f *telegramFixtureServer) serveUpdates(w http.ResponseWriter, r *http.Request) {
+	offset, _ := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+	for {
+		f.mu.Lock()
+		var ready []telegramFixtureUpdate
+		for _, update := range f.updates {
+			if update.UpdateID >= offset {
+				ready = append(ready, update)
+			}
+		}
+		f.mu.Unlock()
+		if len(ready) > 0 {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": ready})
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(scenarioIngressPollInterval):
+		}
+	}
+}
+
+func (f *telegramFixtureServer) serveSendMessage(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, scenarioIngressMaxFixtureBody))
+	if err != nil {
+		http.Error(w, "bad_request", http.StatusBadRequest)
+		return
+	}
+	var sent telegramSentMessage
+	if err := json.Unmarshal(raw, &sent); err != nil {
+		http.Error(w, "bad_request", http.StatusBadRequest)
+		return
+	}
+	f.mu.Lock()
+	f.sent = append(f.sent, sent)
+	f.mu.Unlock()
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok": true, "result": map[string]any{"message_id": 10},
+	})
+}
+
+func scenarioIngressWaitSent(
+	t *testing.T, fixture *telegramFixtureServer, want int,
+) []telegramSentMessage {
+	t.Helper()
+	deadline := time.Now().Add(scenarioIngressWaitTimeout)
+	for time.Now().Before(deadline) {
+		if sent := fixture.sentMessages(); len(sent) >= want {
+			return sent
+		}
+		select {
+		case <-t.Context().Done():
+			t.Fatalf("wait sent: %v", t.Context().Err())
+		case <-time.After(scenarioIngressPollInterval):
+		}
+	}
+	t.Fatalf("timed out waiting for %d fixture messages, got %v", want, fixture.sentMessages())
+	return nil
 }
