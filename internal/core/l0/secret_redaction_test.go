@@ -88,10 +88,38 @@ func TestRedactSecrets(t *testing.T) {
 			wantMinCount:   1,
 		},
 		{
+			name:           "uppercase bare bearer token",
+			input:          "BEARER eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig",
+			mustNotContain: []string{"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"},
+			mustContain:    []string{"BEARER " + RedactedSecretPlaceholder},
+			wantMinCount:   1,
+		},
+		{
+			name:           "lowercase bare bearer token",
+			input:          "bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig",
+			mustNotContain: []string{"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"},
+			mustContain:    []string{"bearer " + RedactedSecretPlaceholder},
+			wantMinCount:   1,
+		},
+		{
+			name:           "mixed case bare bearer token",
+			input:          "BeArEr eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig",
+			mustNotContain: []string{"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"},
+			mustContain:    []string{"BeArEr " + RedactedSecretPlaceholder},
+			wantMinCount:   1,
+		},
+		{
 			name:           "telegram bot token shape",
 			input:          "bot token 123456789:" + strings.Repeat("A", 35) + " leaked",
 			mustNotContain: []string{"123456789:" + strings.Repeat("A", 35)},
 			mustContain:    []string{RedactedSecretPlaceholder},
+			wantMinCount:   1,
+		},
+		{
+			name:           "glued telegram bot token shape",
+			input:          "bot123456789:" + strings.Repeat("A", 35) + " leaked",
+			mustNotContain: []string{"123456789:" + strings.Repeat("A", 35)},
+			mustContain:    []string{"bot" + RedactedSecretPlaceholder},
 			wantMinCount:   1,
 		},
 		{

@@ -26,7 +26,7 @@ var (
 	secretGoogleAPIKey  = regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{30,}\b`)
 	secretAWSAccessKey  = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
 	secretSlackToken    = regexp.MustCompile(`\bxox[baprs]-[0-9A-Za-z-]{10,}\b`)
-	secretTelegramToken = regexp.MustCompile(`\b\d{5,12}:[A-Za-z0-9_-]{35,}\b`)
+	secretTelegramToken = regexp.MustCompile(`\d{5,12}:[A-Za-z0-9_-]{35,}\b`)
 
 	secretAuthBearer = regexp.MustCompile(
 		`(?i)(["']?authorization["']?\s*:\s*["']?bearer\s+)([^\s"'` + "`" + `,;]{12,})(["']?)`,
@@ -65,7 +65,7 @@ func directSecretPatterns() []guardedSecretPattern {
 func prefixSecretPatterns() []guardedSecretPattern {
 	return []guardedSecretPattern{
 		{secretAuthBearer, func(s string) bool { return strings.Contains(s, ":") }},
-		{secretBareBearer, func(s string) bool { return strings.Contains(s, "earer") }},
+		{secretBareBearer, func(s string) bool { return strings.Contains(strings.ToLower(s), "earer") }},
 		{secretGenericKV, func(s string) bool { return strings.ContainsAny(s, ":=") }},
 	}
 }

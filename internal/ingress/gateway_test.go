@@ -367,6 +367,30 @@ func TestRedactOutboundProbeCases(t *testing.T) {
 			name: "telegram bot token", input: "bot " + telegramToken + " leaked",
 			mustNotContain: telegramToken, wantPlaceholder: "[REDACTED_SECRET]",
 		},
+		{
+			name:            "uppercase bare bearer token",
+			input:           "send BEARER eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig now",
+			mustNotContain:  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+			wantPlaceholder: "[REDACTED_SECRET]",
+		},
+		{
+			name:            "lowercase bare bearer token",
+			input:           "send bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig now",
+			mustNotContain:  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+			wantPlaceholder: "[REDACTED_SECRET]",
+		},
+		{
+			name:            "mixed case bare bearer token",
+			input:           "send BeArEr eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig now",
+			mustNotContain:  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+			wantPlaceholder: "[REDACTED_SECRET]",
+		},
+		{
+			name:            "glued telegram bot token",
+			input:           "bot" + telegramToken + " leaked",
+			mustNotContain:  telegramToken,
+			wantPlaceholder: "[REDACTED_SECRET]",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
