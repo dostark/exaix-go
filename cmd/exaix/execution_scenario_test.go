@@ -36,13 +36,14 @@ const (
 		"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 	execScenarioBlueprint = "---\nagent_role: \"coder\"\nname: \"Coder\"\n" +
 		"capabilities: [read_file, write_file]\n---\n\nBe concise.\n"
-	execScenarioRunID     = leaf.RunID("22222222-3333-4444-8555-666666666666")
-	execScenarioRequestID = leaf.RequestID("request-22222222")
-	execScenarioAlias     = "app"
-	execScenarioPlanTitle = "Scenario two-step plan"
-	execScenarioStep1Name = "Write a.txt"
-	execScenarioStep2Name = "Write b.txt"
-	execScenarioTimeout   = 60 * time.Second
+	execScenarioRunID        = leaf.RunID("22222222-3333-4444-8555-666666666666")
+	execScenarioRequestID    = leaf.RequestID("request-22222222")
+	execScenarioAlias        = "app"
+	execScenarioPlanTitle    = "Scenario two-step plan"
+	execScenarioStep1Name    = "Write a.txt"
+	execScenarioStep2Name    = "Write b.txt"
+	execScenarioTimeout      = 60 * time.Second
+	execScenarioPollInterval = 25 * time.Millisecond
 
 	restartReclaimSignalTimeout = 10 * time.Second
 )
@@ -526,9 +527,25 @@ func (f *execScenarioFixture) activateAlias(t *testing.T, alias string) {
 	}
 }
 
+// runPlanExactl retries plan-control CLI calls while startup recovery is still finishing after daemon.ready.
+func (f *execScenarioFixture) runPlanExactl(t *testing.T, args ...string) result {
+	t.Helper()
+	deadline := time.Now().Add(execScenarioTimeout)
+	ticker := time.NewTicker(execScenarioPollInterval)
+	defer ticker.Stop()
+	for {
+		got := runExactl(t, f.binary, args...)
+		notReady := strings.TrimSpace(got.stderr) == daemon.ControlReasonNotReady
+		if got.code == exitOK || !notReady || time.Now().After(deadline) {
+			return got
+		}
+		<-ticker.C
+	}
+}
+
 func (f *execScenarioFixture) approve(t *testing.T) {
 	t.Helper()
-	got := runExactl(t, f.binary, "plan", "approve", string(execScenarioRunID),
+	got := f.runPlanExactl(t, "plan", "approve", string(execScenarioRunID),
 		"--plan-digest", string(f.digest), "--request-id", "approve-scenario-1",
 		"--config", f.config, "-o", "json")
 	if got.code != exitOK {
@@ -1276,7 +1293,7 @@ func (f *execScenarioFixture) showPlan(t *testing.T) daemon.PlanResult {
 
 func (f *execScenarioFixture) showPlanOf(t *testing.T, runID leaf.RunID) daemon.PlanResult {
 	t.Helper()
-	got := runExactl(t, f.binary, "plan", "show", string(runID),
+	got := f.runPlanExactl(t, "plan", "show", string(runID),
 		"--config", f.config, "-o", "json")
 	if got.code != exitOK {
 		t.Fatalf("plan show = %+v", got)
@@ -1295,7 +1312,7 @@ func (f *execScenarioFixture) approveRun(
 	t *testing.T, runID leaf.RunID, requestID string, digest leaf.Digest,
 ) daemon.PlanResult {
 	t.Helper()
-	got := runExactl(t, f.binary, "plan", "approve", string(runID),
+	got := f.runPlanExactl(t, "plan", "approve", string(runID),
 		"--plan-digest", string(digest), "--request-id", requestID,
 		"--config", f.config, "-o", "json")
 	if got.code != exitOK {
@@ -2460,7 +2477,7 @@ func runDeferredApproval(t *testing.T, f *execScenarioFixture) {
 	}
 	f.digest = shown.PlanDigest
 	for range 2 {
-		got := runExactl(t, f.binary, "plan", "approve", string(execScenarioRunID),
+		got := f.runPlanExactl(t, "plan", "approve", string(execScenarioRunID),
 			"--plan-digest", string(f.digest), "--request-id", "approve-deferred-1",
 			"--config", f.config, "-o", "json")
 		if got.code == exitOK || !strings.Contains(got.stdout+got.stderr, daemon.PlanReasonUnsupportedExecutionTool) {

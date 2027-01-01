@@ -41,16 +41,16 @@ const (
 	planKeyParams        = "params"
 	planKeySteps         = "steps"
 	planKeyActions       = "actions"
-	planTomlBlockPattern = "(?s)```toml\\n# TOML_BLOCK:(\\d+)\\n(.*?)\\n```"
+	planTomlBlockPrefix  = "```toml\n# TOML_BLOCK:"
+	planTomlBlockClosing = "\n```"
 	planXMLStepPattern   = `(?s)<step(?:\s[^>]*)?>([\s\S]*?)</step>`
 	planXMLParamsBody    = `(?s)^<params(?:\s[^>]*)?>([\s\S]*)</params>$`
 	planXMLParamsChild   = `(?s)<([a-zA-Z_][a-zA-Z0-9_]*)>([\s\S]*?)</[a-zA-Z_][a-zA-Z0-9_]*>`
 )
 
 var (
-	planXMLSpanRegex   = regexp.MustCompile(`(?s)<plan>.*?</plan>`)
-	planXMLStepRegex   = regexp.MustCompile(planXMLStepPattern)
-	planTomlBlockRegex = regexp.MustCompile(planTomlBlockPattern)
+	planXMLSpanRegex = regexp.MustCompile(`(?s)<plan>.*?</plan>`)
+	planXMLStepRegex = regexp.MustCompile(planXMLStepPattern)
 )
 
 // ExtractXMLTags returns the trimmed thought and content, with the raw reply as fallback content.
@@ -132,9 +132,11 @@ func FitPlanValidationFeedback(
 // ParsePlanReply parses one model reply into a validated plan.
 func ParsePlanReply(content string) (schemas.Plan, error) {
 	trimmed := strings.TrimSpace(content)
-	if span := planXMLSpanRegex.FindString(trimmed); span != "" {
-		if plan, err := TryParseXMLPlan(span); err == nil {
-			return plan, nil
+	if strings.Contains(trimmed, "<plan>") {
+		if span := planXMLSpanRegex.FindString(trimmed); span != "" {
+			if plan, err := TryParseXMLPlan(span); err == nil {
+				return plan, nil
+			}
 		}
 	}
 	blocks, err := ExtractTomlActionBlocks(content)
@@ -290,28 +292,73 @@ func extractXMLTexts(xml, tag string) []string {
 // ExtractTomlActionBlocks parses every marked fenced TOML block and removes it from the envelope. The blocks share
 // the bound of keys and values of one reply.
 func ExtractTomlActionBlocks(raw string) (TomlActionBlocks, error) {
-	matches := planTomlBlockRegex.FindAllStringSubmatchIndex(raw, -1)
-	if matches == nil {
-		return TomlActionBlocks{Envelope: raw, Actions: map[int][]schemas.PlanAction{}}, nil
-	}
 	actions := map[int][]schemas.PlanAction{}
 	var envelope strings.Builder
-	last, freeMarks := 0, reactMaxStructureMarks
-	for _, match := range matches {
-		envelope.WriteString(raw[last:match[0]])
-		last = match[1]
-		marker, err := strconv.Atoi(raw[match[2]:match[3]])
+	last, freeMarks, found := 0, reactMaxStructureMarks, false
+	for offset := 0; offset < len(raw); {
+		match, ok := nextTomlActionBlock(raw, offset)
+		if !ok {
+			break
+		}
+		found = true
+		envelope.WriteString(raw[last:match.start])
+		last = match.end
+		offset = match.end
+		marker, err := strconv.Atoi(match.marker)
 		if err != nil {
 			return TomlActionBlocks{}, errors.New("invalid TOML block marker")
 		}
-		action, parseErr := parseTomlAction(raw[match[4]:match[5]], &freeMarks)
+		action, parseErr := parseTomlAction(match.body, &freeMarks)
 		if parseErr != nil {
 			return TomlActionBlocks{}, parseErr
 		}
 		actions[marker] = append(actions[marker], action)
 	}
+	if !found {
+		return TomlActionBlocks{Envelope: raw, Actions: map[int][]schemas.PlanAction{}}, nil
+	}
 	envelope.WriteString(raw[last:])
 	return TomlActionBlocks{Envelope: envelope.String(), Actions: actions}, nil
+}
+
+type tomlBlockMatch struct {
+	start  int
+	end    int
+	marker string
+	body   string
+}
+
+// nextTomlActionBlock finds the next fenced TOML_BLOCK starting at or after offset without RE2 backtracking overhead.
+func nextTomlActionBlock(raw string, offset int) (tomlBlockMatch, bool) {
+	for search := offset; search < len(raw); {
+		rel := strings.Index(raw[search:], planTomlBlockPrefix)
+		if rel < 0 {
+			return tomlBlockMatch{}, false
+		}
+		start := search + rel
+		digitsStart := start + len(planTomlBlockPrefix)
+		digitsEnd := digitsStart
+		for digitsEnd < len(raw) && raw[digitsEnd] >= '0' && raw[digitsEnd] <= '9' {
+			digitsEnd++
+		}
+		if digitsEnd == digitsStart || digitsEnd >= len(raw) || raw[digitsEnd] != '\n' {
+			search = digitsStart
+			continue
+		}
+		bodyStart := digitsEnd + 1
+		closeRel := strings.Index(raw[bodyStart:], planTomlBlockClosing)
+		if closeRel < 0 {
+			return tomlBlockMatch{}, false
+		}
+		bodyEnd := bodyStart + closeRel
+		return tomlBlockMatch{
+			start:  start,
+			end:    bodyEnd + len(planTomlBlockClosing),
+			marker: raw[digitsStart:digitsEnd],
+			body:   raw[bodyStart:bodyEnd],
+		}, true
+	}
+	return tomlBlockMatch{}, false
 }
 
 func parseTomlAction(body string, freeMarks *int) (schemas.PlanAction, error) {
