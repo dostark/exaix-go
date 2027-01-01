@@ -24,6 +24,16 @@ func clientToken(t *testing.T, stdout string) string {
 func TestExactlClientCreateListRevoke(t *testing.T) {
 	binary := buildBinary(t)
 	db := filepath.Join(t.TempDir(), "journal.db")
+	refused := runExactl(t, binary, "client", "create", "--db", db, "--client-id=-foo",
+		"--principal", "principal-1", "--tenant", "tenant-1", "--role", "requester")
+	if refused.code != wantUsage || !strings.HasPrefix(refused.stderr, "usage: exactl client ") ||
+		refused.stdout != "" {
+		t.Fatalf("leading-dash create = %+v, want usage failure without output", refused)
+	}
+	empty := runExactl(t, binary, "client", "list", "--db", db)
+	if empty.code != wantOK || strings.Contains(empty.stdout, "-foo") {
+		t.Fatalf("list after refused create = %+v, want no leading-dash row", empty)
+	}
 	token := exactlCreateClient(t, binary, db)
 	exactlListClient(t, binary, db, token)
 	assertExactlClientToken(t, db, token, true)

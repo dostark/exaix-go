@@ -332,7 +332,7 @@ func invalidClientInput(message string) error {
 }
 
 func validClientIdentifier(raw string) bool {
-	if raw == "" || len(raw) > maxClientIdentifierBytes || !utf8.ValidString(raw) {
+	if raw == "" || strings.HasPrefix(raw, "-") || len(raw) > maxClientIdentifierBytes || !utf8.ValidString(raw) {
 		return false
 	}
 	for _, r := range raw {

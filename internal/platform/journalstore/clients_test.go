@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -192,6 +193,72 @@ func TestCreateRegisteredClientRejectsInvalidInput(t *testing.T) {
 				t.Fatalf("create error = %v, want invalid journal input", err)
 			}
 		})
+	}
+}
+
+func TestCreateRegisteredClientRejectsLeadingDashClientID(t *testing.T) {
+	store := ensureClientsStore(t)
+	for _, clientID := range []string{"-foo", "-", "--"} {
+		t.Run(clientID, func(t *testing.T) {
+			assertLeadingDashRefused(t, store, clientID)
+		})
+	}
+	assertInteriorDashClientRoundTrip(t, store)
+	assertLegacyLeadingDashFailsClosed(t)
+}
+
+func assertLeadingDashRefused(t *testing.T, store *Store, clientID string) {
+	t.Helper()
+	token, _, err := store.CreateRegisteredClient(t.Context(), CreateRegisteredClientInput{
+		ClientID: clientID, CanonicalPrincipal: "principal-1", TenantID: "tenant-1",
+		Role: ClientRoleRequester,
+	})
+	if token != "" || !errors.Is(err, l1.ErrInvalidJournalInput) {
+		t.Fatalf("create %q token=%q err=%v, want invalid journal input", clientID, token, err)
+	}
+	_, revokedNow, err := store.RevokeClient(t.Context(), clientID)
+	if revokedNow || !errors.Is(err, l1.ErrInvalidJournalInput) {
+		t.Fatalf("revoke %q err=%v, want invalid journal input", clientID, err)
+	}
+	_, err = parseRegisteredClient(clientID, "principal-1", "tenant-1", "requester", sql.NullString{})
+	if KindOf(err) != StoreSchemaRefused {
+		t.Fatalf("parse %q err=%v, want schema refused", clientID, err)
+	}
+}
+
+func assertInteriorDashClientRoundTrip(t *testing.T, store *Store) {
+	t.Helper()
+	token, client := createTestClient(t, store, "a-b", ClientRoleRequester)
+	got, ok, authErr := store.AuthenticateRegisteredClient(t.Context(), token)
+	if authErr != nil || !ok || got.ClientID != "a-b" {
+		t.Fatalf("interior-dash authenticate = %+v ok=%t err=%v", got, ok, authErr)
+	}
+	revoked, revokedNow, revokeErr := store.RevokeClient(t.Context(), client.ClientID)
+	if revokeErr != nil || !revokedNow || revoked.ClientID != "a-b" {
+		t.Fatalf("interior-dash revoke = %+v now=%t err=%v", revoked, revokedNow, revokeErr)
+	}
+	if _, ok, authErr = store.AuthenticateRegisteredClient(t.Context(), token); authErr != nil || ok {
+		t.Fatalf("revoked interior-dash authenticate ok=%t err=%v", ok, authErr)
+	}
+}
+
+func assertLegacyLeadingDashFailsClosed(t *testing.T) {
+	t.Helper()
+	legacy := ensureClientsStore(t)
+	legacyToken, genErr := generateClientToken()
+	if genErr != nil {
+		t.Fatal(genErr)
+	}
+	if _, err := legacy.db.ExecContext(t.Context(), clientsInsertSQL,
+		"-foo", clientTokenHash(legacyToken), "principal-1", "tenant-1", "requester"); err != nil {
+		t.Fatal(err)
+	}
+	_, ok, err := legacy.AuthenticateRegisteredClient(t.Context(), legacyToken)
+	if ok || KindOf(err) != StoreSchemaRefused {
+		t.Fatalf("legacy leading-dash authenticate ok=%t err=%v, want schema refused", ok, err)
+	}
+	if _, err := legacy.ListRegisteredClients(t.Context()); KindOf(err) != StoreSchemaRefused {
+		t.Fatalf("legacy leading-dash list err=%v, want schema refused", err)
 	}
 }
 
