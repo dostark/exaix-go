@@ -170,6 +170,10 @@ func (a phoneAdmissionAdapter) AdmitIngress(
 		ExternalEventID: req.ExternalEventID, SenderClaim: req.SenderClaim, Text: req.Text,
 	})
 	if err != nil {
+		if daemon.IsPermanentExternalAdmissionError(err) {
+			return ingress.AdmissionResult{},
+				fmt.Errorf("%w: %w", ingress.ErrAdmissionPermanentRefusal, err)
+		}
 		return ingress.AdmissionResult{}, err
 	}
 	return ingress.AdmissionResult{

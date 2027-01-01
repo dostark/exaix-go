@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -321,6 +322,46 @@ func TestGatewayReturnsGenericErrorOnAdmissionFailure(t *testing.T) {
 	}
 	if !errors.Is(err, ErrAdmissionRefused) {
 		t.Fatalf("error = %v, want generic ErrAdmissionRefused", err)
+	}
+}
+
+func TestFixGatewayClassifiesPermanentAdmissionRefusalGenerically(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		admissionErr  error
+		wantPermanent bool
+	}{
+		"permanent refusal": {
+			admissionErr:  fmt.Errorf("%w: journal exploded detail xyz", ErrAdmissionPermanentRefusal),
+			wantPermanent: true,
+		},
+		"infra failure": {
+			admissionErr:  errors.New("journal exploded detail xyz"),
+			wantPermanent: false,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			logs := &bytes.Buffer{}
+			resolver := &fakeResolver{principal: operatorPrincipal()}
+			admission := &fakeAdmission{err: tc.admissionErr}
+			gateway := newTestGateway(t, resolver, admission, logs)
+
+			_, err := gateway.Handle(t.Context(), testEnvelope())
+			if err == nil {
+				t.Fatal("admission failure returned nil error")
+			}
+			if strings.Contains(err.Error(), "exploded detail") {
+				t.Fatalf("boundary error leaks admission detail: %v", err)
+			}
+			if !errors.Is(err, ErrAdmissionRefused) {
+				t.Fatalf("error = %v, want generic ErrAdmissionRefused", err)
+			}
+			if got := errors.Is(err, ErrAdmissionPermanentRefusal); got != tc.wantPermanent {
+				t.Fatalf("error = %v, permanent classification = %v, want %v", err, got, tc.wantPermanent)
+			}
+		})
 	}
 }
 

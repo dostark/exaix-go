@@ -17,6 +17,21 @@ import (
 // errExternalIntakeRefused reports an external request the intake gate did not admit.
 var errExternalIntakeRefused = errors.New("external_intake_refused")
 
+// IsPermanentExternalAdmissionError reports whether err is a deterministic external
+// admission refusal. A retry of the same request refuses identically for an intake gate
+// stop, a request validation refusal and a synthesized source parse failure. Every other
+// error reports an infrastructure failure that a retry may pass.
+func IsPermanentExternalAdmissionError(err error) bool {
+	if errors.Is(err, errExternalIntakeRefused) {
+		return true
+	}
+	if _, ok := errors.AsType[*l0.AdmitError](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[*l0.RequestFileError](err)
+	return ok
+}
+
 // ExternalIngressRequest carries one verified external event to the admission entry.
 // Tenant and principal are verified facts from the ingress resolver, never claims.
 type ExternalIngressRequest struct {
@@ -78,7 +93,10 @@ func (c *RunController) AdmitExternalIngress(
 	var screened *screenedIntake
 	if c.cfg.Gate != nil {
 		var proceed bool
-		if screened, proceed = c.reuseOrScreen(ctx, admitted, parsed, req.AdapterID); !proceed {
+		var screenErr error
+		if screened, proceed, screenErr = c.reuseOrScreen(ctx, admitted, parsed, req.AdapterID); screenErr != nil {
+			return ExternalIngressResult{}, fmt.Errorf("screen external intake: %w", screenErr)
+		} else if !proceed {
 			return ExternalIngressResult{}, errExternalIntakeRefused
 		}
 	}

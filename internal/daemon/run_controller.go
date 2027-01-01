@@ -282,7 +282,7 @@ func (c *RunController) admitFile(ctx context.Context, name string, raw []byte) 
 	var screened *screenedIntake
 	if c.cfg.Gate != nil {
 		var proceed bool
-		if screened, proceed = c.reuseOrScreen(ctx, admitted, parsed, name); !proceed {
+		if screened, proceed, _ = c.reuseOrScreen(ctx, admitted, parsed, name); !proceed {
 			return
 		}
 	}
@@ -314,21 +314,23 @@ func (c *RunController) submittedPortalBase(
 }
 
 // reuseOrScreen returns the stored slots of an attempt whose admission rolled back, or screens the request.
+// A nil error with proceed false reports a gate stop: the intake gate did not admit the request. A non-nil
+// error reports an infrastructure failure the caller may retry.
 func (c *RunController) reuseOrScreen(
 	ctx context.Context, admitted l0.AdmittedRun, parsed l0.ParsedRequestFile, name string,
-) (*screenedIntake, bool) {
+) (*screenedIntake, bool, error) {
 	run, err := c.cfg.Runs(admitted.RunID)
 	if err != nil {
 		c.logRefused(admitted.RunID, "run_store_unavailable")
-		return nil, false
+		return nil, false, err
 	}
 	stored, err := storedIntake(ctx, run, admitted.RequestJSON)
 	if err != nil {
 		c.logRefused(admitted.RunID, "run_publish_failed")
-		return nil, false
+		return nil, false, err
 	}
 	if stored != nil {
-		return stored, true
+		return stored, true, nil
 	}
 	screened, proceed, err := c.screenIntake(ctx, IntakeRequest{
 		RequestID: admitted.FactoryRequest.RequestID, TraceID: string(admitted.RunID),
@@ -336,9 +338,9 @@ func (c *RunController) reuseOrScreen(
 	}, name, parsed.Warnings)
 	if err != nil {
 		c.logRefused(admitted.RunID, reasonStateUnavailable)
-		return nil, false
+		return nil, false, err
 	}
-	return screened, proceed
+	return screened, proceed, nil
 }
 
 func (c *RunController) admitScreened(

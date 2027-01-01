@@ -54,6 +54,11 @@ var (
 	ErrForeignThread = errors.New("foreign_thread")
 	// ErrAdmissionRefused reports a generic admission failure at the gateway boundary.
 	ErrAdmissionRefused = errors.New("ingress_admission_refused")
+	// ErrAdmissionPermanentRefusal reports a deterministic admission refusal. An identical
+	// retry refuses identically. Gateway.Handle preserves the classification for the phone
+	// bridge poll consumer. The gateway boundary error stays generic: it carries this
+	// sentinel and ErrAdmissionRefused only, never the admission error text.
+	ErrAdmissionPermanentRefusal = errors.New("ingress_admission_permanent_refusal")
 )
 
 // VerifiedPrincipal holds identity resolved only from verified transport facts.
@@ -86,7 +91,9 @@ type AdmissionResult struct {
 	Duplicate  bool
 }
 
-// AdmissionPort commits one verified envelope through durable admission.
+// AdmissionPort commits one verified envelope through durable admission. An implementation
+// that refuses deterministically wraps ErrAdmissionPermanentRefusal in its error. Every
+// other error reports an infrastructure failure that a retry may pass.
 type AdmissionPort interface {
 	AdmitIngress(ctx context.Context, req AdmissionRequest) (AdmissionResult, error)
 }
@@ -150,6 +157,9 @@ func (g *Gateway) Handle(ctx context.Context, env schemas.IngressEnvelope) (Hand
 	})
 	if err != nil {
 		g.refuse(env, reasonInvalid)
+		if errors.Is(err, ErrAdmissionPermanentRefusal) {
+			return HandleResult{}, fmt.Errorf("%w: %w", ErrAdmissionRefused, ErrAdmissionPermanentRefusal)
+		}
 		return HandleResult{}, ErrAdmissionRefused
 	}
 	if result.Duplicate {

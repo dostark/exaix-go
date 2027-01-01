@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -278,6 +279,89 @@ func TestFixPhoneBridgeRetainsOffsetOnAdmissionInfraFailure(t *testing.T) {
 	}
 	if admission.calls != 1 {
 		t.Fatalf("admission calls = %d, want 1: the batch must stop at the infra failure", admission.calls)
+	}
+}
+
+// permanentFirstAdmission refuses the first update permanently (the
+// intake-refused shape) and admits every later update.
+type permanentFirstAdmission struct {
+	calls int
+}
+
+func (a *permanentFirstAdmission) AdmitIngress(
+	_ context.Context, _ AdmissionRequest,
+) (AdmissionResult, error) {
+	a.calls++
+	if a.calls == 1 {
+		return AdmissionResult{},
+			fmt.Errorf("%w: intake refused detail", ErrAdmissionPermanentRefusal)
+	}
+	return AdmissionResult{
+		RunID: "run-1", RequestID: "ingress-abc", IngressKey: strings.Repeat("a", 64),
+	}, nil
+}
+
+func TestFixPhoneBridgeAdvancesOffsetOnPermanentAdmissionRefusal(t *testing.T) {
+	t.Parallel()
+	logs := &bytes.Buffer{}
+	second := operatorTelegramUpdate()
+	second.UpdateID = 1002
+	transport := &fakePhoneTransport{updates: []TelegramUpdate{operatorTelegramUpdate(), second}}
+	admission := &permanentFirstAdmission{}
+	gateway, err := NewGateway(&fakeResolver{principal: operatorPrincipal()}, admission,
+		slog.New(slog.NewJSONHandler(logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bridge, err := NewPhoneBridge(gateway, transport, testPhoneBridgeConfig(),
+		slog.New(slog.NewJSONHandler(logs, nil)),
+		func(context.Context, time.Duration) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	next, err := bridge.PollOnce(t.Context(), 1001)
+	if err != nil {
+		t.Fatalf("PollOnce error = %v, want nil: a permanent refusal must poison-pass", err)
+	}
+	if next != 1003 {
+		t.Fatalf("next offset = %d, want 1003: the offset must pass the refused update and its successor", next)
+	}
+	if admission.calls != 2 {
+		t.Fatalf("admission calls = %d, want 2: the update after a permanent refusal must stay reachable",
+			admission.calls)
+	}
+	if strings.Contains(logs.String(), "intake refused detail") {
+		t.Fatalf("logs carry admission refusal detail: %s", logs.String())
+	}
+}
+
+func TestFixPhoneBridgeRunLogsAdmissionErrorReason(t *testing.T) {
+	t.Parallel()
+	logs := &bytes.Buffer{}
+	transport := &fakePhoneTransport{updates: []TelegramUpdate{operatorTelegramUpdate()}}
+	admission := &fakeAdmission{err: errors.New("journal unavailable")}
+	gateway := newTestGateway(t, &fakeResolver{principal: operatorPrincipal()}, admission, logs)
+	ctx, cancel := context.WithCancel(t.Context())
+	wait := func(context.Context, time.Duration) error {
+		cancel()
+		return nil
+	}
+	bridge, err := NewPhoneBridge(gateway, transport, testPhoneBridgeConfig(),
+		slog.New(slog.NewJSONHandler(logs, nil)), wait)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := bridge.Run(ctx); err != nil {
+		t.Fatalf("Run error = %v, want nil after cancellation during the retry wait", err)
+	}
+	if !strings.Contains(logs.String(), reasonAdmissionError) {
+		t.Fatalf("logs = %s, want the %s poll-failure reason for an admission infra failure",
+			logs.String(), reasonAdmissionError)
+	}
+	if strings.Contains(logs.String(), reasonTransportError) {
+		t.Fatalf("logs = %s, want no %s reason for an admission infra failure", logs.String(), reasonTransportError)
 	}
 }
 

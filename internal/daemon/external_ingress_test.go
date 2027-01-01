@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"testing"
@@ -47,6 +48,46 @@ func externalRequest() daemon.ExternalIngressRequest {
 		TenantID: "solo-local", PrincipalID: "operator-1",
 		AdapterID: "telegram-phone-bridge", ExternalEventID: "update-7",
 		SenderClaim: "mallory-claim", Text: "Fix the parser.",
+	}
+}
+
+func TestFixPermanentExternalAdmissionClassification(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		err  error
+		want bool
+	}{
+		"nil":         {err: nil, want: false},
+		"plain infra": {err: errors.New("journal unavailable"), want: false},
+		"wrapped infra journal": {
+			err:  fmt.Errorf("check external ingress key: %w", errors.New("journal unavailable")),
+			want: false,
+		},
+		"wrapped infra mint": {
+			err:  fmt.Errorf("mint external trace id: %w", errors.New("entropy unavailable")),
+			want: false,
+		},
+		"empty request refusal": {
+			err:  &l0.AdmitError{Reason: l0.AdmitReasonRequestEmpty},
+			want: true,
+		},
+		"invalid request refusal": {
+			err:  &l0.AdmitError{Reason: l0.AdmitReasonInvalidRequest},
+			want: true,
+		},
+		"synthesized source parse failure": {
+			err: fmt.Errorf("parse synthesized request: %w",
+				&l0.RequestFileError{Category: l0.RequestFileErrorFrontmatterInvalid}),
+			want: true,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := daemon.IsPermanentExternalAdmissionError(tc.err); got != tc.want {
+				t.Fatalf("IsPermanentExternalAdmissionError(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
 	}
 }
 

@@ -39,6 +39,7 @@ const (
 	reasonEmptyText        = "empty_text"
 	reasonGatewayRefused   = "gateway_refused"
 	reasonTransportError   = "transport_error"
+	reasonAdmissionError   = "admission_error"
 	reasonSendFailed       = "send_failed"
 	reasonInvalidRunID     = "invalid_run_id"
 	// The poll retry pause bounds the wait between a failed poll and its retry.
@@ -146,8 +147,12 @@ func (b *PhoneBridge) Run(ctx context.Context) error {
 			return nil
 		default:
 		}
+		reason := reasonTransportError
+		if errors.Is(err, ErrAdmissionRefused) {
+			reason = reasonAdmissionError
+		}
 		b.logger.Warn(EventPhoneBridgePollFailed,
-			fieldAdapterID, phoneBridgeAdapterID, phoneBridgeFieldReason, reasonTransportError)
+			fieldAdapterID, phoneBridgeAdapterID, phoneBridgeFieldReason, reason)
 		if waitErr := b.wait(ctx, pollRetryDelay); waitErr != nil {
 			select {
 			case <-ctx.Done():
@@ -163,7 +168,9 @@ func (b *PhoneBridge) Run(ctx context.Context) error {
 // order. The returned offset advances only past handled updates; a transport
 // error returns the input offset unchanged. An admission infrastructure
 // failure stops the batch with the offset retained at the failed update, so
-// the next poll retries it instead of losing it.
+// the next poll retries it instead of losing it. A permanent admission
+// refusal passes the offset like every other refusal, so a poison update
+// cannot wedge the batch and later updates stay reachable.
 func (b *PhoneBridge) PollOnce(ctx context.Context, offset int64) (int64, error) {
 	updates, err := b.transport.GetUpdates(ctx, offset)
 	if err != nil {
@@ -194,8 +201,8 @@ func nextOffset(current, updateID int64) int64 {
 
 // handleUpdate drops one update that earns no admission, or admits it through
 // the gateway. It returns an error only for an admission infrastructure
-// failure the caller must retry at the same offset; every other refusal is a
-// poison update the offset may pass.
+// failure the caller must retry at the same offset; every other refusal,
+// permanent admission refusals included, is a poison update the offset may pass.
 func (b *PhoneBridge) handleUpdate(ctx context.Context, update TelegramUpdate) error {
 	eventID := strconv.FormatInt(update.UpdateID, 10)
 	if strconv.FormatInt(update.ChatID, 10) != b.cfg.OperatorChatID {
@@ -230,6 +237,9 @@ func (b *PhoneBridge) handleUpdate(ctx context.Context, update TelegramUpdate) e
 	if _, err := b.gateway.Handle(ctx, envelope); err != nil {
 		b.logger.Warn(EventPhoneBridgeRefused, fieldAdapterID, phoneBridgeAdapterID,
 			fieldExternalEventID, logIdentity(eventID), phoneBridgeFieldReason, reasonGatewayRefused)
+		if errors.Is(err, ErrAdmissionPermanentRefusal) {
+			return nil
+		}
 		if errors.Is(err, ErrAdmissionRefused) {
 			return err
 		}
