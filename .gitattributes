@@ -1,0 +1,17 @@
+# Line-ending policy: every text file is stored and checked out with LF.
+#
+# Windows CI (GitHub Actions) defaults core.autocrlf=true, which rewrites LF to CRLF on
+# checkout. Every text-diff gate then fails there with "Text differed by line endings."
+# This policy forces LF on every platform, so Windows matches Linux and macOS.
+* text=auto eol=lf
+
+# Binary assets must never be normalized.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.db binary
+*.db-shm binary
+*.db-wal binary
