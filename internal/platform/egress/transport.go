@@ -75,15 +75,20 @@ type SenderOptions struct {
 	LookupNetIP func(ctx context.Context, network, host string) ([]netip.Addr, error)
 	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
 	RootCAs     *x509.CertPool
+	// AllowTelegramLoopbackTest admits a loopback Telegram fixture origin for
+	// destination calls. It is an explicit test seam: production daemon wiring
+	// leaves it false, so only the pinned production origin is admitted.
+	AllowTelegramLoopbackTest bool
 }
 
 // Sender executes broker-authorized HTTP requests with single-use connections.
 type Sender struct {
-	credentials credential.Source
-	logger      *slog.Logger
-	lookupNetIP func(ctx context.Context, network, host string) ([]netip.Addr, error)
-	dialContext func(ctx context.Context, network, address string) (net.Conn, error)
-	rootCAs     *x509.CertPool
+	credentials               credential.Source
+	logger                    *slog.Logger
+	lookupNetIP               func(ctx context.Context, network, host string) ([]netip.Addr, error)
+	dialContext               func(ctx context.Context, network, address string) (net.Conn, error)
+	rootCAs                   *x509.CertPool
+	allowTelegramLoopbackTest bool
 }
 
 // NewSender constructs a Sender bound to a credential source.
@@ -110,6 +115,7 @@ func NewSender(opts SenderOptions) (*Sender, error) {
 	return &Sender{
 		credentials: opts.Credentials, logger: logger, lookupNetIP: lookupNetIP,
 		dialContext: dialContext, rootCAs: rootCAs,
+		allowTelegramLoopbackTest: opts.AllowTelegramLoopbackTest,
 	}, nil
 }
 

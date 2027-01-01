@@ -34,6 +34,8 @@ const EventPhoneBridgePingFailed = "phone_bridge.ping_failed"
 const (
 	phoneBridgeFieldReason = "reason"
 	reasonForeignChat      = "foreign_chat"
+	reasonNonPrivateChat   = "non_private_chat"
+	reasonSenderMismatch   = "sender_mismatch"
 	reasonEmptyText        = "empty_text"
 	reasonGatewayRefused   = "gateway_refused"
 	reasonTransportError   = "transport_error"
@@ -43,6 +45,9 @@ const (
 	pollRetryDelay = 5 * time.Second
 	// The park ping template carries only a validated run ID and no payload text.
 	parkPingTemplate = "Run %s parked \u2014 review locally"
+	// The private chat type names a one-to-one chat with the bot, where the
+	// sender is the chat peer.
+	telegramPrivateChatType = "private"
 )
 
 var (
@@ -65,6 +70,8 @@ var (
 type TelegramUpdate struct {
 	UpdateID int64
 	ChatID   int64
+	ChatType string
+	HasFrom  bool
 	FromID   int64
 	Username string
 	IsBot    bool
@@ -154,7 +161,9 @@ func (b *PhoneBridge) Run(ctx context.Context) error {
 
 // PollOnce fetches one update batch at offset and handles every update in
 // order. The returned offset advances only past handled updates; a transport
-// error returns the input offset unchanged.
+// error returns the input offset unchanged. An admission infrastructure
+// failure stops the batch with the offset retained at the failed update, so
+// the next poll retries it instead of losing it.
 func (b *PhoneBridge) PollOnce(ctx context.Context, offset int64) (int64, error) {
 	updates, err := b.transport.GetUpdates(ctx, offset)
 	if err != nil {
@@ -164,7 +173,9 @@ func (b *PhoneBridge) PollOnce(ctx context.Context, offset int64) (int64, error)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return offset, ctxErr
 		}
-		b.handleUpdate(ctx, update)
+		if err := b.handleUpdate(ctx, update); err != nil {
+			return offset, err
+		}
 		offset = nextOffset(offset, update.UpdateID)
 	}
 	return offset, nil
@@ -181,17 +192,31 @@ func nextOffset(current, updateID int64) int64 {
 	return current
 }
 
-func (b *PhoneBridge) handleUpdate(ctx context.Context, update TelegramUpdate) {
+// handleUpdate drops one update that earns no admission, or admits it through
+// the gateway. It returns an error only for an admission infrastructure
+// failure the caller must retry at the same offset; every other refusal is a
+// poison update the offset may pass.
+func (b *PhoneBridge) handleUpdate(ctx context.Context, update TelegramUpdate) error {
 	eventID := strconv.FormatInt(update.UpdateID, 10)
 	if strconv.FormatInt(update.ChatID, 10) != b.cfg.OperatorChatID {
 		b.logger.Info(EventPhoneBridgeDropped, fieldAdapterID, phoneBridgeAdapterID,
 			fieldExternalEventID, logIdentity(eventID), phoneBridgeFieldReason, reasonForeignChat)
-		return
+		return nil
+	}
+	if update.ChatType != telegramPrivateChatType {
+		b.logger.Info(EventPhoneBridgeDropped, fieldAdapterID, phoneBridgeAdapterID,
+			fieldExternalEventID, logIdentity(eventID), phoneBridgeFieldReason, reasonNonPrivateChat)
+		return nil
+	}
+	if !update.HasFrom || update.FromID != update.ChatID {
+		b.logger.Info(EventPhoneBridgeDropped, fieldAdapterID, phoneBridgeAdapterID,
+			fieldExternalEventID, logIdentity(eventID), phoneBridgeFieldReason, reasonSenderMismatch)
+		return nil
 	}
 	if !update.HasText || !utf8.ValidString(update.Text) || strings.TrimSpace(update.Text) == "" {
 		b.logger.Info(EventPhoneBridgeDropped, fieldAdapterID, phoneBridgeAdapterID,
 			fieldExternalEventID, logIdentity(eventID), phoneBridgeFieldReason, reasonEmptyText)
-		return
+		return nil
 	}
 	envelope := schemas.IngressEnvelope{
 		AdapterID:       phoneBridgeAdapterID,
@@ -205,7 +230,11 @@ func (b *PhoneBridge) handleUpdate(ctx context.Context, update TelegramUpdate) {
 	if _, err := b.gateway.Handle(ctx, envelope); err != nil {
 		b.logger.Warn(EventPhoneBridgeRefused, fieldAdapterID, phoneBridgeAdapterID,
 			fieldExternalEventID, logIdentity(eventID), phoneBridgeFieldReason, reasonGatewayRefused)
+		if errors.Is(err, ErrAdmissionRefused) {
+			return err
+		}
 	}
+	return nil
 }
 
 // senderClaim derives claim-only provenance. It never supplies identity: the

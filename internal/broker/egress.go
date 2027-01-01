@@ -140,6 +140,7 @@ type EgressDestinationRequest struct {
 
 // EgressDestinationBinding is an immutable approved non-provider destination origin.
 type EgressDestinationBinding struct {
+	claimed          *atomic.Bool
 	attemptID        string
 	traceID          string
 	configGeneration string
@@ -153,10 +154,16 @@ type EgressDestinationBinding struct {
 
 // Valid reports whether b was constructed by AuthorizeDestinationEgress and binds every field.
 func (b EgressDestinationBinding) Valid() bool {
-	return b.attemptID != "" && b.traceID != "" && b.configGeneration != "" &&
+	return b.claimed != nil && b.attemptID != "" && b.traceID != "" && b.configGeneration != "" &&
 		validEgressDestinationID(b.destinationID) && b.origin != "" && b.purpose.Valid() &&
 		b.classification.Valid() && b.ordinal >= 1 && b.bodySHA256 != "" &&
 		b.bodySHA256 != sha256ZeroDigest
+}
+
+// ClaimSend consumes the binding once, including across copies of the binding.
+// The transport calls it after validation and before resolving credentials.
+func (b EgressDestinationBinding) ClaimSend() bool {
+	return b.claimed != nil && b.claimed.CompareAndSwap(false, true)
 }
 
 // DestinationID returns the matched egress registry entry identifier.
@@ -209,6 +216,7 @@ func AuthorizeDestinationEgress(
 		return EgressDestinationBinding{}, EgressDecision{DestinationID: dest.ID, Reason: denyReason}
 	}
 	binding := EgressDestinationBinding{
+		claimed:   new(atomic.Bool),
 		attemptID: req.AttemptID, traceID: req.TraceID, configGeneration: req.ConfigGeneration,
 		destinationID: dest.ID, origin: origin.Origin, purpose: req.Purpose,
 		classification: req.Classification, ordinal: req.Ordinal, bodySHA256: digest,

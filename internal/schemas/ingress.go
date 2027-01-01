@@ -30,7 +30,9 @@ type IngressEnvelope struct {
 // PhoneBridgeConfig holds the [phone_bridge] section: the Solo operator binding.
 // OperatorChatID is the verified chat-route key, and PrincipalID with TenantID are
 // the verified identity that the binding resolves to. A disabled or incomplete
-// binding resolves no principal.
+// binding resolves no principal. The enabled flag and the operator binding are
+// frozen at daemon startup; a config change takes effect only on a daemon
+// restart (owner decision 2027-01-01).
 type PhoneBridgeConfig struct {
 	Enabled        bool
 	OperatorChatID string

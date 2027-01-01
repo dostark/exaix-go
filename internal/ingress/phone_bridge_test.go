@@ -65,8 +65,45 @@ func newTestPhoneBridge(
 
 func operatorTelegramUpdate() TelegramUpdate {
 	return TelegramUpdate{
-		UpdateID: 1001, ChatID: 42, FromID: 555, Username: "alice",
-		Text: "Fix the parser.", HasText: true,
+		UpdateID: 1001, ChatID: 42, ChatType: "private", HasFrom: true,
+		FromID: 42, Username: "alice", Text: "Fix the parser.", HasText: true,
+	}
+}
+
+func TestFixPhoneBridgeRejectsNonPrivateSenderShapes(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(*TelegramUpdate){
+		"group chat": func(u *TelegramUpdate) { u.ChatType = "group" },
+		"sender not the chat peer": func(u *TelegramUpdate) {
+			u.FromID = 555
+		},
+		"no sender": func(u *TelegramUpdate) {
+			u.HasFrom = false
+			u.FromID = 0
+			u.Username = ""
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			logs := &bytes.Buffer{}
+			update := operatorTelegramUpdate()
+			mutate(&update)
+			transport := &fakePhoneTransport{updates: []TelegramUpdate{update}}
+			admission := &fakeAdmission{}
+			bridge := newTestPhoneBridge(t, transport, admission, logs)
+
+			next, err := bridge.PollOnce(t.Context(), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if next != 1002 {
+				t.Fatalf("next offset = %d, want 1002 after a handled drop", next)
+			}
+			if admission.calls != 0 {
+				t.Fatalf("admission calls = %d, want 0 for a rejected sender shape", admission.calls)
+			}
+		})
 	}
 }
 
@@ -220,6 +257,27 @@ func TestPhoneBridgeKeepsOffsetOnTransportError(t *testing.T) {
 	}
 	if next != 777 {
 		t.Fatalf("next offset = %d, want the unadvanced offset 777", next)
+	}
+}
+
+func TestFixPhoneBridgeRetainsOffsetOnAdmissionInfraFailure(t *testing.T) {
+	t.Parallel()
+	logs := &bytes.Buffer{}
+	second := operatorTelegramUpdate()
+	second.UpdateID = 1002
+	transport := &fakePhoneTransport{updates: []TelegramUpdate{operatorTelegramUpdate(), second}}
+	admission := &fakeAdmission{err: errors.New("journal unavailable")}
+	bridge := newTestPhoneBridge(t, transport, admission, logs)
+
+	next, err := bridge.PollOnce(t.Context(), 1001)
+	if !errors.Is(err, ErrAdmissionRefused) {
+		t.Fatalf("PollOnce error = %v, want ErrAdmissionRefused for an infra admission failure", err)
+	}
+	if next != 1001 {
+		t.Fatalf("next offset = %d, want the input offset 1001 retained on an infra failure", next)
+	}
+	if admission.calls != 1 {
+		t.Fatalf("admission calls = %d, want 1: the batch must stop at the infra failure", admission.calls)
 	}
 }
 

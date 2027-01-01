@@ -28,7 +28,8 @@ func newTelegramDestinationSender(t *testing.T, logs *bytes.Buffer) *egress.Send
 		Credentials: credential.NewProfileResolver(
 			credential.NewEnvSource(boot, credential.EnvTelegramBotToken),
 			nil, credential.EnvTelegramBotToken),
-		Logger: slog.New(slog.NewJSONHandler(logs, nil)),
+		Logger:                    slog.New(slog.NewJSONHandler(logs, nil)),
+		AllowTelegramLoopbackTest: true,
 	})
 	if err != nil {
 		t.Fatalf("NewSender: %v", err)
@@ -215,6 +216,70 @@ func TestSendDestinationCallRefusesUnpinnedOriginMethodAndDigest(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), telegramFixtureToken) {
 		t.Fatalf("logs carry the bot token: %s", logs.String())
+	}
+}
+
+func TestFixSendDestinationCallRefusesReplayedBinding(t *testing.T) {
+	var hits atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, `{"ok":true,"result":[]}`)
+	}))
+	defer server.Close()
+
+	logs := &bytes.Buffer{}
+	sender := newTelegramDestinationSender(t, logs)
+	cfg, allowNet := telegramDestinationFixture(t, server.URL, leaf.DataClassificationInternal)
+	req := baseTelegramRequest(server.URL)
+	req.Query = "timeout=25"
+	binding := mintTelegramBinding(t, cfg, allowNet, req)
+	call := egress.DestinationCall{
+		Binding: binding, Method: http.MethodGet, Suffix: "getUpdates", Query: req.Query,
+	}
+
+	if _, err := sender.SendDestinationCall(t.Context(), call); err != nil {
+		t.Fatalf("first SendDestinationCall: %v", err)
+	}
+	if _, err := sender.SendDestinationCall(t.Context(), call); err == nil {
+		t.Fatal("second SendDestinationCall with the same binding accepted")
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("fixture hits = %d, want 1: a replayed binding must not dial again", hits.Load())
+	}
+}
+
+func TestFixSendDestinationCallRefusesLoopbackWithoutFixtureSeam(t *testing.T) {
+	var hits atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, `{"ok":true,"result":[]}`)
+	}))
+	defer server.Close()
+
+	logs := &bytes.Buffer{}
+	t.Setenv(credential.EnvTelegramBotToken, telegramFixtureToken)
+	boot := platform.SnapshotBootEnvironment(credential.EnvTelegramBotToken)
+	sender, err := egress.NewSender(egress.SenderOptions{
+		Credentials: credential.NewProfileResolver(
+			credential.NewEnvSource(boot, credential.EnvTelegramBotToken),
+			nil, credential.EnvTelegramBotToken),
+		Logger: slog.New(slog.NewJSONHandler(logs, nil)),
+	})
+	if err != nil {
+		t.Fatalf("NewSender: %v", err)
+	}
+	cfg, allowNet := telegramDestinationFixture(t, server.URL, leaf.DataClassificationInternal)
+	req := baseTelegramRequest(server.URL)
+	req.Query = "timeout=25"
+	binding := mintTelegramBinding(t, cfg, allowNet, req)
+
+	if _, err := sender.SendDestinationCall(t.Context(), egress.DestinationCall{
+		Binding: binding, Method: http.MethodGet, Suffix: "getUpdates", Query: req.Query,
+	}); err == nil {
+		t.Fatal("loopback origin accepted without the fixture seam enabled")
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("fixture hits = %d, want 0: loopback without the seam must refuse before any dial", hits.Load())
 	}
 }
 

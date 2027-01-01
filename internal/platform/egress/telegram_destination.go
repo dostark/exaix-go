@@ -51,7 +51,7 @@ type DestinationCall struct {
 // contract, recomputes its digest, and performs one single-use request. The
 // bot token resolves here and appears only in the request path.
 func (s *Sender) SendDestinationCall(ctx context.Context, call DestinationCall) ([]byte, error) {
-	validated, refusal := validateDestinationCall(call)
+	validated, refusal := s.validateDestinationCall(call)
 	if refusal != "" {
 		s.logDestinationRefused(call.Binding, refusal)
 		return nil, fmt.Errorf("%w: %s", ErrDestinationRefused, refusal)
@@ -59,6 +59,10 @@ func (s *Sender) SendDestinationCall(ctx context.Context, call DestinationCall) 
 	if ctx.Err() != nil {
 		s.logDestinationRefused(call.Binding, "cancelled")
 		return nil, fmt.Errorf("%w: cancelled", ErrDestinationRefused)
+	}
+	if !call.Binding.ClaimSend() {
+		s.logDestinationRefused(call.Binding, "already_claimed")
+		return nil, fmt.Errorf("%w: already_claimed", ErrDestinationRefused)
 	}
 	res, credErr := s.credentials.Lookup(ctx, credential.EnvTelegramBotToken)
 	if credErr != nil {
@@ -94,7 +98,7 @@ type validatedDestinationCall struct {
 
 // validateDestinationCall refuses every call outside the pinned Telegram
 // contract before any credential lookup or dial.
-func validateDestinationCall(
+func (s *Sender) validateDestinationCall(
 	call DestinationCall,
 ) (validated validatedDestinationCall, reason string) {
 	binding := call.Binding
@@ -112,7 +116,7 @@ func validateDestinationCall(
 		return validatedDestinationCall{}, "classification_denied"
 	}
 	origin, err := leaf.ParseCanonicalEgressOrigin(binding.Origin())
-	if err != nil || !pinnedTelegramOrigin(origin) {
+	if err != nil || !pinnedTelegramOrigin(origin, s.allowTelegramLoopbackTest) {
 		return validatedDestinationCall{}, "origin_not_pinned"
 	}
 	validated = validatedDestinationCall{origin: origin}
@@ -152,14 +156,15 @@ func destinationCallDigest(
 	}
 }
 
-// pinnedTelegramOrigin admits the production Telegram origin and the loopback
-// fixture origin only. The production origin keeps its default port.
-func pinnedTelegramOrigin(origin leaf.EgressOrigin) bool {
+// pinnedTelegramOrigin admits the production Telegram origin only, unless the
+// explicit loopback test seam is enabled. The production origin keeps its
+// default port.
+func pinnedTelegramOrigin(origin leaf.EgressOrigin, allowLoopbackTest bool) bool {
 	if origin.Scheme == publicScheme && origin.Host == telegramPinnedHost &&
 		origin.Port == origin.DefaultPort() {
 		return true
 	}
-	return origin.Scheme == loopbackScheme && origin.Host == loopbackHost
+	return allowLoopbackTest && origin.Scheme == loopbackScheme && origin.Host == loopbackHost
 }
 
 func canonicalTelegramQuery(query string) (string, error) {

@@ -59,7 +59,8 @@ func newCmdPhoneSender(t *testing.T, logs *bytes.Buffer) *egress.Sender {
 		Credentials: credential.NewProfileResolver(
 			credential.NewEnvSource(boot, credential.EnvTelegramBotToken),
 			nil, credential.EnvTelegramBotToken),
-		Logger: slog.New(slog.NewJSONHandler(logs, nil)),
+		Logger:                    slog.New(slog.NewJSONHandler(logs, nil)),
+		AllowTelegramLoopbackTest: true,
 	})
 	if err != nil {
 		t.Fatalf("NewSender: %v", err)
@@ -77,7 +78,7 @@ func TestPhoneBridgeTransportGetUpdatesAndSendMessage(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/getUpdates") {
 			_, _ = io.WriteString(w, `{"ok":true,"result":[{"update_id":1001,`+
-				`"message":{"message_id":9,"from":{"id":555,"is_bot":false,"username":"alice"},`+
+				`"message":{"message_id":9,"from":{"id":42,"is_bot":false,"username":"alice"},`+
 				`"chat":{"id":42,"type":"private"},"text":"Fix it"}}]}`)
 			return
 		}
@@ -117,7 +118,8 @@ func requireDecodedOperatorUpdate(
 		t.Fatalf("getUpdates query = %q, want offset and the 25s timeout", gotQuery)
 	}
 	if len(updates) != 1 || updates[0].UpdateID != 1001 || updates[0].ChatID != 42 ||
-		updates[0].FromID != 555 || updates[0].Username != "alice" ||
+		updates[0].ChatType != "private" || !updates[0].HasFrom ||
+		updates[0].FromID != 42 || updates[0].Username != "alice" ||
 		updates[0].Text != "Fix it" || !updates[0].HasText || updates[0].IsBot {
 		t.Fatalf("updates = %+v, want the decoded operator message", updates)
 	}
@@ -225,6 +227,41 @@ func TestOpenPhoneBridgeDisabledStaysOffAndEnabledValidBuilds(t *testing.T) {
 	bridge, err = openPhoneBridge(t.Context(), enabled, &fakePhoneAdmission{}, source, 0, logger)
 	if err != nil || bridge == nil {
 		t.Fatalf("enabled openPhoneBridge = %v, %v, want a built bridge", bridge, err)
+	}
+}
+
+func TestFixDecodeTelegramUpdateCarriesSenderBindingFacts(t *testing.T) {
+	t.Parallel()
+	private := decodeTelegramUpdate(telegramUpdateEnvelope{
+		UpdateID: 7,
+		Message: &telegramChatMessage{
+			From: &telegramUser{ID: 42, Username: "alice"},
+			Chat: &telegramChat{ID: 42, Type: "private"},
+			Text: new("Fix it"),
+		},
+	})
+	if private.ChatType != "private" || !private.HasFrom || private.FromID != 42 || private.ChatID != 42 {
+		t.Fatalf("private update = %+v, want chat type private with the sender present as the chat peer", private)
+	}
+	noSender := decodeTelegramUpdate(telegramUpdateEnvelope{
+		UpdateID: 8,
+		Message: &telegramChatMessage{
+			Chat: &telegramChat{ID: 42, Type: "group"},
+			Text: new("Fix it"),
+		},
+	})
+	if noSender.ChatType != "group" || noSender.HasFrom {
+		t.Fatalf("senderless update = %+v, want group chat type and no sender present", noSender)
+	}
+}
+
+func TestFixPinnedPhoneBridgeOriginRefusesLoopbackWithoutFixtureSeam(t *testing.T) {
+	t.Parallel()
+	if pinnedPhoneBridgeOrigin("http://127.0.0.1:43210") {
+		t.Fatal("loopback origin admitted by the production startup pin without the fixture seam")
+	}
+	if !pinnedPhoneBridgeOrigin("https://api.telegram.org") {
+		t.Fatal("production Telegram origin refused by the startup pin")
 	}
 }
 

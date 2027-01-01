@@ -119,13 +119,17 @@ func newPhoneBridgeSender(ownerUID uint32, logger *slog.Logger) (*egress.Sender,
 			credential.NewKeychainSource(boot, ownerUID, credential.EnvTelegramBotToken),
 			credential.EnvTelegramBotToken,
 		),
-		Logger: logger,
+		Logger:                    logger,
+		AllowTelegramLoopbackTest: phoneBridgeLoopbackTest,
 	})
 }
 
 func pinnedPhoneBridgeOrigin(origin string) bool {
 	if origin == telegramPinnedOrigin {
 		return true
+	}
+	if !phoneBridgeLoopbackTest {
+		return false
 	}
 	parsed, err := leaf.ParseCanonicalEgressOrigin(origin)
 	return err == nil && parsed.Scheme == "http" && parsed.Host == telegramLoopbackHost
@@ -252,7 +256,8 @@ type telegramUser struct {
 }
 
 type telegramChat struct {
-	ID int64 `json:"id"`
+	ID   int64  `json:"id"`
+	Type string `json:"type"`
 }
 
 type telegramUpdatesResponse struct {
@@ -303,8 +308,10 @@ func decodeTelegramUpdate(entry telegramUpdateEnvelope) ingress.TelegramUpdate {
 	}
 	if entry.Message.Chat != nil {
 		update.ChatID = entry.Message.Chat.ID
+		update.ChatType = entry.Message.Chat.Type
 	}
 	if entry.Message.From != nil {
+		update.HasFrom = true
 		update.FromID = entry.Message.From.ID
 		update.IsBot = entry.Message.From.IsBot
 		update.Username = entry.Message.From.Username
