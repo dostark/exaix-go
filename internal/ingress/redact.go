@@ -13,9 +13,9 @@ const hostPathTail = `[^\s"'` + "`" + `)\]]*`
 
 var (
 	hostUnixPathPattern = regexp.MustCompile(
-		`(?:/home|/Users|/root|/var|/etc|/tmp|/opt|/srv|/mnt|/private)(?:/` + hostPathTail + `)+`)
-	hostHomePathPattern    = regexp.MustCompile(`~(?:/` + hostPathTail + `)+`)
-	hostWindowsPathPattern = regexp.MustCompile(`[A-Za-z]:\\` + hostPathTail)
+		`/[A-Za-z0-9._-]+(?:/` + hostPathTail + `)+`)
+	hostHomePathPattern    = regexp.MustCompile(`~(?:[A-Za-z][A-Za-z0-9._-]*)?(?:/` + hostPathTail + `)+`)
+	hostWindowsPathPattern = regexp.MustCompile(`(?:[A-Za-z]:[\\/]|\\\\)` + hostPathTail)
 )
 
 // RedactOutbound strips secrets and host paths from outbound text before delivery.
@@ -23,6 +23,6 @@ var (
 func RedactOutbound(text string) string {
 	redacted, _ := l0.RedactSecrets(text)
 	redacted = hostWindowsPathPattern.ReplaceAllString(redacted, HostPathPlaceholder)
-	redacted = hostUnixPathPattern.ReplaceAllString(redacted, HostPathPlaceholder)
-	return hostHomePathPattern.ReplaceAllString(redacted, HostPathPlaceholder)
+	redacted = hostHomePathPattern.ReplaceAllString(redacted, HostPathPlaceholder)
+	return hostUnixPathPattern.ReplaceAllString(redacted, HostPathPlaceholder)
 }

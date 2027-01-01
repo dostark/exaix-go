@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dostark/exaix-go/internal/core/l0"
+	"github.com/dostark/exaix-go/internal/core/l1"
 	"github.com/dostark/exaix-go/internal/leaf"
 	"github.com/dostark/exaix-go/internal/schemas"
 )
@@ -67,6 +68,13 @@ func (c *RunController) AdmitExternalIngress(
 	if err != nil {
 		return ExternalIngressResult{}, err
 	}
+	seen, err := c.ingressAlreadyAdmitted(ctx, admitted.IngressKey)
+	if err != nil {
+		return ExternalIngressResult{}, fmt.Errorf("check external ingress key: %w", err)
+	}
+	if seen {
+		return ExternalIngressResult{Admitted: admissionFrom(admitted, parsed), Duplicate: true}, nil
+	}
 	var screened *screenedIntake
 	if c.cfg.Gate != nil {
 		var proceed bool
@@ -75,6 +83,18 @@ func (c *RunController) AdmitExternalIngress(
 		}
 	}
 	return c.admitExternalScreened(ctx, admitted, parsed, req.AdapterID, raw, screened)
+}
+
+// ingressAlreadyAdmitted pre-checks the durable dedup key before screening or publishing.
+// The admission transaction check stays authoritative for a concurrent first admission.
+func (c *RunController) ingressAlreadyAdmitted(ctx context.Context, ingressKey string) (bool, error) {
+	var seen bool
+	_, err := c.cfg.Journal.WithWriteTx(ctx, func(tx l1.JournalTx) error {
+		var readErr error
+		seen, readErr = tx.IngressAdmitted(ingressKey)
+		return readErr
+	})
+	return seen, err
 }
 
 func (c *RunController) admitExternalScreened(

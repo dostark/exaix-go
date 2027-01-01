@@ -76,6 +76,64 @@ func TestRunControllerAdmitExternalIngressAdmitsOnce(t *testing.T) {
 	requireContinuation(t, spy, false)
 }
 
+func TestRunControllerAdmitExternalIngressDuplicateSkipsGateAndPublish(t *testing.T) {
+	journal := newRecordingJournal()
+	spy := &continuationSpy{admitted: make(chan daemon.AdmittedIngress, 2)}
+	provider := &gateProvider{content: validAssessmentResponse}
+	gate := daemon.NewIntakeGate(schemas.QualityGateConfig{
+		Enabled: true, Mode: leaf.QualityGateLLM, AutoEnrich: true, MaxClarificationRounds: 2,
+		Thresholds: schemas.QualityGateThresholds{Minimum: 20, Enrichment: 50, Proceed: 70},
+	}, provider)
+	store := &memoryRunStore{files: map[string][]byte{}}
+	nextID := 0
+	controller, err := daemon.NewRunController(daemon.RunControllerConfig{
+		Files: requestFiles{raw: controllerRequest}, Journal: journal, Gate: gate,
+		Runs: func(runID leaf.RunID) (*l1.RunDirectory, error) {
+			return l1.NewRunDirectory(string(runID), store)
+		},
+		Continue: spy.ContinueAdmitted, TenantID: "solo-local", PrincipalID: "user-1",
+		AdapterID: "workspace-request-watcher", Model: "mock/model", Blueprint: "coder",
+		WorkflowVer: "1.0.0", QueueSize: 4,
+		NewID: func() (string, error) {
+			nextID++
+			return fmt.Sprintf("00000000-0000-4000-8000-%012d", nextID), nil
+		},
+		Clock:  func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) },
+		Logger: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := controller.AdmitExternalIngress(t.Context(), externalRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Duplicate {
+		t.Fatalf("first external admission = %+v, want admitted", result)
+	}
+	if calls := len(provider.recordedCalls()); calls != 1 {
+		t.Fatalf("gate provider calls after first admission = %d, want 1", calls)
+	}
+	filesAfterFirst := len(store.files)
+
+	duplicate := externalRequest()
+	duplicate.Text = "A different text for the same event."
+	again, err := controller.AdmitExternalIngress(t.Context(), duplicate)
+	if err != nil {
+		t.Fatalf("duplicate admission error = %v, want Duplicate result", err)
+	}
+	if !again.Duplicate {
+		t.Fatalf("redelivery with differing text = %+v, want durable duplicate drop", again)
+	}
+	if calls := len(provider.recordedCalls()); calls != 1 {
+		t.Fatalf("gate provider calls after duplicate = %d, want exactly 1 (duplicate must not re-screen)", calls)
+	}
+	if got := len(store.files); got != filesAfterFirst {
+		t.Fatalf("run store files after duplicate = %d, want %d (no second run published)", got, filesAfterFirst)
+	}
+}
+
 func assertExternalProvenance(t *testing.T, result daemon.ExternalIngressResult) {
 	t.Helper()
 	request, err := schemas.DecodeFactoryRequest(result.Admitted.RequestJSON, schemas.DefaultLimits())

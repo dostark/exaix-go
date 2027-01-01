@@ -232,6 +232,156 @@ func TestOperatorResolverFailsClosed(t *testing.T) {
 	}
 }
 
+func TestOperatorResolverRejectsWrongAdapter(t *testing.T) {
+	t.Parallel()
+	cfg := schemas.PhoneBridgeConfig{
+		Enabled: true, OperatorChatID: "42",
+		PrincipalID: "operator-1", TenantID: "solo-local",
+	}
+	resolver := NewOperatorResolver(cfg)
+	if _, err := resolver.ResolvePrincipal(t.Context(), "other-adapter", "42"); !errors.Is(err, ErrUnknownPrincipal) {
+		t.Fatalf("wrong adapter error = %v, want ErrUnknownPrincipal", err)
+	}
+}
+
+func TestGatewayBoundsInvalidIdentityInLogs(t *testing.T) {
+	t.Parallel()
+	oversized := strings.Repeat("a", 4096)
+	cases := []struct {
+		name        string
+		edit        func(*schemas.IngressEnvelope)
+		wantDropped bool
+	}{
+		{name: "oversized adapter", edit: func(env *schemas.IngressEnvelope) { env.AdapterID = oversized }},
+		{name: "control char adapter", edit: func(env *schemas.IngressEnvelope) { env.AdapterID = "bad\x00adapter" }},
+		{name: "oversized bot adapter", edit: func(env *schemas.IngressEnvelope) {
+			env.AdapterID = oversized
+			env.SenderIsBot = true
+		}, wantDropped: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runInvalidIdentityCase(t, tc.edit, tc.wantDropped, oversized)
+		})
+	}
+}
+
+func runInvalidIdentityCase(
+	t *testing.T, edit func(*schemas.IngressEnvelope), wantDropped bool, oversized string,
+) {
+	t.Helper()
+	logs := &bytes.Buffer{}
+	resolver := &fakeResolver{principal: operatorPrincipal()}
+	admission := &fakeAdmission{}
+	gateway := newTestGateway(t, resolver, admission, logs)
+	envelope := testEnvelope()
+	edit(&envelope)
+
+	result, err := gateway.Handle(t.Context(), envelope)
+	if wantDropped {
+		if err != nil || !result.Dropped {
+			t.Fatalf("bot result = %+v, %v, want dropped without error", result, err)
+		}
+	} else if !errors.Is(err, ErrInvalidEnvelope) {
+		t.Fatalf("error = %v, want ErrInvalidEnvelope", err)
+	}
+	if admission.calls != 0 {
+		t.Fatalf("admission calls = %d, want 0", admission.calls)
+	}
+	requireBoundedIdentityLog(t, logs, oversized)
+}
+
+func requireBoundedIdentityLog(t *testing.T, logs *bytes.Buffer, oversized string) {
+	t.Helper()
+	if strings.Contains(logs.String(), oversized) {
+		t.Fatalf("logs carry raw oversized adapter (%d bytes)", logs.Len())
+	}
+	if logs.Len() > 1024 {
+		t.Fatalf("log record = %d bytes, want bounded", logs.Len())
+	}
+	if !strings.Contains(logs.String(), "[invalid-identity]") {
+		t.Fatalf("logs = %s, want bounded placeholder", logs.String())
+	}
+}
+
+func TestGatewayReturnsGenericErrorOnAdmissionFailure(t *testing.T) {
+	t.Parallel()
+	logs := &bytes.Buffer{}
+	resolver := &fakeResolver{principal: operatorPrincipal()}
+	admission := &fakeAdmission{err: errors.New("journal exploded detail xyz")}
+	gateway := newTestGateway(t, resolver, admission, logs)
+
+	_, err := gateway.Handle(t.Context(), testEnvelope())
+	if err == nil {
+		t.Fatal("admission failure returned nil error")
+	}
+	if strings.Contains(err.Error(), "exploded detail") {
+		t.Fatalf("boundary error leaks admission detail: %v", err)
+	}
+	if !errors.Is(err, ErrAdmissionRefused) {
+		t.Fatalf("error = %v, want generic ErrAdmissionRefused", err)
+	}
+}
+
+func TestRedactOutboundProbeCases(t *testing.T) {
+	t.Parallel()
+	telegramToken := "123456789:" + strings.Repeat("A", 35)
+	cases := []struct {
+		name            string
+		input           string
+		mustNotContain  string
+		wantPlaceholder string
+	}{
+		{
+			name: "workspaces path", input: "see /workspaces/exaix/secret.go now",
+			mustNotContain: "/workspaces", wantPlaceholder: HostPathPlaceholder,
+		},
+		{
+			name: "data users path", input: "see /data/users/alice/x now",
+			mustNotContain: "/data/users", wantPlaceholder: HostPathPlaceholder,
+		},
+		{
+			name: "usr local lib path", input: "see /usr/local/lib/x now",
+			mustNotContain: "/usr/local/lib", wantPlaceholder: HostPathPlaceholder,
+		},
+		{
+			name: "tilde user path", input: "see ~alice/x now",
+			mustNotContain: "~alice", wantPlaceholder: HostPathPlaceholder,
+		},
+		{
+			name: "unc path", input: `see \\server\share\x now`,
+			mustNotContain: `\\server\share`, wantPlaceholder: HostPathPlaceholder,
+		},
+		{
+			name: "windows forward slash path", input: "see C:/Users/alice/file.txt now",
+			mustNotContain: "C:/Users", wantPlaceholder: HostPathPlaceholder,
+		},
+		{
+			name:            "bare bearer token",
+			input:           "send Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig now",
+			mustNotContain:  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+			wantPlaceholder: "[REDACTED_SECRET]",
+		},
+		{
+			name: "telegram bot token", input: "bot " + telegramToken + " leaked",
+			mustNotContain: telegramToken, wantPlaceholder: "[REDACTED_SECRET]",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := RedactOutbound(tc.input)
+			if strings.Contains(got, tc.mustNotContain) {
+				t.Fatalf("redacted text %q still contains %q", got, tc.mustNotContain)
+			}
+			if !strings.Contains(got, tc.wantPlaceholder) {
+				t.Fatalf("redacted text %q missing %q", got, tc.wantPlaceholder)
+			}
+		})
+	}
+}
+
 func TestRedactOutboundStripsSecretsAndHostPaths(t *testing.T) {
 	t.Parallel()
 	text := "failed at /home/alice/work/secret.go with sk-abcdefghijklmnopqrstuvwxyz0123456789"

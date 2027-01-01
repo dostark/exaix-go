@@ -39,6 +39,10 @@ const (
 	reasonInvalid        = "invalid_envelope"
 	reasonUnknown        = "unknown_principal"
 	maxIdentityLength    = 512
+	// The phone-bridge adapter ID is the only adapter the Solo operator binding serves.
+	phoneBridgeAdapterID = "telegram-phone-bridge"
+	// The placeholder bounds log records for non-canonical identity fields.
+	invalidIdentityPlaceholder = "[invalid-identity]"
 )
 
 var (
@@ -48,6 +52,8 @@ var (
 	ErrUnknownPrincipal = errors.New("unknown_principal")
 	// ErrForeignThread reports a reply outside the resolved principal thread.
 	ErrForeignThread = errors.New("foreign_thread")
+	// ErrAdmissionRefused reports a generic admission failure at the gateway boundary.
+	ErrAdmissionRefused = errors.New("ingress_admission_refused")
 )
 
 // VerifiedPrincipal holds identity resolved only from verified transport facts.
@@ -121,7 +127,7 @@ func (g *Gateway) Handle(ctx context.Context, env schemas.IngressEnvelope) (Hand
 		if env.SenderIsSelf {
 			reason = reasonSelfSender
 		}
-		g.logger.Info(EventIngressDropped, fieldAdapterID, env.AdapterID, fieldReason, reason)
+		g.logger.Info(EventIngressDropped, fieldAdapterID, logIdentity(env.AdapterID), fieldReason, reason)
 		return HandleResult{Dropped: true, Reason: reason}, nil
 	}
 	if err := validateEnvelope(env); err != nil {
@@ -144,15 +150,15 @@ func (g *Gateway) Handle(ctx context.Context, env schemas.IngressEnvelope) (Hand
 	})
 	if err != nil {
 		g.refuse(env, reasonInvalid)
-		return HandleResult{}, fmt.Errorf("admit ingress event: %w", err)
+		return HandleResult{}, ErrAdmissionRefused
 	}
 	if result.Duplicate {
-		g.logger.Info(EventIngressDuplicateDropped, fieldAdapterID, env.AdapterID,
-			fieldExternalEventID, env.ExternalEventID, fieldIngressKey, result.IngressKey)
+		g.logger.Info(EventIngressDuplicateDropped, fieldAdapterID, logIdentity(env.AdapterID),
+			fieldExternalEventID, logIdentity(env.ExternalEventID), fieldIngressKey, result.IngressKey)
 		return HandleResult{Duplicate: true, IngressKey: result.IngressKey, Reason: reasonDuplicate}, nil
 	}
-	g.logger.Info(EventIngressAdmitted, fieldAdapterID, env.AdapterID,
-		fieldExternalEventID, env.ExternalEventID, fieldIngressKey, result.IngressKey,
+	g.logger.Info(EventIngressAdmitted, fieldAdapterID, logIdentity(env.AdapterID),
+		fieldExternalEventID, logIdentity(env.ExternalEventID), fieldIngressKey, result.IngressKey,
 		fieldRunID, string(result.RunID), fieldRequestID, string(result.RequestID))
 	return HandleResult{
 		RunID: result.RunID, RequestID: result.RequestID, IngressKey: result.IngressKey,
@@ -162,7 +168,7 @@ func (g *Gateway) Handle(ctx context.Context, env schemas.IngressEnvelope) (Hand
 func (g *Gateway) resolve(ctx context.Context, env schemas.IngressEnvelope) (VerifiedPrincipal, error) {
 	principal, err := g.resolver.ResolvePrincipal(ctx, env.AdapterID, env.RouteID)
 	if err != nil {
-		return VerifiedPrincipal{}, fmt.Errorf("%w: %w", ErrUnknownPrincipal, err)
+		return VerifiedPrincipal{}, ErrUnknownPrincipal
 	}
 	if _, parseErr := leaf.ParseSubjectID(string(principal.PrincipalID)); parseErr != nil {
 		return VerifiedPrincipal{}, fmt.Errorf("%w: invalid principal", ErrUnknownPrincipal)
@@ -177,8 +183,16 @@ func (g *Gateway) resolve(ctx context.Context, env schemas.IngressEnvelope) (Ver
 }
 
 func (g *Gateway) refuse(env schemas.IngressEnvelope, reason string) {
-	g.logger.Warn(EventIngressRefused, fieldAdapterID, env.AdapterID,
-		fieldExternalEventID, env.ExternalEventID, fieldReason, reason)
+	g.logger.Warn(EventIngressRefused, fieldAdapterID, logIdentity(env.AdapterID),
+		fieldExternalEventID, logIdentity(env.ExternalEventID), fieldReason, reason)
+}
+
+// logIdentity returns a canonical identity for a log record, or a bounded placeholder.
+func logIdentity(raw string) string {
+	if canonicalIdentity(raw) {
+		return raw
+	}
+	return invalidIdentityPlaceholder
 }
 
 func validateEnvelope(env schemas.IngressEnvelope) error {
@@ -227,10 +241,12 @@ func NewOperatorResolver(cfg schemas.PhoneBridgeConfig) *OperatorResolver {
 }
 
 // ResolvePrincipal returns the bound operator identity for the operator chat route.
+// The Solo binding is chat-route only: it binds no thread and serves no other adapter.
 func (r *OperatorResolver) ResolvePrincipal(
-	_ context.Context, _, routeID string,
+	_ context.Context, adapterID, routeID string,
 ) (VerifiedPrincipal, error) {
-	if !r.cfg.Enabled || r.cfg.OperatorChatID == "" || routeID != r.cfg.OperatorChatID {
+	if adapterID != phoneBridgeAdapterID || !r.cfg.Enabled || r.cfg.OperatorChatID == "" ||
+		routeID != r.cfg.OperatorChatID {
 		return VerifiedPrincipal{}, ErrUnknownPrincipal
 	}
 	principal, err := leaf.ParseSubjectID(r.cfg.PrincipalID)

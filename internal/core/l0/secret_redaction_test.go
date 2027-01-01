@@ -81,6 +81,20 @@ func TestRedactSecrets(t *testing.T) {
 			wantMinCount:   1,
 		},
 		{
+			name:           "bare bearer token without authorization prefix",
+			input:          "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig",
+			mustNotContain: []string{"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"},
+			mustContain:    []string{"Bearer " + RedactedSecretPlaceholder},
+			wantMinCount:   1,
+		},
+		{
+			name:           "telegram bot token shape",
+			input:          "bot token 123456789:" + strings.Repeat("A", 35) + " leaked",
+			mustNotContain: []string{"123456789:" + strings.Repeat("A", 35)},
+			mustContain:    []string{RedactedSecretPlaceholder},
+			wantMinCount:   1,
+		},
+		{
 			name:           "aws secret access key assignment",
 			input:          "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
 			mustNotContain: []string{"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"},
