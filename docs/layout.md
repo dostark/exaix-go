@@ -12,6 +12,7 @@ The reserved trees are:
 | `internal/broker`      | Pure portal and egress authorization, plus the trusted Git export, step commit and local CAS merge contracts over injected ports. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1` and itself. Reads no wall clock. |
 | `internal/daemon`      | Foreground daemon lifecycle state machine, provider broker, attempt coordinator, plan decision and revision controller, startup recovery, approved-run handoff, serial step scheduler, step executor, park writer and effect authority. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0`, `internal/core/l1`, `internal/attempt`, `internal/broker` and `internal/harness`; no `internal/platform`, host packages, or wall clock. |
 | `internal/harness`     | Pure external-harness rules: `HarnessManifest` loading and validation, `EffectiveStripRepoPaths`, `PruneStrippedFromManifest` and `RestoreStrippedEntries`, structured `quota_signals` detection and failover decisions, and canonical `HandoverPacket` construction. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas` and `internal/core/l0`; no `internal/platform`, host packages, or wall clock. |
+| `internal/ingress`     | Canonical untrusted ingress gateway: `IngressEnvelope` screening, bot/self anti-loop, verified-facts principal resolution through an injected resolver, and outbound secret and host-path redaction. Imports only non-host standard library packages, `internal/leaf`, `internal/schemas`, `internal/core/l0` and itself; no `net/http`, `database/sql`, `os`, `internal/platform`, `internal/daemon`, or `cmd` imports. |
 | `internal/platform`    | The only tree besides `cmd` that imports host packages and reads the wall clock. It implements the Layer 1 interfaces, per-attempt workspaces with the execute-step work tree, rootless Podman command-container launch, and work-tree writing and walking. |
 | `internal/platform/harness` | Host-side filesystem and process I/O for external coding harnesses: symlink-safe `StripRepoPaths` via `os.Root`/`Lstat`, `BrokeredDelegateDriver` for ACP JSON-RPC and `cli_exec`, Mode A digest-pinned Podman containers bridged via `exaix agent proxy` to the host `egress.ProxyServer`, opt-in Mode B host delegation (`[delegates] enabled = true`, `ephemeral_home`, child-environment scrubbing), and post-exit `WalkWorkTree`/`l0.DiffTrees` snapshotting. |
 | `internal/platform/prefetch` | Runs host dependency prefetch through `trustedbin`: validates dependency manifests, disables lifecycle scripts and writes only inside an `os.Root`-contained `/deps` cache. |
@@ -437,7 +438,8 @@ Layer 1 rules:
   `l1-exemption`.
 
 The pure-service registry applies the host, platform and clock checks to `internal/attempt`,
-`internal/broker`, `internal/daemon` and `internal/harness`, including their test files. Each diagnostic uses the
+`internal/broker`, `internal/daemon`, `internal/harness` and `internal/ingress`, including
+their test files. Each diagnostic uses the
 package label with the suffix `-host`, `-platform` or `-clock`.
 
 `depguard` repeats the import rules and `forbidigo` repeats the clock rule in `.golangci.yml`, so `make lint` reports them

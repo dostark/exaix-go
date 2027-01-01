@@ -176,10 +176,16 @@ func verifyRecoveredRequest(
 func verifyRequestIdentity(
 	request schemas.FactoryRequest, run schemas.Run, admission l1.IngressAdmissionState,
 ) bool {
-	filename := admission.RequestFile
-	if filename == "" || !strings.HasSuffix(filename, ".md") ||
-		strings.TrimSuffix(filename, ".md") != string(request.RequestID) {
-		return false
+	if request.Ingress.Source == leaf.IngressCommunication {
+		if admission.RequestFile == "" || admission.RequestFile != request.Ingress.SourceRef {
+			return false
+		}
+	} else {
+		filename := admission.RequestFile
+		if filename == "" || !strings.HasSuffix(filename, ".md") ||
+			strings.TrimSuffix(filename, ".md") != string(request.RequestID) {
+			return false
+		}
 	}
 	if request.RequestID != admission.RequestID || request.RequestID != run.RequestID {
 		return false
@@ -216,13 +222,36 @@ func verifyRequestContent(
 func verifyRequestIngress(
 	request schemas.FactoryRequest, run schemas.Run, admission l1.IngressAdmissionState,
 ) bool {
-	filename := admission.RequestFile
-	return request.Ingress.Source == leaf.IngressLocal &&
-		request.Ingress.SourceRef == filename &&
-		request.Ingress.ExternalEventID == filename &&
-		request.Ingress.SenderClaim == string(run.Requester.Subject) &&
-		request.Ingress.SignatureRef.IsAbsent() &&
-		len(request.Ingress.ParentTraceIDs) == 0
+	switch request.Ingress.Source {
+	case leaf.IngressLocal:
+		filename := admission.RequestFile
+		return request.Ingress.SourceRef == filename &&
+			request.Ingress.ExternalEventID == filename &&
+			request.Ingress.SenderClaim == string(run.Requester.Subject) &&
+			request.Ingress.SignatureRef.IsAbsent() &&
+			len(request.Ingress.ParentTraceIDs) == 0
+	case leaf.IngressCommunication:
+		return verifyCommunicationIngress(request, run, admission)
+	default:
+		return false
+	}
+}
+
+func verifyCommunicationIngress(
+	request schemas.FactoryRequest, run schemas.Run, admission l1.IngressAdmissionState,
+) bool {
+	if admission.RequestFile == "" || request.Ingress.SourceRef != admission.RequestFile ||
+		request.Ingress.SignatureRef.IsSet() || len(request.Ingress.ParentTraceIDs) != 0 {
+		return false
+	}
+	if !run.Requester.Tenant.IsSet() {
+		return false
+	}
+	key, err := l0.DeriveIngressKey(l0.IngressIdentity{
+		TenantID: run.Requester.Tenant.Value, Source: leaf.IngressCommunication,
+		AdapterID: request.Ingress.SourceRef, EventID: request.Ingress.ExternalEventID,
+	})
+	return err == nil && key == string(admission.IngressKey)
 }
 
 // loadVerifiedRunDefinition reads the run definition slot and verifies its admission digest.

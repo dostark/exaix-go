@@ -202,6 +202,10 @@ func TestPureServiceBoundaries(t *testing.T) {
 			"package broker\nimport clock \"time\"\nvar _ = clock.Now\n",
 			"broker-clock", "time.Now",
 		},
+		{
+			"ingress host", "internal/ingress/escape.go", "package ingress\nimport _ \"os\"\n",
+			"ingress-host", "os",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

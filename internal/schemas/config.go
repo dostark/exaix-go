@@ -144,6 +144,7 @@ type Config struct {
 	Execution           ExecutionConfig
 	React               ReactConfig
 	Delegates           DelegatesConfig
+	PhoneBridge         PhoneBridgeConfig
 }
 
 // DelegatesConfig holds the [delegates] section for opt-in Mode B host delegation.
@@ -220,6 +221,7 @@ func configKnownKeys() []string {
 		keyProviderStrategy, keyPolicySection, keyRouting, keyModelRegistry, keySessionDelegate, keyCliDelegate,
 		keyGuardrail, keyHitl, "providers", "mock", keyUI, keyCostTracking, keyHealth,
 		"portal_knowledge", keyDogfood, "tokenizer", "execution", keyPlanning, keyReact, keyDelegates,
+		keyPhoneBridge,
 	}
 }
 
@@ -298,6 +300,7 @@ func defaultConfig() Config {
 		Execution:        defaultExecutionConfig(),
 		React:            defaultReactConfig(),
 		Delegates:        defaultDelegatesConfig(),
+		PhoneBridge:      defaultPhoneBridgeConfig(),
 	}
 }
 
@@ -354,6 +357,9 @@ func decodeGateConfig(kept map[string]Value, out *Config, base Path, issues []Is
 	out.Execution, issues = decodeConfigBlock(kept, keyExecution, out.Execution, base, issues, decodeExecutionConfig)
 	out.React, issues = decodeConfigBlock(kept, keyReact, out.React, base, issues, decodeReactConfig)
 	out.Delegates, issues = decodeConfigBlock(kept, keyDelegates, out.Delegates, base, issues, decodeDelegatesConfig)
+	out.PhoneBridge, issues = decodeConfigBlock(
+		kept, keyPhoneBridge, out.PhoneBridge, base, issues, decodePhoneBridgeConfig,
+	)
 	return issues
 }
 

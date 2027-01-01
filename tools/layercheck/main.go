@@ -62,6 +62,7 @@ func pureServiceLayers() []pureServiceRule {
 		{prefix: "internal/broker", label: "broker"},
 		{prefix: "internal/daemon", label: "daemon"},
 		{prefix: "internal/harness", label: "harness"},
+		{prefix: "internal/ingress", label: "ingress"},
 	}
 }
 

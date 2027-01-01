@@ -249,3 +249,77 @@ func assertAdmissionRefusals(t *testing.T) {
 		}
 	}
 }
+
+func communicationFacts() CommunicationIngressFacts {
+	return CommunicationIngressFacts{
+		TenantID: "solo-local", PrincipalID: leaf.SubjectID("operator-1"),
+		AdapterID: "telegram-phone-bridge", ExternalEventID: "update-7",
+		SenderClaim:   "mallory-claim",
+		ContentSHA256: leaf.Digest(strings.Repeat("b", 64)),
+		Model:         "mock/model", Blueprint: "coder", WorkflowVer: "1.0.0",
+	}
+}
+
+func TestBuildAdmittedCommunicationRunUsesVerifiedFacts(t *testing.T) {
+	t.Parallel()
+	parsed := ParsedRequestFile{
+		Frontmatter: RequestFrontmatter{TraceID: admittedTraceID},
+		Body:        "Fix the parser.\n",
+	}
+	got, err := BuildAdmittedCommunicationRun(parsed, communicationFacts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantKey, keyErr := DeriveIngressKey(IngressIdentity{
+		TenantID: "solo-local", Source: leaf.IngressCommunication,
+		AdapterID: "telegram-phone-bridge", EventID: "update-7",
+	})
+	if keyErr != nil {
+		t.Fatal(keyErr)
+	}
+	if got.IngressKey != wantKey {
+		t.Fatalf("ingress key = %q, want communication key %q", got.IngressKey, wantKey)
+	}
+	req := got.FactoryRequest
+	if req.Ingress.Source != leaf.IngressCommunication ||
+		req.Ingress.SourceRef != "telegram-phone-bridge" ||
+		req.Ingress.ExternalEventID != "update-7" || req.Ingress.SenderClaim != "mallory-claim" {
+		t.Fatalf("provenance = %+v", req.Ingress)
+	}
+	if req.Requester.Subject != "operator-1" || req.Requester.Tenant.Value != "solo-local" ||
+		req.Trust != leaf.ContentTrustUntrusted {
+		t.Fatalf("requester/trust = %+v %q", req.Requester, req.Trust)
+	}
+	if !strings.HasPrefix(string(req.RequestID), "ingress-") {
+		t.Fatalf("request id = %q, want ingress-derived id", req.RequestID)
+	}
+	again, err := BuildAdmittedCommunicationRun(parsed, communicationFacts())
+	if err != nil || again.IngressKey != got.IngressKey || again.FactoryRequest.RequestID != req.RequestID {
+		t.Fatalf("redelivery differs: %+v %v", again, err)
+	}
+}
+
+func TestBuildAdmittedCommunicationRunRejectsInvalidFacts(t *testing.T) {
+	t.Parallel()
+	parsed := ParsedRequestFile{
+		Frontmatter: RequestFrontmatter{TraceID: admittedTraceID},
+		Body:        "Fix it.\n",
+	}
+	for name, edit := range map[string]func(*CommunicationIngressFacts){
+		"blank event":   func(f *CommunicationIngressFacts) { f.ExternalEventID = " " },
+		"empty adapter": func(f *CommunicationIngressFacts) { f.AdapterID = "" },
+		"bad digest":    func(f *CommunicationIngressFacts) { f.ContentSHA256 = "abc" },
+		"empty model":   func(f *CommunicationIngressFacts) { f.Model = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			facts := communicationFacts()
+			edit(&facts)
+			_, err := BuildAdmittedCommunicationRun(parsed, facts)
+			var admitErr *AdmitError
+			if !errors.As(err, &admitErr) || admitErr.Reason != AdmitReasonInvalidRequest {
+				t.Fatalf("error = %v, want %s", err, AdmitReasonInvalidRequest)
+			}
+		})
+	}
+}

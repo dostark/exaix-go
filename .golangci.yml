@@ -270,6 +270,37 @@ linters:
               desc: "internal/daemon must not import internal/platform."
             - pkg: modernc.org/sqlite
               desc: "internal/daemon does not import the SQLite driver."
+        ingress:
+          list-mode: strict
+          files:
+            - "**/internal/ingress/**"
+          allow:
+            - $gostd
+            - github.com/dostark/exaix-go/internal/leaf
+            - github.com/dostark/exaix-go/internal/schemas
+            - github.com/dostark/exaix-go/internal/core/l0
+            - github.com/dostark/exaix-go/internal/ingress
+          deny:
+            - pkg: os$
+              desc: "internal/ingress must not import host packages."
+            - pkg: os/
+              desc: "internal/ingress must not import host packages."
+            - pkg: net$
+              desc: "internal/ingress must not open network connections."
+            - pkg: net/
+              desc: "internal/ingress must not open network connections."
+            - pkg: database/sql
+              desc: "internal/ingress must not import database/sql."
+            - pkg: syscall
+              desc: "internal/ingress must not import syscall."
+            - pkg: io/ioutil
+              desc: "internal/ingress must not import host packages."
+            - pkg: github.com/dostark/exaix-go/internal/platform
+              desc: "internal/ingress must not import internal/platform."
+            - pkg: github.com/dostark/exaix-go/internal/daemon
+              desc: "internal/ingress must not import internal/daemon."
+            - pkg: modernc.org/sqlite
+              desc: "internal/ingress does not import the SQLite driver."
         http-egress:
           files:
             - $all
