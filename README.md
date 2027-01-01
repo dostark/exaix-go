@@ -38,6 +38,9 @@ modified at build time. Both options write to standard output and exit with stat
 - `exactl config set <key> <value>` and `exactl config unset <key>` write one override to `<root>/.exa/config.db` and ask a running daemon to reload. They store swap class `hot` and parse the value as JSON, JavaScript Number, boolean or text; a JSON string list stores as JSON array text. A stored override takes precedence over the startup file.
 - `exactl config history guardrail.screen_timeout_ms`, `exactl config rollback <key> <id>` and `exactl config compact [--recover]` inspect history, append a rollback row and compact or recover the override table. Rollback keeps the target row's swap class; startup and reload skip unset override rows.
 - `exactl config lock add|remove|list` and `exactl config block add|remove|list` lock keys and block patterns against config writes.
+- `exactl client create --db <path> --client-id <id> --principal <subject> --tenant <id> --role <requester|reviewer|admin|client_guest_approver>` registers one client for the local API and prints its bearer token once; only the token hash is stored. [Tooling](docs/tooling.md#client-commands) lists the output and exit statuses.
+- `exactl client list --db <path>` lists the registered clients without token material. [Tooling](docs/tooling.md#client-commands) lists the output and exit statuses.
+- `exactl client revoke --db <path> <client-id>` revokes one client so its token no longer authenticates; earlier journal rows stay unchanged. [Tooling](docs/tooling.md#client-commands) lists the output and exit statuses.
 - `exactl memory search <query>` ranks Memory entries from the disposable FTS5 index, `exactl memory rebuild-index` rebuilds `.exa/memory.db` from git-tracked `Memory/OKF/<portal>/*.md` and canonical Memory files (recovering automatically if the index is deleted or corrupt), and `exactl memory import --from <claude|codex|markdown> <path> --portal <name> [--config <path>] [-o <text|json>]` redacts secrets and writes external notes strictly as `untrusted` `status: pending` OKF candidates. `exactl memory project|execution|global` shows the canonical views and `exactl memory delete <id>` writes a durable tombstone. See [memory](docs/memory.md) for OKF schemas, `SUPERSEDE` chains, `code_hash` staleness, ranking fields, provenance, deletion, rebuild rules and the `search_memory` planning tool.
 - `exactl cost report` prints the LLM cost table from journal `llm.usage` and `provider.call.settled` rows with trace, portal, model and grouping filters. See [configuration](docs/config.md#cost-report) for fields, unknown rules and grouping.
   See [configuration tooling](docs/tooling.md#configuration-get) and [configuration](docs/config.md#durable-overrides) for flags, precedence and refusal categories.
@@ -99,7 +102,8 @@ unstaged edits. Stage or revert them first.
 - `internal/core/l0` — Layer 0 with no Layer 1 or platform I/O imports.
 - `internal/core/l1` — Layer 1 boundary.
 - `internal/harness` — pure external-harness manifest, quota-signal and `HandoverPacket` rules.
-- `internal/platform` — the platform seam.
+- `internal/ingress` — canonical untrusted ingress gateway and Solo phone bridge.
+- `internal/platform` — the platform seam, including the inbound-only Team TLS `localapi` surface.
 - `tools/` — the linter bootstrap, the layer checker, the documentation checker, and the
   commit-message validator.
 - `docs/` — [runtime architecture](docs/architecture.md), [layout](docs/layout.md), [tooling](docs/tooling.md), [daemon](docs/daemon.md), [configuration](docs/config.md),
@@ -184,6 +188,33 @@ daemon process; a daemon restart discards the pending approval state and approva
 `needs_dependency_not_pending`. Other parks do not resume. Real container isolation
 of a step is proven only by a receipt of the [live test](docs/tooling.md#attempt-runs) on your host. A
 skipped test is no proof.
+
+## External ingress
+
+External messages enter only through two opt-in surfaces, and both feed the
+`internal/ingress` gateway as untrusted content. Identity never comes from the
+message or its claims: the phone bridge resolves the `[phone_bridge]` operator
+binding, and the local API resolves the authenticated registered-client row. An
+unknown mapping fails closed, and a repeated external event is dropped by its
+durable ingress key. The default configuration binds zero HTTP ports.
+
+- The Solo phone bridge polls Telegram over outbound calls only when
+  `[phone_bridge]` is enabled. The enabled flag and operator binding are frozen
+  at daemon startup, so a config change takes effect only on a restart. A parked
+  run sends exactly `Run <run-id> parked — review locally` and no run content.
+  [Tooling](docs/tooling.md#phone-bridge-configuration) lists the config block,
+  the startup requirements and the manual live check. A production build pins
+  `https://api.telegram.org`; only a binary built with
+  `-tags exaix_phonebridgefixture` admits a loopback fixture origin.
+- The local API binds only when `[localapi]` is enabled with an operator TLS
+  certificate and key. It serves unauthenticated `/healthz` and `/readyz` plus
+  the bearer-protected `POST /v1/ingress/events` route with a ±5 minute replay
+  window, a 1 MiB body cap and rate limits. [Tooling](docs/tooling.md#local-api-configuration)
+  lists the config keys, the route contract and the manual public-certificate
+  check.
+- `exactl client create|list|revoke` manages the client tokens the local API
+  authenticates. [Tooling](docs/tooling.md#client-commands) lists the commands,
+  outputs and exit statuses.
 
 ## Gates
 

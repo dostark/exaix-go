@@ -842,6 +842,207 @@ The daemon signs checkpoints on the supported host profiles in
 Secret Service. On a host or configuration without the key the daemon reports
 `journal_signing=unavailable`, writes no checkpoint, and `log verify` reports `checkpoints: 0`.
 
+## Client commands
+
+`exactl client create|list|revoke --db <path>` manages the registered clients whose
+bearer tokens authenticate the local API. Each option may appear once and takes a
+separate value or an `=` value. The commands open the journal writable and ensure its
+schema: a journal that predates the registered-client table gains it additively in
+place, and a newer or tampered client-table definition is refused.
+
+```text
+exactl client create --db <path> --client-id <id> --principal <subject> --tenant <id> --role <requester|reviewer|admin|client_guest_approver>
+exactl client list --db <path>
+exactl client revoke --db <path> <client-id>
+```
+
+```bash
+exactl client create --db .exa/journal.db --client-id webhook-1 --principal principal-1 --tenant tenant-1 --role requester
+exactl client list --db .exa/journal.db
+exactl client revoke --db .exa/journal.db webhook-1
+```
+
+`create` prints five lines on standard output: `client_id:`, `canonical_principal:`,
+`tenant_id:`, `role:` and `token:`. The token is a fresh 32-byte random value printed
+in plaintext once, at creation only. Only its SHA-256 hash is stored. A duplicate
+client ID exits 1 with `client error: client_exists` and prints no token.
+
+`list` prints one line per client in client-ID order, without token material:
+`client_id=<id> canonical_principal=<subject> tenant_id=<id> role=<role> revoked_at=<value>`.
+The `revoked_at` value is `-` for a live client or an RFC 3339 nano timestamp for a
+revoked one. An empty registry prints nothing.
+
+`revoke` sets the revocation timestamp only. The token no longer authenticates, and
+earlier journal rows stay unchanged, so `exactl log verify --db <path>` still
+verifies the chain after a revoke. The first revoke prints `revoked: <client-id>`;
+a repeat prints `already_revoked: <client-id>`. Both exit 0. An unknown client ID
+exits 1 with `client error: client_not_found`.
+
+The roles are `requester`, `reviewer`, `admin` and `client_guest_approver`. The
+local API admits only `requester` and `admin` on its protected route; a registered
+client with another role authenticates but is refused there.
+
+| Exit | Result |
+| --- | --- |
+| 0 | Prints the create, list or revoke result. |
+| 1 | `client error: client_exists`, `client error: client_not_found`, or one `client error: <kind>` line for a refused store. |
+| 2 | The command line is malformed: a usage line on standard error, an unknown or duplicate option, or an invalid client ID, principal, tenant or role. |
+
+## Phone bridge and local API
+
+Two opt-in surfaces feed external messages into the `internal/ingress` gateway. The
+gateway admits every envelope as untrusted content and resolves the principal and
+tenant only from verified facts: the `[phone_bridge]` operator binding for the Solo
+phone bridge, and the authenticated registered-client row for the local API. A
+`sender_claim` is provenance only and never supplies identity. An unknown mapping
+fails closed, and a repeated external event is dropped by the durable ingress key
+for its tenant, adapter and external event ID. The layer rules for the ingress
+package are in [layout](layout.md#package-layout-and-layers).
+
+### Phone bridge configuration
+
+The phone bridge is off while `[phone_bridge]` is absent or `enabled = false`. It
+binds no port: the daemon polls Telegram by outbound calls only. The enabled flag
+and the operator binding are frozen at daemon startup; a config change takes effect
+only on a daemon restart.
+
+```toml
+[system]
+allow_net = ["api.telegram.org"]
+
+[phone_bridge]
+enabled = true
+operator_chat_id = "<operator-chat-id>"
+principal_id = "operator-1"
+tenant_id = "solo-local"
+
+[[security.egress.destinations]]
+id = "telegram-phone-bridge"
+origin = "https://api.telegram.org"
+purposes = ["phone_bridge"]
+max_classification = "internal"
+```
+
+Unknown keys in `[phone_bridge]` are refused. When the bridge is enabled, every
+startup requirement must hold or the daemon refuses to start with
+`daemon error: phone_bridge_misconfigured:<reason>` and exit 1:
+
+- the operator binding is complete: `operator_chat_id`, `principal_id` and
+  `tenant_id` are set;
+- the bot token resolves at startup from the `EXAIX_TELEGRAM_BOT_TOKEN`
+  environment value or the Secret Service credential with that name;
+- the `telegram-phone-bridge` destination above is registered, and `allow_net`
+  includes `api.telegram.org`.
+
+A production build pins the origin to `https://api.telegram.org` and refuses a
+loopback `http://127.0.0.1:<port>` origin. Only a fixture binary build admits a
+loopback origin, so a local fixture can serve the Telegram API:
+
+```bash
+CGO_ENABLED=0 go build -tags exaix_phonebridgefixture -o exaix ./cmd/exaix
+```
+
+Only text updates from the bound operator chat are admitted, as `communication`
+runs whose external event ID is the Telegram update ID. Bot, self, foreign-chat and
+textless updates are dropped. The poll offset advances after an update is handled
+or permanently refused; an infrastructure failure keeps the offset and stops the
+batch, so a restart replay is dropped by the durable ingress key instead of
+admitting a second run. When a run parks, the bot sends exactly
+`Run <run-id> parked — review locally` to the operator chat. The ping carries no
+park reason, question, code or diff text, and a failed ping is logged only; it
+never fails the park.
+
+Manual live check, with a real bot and chat. Start the daemon with the config
+above and the token in place, then check each result before you rely on the bridge:
+
+1. Send a text message to the bot from the operator chat. One `communication` run
+   is admitted and the daemon logs `ingress.admitted`.
+2. Send a message from another chat, and restart the daemon. Neither creates a
+   run: the foreign message is dropped, and a redelivered update is dropped as a
+   duplicate.
+3. Park a run. The bot receives exactly `Run <run-id> parked — review locally`
+   and nothing else about the run.
+4. Search the daemon output and logs for the bot token. It appears nowhere.
+
+### Local API configuration
+
+The local API is off while `[localapi]` is absent or `enabled = false`, and an off
+surface binds no port. Relative `cert_path` and `key_path` values resolve against
+the workspace root.
+
+```toml
+[localapi]
+enabled = true
+listen = "127.0.0.1:8443"
+cert_path = "tls/cert.pem"
+key_path = "tls/key.pem"
+requests_per_minute = 60
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Binds the TLS listener only when `true`. |
+| `listen` | `127.0.0.1:8443` | Host and port of the TLS listener. |
+| `cert_path` | unset | Operator TLS certificate file; required when enabled. |
+| `key_path` | unset | Operator TLS key file; required when enabled. |
+| `requests_per_minute` | `60` | Per-client and per-source-IP request budget per minute; at least 1. |
+
+Unknown keys and a zero `requests_per_minute` are refused. When the surface is
+enabled, a missing or unreadable cert/key pair, a mismatched pair or an unparsable
+listen address refuses daemon startup with
+`daemon error: localapi_misconfigured:<reason>` and exit 1. There is no plaintext
+fallback: the surface serves TLS 1.2 or newer only.
+
+| Route | Authentication | Result |
+| --- | --- | --- |
+| `GET /healthz` | none | `200 {"status":"ok"}` |
+| `GET /readyz` | none | `200 {"status":"ready"}`, or `503 {"status":"unavailable"}` when the surface has no authenticator or gateway |
+| `POST /v1/ingress/events` | Bearer registered-client token | `200` with `accepted`, or `duplicate` for a repeated event ID |
+
+The protected route requires an `Authorization: Bearer <token>` header,
+`X-Exaix-Timestamp` with Unix seconds inside the ±5 minute window around the
+daemon clock, and `X-Exaix-Event-Id` as the external event ID. The JSON body is at
+most 1 MiB and holds exactly `text` and an optional `sender_claim`; unknown keys,
+trailing data and empty text are refused with `400 bad_request`, and a body over
+1 MiB gets `413 payload_too_large`. An unknown, revoked or refused token gets one
+identical `401 unauthorized` body. A `reviewer` or `client_guest_approver` token
+gets `403 forbidden`. A missing, malformed or out-of-window timestamp gets `403
+forbidden` and one `localapi.replay_rejected` log record. Both a per-source-IP
+bucket before authentication and a per-client bucket after it enforce
+`requests_per_minute`; an exhausted bucket gets `429 rate_limited` with a
+`Retry-After` header. The admitted and duplicate responses are `200
+{"status":"accepted","duplicate":false}` and `200
+{"status":"duplicate","duplicate":true}`.
+
+Manual live check, with a public certificate for the listen host. Put the
+certificate and key at the configured paths, enable `[localapi]`, restart the
+daemon, create a `requester` client with [Client commands](#client-commands), then
+check each result:
+
+```bash
+curl --cacert tls/ca.pem https://127.0.0.1:8443/healthz
+curl --cacert tls/ca.pem https://127.0.0.1:8443/readyz
+```
+
+```bash
+EXAIX_TS=$(date +%s)
+curl --cacert tls/ca.pem \
+  -H "Authorization: Bearer <token>" \
+  -H "X-Exaix-Timestamp: $EXAIX_TS" \
+  -H "X-Exaix-Event-Id: <event-id>" \
+  -H "Content-Type: application/json" \
+  --data '{"text":"<message text>","sender_claim":"<claim>"}' \
+  https://127.0.0.1:8443/v1/ingress/events
+```
+
+1. The probe calls return the two unauthenticated bodies above over TLS.
+2. The event call returns `accepted`. Repeating it with the same event ID returns
+   `duplicate`.
+3. A timestamp older than five minutes returns `403`; a body over 1 MiB returns
+   `413`; a `reviewer` token returns `403`.
+4. Revoke the client with `exactl client revoke`. The same token then returns
+   `401` on the next event call.
+
 ## Portal broker
 
 `exactl portal activate`, `deactivate`, `grant issue`, `grant revoke` and `read` send
